@@ -1,0 +1,146 @@
+"""Small ORM-based fixtures shared by the test modules."""
+from datetime import date
+from decimal import Decimal
+
+from accounts.models import User
+from agents.models import AgentProfile
+from agents.services import ensure_initial_history
+from core.models import BusinessConfig
+from core.money import to_cents
+from transactions.models import TransactionFile
+from transactions.services import allocate_file_number
+
+
+def create_admin(email='admin@cbelite.ca', password='1234'):
+    return User.objects.create_user(email=email, password=password, role='admin')
+
+
+def create_agent(email, first='Test', last='Agent', password='1234', plan='split', **extra):
+    user = User.objects.create_user(email=email, password=password, role='agent')
+    defaults = {
+        'user': user,
+        'first_name': first,
+        'last_name': last,
+        'mls_id': f'MB-{abs(hash(email)) % 9000000 + 1000000}',
+        'status': 'active',
+        'plan': plan,
+        'cell_phone': '(204) 555-0100',
+        'address': '1 Test Street',
+        'city': 'Winnipeg',
+    }
+    if plan == 'split':
+        defaults.update({
+            'split_percentage': Decimal('13.500'),
+            'annual_cap_cents': to_cents('10000'),
+            'fee_after_cap_cents': to_cents('250'),
+        })
+    else:
+        defaults.update({'fixed_fee_cents': to_cents('1500')})
+    defaults.update(extra)
+    agent = AgentProfile.objects.create(**defaults)
+    ensure_initial_history(agent)
+    return agent
+
+
+def create_file(agent, address='100 Test Road', **extra):
+    defaults = {
+        'file_number': allocate_file_number(),
+        'agent': agent,
+        'address': address,
+        'city': 'Winnipeg',
+        'status': 'active',
+        'type': 'residential',
+        'representation': 'buyer',
+    }
+    defaults.update(extra)
+    return TransactionFile.objects.create(**defaults)
+
+
+def make_policies(posting_enabled=True):
+    config = BusinessConfig.get_singleton()
+    config.percentage_base_mode = 'sale_price'
+    config.agent_split_meaning = 'retained'
+    config.gst_in_payable = 'included'
+    config.side_applicability = 'both'
+    config.cap_reset_policy = 'calendar_year'
+    config.cap_crossing_policy = 'prorated'
+    config.dual_transaction_count = 'one'
+    config.posting_enabled = posting_enabled
+    config.save()
+    return config
+
+
+def agent_form_payload(email, first='New', last='Agent', plan='split', **extra):
+    """Valid POST data for the admin add-agent form."""
+    payload = {
+        'email': email,
+        'password1': '1234',
+        'password2': '1234',
+        'first_name': first,
+        'last_name': last,
+        'mls_id': 'MB-1234567',
+        'status': 'active',
+        'plan': plan,
+        'cell_phone': '(204) 555-0199',
+        'address': '2 New Street',
+        'city': 'Winnipeg',
+        'postal_code': '',
+        'gender': '',
+        'dob': '',
+        'emergency_number': '',
+        'gst_no': '',
+        'date_joined_cb': '',
+        'msc_renewal_month': '',
+        'msc_renewal_day': '',
+        'split_percentage': '13.500',
+        'annual_cap': '10000.00',
+        'fee_after_cap': '250.00',
+        'fixed_fee': '1500.00',
+        'monthly_fee': '',
+    }
+    payload.update(extra)
+    return payload
+
+
+def file_form_payload(agent, address='200 Form Street', representation='buyer', **extra):
+    payload = {
+        'agent': agent.pk,
+        'dual_agent_mode': 'same',
+        'buyer_agent': '',
+        'seller_agent': '',
+        'status': 'active',
+        'type': 'residential',
+        'mls_no': 'ML123',
+        'address': address,
+        'city': 'Winnipeg',
+        'postal_code': 'R3C 1A1',
+        'sale_price': '',
+        'representation': representation,
+        'offer_date': date(2026, 11, 1).isoformat(),
+        'condition_removal_date': '',
+        'possession_date': '',
+        'list_date': '',
+        'date_cheque_received': '',
+        'cheque_amount': '',
+        'date_cheque_deposited': '',
+    }
+    payload.update(extra)
+    return payload
+
+
+def contact_form_payload(**extra):
+    payload = {
+        'first_name': '',
+        'last_name': '',
+        'company': '',
+        'address': '',
+        'city': '',
+        'country': '',
+        'province': '',
+        'postal_code': '',
+        'phone': '',
+        'mobile': '',
+        'email': '',
+    }
+    payload.update(extra)
+    return payload

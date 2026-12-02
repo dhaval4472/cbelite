@@ -1,0 +1,84 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}{% if editing %}Edit Contact{% else %}Add Contact{% endif %} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'file_detail' pk=file.pk %}">{{ file.file_number }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">{% if editing %}Edit Contact{% else %}Add Contact{% endif %}</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-3xl mx-auto">
+  <header class="mb-6">
+    <h1 class="text-2xl font-semibold tracking-tight">{% if editing %}Edit Contact{% else %}Add Contact{% endif %}</h1>
+    <p class="text-sm text-ink-2 mt-1.5">{{ file.address }} · {{ file.file_number }}</p>
+  </header>
+
+  <div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved changes.</span></div>
+
+  <form method="post" data-dirty-form class="space-y-5" id="contact-form">
+    {% csrf_token %}
+    {% for error in edit_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+    {% for error in role_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+    {% for error in saved_contact_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+    {% for error in contact_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+
+    {% if editing %}
+      <section class="card overflow-hidden">
+        <div class="card-head bg-inset"><h2 class="section-title">Role and update scope</h2></div>
+        <div class="card-body space-y-5">
+          <div>{% include 'components/form_field.html' with field=edit_form.role %}</div>
+          {% if link.source == 'assigned_agent' %}
+            <p class="field-hint">This contact is added automatically from the file's represented agent{% if file.representation == 'dual' and file.dual_agent_mode == 'different' %} for this side{% endif %}. Its Contact Type follows the file Representation and may be reset when the file is saved.</p>
+          {% endif %}
+          <fieldset>
+            <legend class="field-label">{{ edit_form.scope.label }}</legend>
+            <div class="space-y-2">
+              {% for radio in edit_form.scope %}
+                <label class="flex items-start gap-3 border border-line rounded-md p-3 cursor-pointer"><span>{{ radio.tag }}</span><span class="text-xs text-ink-2">{{ radio.choice_label }}</span></label>
+              {% endfor %}
+            </div>
+            <p class="field-hint mt-2">Editing a reused contact can affect other files. Choose “This file only” to preserve historical records; the address-book option updates the reusable contact but leaves other files’ snapshots unchanged.</p>
+          </fieldset>
+        </div>
+      </section>
+    {% else %}
+      <section class="card overflow-hidden">
+        <div class="card-head bg-inset"><h2 class="section-title">Contact type and saved details</h2></div>
+        <div class="card-body space-y-5">
+          <div>{% include 'components/form_field.html' with field=role_form.role %}</div>
+          <div>
+            {% include 'components/form_field.html' with field=saved_contact_form.source_contact %}
+            <p class="field-hint mt-2">Loading saved details fills the fields below except Contact Type. Edit anything you like, then save — a new contact is created from those details for this file. The selected saved contact and other files stay unchanged.</p>
+          </div>
+        </div>
+      </section>
+    {% endif %}
+
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><h2 class="section-title">Contact details</h2></div>
+      <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5" data-contact-details-grid>
+        {% if opposite_brokerage %}
+          <div data-contact-field="company">{% include 'components/form_field.html' with field=contact_form.company %}</div>
+        {% endif %}
+        {% for field in contact_form %}
+          {% if not opposite_brokerage or field.name != 'company' %}
+            <div data-contact-field="{{ field.name }}">{% include 'components/form_field.html' with field=field %}</div>
+          {% endif %}
+        {% endfor %}
+      </div>
+      <div class="px-5 pb-5 space-y-1">
+        <p class="field-hint" data-brokerage-hint hidden>Enter the brokerage name first, then the contact details below.</p>
+        <p class="field-hint">A company-only contact is valid — a personal first and last name is not required.</p>
+      </div>
+    </section>
+
+    <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
+      <a href="{% url 'file_detail' pk=file.pk %}?tab=contacts" class="btn btn-secondary">Cancel</a>
+      {% if not editing %}
+        <button type="submit" name="add_another" value="1" class="btn btn-secondary" data-submit-button><span data-submit-label>Save and Add Another</span></button>
+      {% endif %}
+      <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Contact</span></button>
+    </div>
+  </form>
+</div>
+{% endblock %}

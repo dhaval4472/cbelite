@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Manage Agents — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Manage Agents</span>{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Manage Agents</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Agent roster, profile details and commission plans.</p>
+  </div>
+  <a href="{% url 'agent_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">add</span>Add Agent</a>
+</header>
+
+<section class="mb-5">
+  {% url 'agent_list' as agent_list_url %}
+  {% include 'components/search_bar.html' with action=agent_list_url placeholder='Search by name or email' %}
+</section>
+<section id="results" aria-live="polite" aria-busy="false" aria-label="Agent results">
+  {% include 'agents/partials/agent_results.html' %}
+</section>
+{% endblock %}

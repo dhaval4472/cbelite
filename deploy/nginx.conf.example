@@ -1,0 +1,45 @@
+# Nginx reverse proxy example for CB Elite.
+# Replace placeholders before use. Do not expose the Django development server.
+
+server {
+    listen 80;
+    server_name YOUR_DOMAIN www.YOUR_DOMAIN;
+
+    # Certbot will manage this location when a certificate is issued.
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name YOUR_DOMAIN www.YOUR_DOMAIN;
+
+    ssl_certificate     /etc/letsencrypt/live/YOUR_DOMAIN/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/YOUR_DOMAIN/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    client_max_body_size 2m;
+
+    location /static/ {
+        alias /srv/cbelite/staticfiles/;
+        expires 7d;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # No /media/ route: uploads are intentionally not supported.
+    # Never expose .env, *.sqlite3, /backups/ or source files.
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_redirect off;
+    }
+}

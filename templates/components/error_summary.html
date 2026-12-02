@@ -1,0 +1,16 @@
+{% if form.errors %}
+  <div class="notice notice-error mb-5" role="alert">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+    <div>
+      <p class="font-semibold">Please correct the errors below.</p>
+      <ul class="list-disc ml-4 mt-1 space-y-0.5">
+        {% for field, errors in form.errors.items %}
+          <li>
+            {% if field == '__all__' %}Check the highlighted fields{% else %}{{ field|cut:"_"|title }}{% endif %}:
+            {% for error in errors %}{{ error }}{% if not forloop.last %} {% endif %}{% endfor %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+{% endif %}

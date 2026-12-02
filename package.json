@@ -1,0 +1,13 @@
+{
+  "name": "cb-elite-brokerage-portal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reproducible Tailwind CSS build for the CB Elite Brokerage Portal Django templates.",
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i static/src/app.css -o static/css/app.css --minify",
+    "watch:css": "tailwindcss -c tailwind.config.js -i static/src/app.css -o static/css/app.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.19"
+  }
+}

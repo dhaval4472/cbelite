@@ -1,0 +1,80 @@
+from django import forms
+
+from contacts.models import Contact, FileContact
+
+INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
+SELECT = INPUT
+
+
+class ContactFieldsForm(forms.ModelForm):
+    """All requested contact fields. Excludes unrequested legacy fields."""
+
+    class Meta:
+        model = Contact
+        fields = [
+            'first_name', 'last_name', 'company', 'address', 'city',
+            'country', 'province', 'postal_code', 'phone', 'mobile', 'email',
+        ]
+        widgets = {
+            field: forms.TextInput(attrs={'class': INPUT})
+            for field in [
+                'first_name', 'last_name', 'company', 'address', 'city',
+                'country', 'province', 'postal_code', 'phone', 'mobile', 'email',
+            ]
+        }
+        widgets['company'] = forms.TextInput(attrs={'class': INPUT, 'data-company-field': 'true'})
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['first_name'].label = 'First Name'
+        self.fields['last_name'].label = 'Last Name'
+        self.fields['email'].widget.input_type = 'email'
+
+
+class RoleChoiceForm(forms.Form):
+    role = forms.ChoiceField(
+        label='Contact Type', choices=FileContact.ROLE_CHOICES,
+        widget=forms.Select(attrs={'class': SELECT, 'data-contact-role-select': 'true'}),
+    )
+
+
+class ContactSourceSelect(forms.Select):
+    """Carries each saved contact's details so the form can be prefilled in the browser."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.contact_details = {}
+
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        details = self.contact_details.get(str(value)) if value else None
+        if details:
+            for field, detail in details.items():
+                option['attrs'][f'data-{field.replace("_", "-")}'] = detail
+        return option
+
+
+class SavedContactForm(forms.Form):
+    source_contact = forms.ModelChoiceField(
+        label='Start from a saved contact (optional)',
+        queryset=Contact.objects.all(),
+        required=False,
+        empty_label='— Enter details below —',
+        widget=ContactSourceSelect(attrs={'class': SELECT, 'data-contact-source': 'true'}),
+    )
+
+
+class FileContactEditForm(forms.Form):
+    role = forms.ChoiceField(
+        label='Contact Type', choices=FileContact.ROLE_CHOICES,
+        widget=forms.Select(attrs={'class': SELECT, 'data-contact-role-select': 'true'}),
+    )
+    scope = forms.ChoiceField(
+        label='Apply changes to',
+        choices=[
+            ('this_file', 'This file only (preserves history on other files)'),
+            ('address_book', 'Reusable contact and this file'),
+        ],
+        widget=forms.RadioSelect,
+        initial='this_file',
+    )

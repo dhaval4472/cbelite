@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}My Files — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">My Files</span>{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl font-semibold tracking-tight">My Files</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Transaction files assigned to you. All information is read-only.</p>
+</header>
+
+<section class="mb-5">
+  {% url 'agent_files' as agent_files_url %}
+  {% include 'components/search_bar.html' with action=agent_files_url %}
+</section>
+<section>{% include 'transactions/partials/file_results.html' %}</section>
+{% endblock %}

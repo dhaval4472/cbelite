@@ -1,0 +1,8 @@
+{% if status == 'active' and domain == 'agent' %}<span class="badge badge-active">Active</span>
+{% elif status == 'active' %}<span class="badge badge-active">Finalized</span>
+{% elif status == 'pending' %}<span class="badge badge-pending">Pending</span>
+{% elif status == 'sold' %}<span class="badge badge-sold">Sold</span>
+{% elif status == 'void' %}<span class="badge badge-void">Void</span>
+{% elif status == 'moved' %}<span class="badge badge-moved">Moved</span>
+{% elif status == 'on_hold' %}<span class="badge badge-neutral">On Hold</span>
+{% else %}<span class="badge badge-neutral">{{ label|default:status|default:'Not entered' }}</span>{% endif %}

@@ -1,0 +1,144 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}My Profile — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">My Profile</span>{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl font-semibold tracking-tight">My Profile</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Your brokerage profile information. Only your Status can be changed here.</p>
+</header>
+
+<div class="grid lg:grid-cols-3 gap-5">
+  <div class="lg:col-span-2 space-y-5">
+    <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Identity</h2></div>
+      <div class="card-body">
+        <dl class="grid md:grid-cols-2 gap-x-8">
+          <div class="detail-row"><dt>First Name</dt><dd class="detail-value">{{ profile.first_name|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>Last Name</dt><dd class="detail-value">{{ profile.last_name|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>MLS ID</dt><dd class="detail-value num">{{ profile.mls_id|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>Email (username)</dt><dd class="detail-value break-all">{{ profile.user.email }}</dd></div>
+          <div class="detail-row"><dt>Date of Birth</dt><dd class="detail-value">{{ profile.dob|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>Gender</dt><dd class="detail-value">{{ profile.get_gender_display|default:'Not entered' }}</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Contact &amp; brokerage details</h2></div>
+      <div class="card-body">
+        <dl class="grid md:grid-cols-2 gap-x-8">
+          <div class="detail-row"><dt>Cell Phone</dt><dd class="detail-value">{{ profile.cell_phone|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>Emergency Number</dt><dd class="detail-value">{{ profile.emergency_number|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>Address</dt><dd class="detail-value">{{ profile.address|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>City</dt><dd class="detail-value">{{ profile.city|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>Postal Code</dt><dd class="detail-value">{{ profile.postal_code|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>GST No.</dt><dd class="detail-value">{{ profile.gst_no|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>Date Joined CB Elite</dt><dd class="detail-value">{{ profile.date_joined_cb|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>MSC Renewal Date</dt><dd class="detail-value">{{ profile.msc_renewal_display }}</dd></div>
+        </dl>
+      </div>
+    </section>
+  </div>
+
+  <div class="space-y-5">
+    <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Status</h2></div>
+      <div class="card-body">
+        <form method="post" action="{% url 'my_profile_status' %}" class="space-y-4">
+          {% csrf_token %}
+          {% include 'components/form_field.html' with field=status_form.status %}
+          <button type="submit" class="btn btn-primary btn-block" data-submit-button><span data-submit-label>Update Status</span></button>
+          <p class="field-hint">You can change only this field. All other profile information is managed by your brokerage administrator.</p>
+        </form>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Commission plan</h2></div>
+      <div class="card-body">
+        <p class="text-sm font-semibold">{% if profile.plan == 'fixed' %}Fixed{% else %}Split{% endif %}</p>
+        <p class="text-xs text-ink-2 mt-1">
+          {% if profile.plan == 'fixed' %}
+            Brokerage fee per transaction: {{ profile.fixed_fee_cents|cad_cents }}
+          {% else %}
+            Brokerage percentage: {{ profile.split_percentage|percentage }} · Fee after cap: {{ profile.fee_after_cap_cents|cad_cents }}
+          {% endif %}
+        </p>
+        {% if profile.plan == 'split' %}
+          <div class="mt-4">
+            <div class="flex justify-between text-xs mb-1.5">
+              <span class="text-ink-2">Annual cap progress</span>
+              <span class="num font-semibold">${{ cap.accumulated|floatformat:2 }} / ${{ cap.annual_cap|floatformat:2 }} CAD</span>
+            </div>
+            <div class="h-2 rounded-full bg-inset border border-line overflow-hidden" role="progressbar" aria-label="Annual cap progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ cap.progress_percent }}"><div class="h-full bg-accent" style="width: {{ cap.progress_percent }}%"></div></div>
+            <p class="field-hint">Remaining until cap: ${{ cap.remaining|floatformat:2 }} CAD. The cap is per agent and per year; this period runs {{ cap.period_start|date:'d M Y' }} to {{ cap.period_end|date:'d M Y' }} and renews automatically on {{ cap.next_reset|date:'d M Y' }}.</p>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+</div>
+
+<section class="card overflow-hidden mt-5" id="monthly-dues">
+  <div class="card-head">
+    <div>
+      <h2 class="section-title">Monthly Dues</h2>
+      <p class="section-hint">Dues recorded by your brokerage, the payments received and the balance still owing. This section is read-only.</p>
+    </div>
+    <span class="badge badge-neutral">{{ due_ledger.due_count }} due{{ due_ledger.due_count|pluralize }}</span>
+  </div>
+  <div class="card-body space-y-5">
+    <div class="grid sm:grid-cols-3 gap-4">
+      <div class="border border-line rounded-md p-4">
+        <p class="text-xs text-ink-2">Outstanding balance</p>
+        <p class="num text-lg font-semibold">{{ due_ledger.outstanding|cad_amount }}</p>
+      </div>
+      <div class="border border-line rounded-md p-4">
+        <p class="text-xs text-ink-2">Total charged</p>
+        <p class="num text-lg font-semibold">{{ due_ledger.charged|cad_amount }}</p>
+      </div>
+      <div class="border border-line rounded-md p-4">
+        <p class="text-xs text-ink-2">Total paid</p>
+        <p class="num text-lg font-semibold">{{ due_ledger.paid|cad_amount }}</p>
+      </div>
+    </div>
+
+    {% if due_ledger.rows %}
+      <div class="overflow-x-auto">
+        <table class="data-table min-w-[640px]">
+          <thead><tr><th>Month</th><th class="text-right">Due</th><th class="text-right">Paid</th><th class="text-right">Remaining</th><th>Status</th><th>Payments received</th></tr></thead>
+          <tbody>
+            {% for row in due_ledger.rows %}
+              <tr>
+                <td class="font-semibold">{{ row.due.period|date:'F Y' }}</td>
+                <td class="num text-right">{{ row.amount|cad_amount }}</td>
+                <td class="num text-right">{{ row.paid|cad_amount }}</td>
+                <td class="num text-right font-semibold">{{ row.remaining|cad_amount }}</td>
+                <td>
+                  {% if row.status == 'paid' %}
+                    <span class="badge badge-active">Paid</span>
+                  {% elif row.status == 'part_paid' %}
+                    <span class="badge badge-pending">Part paid</span>
+                  {% else %}
+                    <span class="badge badge-neutral">Unpaid</span>
+                  {% endif %}
+                </td>
+                <td class="text-xs">
+                  {% for payment in row.payments %}
+                    <span class="num">{{ payment.received_on|date:'d M Y' }} — {{ payment.amount|cad_amount }}</span>{% if not forloop.last %}<br>{% endif %}
+                  {% empty %}
+                    <span class="text-ink-3">No payments yet</span>
+                  {% endfor %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="field-hint">No monthly dues have been recorded for you.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

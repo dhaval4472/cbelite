@@ -1,0 +1,96 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Edit Billing — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'file_detail' pk=file.pk %}">{{ file.file_number }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Billing</span>
+{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl font-semibold tracking-tight">Billing — {{ file.address }}</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span></p>
+  <p class="text-sm text-ink-2 mt-1.5">Enter each side's commission. Totals and the office breakdown update as you type; save to record the draft.</p>
+</header>
+
+{% if billing_incomplete_reason %}<div class="notice notice-warn mb-5"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ billing_incomplete_reason }}</span></div>{% endif %}
+{% for side_form in forms.values %}
+  {% for error in side_form.non_field_errors %}<p class="field-error mb-5" role="alert">{{ error }}</p>{% endfor %}
+{% endfor %}
+<div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved billing changes.</span></div>
+
+<section class="card mb-5">
+  <div class="card-body flex items-start gap-3">
+    <span class="material-symbols-outlined text-accent mt-0.5">price_change</span>
+    <div>
+      <div class="flex flex-wrap items-center gap-2">
+        <p class="text-xs font-semibold text-ink">Percentage basis</p>
+        <span class="preview-pending inline-flex items-center gap-1 text-[11px] text-accent" role="status">
+          <span class="material-symbols-outlined text-[14px]">sync</span>Updating preview
+        </span>
+      </div>
+      <p class="text-sm text-ink-2 mt-1">Percentage entries are calculated from this file's Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>. Dollar entries are used as entered.</p>
+      {% if file.sale_price_cents is None %}<p class="field-hint mt-1">Add a Sale Price on the file details before entering a percentage.</p>{% endif %}
+    </div>
+  </div>
+</section>
+
+<form method="post" data-dirty-form class="space-y-5"
+      hx-post="{% url 'billing_preview' pk=file.pk %}"
+      hx-trigger="input changed delay:350ms, change changed delay:350ms"
+      hx-target="#billing-preview" hx-swap="innerHTML"
+      hx-indicator=".preview-pending" hx-sync="this:abort">
+  {% csrf_token %}
+  <div class="grid lg:grid-cols-2 gap-5">
+    {% for side_name, side_form in forms.items %}
+      {% with data=summary|get_item:side_name %}
+        <section class="card overflow-hidden">
+          <div class="card-head">
+            <h2 class="section-title">{% if side_name == 'buyer' %}Buyer Side{% else %}Seller Side{% endif %}</h2>
+            <span class="badge {% if data.represented %}badge-brokerage{% else %}badge-neutral{% endif %}">{% if data.represented %}CB Elite{% else %}Opposite{% endif %}</span>
+          </div>
+          <div class="card-body space-y-5">
+            {% if data.represented %}
+              <div class="border border-line rounded-md p-4 bg-inset">
+                <p class="field-label">Brokerage</p>
+                <p class="text-sm font-semibold text-ink">{{ data.brokerage_name }}</p>
+                <p class="field-label mt-3">Represented Agent</p>
+                <p class="text-sm font-semibold text-ink">{{ data.agent_name }}</p>
+                <p class="field-hint">Filled automatically from this side's assigned agent.</p>
+              </div>
+            {% else %}
+              <div>{% include 'components/form_field.html' with field=side_form.brokerage_contact %}</div>
+              <div class="border-t border-line pt-3">
+                <p class="field-label">Agent</p>
+                <p class="text-sm font-semibold text-ink">{{ data.agent_name }}</p>
+              </div>
+              <p class="field-hint">Filled from the latest Opposite Brokerage contact on this file unless you choose a different one.</p>
+              {% if data.is_unknown %}<p class="field-hint">No Opposite Brokerage contact has been added to this file yet. Select one or leave Unknown.</p>{% endif %}
+            {% endif %}
+            <div class="grid sm:grid-cols-2 gap-5">
+              <div>{% include 'components/form_field.html' with field=side_form.commission_mode %}</div>
+              <div>{% include 'components/form_field.html' with field=side_form.entered_value %}</div>
+            </div>
+            {% if side_form.percentage_base %}<div>{% include 'components/form_field.html' with field=side_form.percentage_base %}</div>{% endif %}
+
+            {% include 'components/billing_side_outputs.html' with side_key=side_name side_data=data %}
+          </div>
+        </section>
+      {% endwith %}
+    {% endfor %}
+  </div>
+
+  <div id="billing-preview" aria-live="polite" aria-busy="false" aria-label="Live billing calculation" class="space-y-5">
+    {% include 'components/billing_calculation.html' %}
+  </div>
+  <div id="preview-error" class="notice notice-error mt-3" role="alert" hidden data-preview-error>
+    <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+    <span>The preview could not be updated. Check your entries and try again.</span>
+  </div>
+
+  <div class="flex justify-end gap-2 pt-2">
+    <a href="{% url 'file_detail' pk=file.pk %}?tab=billing" class="btn btn-secondary">Cancel</a>
+    <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Billing Draft</span></button>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,204 @@
+# CB Elite Brokerage Portal — final handoff
+
+Date: 2026-11-24
+
+## Status
+
+The Django brokerage portal is implemented and locally verified. The Stitch export in
+`stitch_cb_elite_brokerage_portal/` remains the visual reference only. This workspace is a
+Django monolith at the repository root with the apps `core`, `accounts`, `agents`,
+`transactions`, `contacts` and `billing`.
+
+No public deployment was performed. Example Gunicorn/systemd/Nginx files are in `deploy/`.
+No git repository was detected in this workspace, so no commits or pushes were made.
+
+## What works
+
+- **Auth and roles:** custom email-based user model, case-insensitive email uniqueness,
+  separate `/admin-login/` and `/agent-login/`, role checks, login throttling, CSRF,
+  POST-only logout, safe redirects and no public registration. Technical Django admin is
+  disabled unless `TECH_ADMIN_ENABLED=true`.
+- **Admins:** manage agents, files, file-scoped contacts and billing drafts. Agent accounts
+  and password replacements are admin-only; passwords are hashed and never displayed.
+- **Agents:** see only assigned files, contacts attached to those files and billing for
+  those files. They can change only their own Status (Active / Moved / On Hold).
+- **Agent profiles:** requested fields, effective-dated commission plans, search/filter/
+  pagination, plan history and preserved historical financial values. The pilot 4–12 digit
+  password rule is configurable and documented as needing security review.
+- **Files:** immutable `CBE-000001` sequence, search/filter/pagination, conditional Buyer vs
+  Seller/Dual fields, no data erasure when representation changes, Details/Contacts/Billing
+  tabs and object-level permissions including HTMX partials.
+- **Contacts:** reusable address book, per-file roles and snapshots, company-only contacts,
+  explicit edit scope (this file only by default vs address book), and agent isolation.
+- **Billing:** buyer/seller draft calculation, 5% GST, CAD-cent formatting, policy-aware
+  incomplete states, server-calculated HTMX live preview, single-page Office Breakdown draft
+  preview, cap preview and posting guardrails.
+- **Financial safety:** integer-cent storage, `Decimal` math in service modules,
+  `ROUND_HALF_UP`, idempotent posting, overshoot-safe conditional updates, immediate SQLite
+  transactions, audit logging and no plaintext secrets.
+- **Operations:** migration files, demo data command, SQLite online-backup command, env
+  configuration, deployment examples and documentation.
+
+## Final verification actually run
+
+| Command | Result |
+| --- | --- |
+| `.venv/bin/python manage.py test -v 1` | `Ran 222 tests in 313.037s` — `OK`; `Found 222 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
+| `.venv/bin/python manage.py check` | `System check identified no issues (0 silenced).` |
+| `.venv/bin/python manage.py makemigrations --check --dry-run` | `No changes detected`. |
+| `.venv/bin/python manage.py migrate --noinput` | Applied `transactions.0002_transactionfile_expected_agent_payout_cents` to the local database. |
+| `npm run build:css` | Tailwind rebuild succeeded in 1133 ms. Only the outdated `caniuse-lite` Browserslist warning appeared. |
+| `.venv/bin/python manage.py collectstatic --noinput` | `1 static file copied, 129 unmodified.` |
+| Backup/restore tests | Covered in the 69-test suite; all passed. |
+
+### HTTP smoke checks
+
+A local `runserver 127.0.0.1:8123 --noreload` was started and exercised with CSRF-aware
+`curl` requests, then stopped.
+
+- Admin login posted successfully and redirected to `/overview/`.
+- All returned `200`: `/overview/`, `/files/`, `/files/add/`, `/files/1/` and its three tabs,
+  `/files/1/edit/`, `/files/1/contacts/add/`, `/files/1/contacts/picker/`,
+  `/files/1/billing/edit/`, `/agents/`, `/agents/add/`, `/health/` and `/static/css/app.css`.
+- Admin logout posted successfully and redirected to `/admin-login/`.
+- Agent login posted successfully and redirected to `/my-files/`.
+- Agent pages returned `200`: `/my-files/`, `/my-profile/`, `/my-files/1/` and its three tabs.
+- An unassigned file (`/my-files/5/`) correctly returned `404`.
+- Agent status update to `Moved` persisted, then was changed back to `Active` during the
+  smoke test. The local demo database was left with that agent active.
+- Expected Agent Payout renders in inline Edit Details (`?tab=details&edit=1`). A rolled-back
+  POST saved `1575000` cents and the Details tab rendered `$15,750.00 CAD`; the real file value
+  was left unchanged.
+- A temporary ngrok tunnel to port 8000 was verified with `DEBUG=False`, the ngrok host in
+  `ALLOWED_HOSTS`/`CSRF_TRUSTED_ORIGINS`, secure cookies and `--insecure` static serving. Health,
+  login, overview, file pages and CSS returned the expected statuses through the public URL.
+- After the interaction/design pass, CSRF-aware Django test-client checks returned `200` for the
+  billing edit page, the file Billing tab, the admin Edit Agent page and the billing preview POST.
+  Rebuilt CSS/JS hashes in `staticfiles/` match their source files.
+
+## Fixes and adjustments made during verification
+
+- The add-agent **Brokerage Split Percentage** field now renders `13.5 %` by default while remaining admin-editable; editing an existing agent still uses that agent's saved value (shown without trailing zeros, with a `%` suffix), and a Split plan still requires a value. Stored precision is unchanged.
+- **List Price** is now stored as integer cents and rendered directly after Sale Price on the Add/Edit File form and the Details tab. It is informational only: billing percentages still use Sale Price. Omitting it on edit preserves the saved value; submitting it empty clears it.
+- Admin file pages now expose the existing **Edit Contact** action on contact cards in both the Details and Contacts tabs. Agent read-only pages still hide it; the admin-only edit view and this-file/address-book scope rules are unchanged.
+- Billing now shows explicit Brokerage/Agent rows on both sides: the represented side uses the fixed label `CB Elite` plus the assigned agent, while the opposite side uses the selected Opposite Brokerage company and its contact person's name. A combined draft totals block shows Total Commission (before GST), Total including GST, Minus Deposit (Trust Deposit) and Net Balance (total including GST − deposit, allowed to be negative). Only calculated sides are summed; incomplete sides are flagged. All values remain draft previews with no posting side effects.
+- The per-side **Office Split** cards were replaced by one **Office Breakdown** section per represented agent. It uses only that agent's represented side(s) from the file (Buyer, Seller, or both merged for Dual/same) and shows Total Commission (inc GST), Office Split (inc GST) and Final Pay in one place. Combined totals still show both sides, including the opposite brokerage. The split follows each agent's plan: 13.5%-style percentage of the represented total including GST for Split plans, or the fixed fee once per file for Fixed plans. The percentage charge is compared with that agent's annual cap: below/at cap it is charged in full, a crossing file is prorated to the cap plus the $250 after-cap fee, and after the cap each file is charged $250. Draft previews do not post a contribution; a complete represented side posts its own charge and `FileCapPosting` row when finalization or a billing save triggers it.
+- Saving a billing draft now upserts one `AgentCommissionRecord` per file (replacing, not appending, so re-saves cannot double count) with the plan terms used. The admin Edit Agent page sums these across all files and shows draft agent commission earned, office split earned from that agent, and final pay; agent profiles never show these figures.
+- The billing **Entered commission value** field is now a plain text input (`inputmode="decimal"`) instead of a 0.001-step number input, so mouse-wheel scrolling can no longer nudge a dollar entry (for example 5000 becoming 4999.999). Dollar-mode entries are normalized to cents on save and in the live preview, displayed as currency, while percentage entries keep three decimals. Migration `billing/0003_normalize_dollar_entered_values` rounded existing dollar entries to cents.
+- **Monthly Dues** is a separate monthly obligation from the Monthly Brokerage Fee (`monthly_fee_cents` is unchanged). `AgentMonthlyDue` stores one admin-entered due per agent per month (unique `agent`+`period`, always the 1st) and `AgentMonthlyDuePayment` stores append-only full or partial payments with their received dates. Status (Unpaid / Part paid / Paid) and the remaining balance are derived in `agents.services.monthly_due_ledger`, never stored or calculated in templates. Payments are capped at the remaining balance; a wrong payment is deleted (audited) rather than edited, and a due amount can be corrected only while no payment exists (audited as "Monthly due amount updated").
+- The `/agents/` list is the fast monthly collection sheet. A shared month picker at the top of the results (defaults to the current month) controls every row and stays in the URL/HTMX refresh; it also shows how many filtered agents are charged and the month's outstanding total. An agent with no due for that month sees only a dollar amount input and **Set due**; once a due exists the row shows its status and remaining balance plus a received-date field and **Mark received**, which records the full remaining balance for that date (partial payments remain on the agent page). A fully paid row shows the amount, received date and no action; still-unpaid older months appear separately as **Earlier outstanding** so they are not silently collected by the current month's button. Search, status and page survive every save. The agent create/edit page keeps the full ledger, partial-payment form, payment deletion and the **Edit amount** control. Agents see their own ledger and payments read-only on **My Profile**. Every add, payment, deletion and amount correction writes an `AuditLog` entry. `/agents/` rows and mobile cards are fully clickable via `data-row-href`; clicks on links, buttons, inputs and inline due forms do not navigate.
+- The file form no longer shows the visible “Seller / Dual details” heading. Seller and Dual now share one conditional section with the same seven fields, order, layout and validation: List Date, Offer Date, Condition Removal Date, Possession Date, Date Cheque Received, Cheque Amount and Date Cheque Deposited. Cheque Received and Cheque Amount sit together, switching Seller↔Dual preserves all values, Buyer still shows only the three transaction dates, and Dual now offers “Same agent for both sides” or separate buyer-side and seller-side CB Elite agents.
+- The Add/Edit File form now places agent assignment inside the **Representation** card, directly below the representation choices: one **Assigned Agent** picker for Buyer, Seller and Dual-same, and Buyer-side/Seller-side pickers for Dual-different. The separate Dual agent setup card and the top-of-form Assigned Agent field were removed so there is one place to choose one or two agents.
+- **Dual files with different agents** are fully supported. `TransactionFile` keeps `agent` as the primary/listing convenience plus `buyer_agent` and `seller_agent`; model save and form validation normalise Buyer/Seller/Dual-same/Dual-different. Both agents see the whole file read-only in `/my-files/`, each with their own Office Breakdown and cap status (the viewer's own breakdown is tagged "Your breakdown"), while admins see every breakdown. Billing sides, commission records, cap postings, earnings and auto contacts are per agent. `AgentCommissionRecord` is unique per `(transaction, agent)`, `FileCapPosting` makes cap posting idempotent per agent, and the file-level `cap_posting_done` flag is derived only when every represented agent has posted. Reassigning a side whose cap already posted is blocked; money corrections remain allowed. New assignments offer active agents only, while an already-saved moved/on-hold agent stays selectable so unrelated edits do not silently reassign it.
+- **Sale Price** is now available on the Add/Edit File form, stored in the same `sale_price_cents` field as the Details tab. Entering, editing, omitting and clearing it are handled without erasing existing values unintentionally.
+- The Add/Edit File form now has a **File details** card covering every editable value shown on the file Details tab: MLS No., Listing Agent, Listing Type, Property Type, Comments, Sale Price, Contract Status, Trust Balance and Payout Date. The inline **Edit Details** form still works against the same stored fields. Expected Agent Payout is now a money amount editable only in that inline form, stored in `expected_agent_payout_cents`, and displayed as CAD on the Details tab; omitted fields are preserved on edit.
+- Admin login now redirects directly to `/overview/` instead of through `/`.
+- Role-mismatched class-based views redirect to `/`; function-based admin-only views redirect
+  to `/admin-login/`, with tests aligned to that intentional distinction.
+- Agent read-only file pages no longer advertise an admin-only Add Contact action in the
+  empty state.
+- Contact edit mode now renders editable contact fields and non-field validation errors.
+- Invalid contact edits with no name/company are rejected with a clear field-level error.
+- Billing amounts use the `cad_amount` template filter so CAD display is comma-grouped and
+  consistent instead of locale-dependent NBSP separators.
+- Pagination preserves active search/filter query parameters.
+- The file detail Billing tab now passes the `office_breakdown` context required by its template,
+  so the single-page Office Breakdown renders instead of being omitted.
+- File details updates are POST-only, and the Details tab form errors are handled safely.
+- The billing editor now has an HTMX live preview: changing a commission input posts the current
+  form values to a new admin-only `/files/<pk>/billing/preview/` endpoint, and the server returns
+  recalculated combined totals and Office Breakdown without saving. Invalid entries are reported
+  in the preview, the preview is POST-only and CSRF-protected, and no audit, commission-record,
+  cap or billing-row writes occur. The native Save Billing Draft button still uses the normal
+  save/redirect flow.
+- Billing now uses sentence-case section labels, Buyer/Seller side badges, shared calculation
+  markup for edit and read-only views, a navy final-pay settlement row, a collapsible
+  “How this is calculated” explainer and a visible updating indicator. The base font import now
+  matches the design token (`JetBrains Mono`), and the mobile navigation toggle exposes correct
+  `aria-controls`/`aria-expanded` state.
+- Admin Edit Agent now shows a collapsible per-file draft earnings table with file links,
+  represented sides and the same commission/split/final-pay figures as the aggregate totals.
+  Agent self-service profile pages still never show these figures.
+
+Earlier fixes also preserved `fee_after_cap_cents` on agent edits, made agent Status required,
+added the visible after-cap fee input, hardened `post_cap_contribution()` with an `F()`
+comparison and savepoint, and removed deprecated `USE_L10N`.
+
+## Start locally
+
+```bash
+cd /home/dhaval/cbrealtor
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+npm install
+npm run build:css
+cp .env.example .env          # optional locally; edit for deployment
+.venv/bin/python manage.py migrate --noinput
+.venv/bin/python manage.py runserver 127.0.0.1:8000
+```
+
+`static/css/app.css` is gitignored; regenerate it with `npm run build:css` (or
+`npm run watch:css` during template work).
+
+## Accounts
+
+No accounts are created automatically. The local database currently contains fictional demo
+data loaded with `demo_data --confirm`. Demo password for all demo accounts: `1234`.
+
+- Admin: `admin@cbelite.ca` at `/admin-login/`
+- Agents: `jordan.lee@cbelite.ca`, `marcus.chen@cbelite.ca`, `priya.sharma@cbelite.ca`,
+  `daniel.okoro@cbelite.ca` at `/agent-login/`
+
+Create a real admin:
+
+```bash
+.venv/bin/python manage.py shell
+```
+
+```python
+from accounts.models import User
+User.objects.create_superuser(email="you@example.com", password="<strong-password>")
+# Dashboard-only admin:
+User.objects.create_user(email="admin2@example.com", password="<strong-password>", role="admin")
+```
+
+Create real agents through **Manage Agents → Add Agent**. Never run `demo_data` on a public
+deployment.
+
+## Deliberate blockers and unresolved business decisions
+
+Final posting is intentionally blocked until all policies are configured in
+`core.models.BusinessConfig` **and** `posting_enabled=True`. Drafts and previews never look
+finalized or paid.
+
+Open decisions are listed in `REQUIREMENTS.md`: percentage base, Agent Split meaning, GST in
+payable, side applicability, cap reset date/period rule, cap-crossing treatment, whether the
+$250 fee applies to a crossing transaction, Dual one-vs-two transaction count, shared-contact
+historical scope and the pilot password security review.
+
+Confirmed examples implemented and tested: `$10,000 × 13.5% = $1,350`, and
+`$9,000 + $270 = $9,270` with `$730` remaining.
+
+## Limitations / not performed
+
+- Browser-based desktop/mobile visual verification was unavailable in this environment.
+  Responsive behaviour is implemented in templates/CSS but should be reviewed in a real
+  browser before pilot use.
+- No public deployment, TLS certificate installation or production data migration was done.
+  `deploy/` contains examples only.
+- The 4–12 digit pilot password rule is weak by modern standards and needs a security review
+  before public production use.
+- No document uploads, payments, SMS, push notifications, Vero/QuickBooks integrations,
+  Redis/Celery, Docker, React/Next.js or separate REST frontend were added.
+- SQLite is suitable for this small pilot but serializes writes; keep write transactions short
+  and use `backup_db`, not raw file copies, for backups.
+
+## Key files
+
+- `AGENTS.md` — engineering, permission and financial rules.
+- `REQUIREMENTS.md` — confirmed scope and unresolved decisions.
+- `README.md` — setup, accounts, tests, backups and deployment notes.
+- `HANDOFF.md` — this report.
+- `.env.example`, `.gitignore`, `deploy/` — configuration and deployment examples.
+- `core/money.py`, `agents/services.py`, `billing/services.py` — authoritative calculations.
+- `tests/` — 222 passing tests.

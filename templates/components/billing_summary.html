@@ -1,0 +1,57 @@
+{% comment %}Read-only billing summary used on the file detail Billing tab.{% endcomment %}
+{% load portal_tags %}
+<div class="grid lg:grid-cols-2 gap-4">
+  {% for side_name, data in billing_sides.items %}
+    <section class="card overflow-hidden">
+      <div class="card-head">
+        <h3 class="text-sm font-semibold">{% if side_name == 'buyer' %}Buyer Side{% else %}Seller Side{% endif %}</h3>
+        {% if data.side %}<span class="text-[11px] text-ink-3">{{ data.side.get_commission_mode_display }}</span>{% endif %}
+      </div>
+      <div class="card-body !p-0">
+        <div class="calculation-row px-5">
+          <span class="text-ink-2">Brokerage</span>
+          <span class="font-medium">{{ data.brokerage_name }}</span>
+        </div>
+        <div class="calculation-row px-5">
+          <span class="text-ink-2">{% if data.represented %}Represented Agent{% else %}Opposite Brokerage Agent{% endif %}</span>
+          <span class="font-medium">{{ data.agent_name }}</span>
+        </div>
+        <div class="calculation-row px-5">
+          <span class="text-ink-2">Entered commission value</span>
+          <span class="num font-medium">
+            {% if data.side and data.side.entered_value is not None %}
+              {% if data.side.commission_mode == '$' %}
+                {{ data.side.entered_value|cad_amount }}
+              {% else %}
+                {{ data.side.entered_value }}%
+              {% endif %}
+            {% else %}
+              Not entered
+            {% endif %}
+          </span>
+        </div>
+        <div class="calculation-row calculation-output">
+          <div class="flex items-center justify-between gap-4 py-2.5">
+            <span class="text-ink-2">Commission Amount</span>
+            <span class="num font-semibold">{{ data.values.commission|cad_amount }}</span>
+          </div>
+          <div class="flex items-center justify-between gap-4 py-2.5">
+            <span class="text-ink-2">GST 5%</span>
+            <span class="num font-semibold">{{ data.values.gst|cad_amount }}</span>
+          </div>
+        </div>
+        <div class="calculation-row calculation-total">
+          <span class="font-semibold">Total including GST</span>
+          <span class="num font-semibold">{{ data.values.total|cad_amount }}</span>
+        </div>
+        {% if data.values.reason %}
+          <p class="px-5 py-3 text-[11px] text-amber-800 bg-amber-50 border-t border-amber-200">{{ data.values.reason }}</p>
+        {% endif %}
+      </div>
+    </section>
+  {% endfor %}
+</div>
+
+<div class="mt-5 space-y-5">
+  {% include 'components/billing_calculation.html' %}
+</div>

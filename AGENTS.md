@@ -1,0 +1,47 @@
+# Engineering rules — CB Elite Brokerage Portal
+
+## Stack and layout
+- Python 3.12, Django 5.2 LTS (pinned `5.2.19`), SQLite, Django Templates, Tailwind CSS 3.4 (local build), HTMX + a small vanilla JS enhancement layer.
+- Django monolith at the workspace root. Apps: `core`, `accounts`, `agents`, `transactions`, `contacts`, `billing`.
+- Business calculations live only in service modules (`core/money.py`, `agents/services.py`, `billing/services.py`). Never calculate authoritative money in templates or JavaScript.
+- The Stitch export in `stitch_cb_elite_brokerage_portal/` is the visual reference. Keep its navy sidebar, pale canvas, white cards, Inter + JetBrains Mono typography, Material Symbols icons, spacing and responsive behaviour. Its fabricated compliance copy is intentionally not used.
+
+## Permissions
+- Two explicit roles: `admin` and `agent`. Separate login pages (`/admin-login/`, `/agent-login/`) with login throttling, CSRF and POST-only logout.
+- No public registration. Admins create agent accounts and set/replace passwords.
+- Agents may access only their assigned files, contacts attached to those files, and billing for those files. They may change only their own profile **Status** (Active / Moved / On Hold).
+- Enforce role and object-level permissions in every view and mutation, including HTMX partial requests. Hiding a button is not authorization.
+- Never store, reveal, log, email or audit plaintext passwords. Existing passwords are not recoverable.
+
+## Financial rules
+- Store money as integer cents (`*_cents`). Convert with `core.money` helpers. Use `Decimal` for input, percentages and display; rounding is `ROUND_HALF_UP` to 2 decimals (documented implementation choice pending accountant confirmation).
+- Cap contributions track accumulated brokerage percentage charges, not sale value, total commission or transaction count.
+- Unresolved policies are explicit fields on `core.models.BusinessConfig`. Final posting is blocked until all are configured **and** `posting_enabled=True`. Drafts/previews must never look finalized or paid.
+- Posting is idempotent (unique `idempotency_key`) and overshoot-safe (atomic conditional `UPDATE` on cents). SQLite does not provide row locks via `select_for_update()`; rely on `IMMEDIATE` transactions plus constraints/conditional updates.
+- Keep property cheque/deposit records, commission earnings, GST and payout amounts conceptually separate. A Payout Date does not record payment.
+
+## Data and history
+- File numbers come from a database-generated sequence (`CBE-000001`), never `max()+1`. They are immutable.
+- Changing representation must not erase previously saved dates or financial data.
+- Contacts are reusable; roles live on the file-contact relation. File-contact rows carry snapshots. Editing a shared contact defaults to this-file-only and requires an explicit choice to update the address-book copy.
+- Commission plans are effective-dated (`CommissionPlanHistory`). Never rewrite historical plan terms.
+- Audit important profile, file, contact and financial changes with `AuditLog.record()`; never include secrets.
+
+## Commands
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+npm install && npm run build:css
+.venv/bin/python manage.py migrate --noinput
+.venv/bin/python manage.py check
+.venv/bin/python manage.py test
+.venv/bin/python manage.py collectstatic --noinput
+.venv/bin/python manage.py runserver 127.0.0.1:8000
+```
+Fictional demo data (never at startup): `.venv/bin/python manage.py demo_data --confirm`
+Backups: `.venv/bin/python manage.py backup_db` (uses SQLite's online backup API).
+
+## Style and safety
+- Preserve form values and show field-level errors plus a readable error summary on validation failure.
+- Use success messages and `redirect` after successful POSTs to avoid duplicate submissions.
+- Keep templates escaped; do not use `|safe` on user input.
+- Keep changes small, scoped and consistent with the surrounding code. Do not overwrite unrelated user files.

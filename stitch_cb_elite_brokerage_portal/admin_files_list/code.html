@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"on-tertiary-fixed-variant":"#005137","outline":"#76777d","on-primary-container":"#7c839b","inverse-on-surface":"#eaf1ff","tertiary-fixed-dim":"#68dba9","surface-variant":"#d3e4fe","inverse-primary":"#bec6e0","on-error":"#ffffff","secondary":"#0051d5","error-container":"#ffdad6","background":"#f8f9ff","surface-bright":"#f8f9ff","on-secondary-container":"#fefcff","inverse-surface":"#213145","tertiary-fixed":"#85f8c4","secondary-fixed-dim":"#b4c5ff","tertiary-container":"#002114","error":"#ba1a1a","on-tertiary-container":"#069669","primary-fixed-dim":"#bec6e0","surface-tint":"#565e74","on-surface":"#0b1c30","surface":"#f8f9ff","secondary-container":"#316bf3","on-primary":"#ffffff","on-primary-fixed":"#131b2e","on-primary-fixed-variant":"#3f465c","on-secondary":"#ffffff","surface-container-lowest":"#ffffff","tertiary":"#000000","on-tertiary":"#ffffff","surface-container-low":"#eff4ff","on-secondary-fixed":"#00174b","surface-container":"#e5eeff","secondary-fixed":"#dbe1ff","surface-dim":"#cbdbf5","on-tertiary-fixed":"#002114","surface-container-high":"#dce9ff","primary-fixed":"#dae2fd","on-error-container":"#93000a","on-surface-variant":"#45464d","outline-variant":"#c6c6cd","surface-container-highest":"#d3e4fe","on-background":"#0b1c30","primary-container":"#131b2e","primary":"#000000","on-secondary-fixed-variant":"#003ea8"},borderRadius:{DEFAULT:"0.125rem",lg:"0.25rem",xl:"0.5rem",full:"0.75rem"},spacing:{"space-xs":"0.25rem","space-sm":"0.5rem",gutter:"1.5rem","space-xl":"2rem",margin:"2rem","space-lg":"1.25rem","margin-mobile":"1rem","gutter-mobile":"1rem","space-md":"0.75rem"},fontFamily:{"headline-xl-mobile":["Inter"],"headline-lg":["Inter"],"data-mono":["JetBrains Mono"],"label-md":["Inter"],"body-md":["Inter"],"body-lg":["Inter"],"label-sm":["Inter"],"headline-sm":["Inter"],"headline-xl":["Inter"],"headline-md":["Inter"],"body-sm":["Inter"]},fontSize:{"headline-xl-mobile":["1.5rem",{lineHeight:"2rem",letterSpacing:"-0.015em",fontWeight:"600"}],"headline-lg":["1.5rem",{lineHeight:"2rem",letterSpacing:"-0.015em",fontWeight:"600"}],"data-mono":["0.875rem",{lineHeight:"1.25rem",letterSpacing:"-0.01em",fontWeight:"500"}],"label-md":["0.875rem",{lineHeight:"1.25rem",letterSpacing:"0.005em",fontWeight:"500"}],"body-md":["0.875rem",{lineHeight:"1.25rem",letterSpacing:"0em",fontWeight:"400"}],"body-lg":["1rem",{lineHeight:"1.5rem",letterSpacing:"0em",fontWeight:"400"}],"label-sm":["0.75rem",{lineHeight:"1rem",letterSpacing:"0.025em",fontWeight:"600"}],"headline-sm":["1.125rem",{lineHeight:"1.5rem",letterSpacing:"-0.005em",fontWeight:"600"}],"headline-xl":["1.875rem",{lineHeight:"2.25rem",letterSpacing:"-0.02em",fontWeight:"600"}],"headline-md":["1.25rem",{lineHeight:"1.75rem",letterSpacing:"-0.01em",fontWeight:"600"}],"body-sm":["0.75rem",{lineHeight:"1rem",letterSpacing:"0.01em",fontWeight:"400"}]}}}};</script></head><body class="bg-background font-body-md text-on-surface antialiased min-h-screen"><aside class="fixed left-0 top-0 h-full w-64 bg-primary-container text-on-primary-fixed z-50 flex flex-col justify-between shadow-[0_1px_8px_rgba(0,0,0,0.12)]"><div class="flex flex-col"><div class="p-space-lg flex flex-col gap-space-xs"><div class="flex items-center gap-space-sm"><div class="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center text-on-secondary font-headline-sm text-headline-sm font-bold">CB</div><div class="flex flex-col"><span class="font-headline-sm text-headline-sm font-semibold tracking-tight text-white leading-tight">CB Elite</span><span class="font-body-sm text-body-sm text-on-primary-container leading-none">Brokerage Portal</span></div></div><div class="mt-space-sm inline-flex items-center self-start gap-1.5 px-2 py-0.5 rounded bg-inverse-surface text-secondary-fixed text-label-sm font-label-sm"><span class="w-1.5 h-1.5 rounded-full bg-tertiary-fixed"></span><span>Manitoba Operations</span></div></div><div class="px-space-md py-space-xs"><span class="px-space-sm font-label-sm text-label-sm uppercase tracking-wider text-on-primary-container">Administration</span><nav class="mt-space-xs flex flex-col gap-space-xs" data-active-classes="bg-secondary text-on-secondary font-label-md rounded-lg"><a class="flex items-center gap-space-md px-space-md py-space-sm rounded-lg text-on-primary-container hover:bg-inverse-surface hover:text-white transition-colors text-label-md font-label-md" data-path="overview" href="#"><span class="material-symbols-outlined text-[20px]">dashboard</span><span>Overview</span></a><a aria-current="page" class="flex items-center gap-space-md px-space-md py-space-sm transition-colors bg-secondary text-on-secondary font-label-md rounded-lg" data-path="files" href="#"><span class="material-symbols-outlined text-[20px]">folder_open</span><span>Files</span></a><a class="flex items-center gap-space-md px-space-md py-space-sm rounded-lg text-on-primary-container hover:bg-inverse-surface hover:text-white transition-colors text-label-md font-label-md" data-path="manage-agents" href="#"><span class="material-symbols-outlined text-[20px]">badge</span><span>Manage Agents</span></a></nav></div><div class="px-space-md py-space-sm"><span class="px-space-sm font-label-sm text-label-sm uppercase tracking-wider text-on-primary-container">Agent Desk</span><nav class="mt-space-xs flex flex-col gap-space-xs" data-active-classes="bg-secondary text-on-secondary font-label-md rounded-lg"><a class="flex items-center gap-space-md px-space-md py-space-sm rounded-lg text-on-primary-container hover:bg-inverse-surface hover:text-white transition-colors text-label-md font-label-md" data-path="my-files" href="#"><span class="material-symbols-outlined text-[20px]">topic</span><span>My Files</span></a><a class="flex items-center gap-space-md px-space-md py-space-sm rounded-lg text-on-primary-container hover:bg-inverse-surface hover:text-white transition-colors text-label-md font-label-md" data-path="my-profile" href="#"><span class="material-symbols-outlined text-[20px]">account_box</span><span>My Profile</span></a></nav></div></div><div class="p-space-md"><div class="p-space-sm rounded-lg bg-inverse-surface/60 flex items-center justify-between text-on-primary-container"><div class="flex items-center gap-space-xs text-body-sm font-body-sm"><span class="material-symbols-outlined text-[16px] text-tertiary-fixed">verified_user</span><span>MSC Registry #4092</span></div><span class="text-label-sm font-data-mono text-tertiary-fixed">ACTIVE</span></div></div></aside><div class="pl-64 flex flex-col min-h-screen"><header class="fixed top-0 left-64 right-0 h-16 bg-surface/85 backdrop-blur-xl z-40 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 w-full px-gutter flex items-center justify-between gap-space-md"><div class="flex items-center gap-space-lg"><nav class="flex items-center gap-space-xs text-body-sm font-body-sm text-on-surface-variant"><span class="font-label-md text-label-md text-on-surface">CB Elite</span><span class="material-symbols-outlined text-[16px]">chevron_right</span><span class="font-label-md text-label-md text-secondary">Portal Workspace</span></nav><div class="hidden md:flex items-center gap-space-sm bg-surface-container-low px-space-md py-space-xs rounded-lg text-on-surface-variant"><span class="material-symbols-outlined text-[18px]">search</span><span class="text-body-sm font-body-sm">Search transactions, MLS®, agents...</span><kbd class="px-1.5 py-0.5 rounded bg-surface-container text-label-sm font-data-mono text-on-surface-variant">⌘K</kbd></div></div><div class="flex items-center gap-space-md"><div class="hidden xl:flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container text-label-sm font-label-sm text-on-surface-variant"><span class="w-2 h-2 rounded-full bg-secondary"></span><span>MREC Audited</span></div><div class="flex items-center bg-surface-container-low p-1 rounded-lg"><button class="flex items-center gap-space-xs px-space-sm py-1 rounded-lg bg-surface text-on-surface text-label-sm font-label-sm shadow-[0_1px_4px_rgba(0,0,0,0.05)]" type="button"><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span><span>Admin (Sarah Jenkins)</span></button><button class="px-space-sm py-1 text-on-surface-variant hover:text-on-surface text-label-sm font-label-sm transition-colors" type="button"><span>Agent (David Klassen)</span></button></div><button class="p-space-xs rounded-lg hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span></button><div class="h-5 w-px bg-surface-container-high"></div><a class="flex items-center gap-space-xs text-on-surface-variant hover:text-error text-label-sm font-label-sm transition-colors" data-path="login" href="#"><span class="material-symbols-outlined text-[18px]">logout</span><span class="hidden sm:inline">Logout</span></a><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="relative pt-16 bg-background flex-1 w-full max-w-7xl mx-auto px-gutter py-margin"><div class="flex flex-col w-full gap-space-lg">
+<!-- Operational Context Strip & Metric Badges -->
+<div class="flex flex-wrap items-center justify-between gap-space-md pb-space-xs">
+<div class="flex flex-col gap-1">
+<div class="flex items-center gap-space-sm">
+<h1 class="font-headline-xl text-headline-xl text-on-surface tracking-tight">Files</h1>
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-container text-secondary font-data-mono text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary animate-pulse"></span>
+          MREC AUDIT FEED: LIVE
+        </span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">
+        Manage all Manitoba residential, condo, and commercial transaction records
+      </p>
+</div>
+<!-- Quick Ledger Stats Pills -->
+<div class="flex items-center gap-space-sm flex-wrap">
+<div class="flex items-center gap-space-sm bg-surface-container-low px-space-md py-1.5 rounded-lg">
+<span class="font-body-sm text-body-sm text-on-surface-variant">Active Files</span>
+<span class="font-data-mono text-label-md text-on-surface font-semibold">32</span>
+</div>
+<div class="flex items-center gap-space-sm bg-surface-container-low px-space-md py-1.5 rounded-lg">
+<span class="font-body-sm text-body-sm text-on-surface-variant">Pending Escrow</span>
+<span class="font-data-mono text-label-md text-on-surface font-semibold">18</span>
+</div>
+<div class="flex items-center gap-space-sm bg-surface-container-low px-space-md py-1.5 rounded-lg">
+<span class="font-body-sm text-body-sm text-on-surface-variant">Total Vol. Q2</span>
+<span class="font-data-mono text-label-md text-secondary font-semibold">$38,420,000</span>
+</div>
+<button class="inline-flex items-center gap-space-xs bg-secondary hover:bg-secondary-container text-on-secondary px-space-md py-2 rounded-lg font-label-md text-label-md transition-colors shadow-sm focus:outline-none" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>+ Add File</span>
+</button>
+</div>
+</div>
+<!-- Filtration & Search Panel Bar -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col gap-space-md">
+<div class="grid grid-cols-1 md:grid-cols-12 gap-space-md items-center">
+<!-- Search Input with Icon -->
+<div class="md:col-span-4 relative">
+<span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-on-surface-variant">
+<span class="material-symbols-outlined text-[18px]">search</span>
+</span>
+<input class="w-full h-10 pl-9 pr-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md placeholder:text-outline focus:bg-surface-container-lowest focus:ring-1 focus:ring-secondary focus:outline-none transition-all" id="fileSearchInput" placeholder="Search by file number or address..." type="text"/>
+</div>
+<!-- Filters Group -->
+<div class="md:col-span-8 flex flex-wrap items-center gap-space-sm justify-start md:justify-end">
+<!-- Status Dropdown Filter -->
+<div class="relative inline-flex">
+<select class="h-10 pl-3 pr-8 rounded-lg bg-surface-container-low text-on-surface font-label-md text-label-md focus:ring-1 focus:ring-secondary focus:outline-none appearance-none cursor-pointer" id="statusFilter">
+<option value="all">Status: All Statuses</option>
+<option value="active">Active</option>
+<option value="pending">Pending</option>
+<option value="sold">Sold</option>
+<option value="void">Void</option>
+</select>
+<span class="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-on-surface-variant flex items-center">
+<span class="material-symbols-outlined text-[18px]">expand_more</span>
+</span>
+</div>
+<!-- Representation Filter -->
+<div class="relative inline-flex">
+<select class="h-10 pl-3 pr-8 rounded-lg bg-surface-container-low text-on-surface font-label-md text-label-md focus:ring-1 focus:ring-secondary focus:outline-none appearance-none cursor-pointer" id="repFilter">
+<option value="all">Representation: All</option>
+<option value="buyer">Buyer</option>
+<option value="seller">Seller</option>
+<option value="dual">Dual</option>
+</select>
+<span class="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-on-surface-variant flex items-center">
+<span class="material-symbols-outlined text-[18px]">expand_more</span>
+</span>
+</div>
+<!-- Type Filter -->
+<div class="relative inline-flex">
+<select class="h-10 pl-3 pr-8 rounded-lg bg-surface-container-low text-on-surface font-label-md text-label-md focus:ring-1 focus:ring-secondary focus:outline-none appearance-none cursor-pointer" id="typeFilter">
+<option value="all">Type: All Types</option>
+<option value="residential">Residential</option>
+<option value="condo">Condo</option>
+<option value="commercial">Commercial</option>
+</select>
+<span class="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-on-surface-variant flex items-center">
+<span class="material-symbols-outlined text-[18px]">expand_more</span>
+</span>
+</div>
+<!-- Reset Button -->
+<button class="h-10 px-space-sm inline-flex items-center gap-1 text-on-surface-variant hover:text-error font-label-md text-label-md transition-colors" id="clearFiltersBtn" type="button">
+<span class="material-symbols-outlined text-[16px]">restart_alt</span>
+<span>Clear filters</span>
+</button>
+<div class="h-6 w-px bg-surface-container-high hidden sm:block"></div>
+<!-- View Form Factor Toggles -->
+<div class="flex items-center bg-surface-container-low p-1 rounded-lg">
+<button class="px-2.5 py-1 rounded bg-surface-container-lowest text-on-surface shadow-xs text-label-sm font-label-sm inline-flex items-center gap-1 transition-all" id="viewTableBtn" title="Desktop Table View" type="button">
+<span class="material-symbols-outlined text-[16px]">table_rows</span>
+<span class="hidden xl:inline">Table</span>
+</button>
+<button class="px-2.5 py-1 rounded text-on-surface-variant hover:text-on-surface text-label-sm font-label-sm inline-flex items-center gap-1 transition-all" id="viewCardBtn" title="Mobile Card Preview" type="button">
+<span class="material-symbols-outlined text-[16px]">grid_view</span>
+<span class="hidden xl:inline">Cards</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Interactive State Switcher (Auditor Preview Bar) -->
+<div class="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-surface-container-low">
+<div class="flex items-center gap-2">
+<span class="font-data-mono text-label-sm text-outline uppercase tracking-wider">Demo UX State:</span>
+<div class="inline-flex p-0.5 rounded-lg bg-surface-container-low text-label-sm font-label-sm">
+<button class="px-3 py-1 rounded bg-surface-container-lowest text-secondary font-semibold transition-all" id="stateNormalBtn" onclick="setDemoState('normal')" type="button">Normal (6 Files)</button>
+<button class="px-3 py-1 rounded text-on-surface-variant hover:text-on-surface transition-all" id="stateLoadingBtn" onclick="setDemoState('loading')" type="button">Loading State</button>
+<button class="px-3 py-1 rounded text-on-surface-variant hover:text-on-surface transition-all" id="stateEmptyBtn" onclick="setDemoState('empty')" type="button">Empty / Not Found</button>
+</div>
+</div>
+<div class="flex items-center gap-1.5 font-data-mono text-body-sm text-on-surface-variant">
+<span class="material-symbols-outlined text-[16px] text-on-tertiary-container">database</span>
+<span>Registry Partition: MB-CENTRAL-01</span>
+</div>
+</div>
+</div>
+<!-- STATE CONTAINER 1: NORMAL DATA TABLE VIEW -->
+<div class="flex flex-col gap-space-md" id="viewContainerNormal">
+<!-- DESKTOP TABLE VIEW (Visible when table layout active) -->
+<div class="overflow-x-auto rounded-xl bg-surface-container-lowest shadow-sm" id="desktopTableWrapper">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-surface-container-low font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
+<th class="py-space-md px-space-lg font-semibold" scope="col">
+<div class="inline-flex items-center gap-1 cursor-pointer hover:text-on-surface">
+<span>File Number</span>
+<span class="material-symbols-outlined text-[16px]">arrow_downward</span>
+</div>
+</th>
+<th class="py-space-md px-space-md font-semibold" scope="col">Property Address</th>
+<th class="py-space-md px-space-md font-semibold" scope="col">Assigned Agent</th>
+<th class="py-space-md px-space-md font-semibold" scope="col">Status</th>
+<th class="py-space-md px-space-md font-semibold" scope="col">Type</th>
+<th class="py-space-md px-space-md font-semibold" scope="col">Representation</th>
+<th class="py-space-md px-space-lg text-right font-semibold" scope="col">Actions</th>
+</tr>
+</thead>
+<tbody class="font-body-md text-body-md text-on-surface divide-y divide-surface-container-low">
+<!-- Row 1: Active Academy Rd -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-space-md px-space-lg font-data-mono text-data-mono font-medium text-secondary">
+              #WPG-2026-0891
+            </td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-semibold text-on-surface">310 Academy Road</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Winnipeg, MB R3N 0T8 • River Heights</span>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-medium text-on-surface">Klassen, David</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">dklassen@cbelite.ca</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-tertiary-fixed/30 text-on-tertiary-container font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+                Active
+              </span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">Residential</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2.5 py-0.5 rounded-full bg-secondary-fixed/50 text-on-secondary-fixed font-label-sm text-label-sm font-semibold">Buyer</span>
+</td>
+<td class="py-space-md px-space-lg text-right whitespace-nowrap">
+<button class="inline-flex items-center gap-1 text-secondary hover:text-secondary-container font-label-md text-label-md group-hover:translate-x-0.5 transition-all" type="button">
+<span>Open File</span>
+<span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+</button>
+</td>
+</tr>
+<!-- Row 2: Pending River Ave -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-space-md px-space-lg font-data-mono text-data-mono font-medium text-secondary">
+              #WPG-2026-0884
+            </td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-semibold text-on-surface">555 River Avenue, Suite 402</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Winnipeg, MB R3L 0E3 • Osborne Village</span>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-medium text-on-surface">Thorvaldson, Elena</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">ethorvald@cbelite.ca</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-50 text-amber-700 font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                Pending
+              </span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">Condo</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm font-semibold">Seller</span>
+</td>
+<td class="py-space-md px-space-lg text-right whitespace-nowrap">
+<button class="inline-flex items-center gap-1 text-secondary hover:text-secondary-container font-label-md text-label-md group-hover:translate-x-0.5 transition-all" type="button">
+<span>Open File</span>
+<span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+</button>
+</td>
+</tr>
+<!-- Row 3: Sold 18th St Brandon -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-space-md px-space-lg font-data-mono text-data-mono font-medium text-secondary">
+              #BDN-2026-0310
+            </td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-semibold text-on-surface">1240 18th Street</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Brandon, MB R7A 5C2 • Commercial Corridor</span>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-medium text-on-surface">Wiebe, Marcus</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">mwiebe@cbelite.ca</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+                Sold
+              </span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">Commercial</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-semibold">Dual</span>
+</td>
+<td class="py-space-md px-space-lg text-right whitespace-nowrap">
+<button class="inline-flex items-center gap-1 text-secondary hover:text-secondary-container font-label-md text-label-md group-hover:translate-x-0.5 transition-all" type="button">
+<span>Open File</span>
+<span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+</button>
+</td>
+</tr>
+<!-- Row 4: Active Corydon Ave -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-space-md px-space-lg font-data-mono text-data-mono font-medium text-secondary">
+              #WPG-2026-0870
+            </td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-semibold text-on-surface">78 Corydon Avenue</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Winnipeg, MB R3M 0Y1 • Little Italy</span>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-medium text-on-surface">Penner, Jordan</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">jpenner@cbelite.ca</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-tertiary-fixed/30 text-on-tertiary-container font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+                Active
+              </span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">Residential</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2.5 py-0.5 rounded-full bg-secondary-fixed/50 text-on-secondary-fixed font-label-sm text-label-sm font-semibold">Buyer</span>
+</td>
+<td class="py-space-md px-space-lg text-right whitespace-nowrap">
+<button class="inline-flex items-center gap-1 text-secondary hover:text-secondary-container font-label-md text-label-md group-hover:translate-x-0.5 transition-all" type="button">
+<span>Open File</span>
+<span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+</button>
+</td>
+</tr>
+<!-- Row 5: Active Wellington Cres -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-space-md px-space-lg font-data-mono text-data-mono font-medium text-secondary">
+              #WPG-2026-0855
+            </td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-semibold text-on-surface">142 Wellington Crescent</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Winnipeg, MB R3M 0A7 • Crescentwood</span>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-medium text-on-surface">Klassen, David</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">dklassen@cbelite.ca</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-tertiary-fixed/30 text-on-tertiary-container font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+                Active
+              </span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">Residential</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm font-semibold">Seller</span>
+</td>
+<td class="py-space-md px-space-lg text-right whitespace-nowrap">
+<button class="inline-flex items-center gap-1 text-secondary hover:text-secondary-container font-label-md text-label-md group-hover:translate-x-0.5 transition-all" type="button">
+<span>Open File</span>
+<span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+</button>
+</td>
+</tr>
+<!-- Row 6: Void St Mary Ave -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-space-md px-space-lg font-data-mono text-data-mono font-medium text-outline">
+              #WPG-2026-0842
+            </td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-semibold text-outline line-through">220 St. Mary Avenue</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Winnipeg, MB R3C 3J2 • Mutual Release Executed</span>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-medium text-outline">Gagnon, Chantal</span>
+<span class="font-data-mono text-body-sm text-outline">cgagnon@cbelite.ca</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-surface-container-high text-outline font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-outline"></span>
+                Void
+              </span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-outline">Commercial</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="px-2.5 py-0.5 rounded-full bg-surface-container text-outline font-label-sm text-label-sm font-semibold">Buyer</span>
+</td>
+<td class="py-space-md px-space-lg text-right whitespace-nowrap">
+<button class="inline-flex items-center gap-1 text-outline hover:text-on-surface font-label-md text-label-md transition-colors" type="button">
+<span>View Audit</span>
+<span class="material-symbols-outlined text-[16px]">history</span>
+</button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- MOBILE CARD PREVIEW SECTION (Visible on smaller screens or card toggle) -->
+<div class="hidden flex-col gap-space-sm" id="mobileCardsWrapper">
+<!-- Card 1 -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col gap-space-sm">
+<div class="flex items-start justify-between gap-space-sm">
+<div class="flex flex-col">
+<span class="font-data-mono text-label-sm text-secondary font-semibold">#WPG-2026-0891</span>
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold mt-0.5">310 Academy Road</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Winnipeg, MB • River Heights</span>
+</div>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-tertiary-fixed/30 text-on-tertiary-container font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+            Active
+          </span>
+</div>
+<div class="flex items-center gap-2 pt-2 border-t border-surface-container-low text-body-sm text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">badge</span>
+<span class="font-medium">David Klassen</span>
+<span class="text-on-surface-variant text-body-sm">• dklassen@cbelite.ca</span>
+</div>
+<div class="flex items-center justify-between pt-1">
+<div class="flex items-center gap-1.5">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">Residential</span>
+<span class="px-2 py-0.5 rounded-full bg-secondary-fixed/50 text-on-secondary-fixed font-label-sm text-label-sm font-semibold">Buyer</span>
+</div>
+<a class="inline-flex items-center gap-1 text-secondary font-label-md text-label-md font-semibold" href="#">
+<span>Open File</span>
+<span class="material-symbols-outlined text-[16px]">chevron_right</span>
+</a>
+</div>
+</div>
+<!-- Card 2 -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col gap-space-sm">
+<div class="flex items-start justify-between gap-space-sm">
+<div class="flex flex-col">
+<span class="font-data-mono text-label-sm text-secondary font-semibold">#WPG-2026-0884</span>
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold mt-0.5">555 River Avenue, Suite 402</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Winnipeg, MB • Osborne Village</span>
+</div>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-amber-50 text-amber-700 font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+            Pending
+          </span>
+</div>
+<div class="flex items-center gap-2 pt-2 border-t border-surface-container-low text-body-sm text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">badge</span>
+<span class="font-medium">Elena Thorvaldson</span>
+<span class="text-on-surface-variant text-body-sm">• ethorvald@cbelite.ca</span>
+</div>
+<div class="flex items-center justify-between pt-1">
+<div class="flex items-center gap-1.5">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">Condo</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm font-semibold">Seller</span>
+</div>
+<a class="inline-flex items-center gap-1 text-secondary font-label-md text-label-md font-semibold" href="#">
+<span>Open File</span>
+<span class="material-symbols-outlined text-[16px]">chevron_right</span>
+</a>
+</div>
+</div>
+<!-- Card 3 -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col gap-space-sm">
+<div class="flex items-start justify-between gap-space-sm">
+<div class="flex flex-col">
+<span class="font-data-mono text-label-sm text-secondary font-semibold">#BDN-2026-0310</span>
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold mt-0.5">1240 18th Street</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Brandon, MB • Commercial Corridor</span>
+</div>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+            Sold
+          </span>
+</div>
+<div class="flex items-center gap-2 pt-2 border-t border-surface-container-low text-body-sm text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">badge</span>
+<span class="font-medium">Marcus Wiebe</span>
+<span class="text-on-surface-variant text-body-sm">• mwiebe@cbelite.ca</span>
+</div>
+<div class="flex items-center justify-between pt-1">
+<div class="flex items-center gap-1.5">
+<span class="px-2 py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">Commercial</span>
+<span class="px-2 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-semibold">Dual</span>
+</div>
+<a class="inline-flex items-center gap-1 text-secondary font-label-md text-label-md font-semibold" href="#">
+<span>Open File</span>
+<span class="material-symbols-outlined text-[16px]">chevron_right</span>
+</a>
+</div>
+</div>
+</div>
+<!-- Pagination Controls (Standard Audited Range) -->
+<div class="flex flex-col sm:flex-row items-center justify-between gap-space-md py-space-sm px-space-xs">
+<div class="font-body-sm text-body-sm text-on-surface-variant">
+        Showing <span class="font-semibold text-on-surface font-data-mono">1–6</span> of <span class="font-semibold text-on-surface font-data-mono">56</span> transaction files
+      </div>
+<div class="flex items-center gap-1.5">
+<button class="h-9 px-3 rounded-lg bg-surface-container-lowest text-on-surface-variant hover:text-on-surface disabled:opacity-40 font-label-sm text-label-sm flex items-center gap-1 shadow-xs transition-colors" disabled="" type="button">
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+<span>Prev</span>
+</button>
+<button class="w-9 h-9 rounded-lg bg-secondary text-on-secondary font-label-sm text-label-sm font-semibold shadow-xs" type="button">1</button>
+<button class="w-9 h-9 rounded-lg bg-surface-container-lowest hover:bg-surface-container-low text-on-surface font-label-sm text-label-sm font-semibold shadow-xs transition-colors" type="button">2</button>
+<button class="w-9 h-9 rounded-lg bg-surface-container-lowest hover:bg-surface-container-low text-on-surface font-label-sm text-label-sm font-semibold shadow-xs transition-colors" type="button">3</button>
+<span class="px-1 text-outline font-data-mono">…</span>
+<button class="w-9 h-9 rounded-lg bg-surface-container-lowest hover:bg-surface-container-low text-on-surface font-label-sm text-label-sm font-semibold shadow-xs transition-colors" type="button">10</button>
+<button class="h-9 px-3 rounded-lg bg-surface-container-lowest text-on-surface hover:text-secondary font-label-sm text-label-sm flex items-center gap-1 shadow-xs transition-colors" type="button">
+<span>Next</span>
+<span class="material-symbols-outlined text-[16px]">chevron_right</span>
+</button>
+</div>
+</div>
+</div>
+<!-- STATE CONTAINER 2: LOADING SKELETON STATE (Hidden by default) -->
+<div class="hidden flex-col gap-space-md" id="viewContainerLoading">
+<div class="overflow-x-auto rounded-xl bg-surface-container-lowest shadow-sm p-space-md">
+<div class="flex items-center justify-between pb-4 border-b border-surface-container-low">
+<div class="h-4 w-48 bg-surface-container-high rounded animate-pulse"></div>
+<div class="h-4 w-24 bg-surface-container-high rounded animate-pulse"></div>
+</div>
+<div class="divide-y divide-surface-container-low">
+<!-- Skeleton Rows with Pulse -->
+<div class="py-space-md flex items-center justify-between animate-pulse gap-4">
+<div class="h-5 w-28 bg-surface-container-high rounded"></div>
+<div class="h-5 w-64 bg-surface-container rounded"></div>
+<div class="h-5 w-36 bg-surface-container-low rounded"></div>
+<div class="h-6 w-16 bg-surface-container rounded-full"></div>
+<div class="h-5 w-20 bg-surface-container-low rounded"></div>
+<div class="h-5 w-20 bg-surface-container rounded-full"></div>
+<div class="h-6 w-20 bg-surface-container-high rounded"></div>
+</div>
+<div class="py-space-md flex items-center justify-between animate-pulse gap-4">
+<div class="h-5 w-28 bg-surface-container-high rounded"></div>
+<div class="h-5 w-52 bg-surface-container rounded"></div>
+<div class="h-5 w-40 bg-surface-container-low rounded"></div>
+<div class="h-6 w-16 bg-surface-container rounded-full"></div>
+<div class="h-5 w-20 bg-surface-container-low rounded"></div>
+<div class="h-5 w-20 bg-surface-container rounded-full"></div>
+<div class="h-6 w-20 bg-surface-container-high rounded"></div>
+</div>
+<div class="py-space-md flex items-center justify-between animate-pulse gap-4">
+<div class="h-5 w-28 bg-surface-container-high rounded"></div>
+<div class="h-5 w-60 bg-surface-container rounded"></div>
+<div class="h-5 w-32 bg-surface-container-low rounded"></div>
+<div class="h-6 w-16 bg-surface-container rounded-full"></div>
+<div class="h-5 w-20 bg-surface-container-low rounded"></div>
+<div class="h-5 w-20 bg-surface-container rounded-full"></div>
+<div class="h-6 w-20 bg-surface-container-high rounded"></div>
+</div>
+<div class="py-space-md flex items-center justify-between animate-pulse gap-4">
+<div class="h-5 w-28 bg-surface-container-high rounded"></div>
+<div class="h-5 w-48 bg-surface-container rounded"></div>
+<div class="h-5 w-44 bg-surface-container-low rounded"></div>
+<div class="h-6 w-16 bg-surface-container rounded-full"></div>
+<div class="h-5 w-20 bg-surface-container-low rounded"></div>
+<div class="h-5 w-20 bg-surface-container rounded-full"></div>
+<div class="h-6 w-20 bg-surface-container-high rounded"></div>
+</div>
+</div>
+<div class="pt-4 flex items-center justify-between">
+<div class="h-4 w-32 bg-surface-container rounded animate-pulse"></div>
+<div class="h-8 w-48 bg-surface-container-high rounded animate-pulse"></div>
+</div>
+</div>
+</div>
+<!-- STATE CONTAINER 3: EMPTY / NO SEARCH RESULTS STATE (Hidden by default) -->
+<div class="hidden flex-col items-center justify-center p-12 bg-surface-container-lowest rounded-xl shadow-sm text-center" id="viewContainerEmpty">
+<div class="w-16 h-16 rounded-full bg-surface-container-low flex items-center justify-center text-outline mb-space-md">
+<span class="material-symbols-outlined text-[32px]">folder_off</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface font-semibold">No transaction files found</h3>
+<p class="font-body-md text-body-md text-on-surface-variant max-w-md mt-1 mb-space-lg">
+      No transaction files match <span class="font-data-mono font-semibold text-on-surface bg-surface-container px-1 py-0.5 rounded">“999 Portage Ave”</span>. Please check your spelling, clear active filters, or verify MLS® synchronization.
+    </p>
+<div class="flex items-center gap-space-sm">
+<button class="inline-flex items-center gap-space-xs bg-secondary hover:bg-secondary-container text-on-secondary px-space-md py-2 rounded-lg font-label-md text-label-md transition-colors shadow-sm" onclick="setDemoState('normal')" type="button">
+<span class="material-symbols-outlined text-[18px]">filter_alt_off</span>
+<span>Clear Filters & Reset Search</span>
+</button>
+<button class="inline-flex items-center gap-space-xs bg-surface-container-low hover:bg-surface-container text-on-surface px-space-md py-2 rounded-lg font-label-md text-label-md transition-colors" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>Create New File</span>
+</button>
+</div>
+</div>
+</div>
+<script>
+  function setDemoState(state) {
+    const normalView = document.getElementById('viewContainerNormal');
+    const loadingView = document.getElementById('viewContainerLoading');
+    const emptyView = document.getElementById('viewContainerEmpty');
+
+    const normalBtn = document.getElementById('stateNormalBtn');
+    const loadingBtn = document.getElementById('stateLoadingBtn');
+    const emptyBtn = document.getElementById('stateEmptyBtn');
+
+    // Reset Buttons Style
+    [normalBtn, loadingBtn, emptyBtn].forEach(btn => {
+      btn.className = "px-3 py-1 rounded text-on-surface-variant hover:text-on-surface transition-all";
+    });
+
+    // Hide All Containers
+    normalView.classList.add('hidden');
+    normalView.classList.remove('flex');
+    loadingView.classList.add('hidden');
+    loadingView.classList.remove('flex');
+    emptyView.classList.add('hidden');
+    emptyView.classList.remove('flex');
+
+    if (state === 'normal') {
+      normalView.classList.remove('hidden');
+      normalView.classList.add('flex');
+      normalBtn.className = "px-3 py-1 rounded bg-surface-container-lowest text-secondary font-semibold transition-all shadow-xs";
+    } else if (state === 'loading') {
+      loadingView.classList.remove('hidden');
+      loadingView.classList.add('flex');
+      loadingBtn.className = "px-3 py-1 rounded bg-surface-container-lowest text-secondary font-semibold transition-all shadow-xs";
+    } else if (state === 'empty') {
+      emptyView.classList.remove('hidden');
+      emptyView.classList.add('flex');
+      emptyBtn.className = "px-3 py-1 rounded bg-surface-container-lowest text-secondary font-semibold transition-all shadow-xs";
+    }
+  }
+
+  // Toggle Between Desktop Table and Responsive Card layout manually
+  const viewTableBtn = document.getElementById('viewTableBtn');
+  const viewCardBtn = document.getElementById('viewCardBtn');
+  const desktopTableWrapper = document.getElementById('desktopTableWrapper');
+  const mobileCardsWrapper = document.getElementById('mobileCardsWrapper');
+  const clearFiltersBtn = document.getElementById('clearFiltersBtn');
+  const fileSearchInput = document.getElementById('fileSearchInput');
+  const statusFilter = document.getElementById('statusFilter');
+  const repFilter = document.getElementById('repFilter');
+  const typeFilter = document.getElementById('typeFilter');
+
+  viewTableBtn?.addEventListener('click', () => {
+    desktopTableWrapper.classList.remove('hidden');
+    mobileCardsWrapper.classList.add('hidden');
+    mobileCardsWrapper.classList.remove('flex');
+    viewTableBtn.className = "px-2.5 py-1 rounded bg-surface-container-lowest text-on-surface shadow-xs text-label-sm font-label-sm inline-flex items-center gap-1 transition-all";
+    viewCardBtn.className = "px-2.5 py-1 rounded text-on-surface-variant hover:text-on-surface text-label-sm font-label-sm inline-flex items-center gap-1 transition-all";
+  });
+
+  viewCardBtn?.addEventListener('click', () => {
+    desktopTableWrapper.classList.add('hidden');
+    mobileCardsWrapper.classList.remove('hidden');
+    mobileCardsWrapper.classList.add('flex');
+    viewCardBtn.className = "px-2.5 py-1 rounded bg-surface-container-lowest text-on-surface shadow-xs text-label-sm font-label-sm inline-flex items-center gap-1 transition-all";
+    viewTableBtn.className = "px-2.5 py-1 rounded text-on-surface-variant hover:text-on-surface text-label-sm font-label-sm inline-flex items-center gap-1 transition-all";
+  });
+
+  clearFiltersBtn?.addEventListener('click', () => {
+    fileSearchInput.value = '';
+    statusFilter.value = 'all';
+    repFilter.value = 'all';
+    typeFilter.value = 'all';
+    setDemoState('normal');
+  });
+</script></main></div></body></html>

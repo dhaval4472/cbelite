@@ -1,0 +1,14 @@
+<div class="border border-line rounded-md divide-y divide-line max-h-64 overflow-y-auto">
+  {% if contacts %}
+    {% for contact in contacts %}
+      <button type="button" class="w-full text-left px-3 py-2.5 hover:bg-accent-soft" data-select-contact="{{ contact.pk }}">
+        <span class="block text-sm font-semibold">{{ contact.display_name }}</span>
+        <span class="block text-[11px] text-ink-2 truncate">
+          {{ contact.company|default:'—' }} · {{ contact.email|default:'no email' }} · {{ contact.city|default:'—' }}
+        </span>
+      </button>
+    {% endfor %}
+  {% else %}
+    <p class="px-3 py-4 text-xs text-ink-3 text-center">{% if q %}No saved contacts match “{{ q }}”.{% else %}No saved contacts yet. Create a new contact instead.{% endif %}</p>
+  {% endif %}
+</div>

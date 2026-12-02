@@ -1,0 +1,35 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}CB Elite — Brokerage Portal{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  <script src="{% static 'js/app.js' %}" defer></script>
+</head>
+<body class="bg-canvas font-sans text-ink antialiased">
+  <header class="h-16 bg-navy-900 flex items-center px-5 md:px-8">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-md bg-white text-navy-900 grid place-items-center text-xs font-bold">CB</div>
+      <div><p class="text-sm font-semibold leading-tight text-white">CB Elite</p><p class="text-[11px] text-slate-400 leading-none">Brokerage Portal</p></div>
+    </div>
+  </header>
+  <main class="max-w-6xl mx-auto px-4 md:px-8 py-8 md:py-12">
+    {% if messages %}
+      <div class="mb-5 space-y-2" aria-live="polite">
+        {% for message in messages %}
+          <div class="notice {% if 'error' in message.tags %}notice-error{% elif 'success' in message.tags %}notice-success{% else %}notice-info{% endif %}">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">{% if 'error' in message.tags %}error{% elif 'success' in message.tags %}check_circle{% else %}info{% endif %}</span>
+            <span>{{ message }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

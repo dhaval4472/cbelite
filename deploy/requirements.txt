@@ -1,0 +1,4 @@
+# Install on the deployment host only:
+#   .venv/bin/pip install -r deploy/requirements.txt
+-r ../requirements.txt
+gunicorn==27.0.1

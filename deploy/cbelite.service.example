@@ -1,0 +1,19 @@
+# systemd environment file example: /etc/cbelite/cbelite.env
+# Reference it from a unit with: EnvironmentFile=/etc/cbelite/cbelite.env
+# Keep this file root-owned with 0600 permissions.
+
+DEBUG=false
+SECRET_KEY=replace-with-a-long-random-secret-key
+ALLOWED_HOSTS=YOUR_DOMAIN,www.YOUR_DOMAIN
+DB_PATH=db.sqlite3
+TECH_ADMIN_ENABLED=false
+
+AGENT_PASSWORD_MIN_DIGITS=4
+AGENT_PASSWORD_MAX_DIGITS=12
+LOGIN_FAILURE_LIMIT=5
+LOGIN_LOCKOUT_MINUTES=15
+
+SECURE_SSL_REDIRECT=true
+SESSION_COOKIE_SECURE=true
+CSRF_COOKIE_SECURE=true
+SECURE_HSTS_SECONDS=31536000

@@ -1,0 +1,699 @@
+"""Financial calculations — Decimal only, server-side, exact cents.
+
+Browser previews never authorise these values. Draft viewing/saving has no
+cap side effects. Posting is blocked until every unresolved policy in
+BusinessConfig has been explicitly configured.
+"""
+from decimal import Decimal, InvalidOperation
+
+from django.core.exceptions import ValidationError
+from django.core.validators import DecimalValidator
+from django.db import IntegrityError, transaction
+from django.db.models import F
+
+from agents.models import (
+    AgentCommissionRecord, AgentProfile, CapContribution, FileCapPosting,
+)
+from agents.services import (
+    cap_snapshot, effective_cap_accumulated, ensure_cap_period,
+    sync_commission_record,
+)
+from billing.models import BillingSide
+from contacts.models import FileContact
+from core.money import apply_percentage, from_cents, round_money, to_cents
+from core.models import AuditLog, BusinessConfig
+from transactions.services import side_agents
+
+GST_RATE = Decimal('0.05')
+BROKERAGE_NAME = 'CB Elite'
+
+
+def billing_accessible(transaction_file) -> bool:
+    """Billing opens only after an admin finalizes the file (status Finalized)."""
+    return transaction_file.status == 'active'
+
+
+def cap_posted_for_agent(transaction_file, agent) -> bool:
+    """True when this agent's cap charge for this file has posted."""
+    return FileCapPosting.objects.filter(
+        file=transaction_file, agent=agent
+    ).exists()
+
+
+def cap_posted(transaction_file) -> bool:
+    """True when every represented agent's cap charge for this file posted."""
+    mapping = agent_sides(transaction_file)
+    if not mapping:
+        return transaction_file.cap_posting_done
+    return all(
+        cap_posted_for_agent(transaction_file, agent) for agent in mapping
+    )
+
+
+def finalization_cap_contribution(transaction_file, breakdown: dict) -> Decimal:
+    """Percentage charge to post when a finalized file is closed.
+
+    Only Split plans accumulate cap charges. The after-cap fee is a separate
+    transaction fee and is deliberately excluded, as are fixed-plan fees.
+    The agent inside the breakdown controls which plan and cap apply.
+    """
+    agent = breakdown['agent']
+    if agent.plan != 'split':
+        return Decimal('0.00')
+    preview = cap_preview(agent, breakdown['commission'])
+    return round_money(preview['contribution'])
+
+
+def cap_summary(agent: AgentProfile) -> dict:
+    return cap_snapshot(agent)
+
+
+def fixed_commission_result(commission_amount: Decimal) -> dict:
+    """Confirmed rule: GST = amount × 5%; Total = amount + GST."""
+    amount = round_money(commission_amount)
+    gst = round_money(amount * GST_RATE)
+    total = round_money(amount + gst)
+    return {
+        'commission': amount,
+        'gst': gst,
+        'total': total,
+        'commission_cents': to_cents(amount),
+        'gst_cents': to_cents(gst),
+        'total_cents': to_cents(total),
+    }
+
+
+def calculate_side_values(side: BillingSide, transaction_file) -> dict:
+    """Return calculated outputs or a clear incomplete state. No side effects."""
+    if side is None or side.entered_value is None:
+        return {
+            'state': 'empty', 'commission': None, 'gst': None, 'total': None,
+            'reason': 'Enter a commission value to calculate this side.',
+        }
+
+    entered = Decimal(side.entered_value)
+    if side.commission_mode == '$':
+        amount = round_money(entered)
+    elif side.commission_mode == '%':
+        config = BusinessConfig.get_singleton()
+        if not config.percentage_base_mode:
+            return {
+                'state': 'incomplete', 'commission': None, 'gst': None, 'total': None,
+                'reason': 'Percentage base is not configured. Ask the administrator to confirm the base before finalising.',
+            }
+        if config.percentage_base_mode == 'sale_price':
+            base = from_cents(transaction_file.sale_price_cents) if transaction_file.sale_price_cents is not None else None
+        else:
+            base = from_cents(side.percentage_base_cents) if side.percentage_base_cents is not None else None
+        if base is None:
+            return {
+                'state': 'incomplete', 'commission': None, 'gst': None, 'total': None,
+                'reason': 'The configured percentage base has no amount entered on this file.',
+            }
+        amount = apply_percentage(base, entered)
+    else:
+        return {
+            'state': 'incomplete', 'commission': None, 'gst': None, 'total': None,
+            'reason': 'Unknown commission mode.',
+        }
+
+    result = fixed_commission_result(amount)
+    result.update({'state': 'draft', 'reason': ''})
+    return result
+
+
+def represented_sides(transaction_file) -> set:
+    """Sides our brokerage represents on this file.
+
+    Buyer / Seller files represent one side; Dual files (same or different
+    agents) represent both sides.
+    """
+    if transaction_file.representation == 'dual':
+        return {'buyer', 'seller'}
+    if transaction_file.representation in {'buyer', 'seller'}:
+        return {transaction_file.representation}
+    return set()
+
+
+def agent_sides(transaction_file) -> dict:
+    """Ordered mapping of each represented agent to the sides they own."""
+    mapping = {}
+    for side_name in ('buyer', 'seller'):
+        if side_name not in represented_sides(transaction_file):
+            continue
+        agent = side_agents(transaction_file).get(side_name)
+        if agent is None:
+            continue
+        mapping.setdefault(agent, []).append(side_name)
+    return mapping
+
+
+def latest_opposite_brokerage(transaction_file):
+    """Most recently attached Opposite Brokerage contact, or None."""
+    link = FileContact.objects.filter(
+        file=transaction_file, role='opposite_brokerage'
+    ).select_related('contact').order_by('-pk').first()
+    return link.contact if link else None
+
+
+def ensure_billing_sides(transaction_file) -> list:
+    """Create/backfill side assignment rows without touching saved money.
+
+    Returns the side names whose assignment actually changed. The represented
+    side's ``agent`` comes from ``side_agents()`` so a Dual file with two
+    different agents assigns the correct agent to each side.
+    """
+    represented = represented_sides(transaction_file)
+    assigned = side_agents(transaction_file)
+    opposite_contact = latest_opposite_brokerage(transaction_file)
+    changed = []
+    for side_name in ('buyer', 'seller'):
+        side, _ = BillingSide.objects.get_or_create(file=transaction_file, side=side_name)
+        updates = {}
+        if side_name in represented:
+            target = assigned.get(side_name)
+            target_id = target.pk if target else None
+            if side.agent_id != target_id:
+                updates['agent_id'] = target_id
+            if side.brokerage_contact_id is not None:
+                updates['brokerage_contact'] = None
+            if side.brokerage_contact_manual:
+                updates['brokerage_contact_manual'] = False
+        else:
+            if side.agent_id is not None:
+                updates['agent_id'] = None
+            if not side.brokerage_contact_manual:
+                target_id = opposite_contact.pk if opposite_contact else None
+                if side.brokerage_contact_id != target_id:
+                    updates['brokerage_contact'] = opposite_contact
+        if updates:
+            BillingSide.objects.filter(pk=side.pk).update(**updates)
+            changed.append(side_name)
+    return changed
+
+
+def _side_summary(transaction_file, side, side_name, is_represented, brokerage_contact) -> dict:
+    """Build one side's display/calculation entry from a saved or unsaved side."""
+    side_agent = side_agents(transaction_file).get(side_name) if is_represented else None
+    if is_represented:
+        brokerage_name = BROKERAGE_NAME
+        agent_name = side_agent.full_name if side_agent else (
+            transaction_file.agent.full_name if transaction_file.agent else 'Not assigned'
+        )
+    elif brokerage_contact:
+        brokerage_name = brokerage_contact.company or 'Unknown'
+        person = f'{brokerage_contact.first_name} {brokerage_contact.last_name}'.strip()
+        agent_name = person or brokerage_contact.company or 'Not entered'
+    else:
+        brokerage_name = 'Unknown'
+        agent_name = 'Not entered'
+    return {
+        'side': side,
+        'values': calculate_side_values(side, transaction_file),
+        'represented': is_represented,
+        'agent': side_agent if is_represented else None,
+        'brokerage_contact': brokerage_contact,
+        'brokerage_name': brokerage_name,
+        'agent_name': agent_name,
+        'is_unknown': not is_represented and brokerage_contact is None,
+    }
+
+
+def billing_sides_summary(transaction_file) -> dict:
+    """Read-only summary used by both admin and agent file views."""
+    represented = represented_sides(transaction_file)
+    opposite_contact = latest_opposite_brokerage(transaction_file)
+    summary = {}
+    for side_name in ('buyer', 'seller'):
+        side = BillingSide.objects.filter(file=transaction_file, side=side_name).first()
+        is_represented = side_name in represented
+        brokerage_contact = None
+        if not is_represented:
+            brokerage_contact = (
+                side.brokerage_contact if side and side.brokerage_contact_manual
+                else opposite_contact
+            )
+        summary[side_name] = _side_summary(
+            transaction_file, side, side_name, is_represented, brokerage_contact
+        )
+    return summary
+
+
+def _clean_preview_decimal(raw, *, max_digits, decimal_places, label):
+    """Validate a posted preview number with the same limits as the form."""
+    text = (raw or '').strip()
+    if not text:
+        return None, None
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None, f'Enter a valid number for {label}.'
+    if not value.is_finite():
+        return None, f'Enter a valid number for {label}.'
+    try:
+        DecimalValidator(max_digits, decimal_places)(value)
+    except ValidationError:
+        return None, f'Enter a valid number for {label}.'
+    return value, None
+
+
+def billing_preview_sides(transaction_file, post_data) -> dict:
+    """Build an unsaved side summary from form values. Server owns the math."""
+    represented = represented_sides(transaction_file)
+    opposite_contact = latest_opposite_brokerage(transaction_file)
+    config = BusinessConfig.objects.filter(pk=1).first()
+    summary = {}
+    for side_name in ('buyer', 'seller'):
+        side = BillingSide(file=transaction_file, side=side_name)
+        mode = (post_data.get(f'{side_name}-commission_mode') or '$').strip()
+        side.commission_mode = mode if mode in dict(BillingSide.MODE_CHOICES) else '$'
+        entered, entered_error = _clean_preview_decimal(
+            post_data.get(f'{side_name}-entered_value'),
+            max_digits=12, decimal_places=3, label='this side',
+        )
+        side.entered_value = (
+            round_money(entered)
+            if side.commission_mode == '$' and entered is not None
+            else entered
+        )
+        base, base_error = _clean_preview_decimal(
+            post_data.get(f'{side_name}-percentage_base'),
+            max_digits=14, decimal_places=2, label='the percentage base',
+        )
+        side.percentage_base_cents = to_cents(base) if base is not None else None
+        is_represented = side_name in represented
+        brokerage_contact = None
+        if not is_represented:
+            brokerage_contact = opposite_contact
+            contact_id = post_data.get(f'{side_name}-brokerage_contact')
+            if contact_id:
+                link = FileContact.objects.filter(
+                    file=transaction_file, role='opposite_brokerage', contact_id=contact_id
+                ).select_related('contact').first()
+                if link:
+                    brokerage_contact = link.contact
+        entry = _side_summary(
+            transaction_file, side, side_name, is_represented, brokerage_contact
+        )
+        preview_error = entered_error or (
+            base_error
+            if side.commission_mode == '%' and config and config.percentage_base_mode == 'manual'
+            else None
+        )
+        if preview_error:
+            entry['values'] = {
+                'state': 'incomplete', 'commission': None, 'gst': None, 'total': None,
+                'reason': preview_error,
+            }
+        summary[side_name] = entry
+    return summary
+
+
+def billing_totals_summary(transaction_file, sides: dict) -> dict:
+    """Combined draft totals in exact cents. No posting or cap side effects.
+
+    Trust deposits apply to Seller and Dual files only. A Buyer file may keep
+    a stored deposit, but it is ignored here and the balance rows are hidden.
+    """
+    commission_cents = 0
+    gst_cents = 0
+    total_cents = 0
+    incomplete_sides = []
+    for side_name in ('buyer', 'seller'):
+        values = sides.get(side_name, {}).get('values', {})
+        if values.get('state') == 'draft' and values.get('total_cents') is not None:
+            commission_cents += values.get('commission_cents') or 0
+            gst_cents += values.get('gst_cents') or 0
+            total_cents += values['total_cents']
+        else:
+            incomplete_sides.append(side_name)
+    deposit_applies = transaction_file.representation in {'seller', 'dual'}
+    deposit_cents = (transaction_file.trust_balance_cents or 0) if deposit_applies else 0
+    net_cents = total_cents - deposit_cents
+    return {
+        'commission': from_cents(commission_cents),
+        'gst': from_cents(gst_cents),
+        'total': from_cents(total_cents),
+        'deposit': from_cents(deposit_cents),
+        'net': from_cents(net_cents),
+        'commission_cents': commission_cents,
+        'gst_cents': gst_cents,
+        'total_cents': total_cents,
+        'deposit_applies': deposit_applies,
+        'deposit_cents': deposit_cents,
+        'net_cents': net_cents,
+        'incomplete_sides': incomplete_sides,
+        'complete': not incomplete_sides,
+    }
+
+
+def side_completion_reason() -> str:
+    config = BusinessConfig.get_singleton()
+    if not config.percentage_base_mode:
+        return 'Percentage commission base is not configured. Dollar amounts can be calculated; percentage-based totals remain incomplete until the broker confirms the base.'
+    return ''
+
+
+def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -> dict:
+    """One combined draft breakdown for one represented agent's side(s).
+
+    The opposite side belongs to another brokerage and is excluded. When
+    ``agent`` is omitted the file's primary agent is used and every
+    represented side is included, preserving the single-agent behaviour.
+    A caller may pass unsaved side values for a live preview; the server still
+    owns the math.
+    """
+    if sides is None:
+        sides = billing_sides_summary(transaction_file)
+
+    mapping = agent_sides(transaction_file)
+    if agent is None:
+        if transaction_file.agent in mapping:
+            agent = transaction_file.agent
+        elif mapping:
+            agent = next(iter(mapping))
+        else:
+            agent = transaction_file.agent
+        represented = set(mapping.get(agent, [])) or represented_sides(transaction_file)
+    else:
+        represented = set(mapping.get(agent, []))
+
+    commission_cents = 0
+    incomplete_sides = []
+    for side_name in ('buyer', 'seller'):
+        if side_name not in represented:
+            continue
+        values = sides.get(side_name, {}).get('values', {})
+        if values.get('state') == 'draft' and values.get('total_cents') is not None:
+            commission_cents += values['total_cents']
+        else:
+            incomplete_sides.append(side_name)
+
+    accumulated = effective_cap_accumulated(agent)
+    annual_cap = agent.annual_cap_cents
+    after_cap = agent.fee_after_cap_cents
+    if agent.plan == 'fixed':
+        plan_label = 'Fixed plan'
+        split_percentage = None
+        split_cents = agent.fixed_fee_cents
+        projected_cap_cents = accumulated
+        cap_status = 'fixed'
+    else:
+        plan_label = 'Split plan'
+        split_percentage = agent.split_percentage
+        charge_cents = to_cents(apply_percentage(from_cents(commission_cents), split_percentage))
+        room = max(0, annual_cap - accumulated)
+        if accumulated >= annual_cap:
+            split_cents = after_cap
+            projected_cap_cents = accumulated
+            cap_status = 'after_cap'
+        elif charge_cents <= room:
+            split_cents = charge_cents
+            projected_cap_cents = accumulated + charge_cents
+            cap_status = 'at_cap' if projected_cap_cents == annual_cap else 'before_cap'
+        else:
+            split_cents = room + after_cap
+            projected_cap_cents = annual_cap
+            cap_status = 'crossing'
+
+    final_pay_cents = commission_cents - split_cents
+    if sorted(represented) == ['buyer', 'seller']:
+        sides_label = 'both Buyer and Seller sides'
+    elif represented:
+        sides_label = f'{next(iter(represented)).capitalize()} side'
+    else:
+        sides_label = 'no represented side'
+    return {
+        'agent': agent,
+        'plan': agent.plan,
+        'plan_label': plan_label,
+        'split_percentage': split_percentage,
+        'fixed_fee_cents': agent.fixed_fee_cents,
+        'annual_cap_cents': annual_cap,
+        'fee_after_cap_cents': after_cap,
+        'represented_sides': sorted(represented),
+        'sides_label': sides_label,
+        'sides_used': [name for name in ('buyer', 'seller') if name in represented and name not in incomplete_sides],
+        'incomplete_sides': incomplete_sides,
+        'complete': bool(represented) and not incomplete_sides,
+        'commission_cents': commission_cents,
+        'office_split_cents': split_cents,
+        'final_pay_cents': final_pay_cents,
+        'commission': from_cents(commission_cents),
+        'office_split': from_cents(split_cents),
+        'final_pay': from_cents(final_pay_cents),
+        'cap_before_cents': accumulated,
+        'cap_after_cents': projected_cap_cents,
+        'cap_before': from_cents(accumulated),
+        'cap_after': from_cents(projected_cap_cents),
+        'cap_progress_percent': (
+            min(100, round(projected_cap_cents / annual_cap * 100, 1)) if annual_cap else 0
+        ),
+        'cap_status': cap_status,
+        'cap_posted': cap_posted_for_agent(transaction_file, agent),
+        'note': 'Cap figures are recorded when a finalized file has a complete billing draft.',
+    }
+
+
+def office_breakdowns(transaction_file, sides: dict = None) -> list:
+    """One breakdown per represented agent (one entry for same-agent files)."""
+    mapping = agent_sides(transaction_file)
+    if not mapping:
+        return [office_breakdown_summary(transaction_file, sides)]
+    return [
+        office_breakdown_summary(transaction_file, sides, agent)
+        for agent in mapping
+    ]
+
+
+def refresh_file_commission(transaction_file, actor=None):
+    """Recalculate and persist every represented agent's commission record.
+
+    Called when an admin finalizes a file and again after a billing draft is
+    saved. Incomplete represented sides remove a stale row instead of inventing
+    an amount. Returns the primary breakdown and its record, while saving one
+    ``AgentCommissionRecord`` per represented agent.
+    """
+    ensure_billing_sides(transaction_file)
+    breakdowns = office_breakdowns(transaction_file)
+    for breakdown in breakdowns:
+        ensure_cap_period(breakdown['agent'])
+    records = {}
+    for breakdown in breakdowns:
+        records[breakdown['agent'].pk] = sync_commission_record(transaction_file, breakdown)
+
+    represented_ids = [breakdown['agent'].pk for breakdown in breakdowns]
+    AgentCommissionRecord.objects.filter(transaction=transaction_file).exclude(
+        agent_id__in=represented_ids
+    ).delete()
+
+    if actor is not None:
+        for breakdown in breakdowns:
+            record = records.get(breakdown['agent'].pk)
+            if record is not None:
+                AuditLog.record(
+                    actor, 'Agent commission recorded', 'AgentProfile', breakdown['agent'].pk,
+                    f'{transaction_file.file_number} — commission {breakdown["commission"]:,.2f} CAD, '
+                    f'office split {breakdown["office_split"]:,.2f} CAD, '
+                    f'final pay {breakdown["final_pay"]:,.2f} CAD',
+                )
+
+    primary = office_breakdown_summary(transaction_file)
+    return primary, records.get(primary['agent'].pk)
+
+
+def reconcile_agent_commissions(agent: AgentProfile) -> int:
+    """Backfill records for finalized files whose billing is already complete.
+
+    Read-only for money: it only upserts ``AgentCommissionRecord`` rows. Used by
+    the admin agent page so files finalized before billing was entered still
+    appear once their figures exist.
+    """
+    from transactions.services import files_for_agent
+
+    created = 0
+    active_files = files_for_agent(agent).filter(status='active').select_related(
+        'agent', 'buyer_agent', 'seller_agent'
+    )
+    recorded = set(
+        AgentCommissionRecord.objects.filter(agent=agent).values_list('transaction_id', flat=True)
+    )
+    for transaction_file in active_files:
+        if transaction_file.pk in recorded:
+            continue
+        breakdown = office_breakdown_summary(transaction_file, agent=agent)
+        if breakdown['complete']:
+            sync_commission_record(transaction_file, breakdown)
+            created += 1
+    return created
+
+
+def cap_preview(agent: AgentProfile, commission_base: Decimal) -> dict:
+    """Illustrative preview. Posting is always disabled until configured."""
+    base = round_money(commission_base)
+    charge = apply_percentage(base, agent.split_percentage)
+    charge_cents = to_cents(charge)
+    accumulated = effective_cap_accumulated(agent)
+    cap = agent.annual_cap_cents
+    projected = accumulated + charge_cents
+
+    if accumulated >= cap:
+        status = 'after_cap'
+        contribution = 0
+        remaining = 0
+        fee = from_cents(agent.fee_after_cap_cents)
+    elif projected < cap:
+        status = 'before_cap'
+        contribution = charge
+        remaining = from_cents(cap - projected)
+        fee = Decimal('0.00')
+    elif projected == cap:
+        status = 'at_cap'
+        contribution = charge
+        remaining = Decimal('0.00')
+        fee = Decimal('0.00')
+    else:
+        status = 'crossing'
+        contribution = from_cents(max(0, cap - accumulated))
+        remaining = Decimal('0.00')
+        fee = from_cents(agent.fee_after_cap_cents)
+
+    return {
+        'status': status,
+        'commission_base': base,
+        'percentage': agent.split_percentage,
+        'charge': charge,
+        'projected_accumulated': from_cents(projected),
+        'contribution': contribution,
+        'remaining': remaining,
+        'fee_after_cap': fee,
+        'posting_allowed': False,
+        'note': 'Illustrative preview. Crossing and reset rules are not configured; nothing is posted.',
+    }
+
+
+def post_cap_contribution(agent, transaction_file, amount, idempotency_key, period_label=''):
+    """Idempotent, overshoot-safe posting. Blocked until policies are configured.
+
+    Uses an atomic conditional UPDATE (SQLite-safe) plus a unique key constraint.
+    Repeated calls with the same key cannot create a second contribution.
+    """
+    config = BusinessConfig.get_singleton()
+    if not config.finalisation_available:
+        raise PermissionError('Financial posting is unavailable until business policies are configured.')
+
+    ensure_cap_period(agent)
+    amount_cents = to_cents(amount)
+    if amount_cents <= 0:
+        raise ValueError('Contribution must be positive.')
+
+    with transaction.atomic():
+        if CapContribution.objects.filter(idempotency_key=idempotency_key).exists():
+            return CapContribution.objects.get(idempotency_key=idempotency_key)
+
+        # Compare against the current database value, not a potentially stale
+        # in-memory copy, so concurrent writers cannot overshoot the cap.
+        updated = AgentProfile.objects.filter(
+            pk=agent.pk,
+            cap_accumulated_cents__lte=F('annual_cap_cents') - amount_cents,
+        ).update(cap_accumulated_cents=F('cap_accumulated_cents') + amount_cents)
+        if not updated:
+            raise ValueError('Contribution would exceed the annual cap.')
+
+        try:
+            # Savepoint keeps the outer transaction usable after a duplicate key.
+            with transaction.atomic():
+                return CapContribution.objects.create(
+                    agent=agent,
+                    transaction=transaction_file,
+                    amount_cents=amount_cents,
+                    period_label=period_label,
+                    idempotency_key=idempotency_key,
+                )
+        except IntegrityError:
+            return CapContribution.objects.get(idempotency_key=idempotency_key)
+
+
+def apply_file_cap_charge(transaction_file, breakdown=None, actor=None) -> dict:
+    """Post each represented agent's cap charge once their sides are complete.
+
+    Safe to call from finalization and from billing saves: the unique
+    idempotency key plus ``FileCapPosting`` stop double posting. Fixed plans
+    record a zero-amount posting and never affect the cap. Opposing brokerage
+    figures never block a charge.
+    """
+    breakdowns = office_breakdowns(transaction_file)
+    if not breakdowns:
+        return {
+            'posted': False,
+            'contribution': Decimal('0.00'),
+            'message': ' No represented billing side to add the cap charge.',
+        }
+
+    posted_any = False
+    total = Decimal('0.00')
+    waiting = False
+    already = False
+    posted_labels = []
+    already_labels = []
+    waiting_labels = []
+
+    for item in breakdowns:
+        agent = item['agent']
+        if not item['complete']:
+            waiting = True
+            waiting_labels.append(agent.full_name)
+            continue
+        if cap_posted_for_agent(transaction_file, agent):
+            already = True
+            already_labels.append(agent.full_name)
+            continue
+
+        contribution = finalization_cap_contribution(transaction_file, item)
+        try:
+            if contribution > 0:
+                post_cap_contribution(
+                    agent,
+                    transaction_file,
+                    contribution,
+                    idempotency_key=f'file-cap-{transaction_file.pk}-{agent.pk}',
+                    period_label=f'File {transaction_file.file_number}',
+                )
+                total += contribution
+                posted_labels.append(f'{agent.full_name} {contribution:,.2f} CAD')
+            else:
+                posted_labels.append(f'{agent.full_name} (fixed plan, no cap charge)')
+            FileCapPosting.objects.get_or_create(
+                file=transaction_file, agent=agent,
+                defaults={'amount_cents': to_cents(contribution)},
+            )
+            AuditLog.record(
+                actor, 'Cap contribution posted', 'TransactionFile', transaction_file.pk,
+                f'{transaction_file.file_number} cap posting {contribution:,.2f} CAD '
+                f'for {agent.full_name}; no payment executed.',
+            )
+            posted_any = True
+        except (PermissionError, ValueError) as exc:
+            return {
+                'posted': False,
+                'contribution': Decimal('0.00'),
+                'message': f' Cap charge for {agent.full_name} was not recorded: {exc}',
+            }
+
+    # File-level flag means every represented agent is posted.
+    all_posted = cap_posted(transaction_file)
+    if transaction_file.cap_posting_done != all_posted:
+        transaction_file.cap_posting_done = all_posted
+        transaction_file.save(update_fields=['cap_posting_done', 'updated_at'])
+
+    if posted_any:
+        message = ' Cap charge added: ' + '; '.join(posted_labels) + '.'
+        if waiting_labels:
+            message += ' Waiting for: ' + ', '.join(waiting_labels) + '.'
+    elif already and not waiting:
+        message = ' Already recorded against the cap: ' + ', '.join(already_labels) + '.'
+    elif waiting:
+        message = ' Complete the represented billing side(s) to add the cap charge.'
+    else:
+        message = ''
+    return {'posted': posted_any or (already and not waiting), 'contribution': total, 'message': message}

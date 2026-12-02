@@ -1,0 +1,140 @@
+from django.conf import settings
+from django.db import models
+
+
+class AuditLog(models.Model):
+    """Append-only record of meaningful business changes. Never store secrets."""
+
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='audit_entries',
+    )
+    action = models.CharField(max_length=100)
+    object_type = models.CharField(max_length=80)
+    object_id = models.CharField(max_length=64, blank=True)
+    summary = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.action} · {self.object_type} #{self.object_id}'[:120]
+
+    @classmethod
+    def record(cls, actor, action, object_type, object_id='', summary=''):
+        return cls.objects.create(
+            actor=actor,
+            action=str(action)[:100],
+            object_type=str(object_type)[:80],
+            object_id=str(object_id)[:64],
+            summary=str(summary)[:2000],
+        )
+
+
+class FileNumberSequence(models.Model):
+    """An insert-only sequence table.
+
+    Allocating a file number inserts a row and uses its database-generated
+    primary key. This is concurrency-safe on SQLite and avoids the race
+    inherent in max()+1 schemes.
+    """
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @classmethod
+    def allocate(cls) -> str:
+        row = cls.objects.create()
+        return f'CBE-{row.pk:06d}'
+
+
+class BusinessConfig(models.Model):
+    """Explicit switches for unresolved business rules.
+
+    A single row (pk=1). These are broker-confirmed defaults; there is no
+    separate policy page. Posting still checks that all policy values are set.
+    """
+
+    PERCENTAGE_BASE_CHOICES = [
+        ('sale_price', 'Sale Price'),
+        ('manual', 'Manually entered base'),
+    ]
+    SPLIT_MEANING_CHOICES = [
+        ('retained', 'Agent retained earnings'),
+        ('deduction', 'Brokerage deduction'),
+    ]
+    GST_CHOICES = [
+        ('included', 'Included in Total Payable'),
+        ('excluded', 'Excluded from Total Payable'),
+    ]
+    SIDE_CHOICES = [
+        ('buyer', 'Buyer side only'),
+        ('seller', 'Seller side only'),
+        ('both', 'Both sides'),
+    ]
+    RESET_CHOICES = [
+        ('calendar_year', 'Calendar year'),
+        ('joining_anniversary', 'Joining anniversary'),
+    ]
+    CROSSING_CHOICES = [
+        ('prorated', 'Prorate the crossing transaction'),
+        ('flat_fee', 'Apply the flat $250 fee to the crossing transaction'),
+    ]
+    DUAL_CHOICES = [
+        ('one', 'One transaction'),
+        ('two', 'Two sides / transactions'),
+    ]
+
+    percentage_base_mode = models.CharField(
+        max_length=20, choices=PERCENTAGE_BASE_CHOICES,
+        default='sale_price', blank=True,
+    )
+    agent_split_meaning = models.CharField(
+        max_length=20, choices=SPLIT_MEANING_CHOICES,
+        default='deduction', blank=True,
+    )
+    gst_in_payable = models.CharField(
+        max_length=20, choices=GST_CHOICES,
+        default='included', blank=True,
+    )
+    side_applicability = models.CharField(
+        max_length=20, choices=SIDE_CHOICES,
+        default='both', blank=True,
+    )
+    cap_reset_policy = models.CharField(
+        max_length=30, choices=RESET_CHOICES,
+        default='calendar_year', blank=True,
+    )
+    cap_crossing_policy = models.CharField(
+        max_length=30, choices=CROSSING_CHOICES,
+        default='prorated', blank=True,
+    )
+    dual_transaction_count = models.CharField(
+        max_length=10, choices=DUAL_CHOICES,
+        default='one', blank=True,
+    )
+    posting_enabled = models.BooleanField(default=True)
+    rounding_policy = models.CharField(max_length=40, default='ROUND_HALF_UP to 2 decimals')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    POLICY_FIELDS = (
+        'percentage_base_mode', 'agent_split_meaning', 'gst_in_payable',
+        'side_applicability', 'cap_reset_policy', 'cap_crossing_policy',
+        'dual_transaction_count',
+    )
+
+    @property
+    def policies_configured(self) -> bool:
+        return all(getattr(self, field) for field in self.POLICY_FIELDS)
+
+    @property
+    def finalisation_available(self) -> bool:
+        return self.policies_configured and self.posting_enabled
+
+    @classmethod
+    def get_singleton(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self):
+        return 'Business calculation policy'

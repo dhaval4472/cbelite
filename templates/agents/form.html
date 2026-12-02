@@ -1,0 +1,389 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}{{ title }} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'agent_list' %}">Manage Agents</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">{{ title }}</span>
+{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl font-semibold tracking-tight">{{ title }}</h1>
+  <p class="text-sm text-ink-2 mt-1.5">{% if agent %}{{ agent.full_name }} · {{ agent.user.email }}{% else %}Create an agent account and profile. The email address is the username.{% endif %}</p>
+</header>
+
+{% include 'components/error_summary.html' with form=profile_form %}
+{% if account_form %}{% include 'components/error_summary.html' with form=account_form %}{% endif %}
+<div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved changes. Save or cancel before leaving this page.</span></div>
+
+<form method="post" data-dirty-form class="space-y-5">
+  {% csrf_token %}
+  <section class="card overflow-hidden">
+    <div class="card-head bg-inset"><h2 class="section-title">Identity</h2></div>
+    <div class="card-body grid md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
+      <div>{% include 'components/form_field.html' with field=profile_form.mls_id %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.first_name %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.last_name %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.dob %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.gender %}</div>
+    </div>
+  </section>
+
+  <section class="card overflow-hidden">
+    <div class="card-head bg-inset"><div><h2 class="section-title">Login</h2><p class="section-hint">Email is the username. Passwords are hashed and never recoverable.</p></div></div>
+    <div class="card-body">
+      {% if account_form %}
+        <div class="grid md:grid-cols-2 gap-x-6 gap-y-5">
+          <div class="md:col-span-2">{% include 'components/form_field.html' with field=account_form.email %}</div>
+          <div>
+            <label class="field-label" for="{{ account_form.password1.id_for_label }}">Password</label>
+            <div class="relative">
+              {{ account_form.password1 }}
+              <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-ink-2 hover:text-accent px-2 py-1" data-password-toggle aria-label="Show password">Show</button>
+            </div>
+            <p class="field-hint">{{ account_form.password1.help_text }}</p>
+            {% for error in account_form.password1.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+          <div>{% include 'components/form_field.html' with field=account_form.password2 %}</div>
+        </div>
+        <div class="notice notice-warn mt-4"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>The requested 4–12 digit rule is a brokerage pilot requirement, not a recommended security policy. Final requirements will be reviewed before production use.</span></div>
+      {% else %}
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div><p class="text-sm font-semibold">{{ agent.user.email }}</p><p class="text-xs text-ink-2">The stored password cannot be displayed or recovered.</p></div>
+          <details class="w-full sm:w-auto">
+            <summary class="btn btn-secondary cursor-pointer list-none">Set new password</summary>
+            <div class="mt-3 p-4 border border-line rounded-md bg-inset grid sm:grid-cols-2 gap-4">
+              {% with pw_form=password_form %}
+                <div>
+                  <label class="field-label" for="id_new_password1">New password</label>
+                  <input type="password" name="password1" id="id_new_password1" form="password-replace-form" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" autocomplete="new-password">
+                  <p class="field-hint">4–12 digits (pilot rule). Pending security review.</p>
+                </div>
+                <div><label class="field-label" for="id_new_password2">Confirm new password</label><input type="password" name="password2" id="id_new_password2" form="password-replace-form" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" autocomplete="new-password"></div>
+              {% endwith %}
+              <div class="sm:col-span-2 flex justify-end">
+                <button form="password-replace-form" type="submit" class="btn btn-primary btn-sm">Replace password</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card overflow-hidden">
+    <div class="card-head bg-inset"><h2 class="section-title">Contact details</h2></div>
+    <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
+      <div>{% include 'components/form_field.html' with field=profile_form.cell_phone %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.emergency_number %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.address %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.city %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.postal_code %}</div>
+    </div>
+  </section>
+
+  <section class="card overflow-hidden">
+    <div class="card-head bg-inset"><h2 class="section-title">Brokerage details</h2></div>
+    <div class="card-body grid md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
+      <div>{% include 'components/form_field.html' with field=profile_form.status %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.gst_no %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.date_joined_cb %}</div>
+      <div class="flex gap-4">
+        <div class="flex-1">{% include 'components/form_field.html' with field=profile_form.msc_renewal_month %}</div>
+        <div class="flex-1">{% include 'components/form_field.html' with field=profile_form.msc_renewal_day %}</div>
+      </div>
+      <p class="field-hint self-end col-span-full">MSC Renewal Date uses month and day only; no year is stored.</p>
+    </div>
+  </section>
+
+  <section class="card overflow-hidden">
+    <div class="card-head bg-inset"><div><h2 class="section-title">Commission structure</h2><p class="section-hint">Select one plan. Plan changes are recorded in effective-dated history.</p></div></div>
+    <div class="card-body space-y-6">
+      <div class="grid sm:grid-cols-2 gap-3">
+        {% for value, label in profile_form.fields.plan.choices %}
+          <label class="flex items-center gap-3 border border-line-strong rounded-md px-4 py-3 cursor-pointer has-[:checked]:border-accent has-[:checked]:bg-accent-soft">
+            <input type="radio" name="plan" value="{{ value }}" class="accent-accent" {% if profile_form.plan.value == value %}checked{% endif %}>
+            <span class="text-sm font-semibold">{{ label }}</span>
+          </label>
+        {% endfor %}
+      </div>
+      {% for error in profile_form.plan.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+
+      <div class="grid md:grid-cols-2 gap-6">
+        <div>{% include 'components/form_field.html' with field=profile_form.monthly_fee %}</div>
+        <p class="field-hint self-end">Applies to both Fixed and Split plans. Monthly fees are recorded for reference only and are not included in per-file billing calculations.</p>
+      </div>
+
+      <div data-plan-fields="fixed" class="grid gap-6">
+        <div>{% include 'components/form_field.html' with field=profile_form.fixed_fee %}</div>
+      </div>
+
+      <div data-plan-fields="split" class="grid md:grid-cols-3 gap-6">
+        <div>{% include 'components/form_field.html' with field=profile_form.split_percentage suffix=' %' %}</div>
+        <div>{% include 'components/form_field.html' with field=profile_form.annual_cap %}</div>
+        <div>{% include 'components/form_field.html' with field=profile_form.fee_after_cap %}</div>
+      </div>
+
+      {% if agent and cap %}
+        <div class="border-t border-line pt-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Annual cap summary — illustrative</p>
+            <span class="text-[11px] font-semibold text-ink-2">Per agent · per year</span>
+          </div>
+          {% if agent.plan == 'split' %}
+            <div class="grid sm:grid-cols-3 gap-4 mb-3 text-sm">
+              <div><p class="text-xs text-ink-2">Brokerage charges accumulated</p><p class="num font-semibold">{{ cap.accumulated|cad_amount }}</p></div>
+              <div><p class="text-xs text-ink-2">Annual cap</p><p class="num font-semibold">{{ cap.annual_cap|cad_amount }}</p></div>
+              <div><p class="text-xs text-ink-2">Remaining until cap</p><p class="num font-semibold">{{ cap.remaining|cad_amount }}</p></div>
+            </div>
+            <div class="h-2 rounded-full bg-inset border border-line overflow-hidden" role="progressbar" aria-label="Annual cap progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ cap.progress_percent }}"><div class="h-full bg-accent" style="width: {{ cap.progress_percent }}%"></div></div>
+            {% if cap.draft_charges_cents %}
+              <div class="mt-3 text-sm">
+                <p class="text-xs text-ink-2">Finalized files not yet posted</p>
+                <p class="num font-semibold">{{ cap.draft_charges|cad_amount }}</p>
+                <p class="field-hint">Projected accumulated after these drafts: <span class="num font-semibold text-ink">{{ cap.projected|cad_amount }}</span> · remaining {{ cap.remaining_after_draft|cad_amount }}.</p>
+              </div>
+            {% endif %}
+            <p class="field-hint mt-3">This cap period runs {{ cap.period_start|date:'d M Y' }} to {{ cap.period_end|date:'d M Y' }} and renews automatically to zero on {{ cap.next_reset|date:'d M Y' }} ({{ cap.reset_policy_label }}). Charges are added when a finalized file has complete billing figures; the percentage is charged against commission, not sale price.</p>
+          {% else %}
+            <p class="field-hint">Fixed plans pay a flat fee per file and do not accumulate charges toward a yearly cap.</p>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card overflow-hidden" id="monthly-dues">
+    <div class="card-head bg-inset">
+      <div>
+        <h2 class="section-title">Monthly Dues</h2>
+        <p class="section-hint">Office dues for each month, separate from the Monthly Brokerage Fee. Partial payments are recorded as they are received and the remaining balance stays visible.</p>
+      </div>
+      {% if agent %}<span class="badge badge-neutral">{{ ledger.due_count }} due{{ ledger.due_count|pluralize }}</span>{% endif %}
+    </div>
+    <div class="card-body space-y-5">
+      {% if agent %}
+        <div class="grid sm:grid-cols-3 gap-4">
+          <div class="border border-line rounded-md p-4">
+            <p class="text-xs text-ink-2">Outstanding balance</p>
+            <p class="num text-lg font-semibold">{{ ledger.outstanding|cad_amount }}</p>
+          </div>
+          <div class="border border-line rounded-md p-4">
+            <p class="text-xs text-ink-2">Total charged</p>
+            <p class="num text-lg font-semibold">{{ ledger.charged|cad_amount }}</p>
+          </div>
+          <div class="border border-line rounded-md p-4">
+            <p class="text-xs text-ink-2">Total received</p>
+            <p class="num text-lg font-semibold">{{ ledger.paid|cad_amount }}</p>
+          </div>
+        </div>
+
+        {% if ledger.rows %}
+          <div class="space-y-4">
+            {% for row in ledger.rows %}
+              <div class="border border-line rounded-md overflow-hidden">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-inset">
+                  <div>
+                    <p class="font-semibold">{{ row.due.period|date:'F Y' }}</p>
+                    <p class="text-xs text-ink-2">
+                      Due <span class="num">{{ row.amount|cad_amount }}</span> ·
+                      Paid <span class="num">{{ row.paid|cad_amount }}</span> ·
+                      Remaining <span class="num font-semibold text-ink">{{ row.remaining|cad_amount }}</span>
+                    </p>
+                    {% if row.due.note %}<p class="text-xs text-ink-2 mt-1">{{ row.due.note }}</p>{% endif %}
+                  </div>
+                  {% if row.status == 'paid' %}
+                    <span class="badge badge-active">Paid</span>
+                  {% elif row.status == 'part_paid' %}
+                    <span class="badge badge-pending">Part paid</span>
+                  {% else %}
+                    <span class="badge badge-neutral">Unpaid</span>
+                  {% endif %}
+                </div>
+                <div class="px-4 py-3 space-y-3">
+                  {% if row.payments %}
+                    <div class="overflow-x-auto">
+                      <table class="data-table min-w-[420px]">
+                        <thead><tr><th>Received</th><th class="text-right">Amount</th><th>Note</th><th class="text-right">Action</th></tr></thead>
+                        <tbody>
+                          {% for payment in row.payments %}
+                            <tr>
+                              <td class="num">{{ payment.received_on|date:'d M Y' }}</td>
+                              <td class="num text-right">{{ payment.amount|cad_amount }}</td>
+                              <td class="text-xs text-ink-2">{{ payment.note|default:'—' }}</td>
+                              <td class="text-right">
+                                <button type="submit" form="due-del-{{ row.due.pk }}" name="payment" value="{{ payment.pk }}" class="text-xs font-semibold text-rose-600 hover:underline" data-confirm="Delete this payment? The due balance will be recalculated.">Delete</button>
+                              </td>
+                            </tr>
+                          {% endfor %}
+                        </tbody>
+                      </table>
+                    </div>
+                  {% else %}
+                    <p class="field-hint">No payments recorded yet.</p>
+                  {% endif %}
+                  {% for error in row.payment_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                  <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3 items-end">
+                    <div>{% include 'components/form_field.html' with field=row.payment_form.amount %}</div>
+                    <div>{% include 'components/form_field.html' with field=row.payment_form.received_on %}</div>
+                    <div>{% include 'components/form_field.html' with field=row.payment_form.note %}</div>
+                    <div><button type="submit" form="due-pay-{{ row.due.pk }}" class="btn btn-secondary w-full">Record Payment</button></div>
+                  </div>
+                  {% if row.amount_form %}
+                    <details class="border-t border-line pt-3" {% if row.paid_cents %}open{% endif %}>
+                      <summary class="cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline">Edit amount</summary>
+                      <p class="field-hint mt-1">Only possible while no payment has been recorded for this month.</p>
+                      {% for error in row.amount_form.amount.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                      {% if row.paid_cents == 0 %}
+                        <div class="mt-2 grid sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3 items-end">
+                          <div>{% include 'components/form_field.html' with field=row.amount_form.amount %}</div>
+                          <div><button type="submit" form="due-edit-{{ row.due.pk }}" class="btn btn-secondary w-full">Save amount</button></div>
+                        </div>
+                      {% endif %}
+                    </details>
+                  {% endif %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="field-hint">No monthly dues recorded for this agent yet.</p>
+        {% endif %}
+
+        <div class="border-t border-line pt-5">
+          <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-3">Add a monthly due</p>
+          {% for error in due_add_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-4 items-end">
+            <div>{% include 'components/form_field.html' with field=due_add_form.period %}</div>
+            <div>{% include 'components/form_field.html' with field=due_add_form.amount %}</div>
+            <div>{% include 'components/form_field.html' with field=due_add_form.note %}</div>
+            <div><button type="submit" form="due-add-form" class="btn btn-primary w-full">Add Due</button></div>
+          </div>
+          <p class="field-hint mt-2">One due per agent per month. Existing dues are never overwritten.</p>
+        </div>
+      {% else %}
+        <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
+          <div>{% include 'components/form_field.html' with field=due_add_form.period %}</div>
+          <div>{% include 'components/form_field.html' with field=due_add_form.amount %}</div>
+          <div>{% include 'components/form_field.html' with field=due_add_form.note %}</div>
+        </div>
+        <p class="field-hint">Optional first monthly due. Leave the month and amount blank to create no due; dues can be added later from this page or the agent list.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if agent and earnings %}
+  <section class="card overflow-hidden">
+    <div class="card-head bg-inset">
+      <div>
+        <h2 class="section-title">Commission earnings — draft</h2>
+        <p class="section-hint">Recorded when a file is finalized, then refreshed from its billing draft. Visible to administrators only.</p>
+      </div>
+      <span class="badge badge-neutral">{{ earnings.file_count }} file{{ earnings.file_count|pluralize }}</span>
+    </div>
+    <div class="card-body">
+      <dl class="grid md:grid-cols-3 gap-x-8">
+        <div class="detail-row"><dt>Agent commission earned</dt><dd class="detail-value num">{{ earnings.commission|cad_amount }}</dd></div>
+        <div class="detail-row"><dt>Office earned from agent</dt><dd class="detail-value num">{{ earnings.office_split|cad_amount }}</dd></div>
+        <div class="detail-row"><dt>Final pay (draft)</dt><dd class="detail-value num">{{ earnings.final_pay|cad_signed }}</dd></div>
+      </dl>
+      <p class="field-hint mt-3">Based on {{ earnings.file_count }} file(s) with complete billing figures. Draft figures only; a Payout Date does not record payment.</p>
+
+      {% if earnings.pending_files %}
+        <div class="notice notice-warn mt-4">
+          <span class="material-symbols-outlined text-[18px] mt-0.5">pending_actions</span>
+          <div>
+            <p class="text-sm font-semibold">{{ earnings.pending_count }} finalized file{{ earnings.pending_count|pluralize }} awaiting billing figures</p>
+            <p class="text-xs text-ink-2 mt-1">Enter the represented buyer/seller commission on the Billing tab to calculate these earnings:</p>
+            <ul class="mt-2 space-y-1 text-xs">
+              {% for pending in earnings.pending_files %}
+                <li><a href="{% url 'file_detail' pk=pending.file_pk %}?tab=billing" class="num font-semibold text-accent hover:underline">{{ pending.file_number }}</a> — {{ pending.address }}</li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if earnings.records %}
+        <details class="mt-4 border-t border-line pt-4" open>
+          <summary class="cursor-pointer inline-flex items-center gap-2 text-xs font-semibold text-accent hover:underline">
+            <span class="material-symbols-outlined text-[18px]">expand_more</span>View saved file breakdown
+          </summary>
+          <div class="mt-3 overflow-x-auto">
+            <table class="data-table min-w-[720px]">
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Address</th>
+                  <th>Sides</th>
+                  <th class="text-right">Commission</th>
+                  <th class="text-right">Office split</th>
+                  <th class="text-right">Final pay</th>
+                  <th>Cap</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for record in earnings.records %}
+                  <tr>
+                    <td><a href="{% url 'file_detail' pk=record.file_pk %}" class="num font-semibold text-accent hover:underline">{{ record.file_number }}</a></td>
+                    <td class="font-medium">{{ record.address }}</td>
+                    <td><span class="inline-flex px-2 py-0.5 rounded bg-inset border border-line text-[11px] font-semibold text-ink-2">{{ record.sides_label }}</span></td>
+                    <td class="num text-right">{{ record.commission|cad_amount }}</td>
+                    <td class="num text-right">{{ record.office_split|cad_amount }}</td>
+                    <td class="num text-right">{{ record.final_pay|cad_signed }}</td>
+                    <td>
+                      {% if record.plan == 'fixed' %}
+                        <span class="text-[11px] text-ink-3">Not applicable</span>
+                      {% elif record.cap_posted %}
+                        <span class="badge badge-active">Posted</span>
+                      {% else %}
+                        <span class="badge badge-neutral">Draft</span>
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  <div class="sticky bottom-0 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-white/95 backdrop-blur border-t border-line flex justify-end gap-2">
+    <a href="{% url 'agent_list' %}" class="btn btn-secondary">Cancel</a>
+    <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>{% if agent %}Save Changes{% else %}Save Agent{% endif %}</span></button>
+  </div>
+</form>
+
+{% if agent %}
+<form id="due-add-form" method="post" action="{% url 'agent_edit' pk=agent.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="due_action" value="add">
+</form>
+{% for row in ledger.rows %}
+<form id="due-pay-{{ row.due.pk }}" method="post" action="{% url 'agent_edit' pk=agent.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="due_action" value="pay">
+  <input type="hidden" name="due" value="{{ row.due.pk }}">
+</form>
+<form id="due-del-{{ row.due.pk }}" method="post" action="{% url 'agent_edit' pk=agent.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="due_action" value="delete_payment">
+  <input type="hidden" name="due" value="{{ row.due.pk }}">
+</form>
+{% if row.amount_form %}
+<form id="due-edit-{{ row.due.pk }}" method="post" action="{% url 'agent_edit' pk=agent.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="due_action" value="update_amount">
+  <input type="hidden" name="due" value="{{ row.due.pk }}">
+</form>
+{% endif %}
+{% endfor %}
+
+<form id="password-replace-form" method="post" action="{% url 'agent_set_password' pk=agent.pk %}" class="hidden">
+  {% csrf_token %}
+</form>
+{% endif %}
+{% endblock %}

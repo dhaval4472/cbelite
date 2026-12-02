@@ -1,0 +1,151 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Component layer — transcribed from the preserved Stitch export design system. */
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body { min-height: 100vh; }
+  :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .num { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  body.nav-open { overflow: hidden; }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 min-h-[38px] px-4 rounded-md text-sm font-semibold border border-transparent transition-colors;
+  }
+  .btn-primary { @apply bg-accent text-white hover:bg-accent-dark; }
+  .btn-secondary { @apply bg-white text-ink border-line-strong hover:bg-inset; }
+  .btn-ghost { @apply bg-transparent text-accent hover:bg-accent-soft; }
+  .btn-danger { @apply bg-white text-red-700 border-red-200 hover:bg-red-50; }
+  .btn-sm { @apply min-h-8 px-3 text-xs; }
+  .btn-lg { @apply min-h-11 px-5 text-base; }
+  .btn-block { @apply w-full; }
+  .btn:disabled { @apply opacity-60 cursor-not-allowed; }
+
+  .card { @apply bg-white border border-line rounded-lg shadow-card; }
+  .card-head { @apply flex items-center justify-between gap-4 px-5 py-4 border-b border-line; }
+  .card-body { @apply p-5; }
+  .section-title { @apply text-sm font-bold tracking-wide text-ink; }
+  .section-hint { @apply mt-1 text-xs text-ink-2; }
+
+  .badge {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border;
+  }
+  .badge::before { content: ''; @apply w-1.5 h-1.5 rounded-full bg-current; }
+  .badge-active { @apply bg-emerald-50 text-emerald-700 border-emerald-200; }
+  .badge-pending { @apply bg-amber-50 text-amber-700 border-amber-200; }
+  .badge-sold { @apply bg-blue-50 text-blue-700 border-blue-200; }
+  .badge-void { @apply bg-red-50 text-red-700 border-red-200; }
+  .badge-moved { @apply bg-violet-50 text-violet-700 border-violet-200; }
+  .badge-neutral { @apply bg-slate-100 text-slate-600 border-slate-200; }
+  .badge-buyer { @apply bg-blue-50 text-blue-700 border-blue-200; }
+  .badge-seller { @apply bg-emerald-50 text-emerald-700 border-emerald-200; }
+  .badge-brokerage { @apply bg-amber-50 text-amber-700 border-amber-200; }
+
+  .typeahead-menu {
+    @apply absolute z-30 left-0 right-0 top-full mt-1 max-h-64 overflow-y-auto bg-white border border-line rounded-md shadow-panel;
+  }
+  .typeahead-item {
+    @apply block w-full text-left px-3 py-2 text-sm text-ink hover:bg-accent-soft;
+  }
+  .typeahead-empty { @apply px-3 py-2 text-xs text-ink-3; }
+
+  .field-label { @apply block text-xs font-semibold text-ink mb-1.5; }
+  .field-hint { @apply mt-1 text-[11px] leading-4 text-ink-3; }
+  .field-error { @apply mt-1 text-[11px] font-medium text-red-700; }
+
+  .detail-row {
+    @apply grid grid-cols-[minmax(130px,38%)_1fr] gap-3 py-3 border-b border-slate-100 text-sm last:border-b-0;
+  }
+  .detail-label { @apply text-xs text-ink-2; }
+  .detail-value { @apply font-medium text-ink break-words; }
+
+  .data-table { @apply w-full text-sm border-collapse; }
+  .data-table thead th {
+    @apply text-left text-[10.5px] font-bold uppercase tracking-wider text-ink-3 bg-inset px-4 py-3 border-b border-line whitespace-nowrap;
+  }
+  .data-table tbody td { @apply px-4 py-3 border-b border-slate-100 align-middle; }
+  .data-table tbody tr:last-child td { @apply border-b-0; }
+  .data-table tbody tr:hover { @apply bg-slate-50; }
+
+  .tabs { @apply flex gap-1 border-b border-line mb-5 overflow-x-auto; }
+  .tab {
+    @apply px-4 py-2.5 text-sm font-semibold text-ink-2 border-b-2 border-transparent whitespace-nowrap hover:text-accent;
+  }
+  .tab-active { @apply text-accent border-accent; }
+
+  .notice {
+    @apply flex gap-2.5 items-start p-3 rounded-md border border-line bg-inset text-xs text-ink-2 leading-5;
+  }
+  .notice-info { @apply bg-accent-soft border-blue-200 text-blue-800; }
+  .notice-success { @apply bg-emerald-50 border-emerald-200 text-emerald-800; }
+  .notice-warn { @apply bg-amber-50 border-amber-200 text-amber-800; }
+  .notice-error { @apply bg-red-50 border-red-200 text-red-800; }
+
+  .empty-state {
+    @apply text-center px-5 py-12 bg-white border border-dashed border-line-strong rounded-lg;
+  }
+  .nav-link {
+    @apply flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium text-slate-300 hover:bg-navy-800 hover:text-white transition-colors;
+  }
+  .nav-link-active { @apply bg-accent text-white hover:bg-accent-dark; }
+
+  .sidebar-mobile { transform: translateX(-100%); transition: transform .2s ease; }
+  .sidebar-mobile-open { transform: translateX(0); }
+
+  .calculation-row {
+    @apply flex items-center justify-between gap-4 py-2.5 border-b border-slate-100 text-sm last:border-b-0;
+  }
+  .calculation-output { @apply -mx-5 px-5 bg-inset border-b border-line; }
+  .calculation-total { @apply -mx-5 px-5 py-3.5 bg-accent-soft text-blue-900 border-b-0; }
+  .settlement-row {
+    @apply -mx-5 px-5 py-4 bg-navy-900 text-white border-l-4 border-accent flex items-center justify-between gap-4;
+  }
+
+  .htmx-indicator { @apply hidden; }
+  .htmx-toast {
+    @apply fixed bottom-4 right-4 z-50 max-w-sm flex items-start gap-2 p-3 rounded-md border bg-white shadow-panel text-xs;
+  }
+}
+
+/* Invalid fields get a visible outline without changing the shared field wrapper. */
+.min-w-0:has(.field-error) input:not([type='hidden']),
+.min-w-0:has(.field-error) select,
+.min-w-0:has(.field-error) textarea {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 1px #dc2626;
+}
+
+.unsaved-bar { display: none; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 16px;
+  background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 6px; font-size: 12px; }
+.unsaved-bar.is-visible { display: flex; }
+
+/* Live feedback while HTMX recalculates. */
+.preview-pending { display: none; }
+.htmx-request .preview-pending,
+.preview-pending.htmx-request { display: inline-flex; }
+.htmx-request .htmx-indicator,
+.htmx-indicator.htmx-request { display: inline-flex; }
+
+/* Percentage inputs carry a visible "%" suffix, so hide native spinners. */
+.percentage-input { appearance: textfield; }
+.percentage-input::-webkit-outer-spin-button,
+.percentage-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* HTMX swap highlight */
+.htmx-swapping { opacity: .6; }
+.htmx-added { animation: fade-in .15s ease; }
+@keyframes fade-in { from { opacity: .4; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .htmx-added { animation: none; }
+}

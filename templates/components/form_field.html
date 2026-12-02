@@ -1,0 +1,10 @@
+<div class="min-w-0">
+  <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+  {% if suffix %}
+    <div class="relative">{{ field }}<span class="pointer-events-none absolute right-2 top-0 bottom-0 flex items-center text-sm text-ink-2">{{ suffix }}</span></div>
+  {% else %}
+    {{ field }}
+  {% endif %}
+  {% if field.help_text %}<p id="{{ field.id_for_label }}-hint" class="field-hint">{{ field.help_text }}</p>{% endif %}
+  {% for error in field.errors %}<p id="{{ field.id_for_label }}-error-{{ forloop.counter }}" class="field-error" role="alert">{{ error }}</p>{% endfor %}
+</div>

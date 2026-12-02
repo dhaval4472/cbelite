@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"on-tertiary-fixed-variant":"#005137","outline":"#76777d","on-primary-container":"#7c839b","inverse-on-surface":"#eaf1ff","tertiary-fixed-dim":"#68dba9","surface-variant":"#d3e4fe","inverse-primary":"#bec6e0","on-error":"#ffffff","secondary":"#0051d5","error-container":"#ffdad6","background":"#f8f9ff","surface-bright":"#f8f9ff","on-secondary-container":"#fefcff","inverse-surface":"#213145","tertiary-fixed":"#85f8c4","secondary-fixed-dim":"#b4c5ff","tertiary-container":"#002114","error":"#ba1a1a","on-tertiary-container":"#069669","primary-fixed-dim":"#bec6e0","surface-tint":"#565e74","on-surface":"#0b1c30","surface":"#f8f9ff","secondary-container":"#316bf3","on-primary":"#ffffff","on-primary-fixed":"#131b2e","on-primary-fixed-variant":"#3f465c","on-secondary":"#ffffff","surface-container-lowest":"#ffffff","tertiary":"#000000","on-tertiary":"#ffffff","surface-container-low":"#eff4ff","on-secondary-fixed":"#00174b","surface-container":"#e5eeff","secondary-fixed":"#dbe1ff","surface-dim":"#cbdbf5","on-tertiary-fixed":"#002114","surface-container-high":"#dce9ff","primary-fixed":"#dae2fd","on-error-container":"#93000a","on-surface-variant":"#45464d","outline-variant":"#c6c6cd","surface-container-highest":"#d3e4fe","on-background":"#0b1c30","primary-container":"#131b2e","primary":"#000000","on-secondary-fixed-variant":"#003ea8"},borderRadius:{DEFAULT:"0.125rem",lg:"0.25rem",xl:"0.5rem",full:"0.75rem"},spacing:{"space-xs":"0.25rem","space-sm":"0.5rem",gutter:"1.5rem","space-xl":"2rem",margin:"2rem","space-lg":"1.25rem","margin-mobile":"1rem","gutter-mobile":"1rem","space-md":"0.75rem"},fontFamily:{"headline-xl-mobile":["Inter"],"headline-lg":["Inter"],"data-mono":["JetBrains Mono"],"label-md":["Inter"],"body-md":["Inter"],"body-lg":["Inter"],"label-sm":["Inter"],"headline-sm":["Inter"],"headline-xl":["Inter"],"headline-md":["Inter"],"body-sm":["Inter"]},fontSize:{"headline-xl-mobile":["1.5rem",{lineHeight:"2rem",letterSpacing:"-0.015em",fontWeight:"600"}],"headline-lg":["1.5rem",{lineHeight:"2rem",letterSpacing:"-0.015em",fontWeight:"600"}],"data-mono":["0.875rem",{lineHeight:"1.25rem",letterSpacing:"-0.01em",fontWeight:"500"}],"label-md":["0.875rem",{lineHeight:"1.25rem",letterSpacing:"0.005em",fontWeight:"500"}],"body-md":["0.875rem",{lineHeight:"1.25rem",letterSpacing:"0em",fontWeight:"400"}],"body-lg":["1rem",{lineHeight:"1.5rem",letterSpacing:"0em",fontWeight:"400"}],"label-sm":["0.75rem",{lineHeight:"1rem",letterSpacing:"0.025em",fontWeight:"600"}],"headline-sm":["1.125rem",{lineHeight:"1.5rem",letterSpacing:"-0.005em",fontWeight:"600"}],"headline-xl":["1.875rem",{lineHeight:"2.25rem",letterSpacing:"-0.02em",fontWeight:"600"}],"headline-md":["1.25rem",{lineHeight:"1.75rem",letterSpacing:"-0.01em",fontWeight:"600"}],"body-sm":["0.75rem",{lineHeight:"1rem",letterSpacing:"0.01em",fontWeight:"400"}]}}}};</script></head><body class="bg-background font-body-md text-on-surface antialiased min-h-screen"><aside class="fixed left-0 top-0 h-full w-64 bg-primary-container text-on-primary-fixed z-50 flex flex-col justify-between shadow-[0_1px_8px_rgba(0,0,0,0.12)]"><div class="flex flex-col"><div class="p-space-lg flex flex-col gap-space-xs"><div class="flex items-center gap-space-sm"><div class="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center text-on-secondary font-headline-sm text-headline-sm font-bold">CB</div><div class="flex flex-col"><span class="font-headline-sm text-headline-sm font-semibold tracking-tight text-white leading-tight">CB Elite</span><span class="font-body-sm text-body-sm text-on-primary-container leading-none">Brokerage Portal</span></div></div><div class="mt-space-sm inline-flex items-center self-start gap-1.5 px-2 py-0.5 rounded bg-inverse-surface text-secondary-fixed text-label-sm font-label-sm"><span class="w-1.5 h-1.5 rounded-full bg-tertiary-fixed"></span><span>Manitoba Operations</span></div></div><div class="px-space-md py-space-xs"><span class="px-space-sm font-label-sm text-label-sm uppercase tracking-wider text-on-primary-container">Administration</span><nav class="mt-space-xs flex flex-col gap-space-xs" data-active-classes="bg-secondary text-on-secondary font-label-md rounded-lg"><a class="flex items-center gap-space-md px-space-md py-space-sm rounded-lg text-on-primary-container hover:bg-inverse-surface hover:text-white transition-colors text-label-md font-label-md" data-path="overview" href="#"><span class="material-symbols-outlined text-[20px]">dashboard</span><span>Overview</span></a><a class="flex items-center gap-space-md px-space-md py-space-sm rounded-lg text-on-primary-container hover:bg-inverse-surface hover:text-white transition-colors text-label-md font-label-md" data-path="files" href="#"><span class="material-symbols-outlined text-[20px]">folder_open</span><span>Files</span></a><a aria-current="page" class="flex items-center gap-space-md px-space-md py-space-sm transition-colors bg-secondary text-on-secondary font-label-md rounded-lg" data-path="manage-agents" href="#"><span class="material-symbols-outlined text-[20px]">badge</span><span>Manage Agents</span></a></nav></div><div class="px-space-md py-space-sm"><span class="px-space-sm font-label-sm text-label-sm uppercase tracking-wider text-on-primary-container">Agent Desk</span><nav class="mt-space-xs flex flex-col gap-space-xs" data-active-classes="bg-secondary text-on-secondary font-label-md rounded-lg"><a class="flex items-center gap-space-md px-space-md py-space-sm rounded-lg text-on-primary-container hover:bg-inverse-surface hover:text-white transition-colors text-label-md font-label-md" data-path="my-files" href="#"><span class="material-symbols-outlined text-[20px]">topic</span><span>My Files</span></a><a class="flex items-center gap-space-md px-space-md py-space-sm rounded-lg text-on-primary-container hover:bg-inverse-surface hover:text-white transition-colors text-label-md font-label-md" data-path="my-profile" href="#"><span class="material-symbols-outlined text-[20px]">account_box</span><span>My Profile</span></a></nav></div></div><div class="p-space-md"><div class="p-space-sm rounded-lg bg-inverse-surface/60 flex items-center justify-between text-on-primary-container"><div class="flex items-center gap-space-xs text-body-sm font-body-sm"><span class="material-symbols-outlined text-[16px] text-tertiary-fixed">verified_user</span><span>MSC Registry #4092</span></div><span class="text-label-sm font-data-mono text-tertiary-fixed">ACTIVE</span></div></div></aside><div class="pl-64 flex flex-col min-h-screen"><header class="fixed top-0 left-64 right-0 h-16 bg-surface/85 backdrop-blur-xl z-40 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 w-full px-gutter flex items-center justify-between gap-space-md"><div class="flex items-center gap-space-lg"><nav class="flex items-center gap-space-xs text-body-sm font-body-sm text-on-surface-variant"><span class="font-label-md text-label-md text-on-surface">CB Elite</span><span class="material-symbols-outlined text-[16px]">chevron_right</span><span class="font-label-md text-label-md text-secondary">Portal Workspace</span></nav><div class="hidden md:flex items-center gap-space-sm bg-surface-container-low px-space-md py-space-xs rounded-lg text-on-surface-variant"><span class="material-symbols-outlined text-[18px]">search</span><span class="text-body-sm font-body-sm">Search transactions, MLS®, agents...</span><kbd class="px-1.5 py-0.5 rounded bg-surface-container text-label-sm font-data-mono text-on-surface-variant">⌘K</kbd></div></div><div class="flex items-center gap-space-md"><div class="hidden xl:flex items-center gap-space-xs px-space-sm py-1 rounded bg-surface-container text-label-sm font-label-sm text-on-surface-variant"><span class="w-2 h-2 rounded-full bg-secondary"></span><span>MREC Audited</span></div><div class="flex items-center bg-surface-container-low p-1 rounded-lg"><button class="flex items-center gap-space-xs px-space-sm py-1 rounded-lg bg-surface text-on-surface text-label-sm font-label-sm shadow-[0_1px_4px_rgba(0,0,0,0.05)]" type="button"><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span><span>Admin (Sarah Jenkins)</span></button><button class="px-space-sm py-1 text-on-surface-variant hover:text-on-surface text-label-sm font-label-sm transition-colors" type="button"><span>Agent (David Klassen)</span></button></div><button class="p-space-xs rounded-lg hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span></button><div class="h-5 w-px bg-surface-container-high"></div><a class="flex items-center gap-space-xs text-on-surface-variant hover:text-error text-label-sm font-label-sm transition-colors" data-path="login" href="#"><span class="material-symbols-outlined text-[18px]">logout</span><span class="hidden sm:inline">Logout</span></a><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="relative pt-16 bg-background flex-1 w-full max-w-7xl mx-auto px-gutter py-margin"><div class="flex flex-col w-full">
+<!-- Top Command Context Bar -->
+<div class="flex flex-col lg:flex-row lg:items-end justify-between gap-space-md mb-space-lg">
+<div class="flex flex-col">
+<div class="flex items-center gap-space-xs mb-1">
+<span class="font-data-mono text-label-sm text-secondary uppercase tracking-wider font-semibold">MREC Compliance Unit</span>
+<span class="w-1 h-1 rounded-full bg-outline-variant"></span>
+<span class="font-data-mono text-label-sm text-on-surface-variant">Winnipeg Real Estate Board (WREB)</span>
+</div>
+<h1 class="font-headline-xl text-headline-xl text-on-surface tracking-tight font-semibold">Manage Agents</h1>
+<p class="font-body-md text-body-md text-on-surface-variant mt-0.5">Brokerage agent roster, licensing compliance, and commission plans</p>
+</div>
+<!-- Live Compliance Status Indicator Card & Primary Action -->
+<div class="flex items-center gap-space-md">
+<div class="hidden sm:flex items-center gap-space-sm bg-surface-container-low px-space-md py-space-xs rounded-xl shadow-sm">
+<div class="flex flex-col items-end">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant">Roster Capacity</span>
+<span class="font-data-mono text-label-md text-on-surface font-semibold">42 / 50 Desks</span>
+</div>
+<div class="w-9 h-9 rounded-lg bg-surface-container flex items-center justify-center text-secondary">
+<span class="material-symbols-outlined text-[20px]">groups</span>
+</div>
+</div>
+<button class="inline-flex items-center justify-center gap-space-xs bg-secondary hover:bg-secondary-container text-on-secondary px-space-md py-2.5 rounded-lg shadow-sm transition-colors font-label-md text-label-md" id="add-agent-btn" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>Add Agent</span>
+</button>
+</div>
+</div>
+<!-- Operational Metric Tiles -->
+<div class="grid grid-cols-2 md:grid-cols-4 gap-space-md mb-space-lg">
+<div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase text-on-surface-variant tracking-wider">Active Licences</span>
+<span class="w-2 h-2 rounded-full bg-tertiary-fixed-dim"></span>
+</div>
+<div class="mt-space-sm flex items-baseline gap-space-xs">
+<span class="font-headline-lg text-headline-lg font-semibold text-on-surface">38</span>
+<span class="font-label-sm text-label-sm text-on-tertiary-container font-semibold">90.4%</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant mt-1">Ready for transaction routing</span>
+</div>
+<div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase text-on-surface-variant tracking-wider">Renewals Due</span>
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+</div>
+<div class="mt-space-sm flex items-baseline gap-space-xs">
+<span class="font-headline-lg text-headline-lg font-semibold text-on-surface">3</span>
+<span class="font-label-sm text-label-sm text-secondary font-semibold">Next 60 Days</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant mt-1">Mandatory Manitoba MSC</span>
+</div>
+<div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase text-on-surface-variant tracking-wider">Capped Producers</span>
+<span class="w-2 h-2 rounded-full bg-primary"></span>
+</div>
+<div class="mt-space-sm flex items-baseline gap-space-xs">
+<span class="font-headline-lg text-headline-lg font-semibold text-on-surface">12</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">100% Split Phase</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant mt-1">Reached $10,000 threshold</span>
+</div>
+<div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase text-on-surface-variant tracking-wider">Compliance Review</span>
+<span class="w-2 h-2 rounded-full bg-error"></span>
+</div>
+<div class="mt-space-sm flex items-baseline gap-space-xs">
+<span class="font-headline-lg text-headline-lg font-semibold text-on-surface">1</span>
+<span class="font-label-sm text-label-sm text-error font-semibold">Audit Hold</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant mt-1">E&O proof pending verification</span>
+</div>
+</div>
+<!-- Filters & Action Bar with State Switcher Tabs -->
+<div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm mb-space-md">
+<div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-space-md pb-space-sm mb-space-sm">
+<div class="flex items-center gap-space-xs overflow-x-auto pb-1 md:pb-0">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider mr-1">Roster View:</span>
+<button class="px-space-md py-1 rounded-lg text-label-md font-label-md bg-secondary text-on-secondary shadow-sm transition-all" id="tab-all-agents" type="button">
+          All Agents (42)
+        </button>
+<button class="px-space-md py-1 rounded-lg text-label-md font-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-all" id="tab-empty-demo" type="button">
+          Simulation: No Match ("Smith")
+        </button>
+</div>
+<div class="flex items-center gap-space-xs self-end text-body-sm font-body-sm text-on-surface-variant">
+<span class="material-symbols-outlined text-[16px] text-on-tertiary-container">verified</span>
+<span>Auto-sync with WREB active</span>
+</div>
+</div>
+<!-- Filter Inputs Row -->
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-space-sm items-center">
+<!-- Search Input -->
+<div class="lg:col-span-5 relative">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[18px]">search</span>
+<input class="w-full h-10 pl-9 pr-space-md rounded-lg bg-surface-container-low text-on-surface placeholder:text-on-surface-variant font-body-md text-body-md focus:outline-none focus:bg-surface-container-lowest focus:ring-1 focus:ring-secondary transition-all" id="search-input" placeholder="Search by name or email..." type="text" value=""/>
+</div>
+<!-- Status Filter -->
+<div class="lg:col-span-3 relative">
+<select class="w-full h-10 px-space-md appearance-none rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-1 focus:ring-secondary cursor-pointer transition-all" id="status-filter">
+<option value="all">All Statuses</option>
+<option value="active">Active</option>
+<option value="moved">Moved</option>
+<option value="hold">On Hold</option>
+</select>
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-on-surface-variant text-[18px]">expand_more</span>
+</div>
+<!-- Commission Plan Filter -->
+<div class="lg:col-span-3 relative">
+<select class="w-full h-10 px-space-md appearance-none rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-1 focus:ring-secondary cursor-pointer transition-all" id="plan-filter">
+<option value="all">All Plans</option>
+<option value="split">Split (13.5%)</option>
+<option value="fixed">Fixed ($395/deal)</option>
+</select>
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-on-surface-variant text-[18px]">expand_more</span>
+</div>
+<!-- Reset Filter Button -->
+<div class="lg:col-span-1 flex justify-end">
+<button class="w-full h-10 px-space-sm rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container text-label-sm font-label-sm flex items-center justify-center gap-1 transition-colors" id="clear-filters-btn" type="button">
+<span class="material-symbols-outlined text-[16px]">close</span>
+<span class="inline lg:hidden xl:inline">Clear</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Primary Table View (Populated Roster) -->
+<div class="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden flex flex-col" id="roster-view-container">
+<!-- Desktop Table (≥ 1024px) -->
+<div class="hidden lg:block overflow-x-auto">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm uppercase tracking-wider">
+<th class="py-space-md px-space-lg">Agent Name</th>
+<th class="py-space-md px-space-md">Email Address</th>
+<th class="py-space-md px-space-md">MLS® ID</th>
+<th class="py-space-md px-space-md">Status</th>
+<th class="py-space-md px-space-md">Commission Plan</th>
+<th class="py-space-md px-space-md">MSC Renewal</th>
+<th class="py-space-md px-space-lg text-right">Actions</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface-container-high/40 font-body-md text-body-md text-on-surface">
+<!-- Row 1: David Klassen -->
+<tr class="hover:bg-surface-container-low/60 transition-colors group">
+<td class="py-space-md px-space-lg">
+<div class="flex items-center gap-space-md">
+<div class="w-10 h-10 rounded-full bg-secondary-fixed text-on-secondary-fixed flex items-center justify-center font-headline-sm text-headline-sm font-bold shadow-sm">
+                  DK
+                </div>
+<div class="flex flex-col min-w-0">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight leading-snug">David Klassen</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">(204) 555-0149</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-md text-secondary hover:underline cursor-pointer">d.klassen@cbelite.ca</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-sm bg-surface-container px-2 py-0.5 rounded text-on-surface">MB-92841</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-tertiary-fixed-dim/20 text-on-tertiary-container font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+<span>Active</span>
+</span>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col gap-1 w-44">
+<div class="flex items-center justify-between text-body-sm">
+<span class="font-label-sm text-label-sm text-on-surface">Split 13.5%</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant font-medium">$8,250 / $10k</span>
+</div>
+<div class="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
+<div class="bg-secondary h-1.5 rounded-full" style="width: 82.5%;"></div>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">calendar_today</span>
+<span class="font-data-mono text-label-md text-on-surface font-semibold">Oct 14</span>
+</div>
+</td>
+<td class="py-space-md px-space-lg text-right">
+<div class="flex items-center justify-end gap-space-xs">
+<button class="px-space-md py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm text-label-sm transition-colors" type="button">
+                  View
+                </button>
+<button class="px-space-md py-1 rounded-lg bg-surface-container-low hover:bg-secondary hover:text-on-secondary text-secondary font-label-sm text-label-sm transition-colors" type="button">
+                  Edit Agent
+                </button>
+</div>
+</td>
+</tr>
+<!-- Row 2: Elena Rostova -->
+<tr class="hover:bg-surface-container-low/60 transition-colors group">
+<td class="py-space-md px-space-lg">
+<div class="flex items-center gap-space-md">
+<div class="w-10 h-10 rounded-full bg-surface-variant text-on-surface flex items-center justify-center font-headline-sm text-headline-sm font-bold shadow-sm">
+                  ER
+                </div>
+<div class="flex flex-col min-w-0">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight leading-snug">Elena Rostova</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">(204) 555-8319</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-md text-secondary hover:underline cursor-pointer">e.rostova@cbelite.ca</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-sm bg-surface-container px-2 py-0.5 rounded text-on-surface">MB-88312</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-tertiary-fixed-dim/20 text-on-tertiary-container font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+<span>Active</span>
+</span>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface">Fixed Plan</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">$395.00 CAD / trans</span>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">calendar_today</span>
+<span class="font-data-mono text-label-md text-on-surface font-semibold">Dec 02</span>
+</div>
+</td>
+<td class="py-space-md px-space-lg text-right">
+<div class="flex items-center justify-end gap-space-xs">
+<button class="px-space-md py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm text-label-sm transition-colors" type="button">
+                  View
+                </button>
+<button class="px-space-md py-1 rounded-lg bg-surface-container-low hover:bg-secondary hover:text-on-secondary text-secondary font-label-sm text-label-sm transition-colors" type="button">
+                  Edit Agent
+                </button>
+</div>
+</td>
+</tr>
+<!-- Row 3: Marcus Thiessen -->
+<tr class="hover:bg-surface-container-low/60 transition-colors group bg-error-container/10">
+<td class="py-space-md px-space-lg">
+<div class="flex items-center gap-space-md">
+<div class="w-10 h-10 rounded-full bg-surface-container text-on-surface-variant flex items-center justify-center font-headline-sm text-headline-sm font-bold shadow-sm">
+                  MT
+                </div>
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-1.5">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight leading-snug">Marcus Thiessen</span>
+<span class="material-symbols-outlined text-[16px] text-outline" title="Pending E&O Audit">flag</span>
+</div>
+<span class="font-data-mono text-body-sm text-on-surface-variant">(204) 555-9421</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-md text-secondary hover:underline cursor-pointer">m.thiessen@cbelite.ca</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-sm bg-surface-container px-2 py-0.5 rounded text-on-surface">MB-74920</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-outline"></span>
+<span>On Hold</span>
+</span>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col gap-1 w-44">
+<div class="flex items-center justify-between text-body-sm">
+<span class="font-label-sm text-label-sm text-on-surface">Split 13.5%</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant font-medium">$3,400 / $10k</span>
+</div>
+<div class="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
+<div class="bg-outline h-1.5 rounded-full" style="width: 34%;"></div>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-error">priority_high</span>
+<span class="font-data-mono text-label-md text-error font-semibold">Nov 30</span>
+</div>
+</td>
+<td class="py-space-md px-space-lg text-right">
+<div class="flex items-center justify-end gap-space-xs">
+<button class="px-space-md py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm text-label-sm transition-colors" type="button">
+                  View
+                </button>
+<button class="px-space-md py-1 rounded-lg bg-surface-container-low hover:bg-secondary hover:text-on-secondary text-secondary font-label-sm text-label-sm transition-colors" type="button">
+                  Edit Agent
+                </button>
+</div>
+</td>
+</tr>
+<!-- Row 4: Chantal Dubois -->
+<tr class="hover:bg-surface-container-low/60 transition-colors group">
+<td class="py-space-md px-space-lg">
+<div class="flex items-center gap-space-md">
+<div class="w-10 h-10 rounded-full bg-primary-container text-on-primary-fixed flex items-center justify-center font-headline-sm text-headline-sm font-bold shadow-sm">
+                  CD
+                </div>
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-1.5">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight leading-snug">Chantal Dubois</span>
+<span class="px-1.5 py-0.2 rounded bg-secondary-fixed text-secondary font-label-sm text-label-sm">TOP PRODUCER</span>
+</div>
+<span class="font-data-mono text-body-sm text-on-surface-variant">(204) 555-7734</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-md text-secondary hover:underline cursor-pointer">c.dubois@cbelite.ca</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-sm bg-surface-container px-2 py-0.5 rounded text-on-surface">MB-65104</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-tertiary-fixed-dim/20 text-on-tertiary-container font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+<span>Active</span>
+</span>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col gap-1 w-44">
+<div class="flex items-center justify-between text-body-sm">
+<span class="font-label-sm text-label-sm text-on-surface">Split 13.5%</span>
+<span class="font-data-mono text-body-sm text-on-tertiary-container font-semibold">Capped $10k / $10k</span>
+</div>
+<div class="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
+<div class="bg-on-tertiary-container h-1.5 rounded-full" style="width: 100%;"></div>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">calendar_today</span>
+<span class="font-data-mono text-label-md text-on-surface font-semibold">Jan 18</span>
+</div>
+</td>
+<td class="py-space-md px-space-lg text-right">
+<div class="flex items-center justify-end gap-space-xs">
+<button class="px-space-md py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm text-label-sm transition-colors" type="button">
+                  View
+                </button>
+<button class="px-space-md py-1 rounded-lg bg-surface-container-low hover:bg-secondary hover:text-on-secondary text-secondary font-label-sm text-label-sm transition-colors" type="button">
+                  Edit Agent
+                </button>
+</div>
+</td>
+</tr>
+<!-- Row 5: Bradley Vance -->
+<tr class="hover:bg-surface-container-low/60 transition-colors group opacity-75">
+<td class="py-space-md px-space-lg">
+<div class="flex items-center gap-space-md">
+<div class="w-10 h-10 rounded-full bg-surface-container-high text-outline flex items-center justify-center font-headline-sm text-headline-sm font-bold shadow-sm">
+                  BV
+                </div>
+<div class="flex flex-col min-w-0">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight leading-snug">Bradley Vance</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">(204) 555-1288</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-md text-on-surface-variant">b.vance@cbelite.ca</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="font-data-mono text-label-sm bg-surface-container px-2 py-0.5 rounded text-outline">MB-41209</span>
+</td>
+<td class="py-space-md px-space-md">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-container-high text-outline font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-outline"></span>
+<span>Moved</span>
+</span>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Fixed Plan</span>
+<span class="font-data-mono text-body-sm text-outline">$395.00 CAD / trans</span>
+</div>
+</td>
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-outline">calendar_today</span>
+<span class="font-data-mono text-label-md text-on-surface-variant font-medium">May 22</span>
+</div>
+</td>
+<td class="py-space-md px-space-lg text-right">
+<div class="flex items-center justify-end gap-space-xs">
+<button class="px-space-md py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm text-label-sm transition-colors" type="button">
+                  Archive
+                </button>
+<button class="px-space-md py-1 rounded-lg bg-surface-container-low hover:bg-secondary hover:text-on-secondary text-secondary font-label-sm text-label-sm transition-colors" type="button">
+                  Details
+                </button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Responsive Tablet & Mobile Card Stack (< 1024px) -->
+<div class="block lg:hidden divide-y divide-surface-container-high/40">
+<!-- Card 1 -->
+<div class="p-space-md flex flex-col gap-space-sm bg-surface-container-lowest">
+<div class="flex items-start justify-between">
+<div class="flex items-center gap-space-sm">
+<div class="w-10 h-10 rounded-full bg-secondary-fixed text-on-secondary-fixed flex items-center justify-center font-headline-sm text-headline-sm font-bold">
+              DK
+            </div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold">David Klassen</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">(204) 555-0149</span>
+</div>
+</div>
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-tertiary-fixed-dim/20 text-on-tertiary-container font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+            Active
+          </span>
+</div>
+<div class="grid grid-cols-2 gap-space-xs text-body-sm bg-surface-container-low p-space-sm rounded-lg mt-1">
+<div>
+<span class="text-on-surface-variant text-label-sm uppercase tracking-wider block font-label-sm">MLS® ID:</span>
+<span class="font-data-mono text-on-surface font-semibold">MB-92841</span>
+</div>
+<div>
+<span class="text-on-surface-variant text-label-sm uppercase tracking-wider block font-label-sm">MSC Renewal:</span>
+<span class="font-data-mono text-on-surface font-semibold">Oct 14</span>
+</div>
+<div class="col-span-2 pt-1">
+<span class="text-on-surface-variant text-label-sm uppercase tracking-wider block font-label-sm">Commission:</span>
+<span class="font-body-md text-on-surface">Split 13.5% ($8,250 / $10k cap)</span>
+<div class="w-full bg-surface-container rounded-full h-1.5 mt-1 overflow-hidden">
+<div class="bg-secondary h-1.5 rounded-full" style="width: 82.5%;"></div>
+</div>
+</div>
+</div>
+<div class="flex items-center justify-between pt-space-xs">
+<span class="font-data-mono text-label-md text-secondary truncate">d.klassen@cbelite.ca</span>
+<div class="flex gap-space-xs">
+<button class="px-space-md py-1 rounded bg-surface-container text-label-sm font-label-sm text-on-surface" type="button">View</button>
+<button class="px-space-md py-1 rounded bg-secondary text-label-sm font-label-sm text-on-secondary" type="button">Edit</button>
+</div>
+</div>
+</div>
+<!-- Card 2 -->
+<div class="p-space-md flex flex-col gap-space-sm bg-surface-container-lowest">
+<div class="flex items-start justify-between">
+<div class="flex items-center gap-space-sm">
+<div class="w-10 h-10 rounded-full bg-surface-variant text-on-surface flex items-center justify-center font-headline-sm text-headline-sm font-bold">
+              ER
+            </div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold">Elena Rostova</span>
+<span class="font-data-mono text-body-sm text-on-surface-variant">(204) 555-8319</span>
+</div>
+</div>
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-tertiary-fixed-dim/20 text-on-tertiary-container font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-on-tertiary-container"></span>
+            Active
+          </span>
+</div>
+<div class="grid grid-cols-2 gap-space-xs text-body-sm bg-surface-container-low p-space-sm rounded-lg mt-1">
+<div>
+<span class="text-on-surface-variant text-label-sm uppercase tracking-wider block font-label-sm">MLS® ID:</span>
+<span class="font-data-mono text-on-surface font-semibold">MB-88312</span>
+</div>
+<div>
+<span class="text-on-surface-variant text-label-sm uppercase tracking-wider block font-label-sm">MSC Renewal:</span>
+<span class="font-data-mono text-on-surface font-semibold">Dec 02</span>
+</div>
+<div class="col-span-2 pt-1">
+<span class="text-on-surface-variant text-label-sm uppercase tracking-wider block font-label-sm">Commission:</span>
+<span class="font-body-md text-on-surface">Fixed $395.00 CAD / trans</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-space-xs">
+<span class="font-data-mono text-label-md text-secondary truncate">e.rostova@cbelite.ca</span>
+<div class="flex gap-space-xs">
+<button class="px-space-md py-1 rounded bg-surface-container text-label-sm font-label-sm text-on-surface" type="button">View</button>
+<button class="px-space-md py-1 rounded bg-secondary text-label-sm font-label-sm text-on-secondary" type="button">Edit</button>
+</div>
+</div>
+</div>
+</div>
+<!-- Brokerage Footnote & Pagination Footer -->
+<div class="p-space-md bg-surface-container-low flex flex-col sm:flex-row items-center justify-between gap-space-sm text-body-sm text-on-surface-variant">
+<div class="flex items-center gap-space-xs">
+<span>Showing</span>
+<span class="font-data-mono text-on-surface font-semibold">1-5</span>
+<span>of</span>
+<span class="font-data-mono text-on-surface font-semibold">42</span>
+<span>agents under Manitoba Securities Commission license</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<button class="w-8 h-8 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center hover:bg-surface-container shadow-sm transition-colors" disabled="" type="button">
+<span class="material-symbols-outlined text-[16px] text-outline">chevron_left</span>
+</button>
+<span class="px-space-sm py-1 font-data-mono text-label-sm bg-secondary text-on-secondary rounded-lg">1</span>
+<button class="px-space-sm py-1 font-data-mono text-label-sm hover:bg-surface-container rounded-lg text-on-surface" type="button">2</button>
+<button class="px-space-sm py-1 font-data-mono text-label-sm hover:bg-surface-container rounded-lg text-on-surface" type="button">3</button>
+<button class="w-8 h-8 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center hover:bg-surface-container shadow-sm transition-colors" type="button">
+<span class="material-symbols-outlined text-[16px]">chevron_right</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Empty State Demonstration Container (Initially Hidden) -->
+<div class="hidden bg-surface-container-lowest rounded-xl shadow-sm p-space-xl text-center flex-col items-center justify-center min-h-[420px]" id="empty-state-container">
+<div class="w-16 h-16 rounded-full bg-surface-container-low flex items-center justify-center text-outline mb-space-md">
+<span class="material-symbols-outlined text-[36px]">person_search</span>
+</div>
+<h3 class="font-headline-md text-headline-md text-on-surface font-semibold">No agents found matching "Smith"</h3>
+<p class="font-body-md text-body-md text-on-surface-variant max-w-md mt-1 mb-space-lg">
+      No licensed broker, associate, or team member matched your query criteria across active, on hold, or transferred files.
+    </p>
+<div class="flex items-center gap-space-sm">
+<button class="px-space-md py-2 rounded-lg bg-secondary text-on-secondary font-label-md text-label-md shadow-sm hover:bg-secondary-container transition-colors" id="reset-query-btn" type="button">
+        Reset Search Query
+      </button>
+<button class="px-space-md py-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md transition-colors" id="view-all-desk-btn" type="button">
+        View All Brokerage Agents
+      </button>
+</div>
+</div>
+<!-- Add Agent Slide-Out / Modal Panel Backdrop (Simulation) -->
+<div class="hidden fixed inset-0 z-50 flex items-center justify-center bg-inverse-surface/40 backdrop-blur-xs p-space-md" id="add-agent-modal">
+<div class="bg-surface-container-lowest w-full max-w-lg rounded-xl shadow-xl overflow-hidden flex flex-col">
+<div class="p-space-lg bg-surface-container-low flex items-center justify-between">
+<div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface font-semibold">Add Licensed Agent</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Register new Manitoba real estate board licensee</p>
+</div>
+<button class="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container" id="close-modal-btn" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<div class="p-space-lg flex flex-col gap-space-md">
+<div>
+<label class="block font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant mb-1">Legal Full Name</label>
+<input class="w-full h-10 px-space-md rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-1 focus:ring-secondary" placeholder="e.g. Sarah Jenkins" type="text"/>
+</div>
+<div class="grid grid-cols-2 gap-space-md">
+<div>
+<label class="block font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant mb-1">MLS® Agent ID</label>
+<input class="w-full h-10 px-space-md rounded-lg bg-surface-container-low text-on-surface font-data-mono text-body-md focus:outline-none focus:ring-1 focus:ring-secondary" placeholder="MB-XXXXX" type="text"/>
+</div>
+<div>
+<label class="block font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant mb-1">MSC Renewal</label>
+<input class="w-full h-10 px-space-md rounded-lg bg-surface-container-low text-on-surface font-data-mono text-body-md focus:outline-none focus:ring-1 focus:ring-secondary" placeholder="e.g. Oct 14" type="text"/>
+</div>
+</div>
+<div>
+<label class="block font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant mb-1">Commission Structure</label>
+<select class="w-full h-10 px-space-md rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-1 focus:ring-secondary">
+<option>Standard Split (13.5% with $10,000 cap)</option>
+<option>Fixed Transaction Fee ($395.00 CAD / trans)</option>
+<option>Managing Partner Tier (100% Retained)</option>
+</select>
+</div>
+</div>
+<div class="p-space-md bg-surface-container-low flex justify-end gap-space-sm">
+<button class="px-space-md py-2 rounded-lg bg-surface-container text-on-surface font-label-md text-label-md hover:bg-surface-container-high transition-colors" id="cancel-modal-btn" type="button">
+          Cancel
+        </button>
+<button class="px-space-md py-2 rounded-lg bg-secondary text-on-secondary font-label-md text-label-md hover:bg-secondary-container transition-colors shadow-sm" id="save-agent-btn" type="button">
+          Save Licensee
+        </button>
+</div>
+</div>
+</div>
+<!-- Inline Simulation Script -->
+<script>
+    (function() {
+      const tabAll = document.getElementById('tab-all-agents');
+      const tabEmpty = document.getElementById('tab-empty-demo');
+      const rosterView = document.getElementById('roster-view-container');
+      const emptyState = document.getElementById('empty-state-container');
+      const searchInput = document.getElementById('search-input');
+      const clearBtn = document.getElementById('clear-filters-btn');
+      const resetQueryBtn = document.getElementById('reset-query-btn');
+      const viewAllDeskBtn = document.getElementById('view-all-desk-btn');
+      const statusFilter = document.getElementById('status-filter');
+      const planFilter = document.getElementById('plan-filter');
+      
+      const addModal = document.getElementById('add-agent-modal');
+      const addBtn = document.getElementById('add-agent-btn');
+      const closeModalBtn = document.getElementById('close-modal-btn');
+      const cancelModalBtn = document.getElementById('cancel-modal-btn');
+      const saveAgentBtn = document.getElementById('save-agent-btn');
+
+      function showRoster() {
+        tabAll.className = 'px-space-md py-1 rounded-lg text-label-md font-label-md bg-secondary text-on-secondary shadow-sm transition-all';
+        tabEmpty.className = 'px-space-md py-1 rounded-lg text-label-md font-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-all';
+        rosterView.classList.remove('hidden');
+        rosterView.classList.add('flex');
+        emptyState.classList.add('hidden');
+        emptyState.classList.remove('flex');
+      }
+
+      function showEmpty() {
+        tabEmpty.className = 'px-space-md py-1 rounded-lg text-label-md font-label-md bg-secondary text-on-secondary shadow-sm transition-all';
+        tabAll.className = 'px-space-md py-1 rounded-lg text-label-md font-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-all';
+        rosterView.classList.add('hidden');
+        rosterView.classList.remove('flex');
+        emptyState.classList.remove('hidden');
+        emptyState.classList.add('flex');
+        searchInput.value = 'Smith';
+      }
+
+      tabAll.addEventListener('click', showRoster);
+      tabEmpty.addEventListener('click', showEmpty);
+
+      clearBtn.addEventListener('click', function() {
+        searchInput.value = '';
+        statusFilter.value = 'all';
+        planFilter.value = 'all';
+        showRoster();
+      });
+
+      if (resetQueryBtn) resetQueryBtn.addEventListener('click', function() {
+        searchInput.value = '';
+        showRoster();
+      });
+
+      if (viewAllDeskBtn) viewAllDeskBtn.addEventListener('click', function() {
+        searchInput.value = '';
+        showRoster();
+      });
+
+      searchInput.addEventListener('input', function(e) {
+        if (e.target.value.toLowerCase().includes('smith')) {
+          showEmpty();
+        } else if (e.target.value.trim() === '') {
+          showRoster();
+        }
+      });
+
+      // Modal open/close handlers
+      function openModal() {
+        addModal.classList.remove('hidden');
+      }
+      function closeModal() {
+        addModal.classList.add('hidden');
+      }
+
+      addBtn.addEventListener('click', openModal);
+      closeModalBtn.addEventListener('click', closeModal);
+      cancelModalBtn.addEventListener('click', closeModal);
+      saveAgentBtn.addEventListener('click', closeModal);
+    })();
+  </script>
+</div></main></div></body></html>

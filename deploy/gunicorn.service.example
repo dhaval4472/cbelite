@@ -1,0 +1,20 @@
+[Unit]
+Description=CB Elite Brokerage Portal (Gunicorn)
+After=network.target
+
+[Service]
+User=YOUR_USER
+Group=YOUR_USER
+WorkingDirectory=/srv/cbelite
+EnvironmentFile=/srv/cbelite/.env
+ExecStart=/srv/cbelite/.venv/bin/gunicorn config.wsgi:application \
+    --bind 127.0.0.1:8000 \
+    --workers 2 \
+    --threads 2 \
+    --timeout 30 \
+    --access-logfile /var/log/cbelite/access.log \
+    --error-logfile /var/log/cbelite/error.log
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

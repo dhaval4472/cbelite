@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% block title %}Files — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Files</span>{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Files</h1>
+    <p class="text-sm text-ink-2 mt-1.5">All transaction files for the brokerage.</p>
+  </div>
+  <a href="{% url 'file_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">add</span>Add File</a>
+</header>
+
+<section class="mb-5">
+  {% url 'file_list' as file_list_url %}
+  {% include 'components/search_bar.html' with action=file_list_url %}
+</section>
+<section>{% include 'transactions/partials/file_results.html' %}</section>
+{% endblock %}

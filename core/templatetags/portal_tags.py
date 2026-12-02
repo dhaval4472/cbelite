@@ -1,0 +1,54 @@
+from django import template
+from django.utils import timezone
+
+from core.money import format_cad, format_cad_cents, format_cad_signed, format_percentage
+
+register = template.Library()
+
+
+@register.filter
+def get_item(mapping, key):
+    try:
+        return mapping[key]
+    except (KeyError, TypeError, IndexError):
+        return 0
+
+
+@register.filter
+def cad_cents(value):
+    if value is None:
+        return 'Not entered'
+    return format_cad_cents(value)
+
+
+@register.filter
+def cad_amount(value):
+    if value is None:
+        return 'Not calculated'
+    return format_cad(value)
+
+
+@register.filter
+def cad_signed(value):
+    if value is None:
+        return 'Not calculated'
+    return format_cad_signed(value)
+
+
+@register.filter
+def percentage(value):
+    if value is None:
+        return 'Not entered'
+    return f'{format_percentage(value)} %'
+
+
+@register.filter
+def display_or_default(value, default='Not entered'):
+    if value is None or value == '':
+        return default
+    return value
+
+
+@register.simple_tag
+def today():
+    return timezone.localdate().strftime('%b %-d, %Y') if hasattr(timezone, 'localdate') else ''

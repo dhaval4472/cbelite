@@ -1,0 +1,444 @@
+import calendar
+import re
+from datetime import date
+from decimal import Decimal
+
+from django import forms
+from django.conf import settings
+from django.core.exceptions import ValidationError
+
+from agents.models import AgentMonthlyDue, AgentProfile
+from agents.services import (
+    add_monthly_due, due_paid_cents, due_remaining_cents, record_due_payment,
+    update_monthly_due_amount,
+)
+from core.money import format_cad_cents, format_percentage, from_cents, to_cents
+
+INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
+SELECT = INPUT
+TEXTAREA = 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
+MONTH_CHOICES = [('', 'Month')] + [
+    (str(month), calendar.month_name[month]) for month in range(1, 13)
+]
+
+
+class PercentageInput(forms.NumberInput):
+    """Render a percentage without insignificant trailing zeros."""
+
+    def format_value(self, value):
+        if value is None or value == '':
+            return value
+        return format_percentage(value)
+
+
+class AgentAccountForm(forms.Form):
+    """Email is the username; the admin creates the initial password."""
+
+    email = forms.EmailField(
+        label='Email (used as username)',
+        widget=forms.EmailInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'name@cbelite.ca'}),
+    )
+    password1 = forms.CharField(
+        label='Password',
+        strip=False,
+        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+        help_text=(
+            f'Pilot rule set by the brokerage: {settings.AGENT_PASSWORD_MIN_DIGITS}–'
+            f'{settings.AGENT_PASSWORD_MAX_DIGITS} digits only. This rule is pending security review.'
+        ),
+    )
+    password2 = forms.CharField(
+        label='Confirm password',
+        strip=False,
+        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+    )
+
+    def clean_email(self):
+        return self.cleaned_data['email'].strip().lower()
+
+    def clean(self):
+        cleaned = super().clean()
+        p1, p2 = cleaned.get('password1'), cleaned.get('password2')
+        if p1 and p2 and p1 != p2:
+            self.add_error('password2', 'The passwords do not match.')
+        if p1:
+            pattern = rf'^\d{{{settings.AGENT_PASSWORD_MIN_DIGITS},{settings.AGENT_PASSWORD_MAX_DIGITS}}}$'
+            if not re.fullmatch(pattern, p1):
+                self.add_error(
+                    'password1',
+                    f'Use {settings.AGENT_PASSWORD_MIN_DIGITS}–'
+                    f'{settings.AGENT_PASSWORD_MAX_DIGITS} digits only.',
+                )
+        return cleaned
+
+
+class SetAgentPasswordForm(forms.Form):
+    """Admin-only password replacement. No stored password is ever displayed."""
+
+    password1 = forms.CharField(
+        label='New password', strip=False,
+        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+        help_text=(
+            f'Pilot rule set by the brokerage: {settings.AGENT_PASSWORD_MIN_DIGITS}–'
+            f'{settings.AGENT_PASSWORD_MAX_DIGITS} digits only. This rule is pending security review.'
+        ),
+    )
+    password2 = forms.CharField(
+        label='Confirm new password', strip=False,
+        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        p1, p2 = cleaned.get('password1'), cleaned.get('password2')
+        if p1 and p2 and p1 != p2:
+            self.add_error('password2', 'The passwords do not match.')
+        if p1:
+            pattern = rf'^\d{{{settings.AGENT_PASSWORD_MIN_DIGITS},{settings.AGENT_PASSWORD_MAX_DIGITS}}}$'
+            if not re.fullmatch(pattern, p1):
+                self.add_error('password1', 'Use digits only, within the configured pilot length.')
+        return cleaned
+
+
+class AgentProfileForm(forms.ModelForm):
+    fixed_fee = forms.DecimalField(
+        label='Brokerage Fee per Transaction', max_digits=12, decimal_places=2,
+        required=False, widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    monthly_fee = forms.DecimalField(
+        label='Monthly Brokerage Fee', max_digits=12, decimal_places=2,
+        required=False, widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+        help_text='Optional for Fixed or Split plans. Recorded for reference only; not used in per-file billing.',
+    )
+    annual_cap = forms.DecimalField(
+        label='Annual Brokerage Cap', max_digits=12, decimal_places=2,
+        required=False, widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    fee_after_cap = forms.DecimalField(
+        label='Fee After Cap', max_digits=12, decimal_places=2,
+        required=False, widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    split_percentage = forms.DecimalField(
+        label='Brokerage Split Percentage', max_digits=6, decimal_places=3, required=False,
+        initial=Decimal('13.500'),
+        widget=PercentageInput(attrs={'class': INPUT + ' pr-8 percentage-input', 'step': '0.001', 'min': '0', 'max': '100'}),
+    )
+    dob = forms.DateField(
+        label='Date of Birth', required=False,
+        widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+    )
+    date_joined_cb = forms.DateField(
+        label='Date Joined CB Elite', required=False,
+        widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+    )
+
+    class Meta:
+        model = AgentProfile
+        fields = [
+            'mls_id', 'first_name', 'last_name', 'dob', 'gender',
+            'cell_phone', 'emergency_number', 'address', 'city', 'postal_code',
+            'status', 'gst_no', 'date_joined_cb', 'msc_renewal_month', 'msc_renewal_day',
+            'plan',
+        ]
+        widgets = {
+            'mls_id': forms.TextInput(attrs={'class': INPUT}),
+            'first_name': forms.TextInput(attrs={'class': INPUT}),
+            'last_name': forms.TextInput(attrs={'class': INPUT}),
+            'gender': forms.Select(attrs={'class': SELECT}),
+            'cell_phone': forms.TextInput(attrs={'class': INPUT}),
+            'emergency_number': forms.TextInput(attrs={'class': INPUT}),
+            'address': forms.TextInput(attrs={'class': INPUT}),
+            'city': forms.TextInput(attrs={'class': INPUT}),
+            'postal_code': forms.TextInput(attrs={'class': INPUT}),
+            'status': forms.Select(attrs={'class': SELECT}),
+            'gst_no': forms.TextInput(attrs={'class': INPUT}),
+            'msc_renewal_month': forms.Select(attrs={'class': SELECT}, choices=MONTH_CHOICES),
+            'msc_renewal_day': forms.NumberInput(attrs={'class': INPUT, 'min': '1', 'max': '31'}),
+            'plan': forms.Select(attrs={'class': SELECT, 'data-plan-select': 'true'}),
+        }
+
+    def __init__(self, *args, require_identity=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.require_identity = require_identity
+        self.fields['gender'].required = False
+        if self.instance and self.instance.pk:
+            from core.money import from_cents
+            self.fields['fixed_fee'].initial = from_cents(self.instance.fixed_fee_cents)
+            self.fields['monthly_fee'].initial = from_cents(self.instance.monthly_fee_cents)
+            self.fields['annual_cap'].initial = from_cents(self.instance.annual_cap_cents)
+            self.fields['fee_after_cap'].initial = from_cents(self.instance.fee_after_cap_cents)
+            self.fields['split_percentage'].initial = self.instance.split_percentage
+        else:
+            self.fields['annual_cap'].initial = '10000.00'
+            self.fields['fee_after_cap'].initial = '250.00'
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.require_identity:
+            for field in ('first_name', 'last_name'):
+                if not cleaned.get(field):
+                    self.add_error(field, 'This field is required for account creation.')
+        plan = cleaned.get('plan')
+        if plan == 'fixed' and cleaned.get('fixed_fee') is None:
+            self.add_error('fixed_fee', 'Enter the brokerage fee for a Fixed plan.')
+        if plan == 'split':
+            if cleaned.get('split_percentage') is None:
+                self.add_error('split_percentage', 'Enter the brokerage split percentage.')
+            if cleaned.get('annual_cap') is None:
+                self.add_error('annual_cap', 'Enter the annual brokerage cap.')
+        return cleaned
+
+    def save_money_fields(self, commit=True):
+        from core.money import to_cents
+        agent = super().save(commit=False)
+        agent.fixed_fee_cents = to_cents(self.cleaned_data.get('fixed_fee') or 0)
+        agent.monthly_fee_cents = to_cents(self.cleaned_data.get('monthly_fee') or 0)
+        agent.annual_cap_cents = to_cents(self.cleaned_data.get('annual_cap') or 0)
+        # Preserve the configured after-cap fee when the field is not submitted.
+        fee_after = self.cleaned_data.get('fee_after_cap')
+        if fee_after is None:
+            fee_after = self.fields['fee_after_cap'].initial or 0
+        agent.fee_after_cap_cents = to_cents(fee_after)
+        agent.split_percentage = self.cleaned_data.get('split_percentage') or agent.split_percentage
+        if commit:
+            agent.save()
+            self.save_m2m()
+        return agent
+
+
+class MonthlyDueForm(forms.Form):
+    """Admin-only creation of one monthly due for one agent.
+
+    ``optional`` is used on the Add Agent page, where leaving every field blank
+    means "no first due". ``form_id`` associates the inputs with a separate
+    form element placed outside the profile form (nested forms are invalid).
+    """
+
+    period = forms.DateField(
+        label='Due month',
+        input_formats=['%Y-%m'],
+        widget=forms.DateInput(
+            format='%Y-%m', attrs={'type': 'month', 'class': INPUT},
+        ),
+    )
+    amount = forms.DecimalField(
+        label='Amount due', max_digits=12, decimal_places=2,
+        min_value=Decimal('0.01'),
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'inputmode': 'decimal', 'autocomplete': 'off',
+            'placeholder': '0.00',
+        }),
+    )
+    note = forms.CharField(
+        label='Note', required=False, max_length=200,
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'autocomplete': 'off', 'placeholder': 'Optional',
+        }),
+    )
+
+    def __init__(self, *args, agent=None, optional=False, form_id=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.agent = agent
+        self.optional = optional
+        if optional:
+            self.fields['period'].required = False
+            self.fields['amount'].required = False
+        if form_id:
+            for field in self.fields.values():
+                field.widget.attrs['form'] = form_id
+        if not self.is_bound:
+            self.initial.setdefault('period', date.today().replace(day=1))
+
+    def _submitted(self, name):
+        return (self.data.get(self.add_prefix(name)) or '').strip()
+
+    @property
+    def is_empty(self):
+        """True when the optional first-due fields were left fully blank."""
+        if not self.is_bound:
+            return True
+        return not any(self._submitted(name) for name in ('period', 'amount', 'note'))
+
+    def clean_period(self):
+        period = self.cleaned_data.get('period')
+        return period.replace(day=1) if period else period
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.optional and self.is_empty:
+            return cleaned
+        period = cleaned.get('period')
+        amount = cleaned.get('amount')
+        if self.optional:
+            if period is None:
+                self.add_error('period', 'Choose the month this due covers.')
+            if amount is None:
+                self.add_error('amount', 'Enter the amount due.')
+        if period and self.agent is not None:
+            if AgentMonthlyDue.objects.filter(agent=self.agent, period=period).exists():
+                self.add_error(
+                    'period', f'A monthly due already exists for {period:%B %Y}.',
+                )
+        return cleaned
+
+    def save(self, agent=None, actor=None):
+        return add_monthly_due(
+            agent=agent or self.agent,
+            period=self.cleaned_data['period'],
+            amount_cents=to_cents(self.cleaned_data['amount']),
+            note=self.cleaned_data.get('note') or '',
+            actor=actor,
+        )
+
+
+class MonthlyDuePaymentForm(forms.Form):
+    """Record one full or partial payment against a monthly due."""
+
+    amount = forms.DecimalField(
+        label='Payment amount', max_digits=12, decimal_places=2,
+        min_value=Decimal('0.01'),
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'inputmode': 'decimal', 'autocomplete': 'off',
+            'placeholder': '0.00',
+        }),
+    )
+    received_on = forms.DateField(
+        label='Received on',
+        widget=forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
+    )
+    note = forms.CharField(
+        label='Note', required=False, max_length=200,
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'autocomplete': 'off', 'placeholder': 'Optional',
+        }),
+    )
+
+    def __init__(self, *args, due=None, form_id=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.due = due
+        if form_id:
+            for field in self.fields.values():
+                field.widget.attrs['form'] = form_id
+        if not self.is_bound:
+            self.initial.setdefault('received_on', date.today())
+
+    def clean_amount(self):
+        amount = self.cleaned_data['amount']
+        if self.due is not None:
+            remaining = due_remaining_cents(self.due)
+            if amount > from_cents(remaining):
+                raise ValidationError(
+                    'The payment cannot exceed the remaining balance of '
+                    f'{format_cad_cents(remaining)}.'
+                )
+        return amount
+
+    def save(self, actor=None):
+        return record_due_payment(
+            due=self.due,
+            amount_cents=to_cents(self.cleaned_data['amount']),
+            received_on=self.cleaned_data['received_on'],
+            note=self.cleaned_data.get('note') or '',
+            actor=actor,
+        )
+
+
+class MonthlyDueQuickForm(forms.Form):
+    """Fast list-row form: the month comes from the shared month picker."""
+
+    period = forms.DateField(input_formats=['%Y-%m'], widget=forms.HiddenInput)
+    amount = forms.DecimalField(
+        label='Amount due', max_digits=12, decimal_places=2,
+        min_value=Decimal('0.01'),
+    )
+
+    def __init__(self, *args, agent=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.agent = agent
+
+    def clean_period(self):
+        period = self.cleaned_data.get('period')
+        return period.replace(day=1) if period else period
+
+    def clean(self):
+        cleaned = super().clean()
+        period = cleaned.get('period')
+        if period and self.agent is not None:
+            if AgentMonthlyDue.objects.filter(agent=self.agent, period=period).exists():
+                self.add_error(
+                    'period', f'A monthly due already exists for {period:%B %Y}.',
+                )
+        return cleaned
+
+    def save(self, agent=None, actor=None):
+        return add_monthly_due(
+            agent=agent or self.agent,
+            period=self.cleaned_data['period'],
+            amount_cents=to_cents(self.cleaned_data['amount']),
+            actor=actor,
+        )
+
+
+class MonthlyDueReceivedForm(forms.Form):
+    """Mark the whole remaining balance of one due as received."""
+
+    received_on = forms.DateField(
+        label='Received on',
+        widget=forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
+    )
+
+    def __init__(self, *args, due=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.due = due
+        if not self.is_bound:
+            self.initial.setdefault('received_on', date.today())
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.due is not None and due_remaining_cents(self.due) <= 0:
+            raise ValidationError('This due is already paid.')
+        return cleaned
+
+    def save(self, actor=None):
+        return record_due_payment(
+            due=self.due,
+            amount_cents=due_remaining_cents(self.due),
+            received_on=self.cleaned_data['received_on'],
+            note='',
+            actor=actor,
+        )
+
+
+class MonthlyDueAmountEditForm(forms.Form):
+    """Correct an unpaid due amount; locked once money has been received."""
+
+    amount = forms.DecimalField(
+        label='Due amount', max_digits=12, decimal_places=2,
+        min_value=Decimal('0.01'),
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'inputmode': 'decimal', 'autocomplete': 'off',
+            'placeholder': '0.00',
+        }),
+    )
+
+    def __init__(self, *args, due=None, form_id=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.due = due
+        if form_id:
+            for field in self.fields.values():
+                field.widget.attrs['form'] = form_id
+        if not self.is_bound and due is not None:
+            self.initial.setdefault('amount', from_cents(due.amount_cents))
+
+    def clean_amount(self):
+        amount = self.cleaned_data['amount']
+        if self.due is not None and due_paid_cents(self.due):
+            raise ValidationError(
+                'The amount cannot be changed after a payment has been recorded.'
+            )
+        return amount
+
+    def save(self, actor=None):
+        return update_monthly_due_amount(
+            self.due, to_cents(self.cleaned_data['amount']), actor=actor,
+        )

@@ -1,0 +1,72 @@
+{% load portal_tags %}
+<div class="space-y-1.5">
+  {% if agent.due_ledger.focus_row %}
+    {% with row=agent.due_ledger.focus_row %}
+      <div class="flex items-center justify-between gap-2">
+        <span class="num text-sm font-semibold">{{ row.amount|cad_amount }}</span>
+        {% if row.status == 'paid' %}
+          <span class="badge badge-active">Paid</span>
+        {% elif row.status == 'part_paid' %}
+          <span class="badge badge-pending">Part paid</span>
+        {% else %}
+          <span class="badge badge-neutral">Unpaid</span>
+        {% endif %}
+      </div>
+      {% if row.status == 'paid' %}
+        <p class="text-[11px] font-semibold text-emerald-700">
+          <span class="material-symbols-outlined text-[14px] align-[-3px]">check_circle</span>
+          {{ row.paid|cad_amount }} received{% if row.last_payment_on %} {{ row.last_payment_on|date:'d M Y' }}{% endif %}
+        </p>
+      {% else %}
+        {% if row.paid_cents %}
+          <p class="text-[11px] text-ink-2"><span class="num font-semibold">{{ row.remaining|cad_amount }}</span> still due</p>
+        {% endif %}
+        <form method="post" action="{% url 'agent_list' %}" class="flex flex-wrap items-center gap-1.5">
+          {% csrf_token %}
+          <input type="hidden" name="agent" value="{{ agent.pk }}">
+          <input type="hidden" name="due_action" value="pay">
+          <input type="hidden" name="due" value="{{ row.due.pk }}">
+          <input type="hidden" name="q" value="{{ q }}">
+          <input type="hidden" name="status" value="{{ status }}">
+          <input type="hidden" name="page" value="{{ page_obj.number }}">
+          <input type="hidden" name="due_month" value="{{ due_month_value }}">
+          <input type="date" name="received_on" aria-label="Date received from {{ agent.full_name }}" class="h-8 w-[128px] px-2 rounded-md border border-line-strong bg-white text-xs text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none" value="{% if bound_due_agent_pk == agent.pk and bound_due_action == 'pay' %}{{ bound_due_form.received_on.value|default:'' }}{% else %}{% now 'Y-m-d' %}{% endif %}">
+          <button type="submit" class="btn btn-primary btn-sm" aria-label="Mark {{ row.remaining|cad_amount }} received from {{ agent.full_name }} for {{ row.period_label }}">Mark received</button>
+        </form>
+        <p class="text-[11px] text-ink-3">Records {{ row.remaining|cad_amount }} for {{ row.period_label }}</p>
+      {% endif %}
+    {% endwith %}
+  {% else %}
+    <p class="text-[11px] text-ink-3">No due set for {{ due_month_label }}</p>
+    <form method="post" action="{% url 'agent_list' %}" class="flex flex-wrap items-center gap-1.5">
+      {% csrf_token %}
+      <input type="hidden" name="agent" value="{{ agent.pk }}">
+      <input type="hidden" name="due_action" value="add">
+      <input type="hidden" name="period" value="{{ due_month_value }}">
+      <input type="hidden" name="q" value="{{ q }}">
+      <input type="hidden" name="status" value="{{ status }}">
+      <input type="hidden" name="page" value="{{ page_obj.number }}">
+      <input type="hidden" name="due_month" value="{{ due_month_value }}">
+      <div class="relative">
+        <span class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs text-ink-3">$</span>
+        <input type="text" name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-label="Monthly due amount for {{ agent.full_name }}" class="h-8 w-[104px] pl-5 pr-2 rounded-md border border-line-strong bg-white text-xs text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none" value="{% if bound_due_agent_pk == agent.pk and bound_due_action == 'add' %}{{ bound_due_form.amount.value|default:'' }}{% endif %}">
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm" aria-label="Set {{ due_month_label }} due for {{ agent.full_name }}">Set due</button>
+    </form>
+  {% endif %}
+  {% if agent.due_ledger.earlier_outstanding_cents %}
+    <p class="text-[11px] text-ink-2">Earlier outstanding: <span class="num font-semibold">{{ agent.due_ledger.earlier_outstanding|cad_amount }}</span></p>
+  {% endif %}
+  {% if bound_due_agent_pk == agent.pk %}
+    <div role="alert">
+      {% if bound_due_action == 'pay' %}
+        {% for error in bound_due_form.received_on.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% for error in bound_due_form.non_field_errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      {% else %}
+        {% for error in bound_due_form.period.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% for error in bound_due_form.amount.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% for error in bound_due_form.non_field_errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      {% endif %}
+    </div>
+  {% endif %}
+</div>

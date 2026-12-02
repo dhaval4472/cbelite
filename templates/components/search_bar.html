@@ -1,0 +1,26 @@
+<form method="get" action="{{ action }}" class="flex flex-wrap items-center gap-3"
+      hx-get="{{ action }}" hx-target="#results" hx-select="#results" hx-swap="outerHTML"
+      hx-trigger="input changed delay:250ms from:#search-input, change from:#status-filter"
+      hx-indicator="#search-indicator">
+  <div class="relative flex-1 min-w-[220px]">
+    <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px] pointer-events-none">search</span>
+    <input id="search-input" type="search" name="q" value="{{ q|default:'' }}"
+           aria-label="{{ placeholder|default:'Search' }}"
+           placeholder="{{ placeholder|default:'Search by file number or address' }}"
+           class="w-full h-10 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+  </div>
+  {% if status_choices %}
+    <select id="status-filter" name="status" aria-label="Filter by status" class="h-10 px-3 pr-8 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:outline-none">
+      <option value="">All statuses</option>
+      {% for value, label in status_choices %}
+        <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  {% endif %}
+  {% if due_month_value %}<input type="hidden" name="due_month" value="{{ due_month_value }}">{% endif %}
+  <button type="submit" class="btn btn-secondary">Search</button>
+  <span id="search-indicator" class="htmx-indicator items-center gap-1.5 text-xs text-accent" role="status">
+    <span class="material-symbols-outlined text-[16px]">sync</span>Searching…
+  </span>
+  {% if q or status %}<a class="btn btn-ghost" href="{{ action }}{% if due_month_value %}?due_month={{ due_month_value }}{% endif %}">Clear filters</a>{% endif %}
+</form>

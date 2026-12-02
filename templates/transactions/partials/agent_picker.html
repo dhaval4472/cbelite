@@ -1,0 +1,16 @@
+{% comment %}Searchable agent picker. Expects field, search_id, label and hint.{% endcomment %}
+<div class="min-w-0">
+  <label class="field-label" for="{{ field.id_for_label }}">{{ label }}</label>
+  <div class="relative" data-typeahead data-agent-combo>
+    <div class="flex gap-2">
+      <input id="{{ search_id }}" type="search" class="w-full h-9 px-3 rounded-md border border-line bg-inset text-sm focus:border-accent focus:outline-none"
+             placeholder="Search agents by name or email" autocomplete="off"
+             data-combo-search data-target="{{ field.id_for_label }}" aria-label="Search agents for {{ label }}">
+      <button type="button" class="btn btn-secondary btn-sm shrink-0 hidden" data-combo-clear="{{ search_id }}">Clear</button>
+    </div>
+    <div class="typeahead-menu hidden" data-typeahead-menu></div>
+  </div>
+  {{ field }}
+  <p class="field-hint">{{ hint }}</p>
+  {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+</div>

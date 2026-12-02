@@ -1,0 +1,80 @@
+# CB Elite Brokerage Portal — requirements
+
+## Confirmed scope
+
+### Platform
+- Python 3.12, Django 5.2 LTS (pinned to the latest compatible security patch at implementation: 5.2.19), SQLite for the pilot, Django ORM/migrations/forms/auth/sessions, Django Templates, Tailwind CSS with a reproducible local build, HTMX for small interactive improvements, vanilla JS for progressive enhancement.
+- Deployable later on Ubuntu ARM / Oracle Cloud with Gunicorn, Nginx, systemd and Let's Encrypt. Not deployed publicly as part of this work.
+- No React/Next.js, separate REST frontend, Redis, Celery, Docker, paid services, Vero/QuickBooks integrations, uploads, SMS, push notifications or payments.
+
+### Users and access
+- Custom user model with email login, case-insensitive uniqueness, explicit Admin/Agent roles, hashed passwords, session auth, CSRF, POST-only logout, DB-backed login throttling and safe redirects. No public registration.
+- Separate `/admin-login/` and `/agent-login/`; each checks the correct role.
+- A custom brokerage dashboard is the primary UI. Django admin is optional and disabled unless `TECH_ADMIN_ENABLED=true`.
+- Admins manage agents, files, contacts, billing and set/replace agent passwords.
+- Agents see only their assigned files, contacts attached to those files and billing for those files; they can change only their own Status (Active, Moved, On Hold). Moved/On Hold do not disable login or hide agents from file selection.
+- **Pilot password rule:** agent passwords must be 4–12 digits, configurable via `AGENT_PASSWORD_MIN_DIGITS` / `AGENT_PASSWORD_MAX_DIGITS`. Passwords are never stored in plaintext, revealed, logged or emailed. **This rule needs a security review before public production use.**
+
+### Agents
+- Fields: MLS ID (replaces Internal ID), First/Last Name, Date of Birth, Gender, Email (username), admin-created password, Cell Phone, Emergency Number (optional), Address, City, Status, GST No., Date Joined CB Elite, MSC Renewal day and month only (no year; real month/day combinations validated).
+- Excluded fields: DBA Name, Home Phone, Office Phone, Default Phone, Member ID, Contract Anniversary, Region Anniversary.
+- Identifiers and phone numbers are strings. Email, first name and last name are required for account creation; other profile fields are optional rather than silently required.
+- Search by name or email (also MLS ID), status filter, pagination.
+
+### Commission plans
+- One selected plan per agent: Fixed (admin-entered brokerage fee per transaction) or Split (brokerage percentage default 13.5%, annual cap default $10,000, after-cap fee $250 per transaction).
+- Cap tracks accumulated brokerage **percentage charges**, not sale value/total agent commission/transaction count.
+- Confirmed: $10,000 base × 13.5% = $1,350 charge and $1,350 cap contribution.
+- Confirmed: $9,000 prior + $270 (13.5% of $2,000) = $9,270 accumulated; $730 remaining. The incorrect `$1,350 × ...` / “13.5% of the $1,000 cap balance” calculation is not used.
+- Effective-dated plan history preserves historical terms. UI shows selected plan, applicable rate/fee, cap, accumulated contributions, remaining cap and after-cap fee.
+
+### Files
+- Immutable concurrency-safe file number `CBE-000001`, separate from MLS No.
+- Admin create/edit; fields: Assigned Agent (searchable dropdown, “Full Name — Email”, search by name/email), Status (Active/Pending/Sold/Void), Type (Residential/Condo/Commercial), MLS No., Address, City, Postal Code, Representation (Buyer/Seller/Dual).
+- Conditional fields: Buyer → Offer/condition-removal/possession dates. Seller or Dual → List Date, Offer/condition-removal/possession dates, Date Cheque Received, Cheque Amount, Date Cheque Deposited. Server-side validation plus browser enhancement. Changing representation never erases saved data.
+- Excluded: Office, second property type, Country, Province.
+- Admin file list: search by file number/address, status filter, pagination, empty/no-results states, preserved parameters. Agent list is scoped before filtering, search and pagination.
+- Open file: address as heading, file number secondary, status badge, back link, exactly three tabs (Details / Contacts / Billing). Details maps Listing Agent → assigned agent, Listing Type → representation (provisional label), Contract Status → file status, Property Type → existing Type field. Expected Agent Payout is a money amount editable only in the inline Edit Details form and displayed as CAD on the Details tab. Comments, Sale Price, Trust Balance and Payout Date are admin-editable on both the Add/Edit File form and the Details tab, sharing the same stored fields. Sale Price, Trust Balance and Expected Agent Payout are stored as integer cents; Payout Date is a date; comments are escaped.
+
+### Contacts
+- Reusable address book with roles stored on the file-contact relation. Roles: Seller, Buyer, Dual, Lawyer — Buyer Side, Lawyer — Seller Side, Lawyer — Dual, Opposite Brokerage.
+- Fields: First/Last Name, Company, Address, City, Country, Province, Postal Code, Phone, Mobile, Email. Company-only contacts are valid.
+- Excluded: Pay To, Address 2, Track, Best Contacts, Note, Side, EIN.
+- Admin can add multiple contacts, create new ones or select existing ones, search by name/company/email, and edit with an explicit scope: this file only (default) versus reusable address-book contact. Other files' snapshots are never silently changed. Agents see only contacts on their files.
+
+### Billing
+- Sections: Buyer Side, Seller Side, Office Breakdown.
+- Buyer/Seller: Agent Brokerage selected from contacts attached to the file, commission mode `%` or `$`, entered value, server-calculated commission, GST 5%, total including GST. For `$`: GST = amount × 5%, total = amount + GST.
+- Percentage base is an explicit config setting, unset initially. If unset or missing an amount, the UI shows an incomplete state instead of inventing a total.
+- Office Breakdown is one combined section (not per-side): Total Commission (inc GST), Office Split (inc GST) and Final Pay. It uses only the represented side(s) of the file, merging both for Dual, and applies the assigned agent's effective plan. Split plans charge the plan percentage of the represented total including GST; Fixed plans charge the fixed fee once per file. The percentage charge stops at the annual cap, a crossing file is prorated to the cap plus the after-cap fee, and later files use that fee. Cap figures are illustrative only. Saving a billing draft stores per-file draft figures; the admin agent page totals them across all files. Drafts/previews only; no finalization while policies are unset, no cap posting on draft save, no payment execution. A manual Payout Date is not a payment.
+
+### Financial accuracy and history
+- `Decimal` everywhere for authoritative math; integer cents storage; `ROUND_HALF_UP` to 2 decimals (implementation choice pending accountant confirmation). No float SUMs and no JS financial authority.
+- Draft view/save never touches cap progress. Posting is idempotent, cannot duplicate charges, uses reversals/adjustments for corrections and cannot overshoot a cap. Writes use `IMMEDIATE` transactions plus DB constraints/conditional updates because SQLite doesn't provide row locks via `select_for_update()`.
+- Draft and ledger history retain plan and calculation inputs. Payout, GST, commission and deposit records remain separate.
+
+### Security, UX and operations
+- CSRF, POST-only mutations, allowlisted form fields, role/object permissions, escaped templates, env-based secrets, DEBUG off in production, allowed hosts/HTTPS settings, login throttling, audit history without secrets.
+- Secrets, virtualenvs, DB/backups and personal data are gitignored. SQLite lives on local disk (not NAS); `backup_db` uses SQLite's supported backup API. Restore steps documented in README.
+- Fictional demo data only via explicit `demo_data --confirm`; never automatic at startup.
+
+## Unresolved business decisions — deliberately not guessed
+
+These are configured in `core.models.BusinessConfig` and block final posting until explicitly set:
+
+1. **Percentage commission base** — Sale Price or manually entered base. Unset initially.
+2. **“Agent Split” meaning** — retained agent earnings or brokerage deduction.
+3. **GST treatment of final agent payable** — included in or excluded from Total Payable.
+4. **Side applicability** — Buyer only, Seller only or both (including Dual).
+5. **Annual cap reset** — calendar year or joining anniversary.
+6. **Date determining cap period** for a transaction.
+7. **Cap-crossing transaction treatment** — prorated contribution or flat $250 fee.
+8. **Whether the $250 after-cap fee applies to the same crossing transaction.**
+9. **Dual files** — one transaction or two sides for fee purposes.
+10. **Shared-contact edit historical scope** — implemented with an explicit choice; broker must confirm the default (currently this-file-only).
+11. **Pilot password rule (4–12 digits)** — requires security review before public production use.
+
+For the Office Breakdown preview only, the broker has confirmed items 2, 7 and 8 as: the split is a brokerage deduction from the represented side(s) including GST; a crossing file is prorated to the cap plus $250 on that same file; and after the cap each file is charged $250. These rules are not posted to the cap ledger, and the config flags still gate final posting.
+
+## Verification status
+System checks, migrations, tests, static build/collection, backup/restore and HTTP smoke checks were run locally. See README and the final handoff report for commands and results. Browser-based visual verification was not available in this environment.

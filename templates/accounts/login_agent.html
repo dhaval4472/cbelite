@@ -1,0 +1,62 @@
+{% extends 'auth_base.html' %}
+{% block title %}Agent sign in — CB Elite{% endblock %}
+{% block content %}
+<div class="min-h-[calc(100vh-220px)] grid lg:grid-cols-2 gap-8 lg:gap-12 items-center">
+  <section class="hidden lg:flex flex-col justify-center">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-lg bg-navy-900 text-white grid place-items-center font-bold">CB</div>
+      <div><p class="font-semibold">CB Elite</p><p class="text-xs text-ink-2">Brokerage Portal</p></div>
+    </div>
+    <h2 class="mt-10 text-3xl font-semibold tracking-tight leading-tight">Your files, contacts and billing — without the phone calls.</h2>
+    <p class="mt-4 text-sm text-ink-2 max-w-md leading-6">Sign in to see only the transaction files assigned to you and the information your brokerage has recorded.</p>
+    <div class="mt-8 space-y-4 max-w-md">
+      <div class="flex gap-3"><span class="material-symbols-outlined text-accent text-[20px]">topic</span><div><p class="text-sm font-semibold">Assigned files</p><p class="text-xs text-ink-2">Search and open only your own files.</p></div></div>
+      <div class="flex gap-3"><span class="material-symbols-outlined text-accent text-[20px]">group</span><div><p class="text-sm font-semibold">File contacts</p><p class="text-xs text-ink-2">See the people involved in each transaction.</p></div></div>
+      <div class="flex gap-3"><span class="material-symbols-outlined text-accent text-[20px]">person</span><div><p class="text-sm font-semibold">Your profile</p><p class="text-xs text-ink-2">Update only your own profile status.</p></div></div>
+    </div>
+  </section>
+
+  <section class="card w-full max-w-md mx-auto lg:mx-0 p-6 md:p-8 shadow-panel">
+    <div class="flex items-center gap-2 mb-6 lg:hidden">
+      <div class="w-8 h-8 rounded-md bg-navy-900 text-white grid place-items-center text-xs font-bold">CB</div>
+      <div><p class="text-sm font-semibold">CB Elite</p><p class="text-[11px] text-ink-2">Brokerage Portal</p></div>
+    </div>
+    <h1 class="text-2xl font-semibold tracking-tight">Agent sign in</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Access your assigned transaction files and related information.</p>
+
+    {% if form.non_field_errors %}
+      <div class="notice notice-warn mt-5" role="alert">
+        <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+        <div>{% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}</div>
+      </div>
+    {% endif %}
+
+    <form method="post" class="mt-6 space-y-5" data-login-form>
+      {% csrf_token %}
+      <div>
+        <label class="field-label" for="{{ form.email.id_for_label }}">Email</label>
+        <div class="relative">
+          <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px]">alternate_email</span>
+          {{ form.email }}
+        </div>
+        {% for error in form.email.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      </div>
+      <div>
+        <label class="field-label" for="{{ form.password.id_for_label }}">Password</label>
+        <div class="relative">
+          <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px]">lock</span>
+          {{ form.password }}
+          <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-ink-2 hover:text-accent px-2 py-1" data-password-toggle aria-label="Show password">Show</button>
+        </div>
+        <p class="field-hint">Agent passwords use the brokerage pilot rule: 4–12 digits.</p>
+        {% for error in form.password.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      </div>
+      <button type="submit" class="btn btn-primary btn-block btn-lg" data-submit-button><span data-submit-label>Sign In</span></button>
+    </form>
+    <p class="mt-5 text-xs text-ink-3">Your account is created by your brokerage administrator.</p>
+    <div class="mt-5 pt-5 border-t border-line text-center text-xs">
+      <span class="text-ink-2">Brokerage administrator? </span><a href="{% url 'admin_login' %}" class="font-semibold text-accent hover:underline">Admin Sign In</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

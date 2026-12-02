@@ -1,0 +1,25 @@
+from django.conf import settings
+from django.contrib import admin
+from django.urls import include, path
+
+from core import views as core_views
+
+urlpatterns = [
+    path('', core_views.home, name='home'),
+    path('admin-login/', include('accounts.urls_admin_login')),
+    path('agent-login/', include('accounts.urls_agent_login')),
+    path('logout/', core_views.logout_view, name='logout'),
+    path('overview/', include('core.urls_overview')),
+    path('file-suggestions/', core_views.file_suggestions, name='file_suggestions'),
+    path('address-suggestions/', core_views.address_suggestions, name='address_suggestions'),
+    path('agents/', include('agents.urls')),
+    path('files/<int:pk>/contacts/', include('contacts.urls')),
+    path('files/<int:pk>/billing/', include('billing.urls')),
+    path('files/', include('transactions.urls')),
+    path('my-files/', include('transactions.urls_agent')),
+    path('my-profile/', include('accounts.urls_profile')),
+    path('health/', core_views.health, name='health'),
+]
+
+if settings.TECH_ADMIN_ENABLED:
+    urlpatterns += [path('django-admin/', admin.site.urls)]

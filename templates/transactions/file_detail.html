@@ -1,0 +1,217 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}{{ file.address }} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% if read_only %}{% url 'agent_files' %}{% else %}{% url 'file_list' %}{% endif %}">{% if read_only %}My Files{% else %}Files{% endif %}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="num font-semibold text-accent">{{ file.file_number }}</span>
+{% endblock %}
+{% block content %}
+<a href="{% if read_only %}{% url 'agent_files' %}{% else %}{% url 'file_list' %}{% endif %}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2 hover:text-accent mb-4">
+  <span class="material-symbols-outlined text-[16px]">arrow_back</span>Back to {% if read_only %}My Files{% else %}Files{% endif %}
+</a>
+
+<div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved changes. Save or cancel before leaving this page.</span></div>
+
+<header class="flex flex-wrap items-start justify-between gap-4 mb-5">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">{{ file.address }}</h1>
+    <div class="flex flex-wrap items-center gap-2.5 mt-2">
+      <span class="file-id-chip num text-xs px-2 py-1 rounded border border-line bg-inset text-ink-2">{{ file.file_number }}</span>
+      {% include 'components/status_badge.html' with status=file.status %}
+      <span class="inline-flex items-center gap-1 text-xs text-ink-2">
+        <span class="font-semibold">Sale Price:</span>
+        <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>
+      </span>
+      {% if read_only %}<span class="text-[11px] text-ink-3">Read-only view</span>{% endif %}
+    </div>
+  </div>
+  {% if not read_only %}
+    <div class="flex flex-wrap items-center gap-2">
+      {% if not billing_accessible %}
+        <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-line bg-inset text-[11px] text-ink-2">
+          <span class="material-symbols-outlined text-[14px]">lock</span>Billing locked
+        </span>
+      {% endif %}
+      {% if file.status == 'pending' %}
+        <form method="post" action="{% url 'file_finalize' pk=file.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">task_alt</span>Finalize for Billing</button>
+        </form>
+      {% endif %}
+      <a href="{% url 'file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit File</a>
+    </div>
+  {% endif %}
+</header>
+
+<nav class="tabs" aria-label="File sections">
+  <a class="tab {% if tab == 'details' %}tab-active{% endif %}" href="?tab=details" {% if tab == 'details' %}aria-current="page"{% endif %}>Details</a>
+  <a class="tab {% if tab == 'contacts' %}tab-active{% endif %}" href="?tab=contacts" {% if tab == 'contacts' %}aria-current="page"{% endif %}>Contacts</a>
+  {% if billing_accessible %}
+    <a class="tab {% if tab == 'billing' %}tab-active{% endif %}" href="?tab=billing" {% if tab == 'billing' %}aria-current="page"{% endif %}>Billing</a>
+  {% endif %}
+</nav>
+
+{% if tab == 'details' %}
+  <section class="card overflow-hidden">
+    <div class="card-head">
+      <div><h2 class="section-title">File details</h2><p class="section-hint">Recorded information for this transaction.</p></div>
+      {% if not read_only and not details_editing %}
+        <a class="btn btn-secondary btn-sm" href="?tab=details&edit=1"><span class="material-symbols-outlined text-[16px]">edit</span>Edit Details</a>
+      {% endif %}
+    </div>
+    <div class="card-body">
+      {% if details_editing %}
+        {% for error in details_form.non_field_errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        <form method="post" action="{% url 'file_details_update' pk=file.pk %}" data-dirty-form class="grid md:grid-cols-2 gap-x-8 gap-y-5">
+          {% csrf_token %}
+          <div>{% include 'components/form_field.html' with field=details_form.sale_price %}</div>
+          <div>{% include 'components/form_field.html' with field=details_form.list_price %}</div>
+          <div>{% include 'components/form_field.html' with field=details_form.expected_agent_payout %}</div>
+          <div>{% include 'components/form_field.html' with field=details_form.payout_date %}</div>
+          <div class="md:col-span-2">{% include 'components/form_field.html' with field=details_form.comments %}</div>
+          <div class="md:col-span-2 flex justify-end gap-2 border-t border-line pt-4">
+            <a href="?tab=details" class="btn btn-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Details</span></button>
+          </div>
+        </form>
+        <p class="field-hint mt-4">Expected Agent Payout is stored as a money amount and is separate from Payout Date.</p>
+      {% else %}
+        <dl class="grid md:grid-cols-2 gap-x-8">
+          <div class="detail-row"><dt>MLS No.</dt><dd class="detail-value">{{ file.mls_no|display_or_default }}</dd></div>
+          <div class="detail-row"><dt>Assigned Agent(s)</dt><dd class="detail-value">{{ file.assigned_agents_label }}{% if file.representation == 'dual' and file.dual_agent_mode == 'different' %}<span class="block text-[11px] text-ink-3">{{ file.get_dual_agent_mode_display }}</span>{% endif %}</dd></div>
+          <div class="detail-row"><dt>Listing Type</dt><dd class="detail-value">{{ file.get_representation_display }} <span class="text-[10px] text-ink-3">(provisional mapping)</span></dd></div>
+          <div class="detail-row"><dt>Property Type</dt><dd class="detail-value">{{ file.get_type_display }}</dd></div>
+          <div class="detail-row md:col-span-2"><dt>Internal Comments</dt><dd class="detail-value whitespace-pre-wrap">{{ file.comments|display_or_default }}</dd></div>
+          <div class="detail-row"><dt>Sale Price</dt><dd class="detail-value num">{{ file.sale_price_cents|cad_cents }}</dd></div>
+          <div class="detail-row"><dt>List Price</dt><dd class="detail-value num">{{ file.list_price_cents|cad_cents }}</dd></div>
+          <div class="detail-row"><dt>Contract Status</dt><dd class="detail-value">{{ file.get_status_display }}</dd></div>
+          <div class="detail-row"><dt>Payout Date</dt><dd class="detail-value">{{ file.payout_date|default:'Not entered' }}</dd></div>
+          <div class="detail-row"><dt>Expected Agent Payout</dt><dd class="detail-value num">{{ file.expected_agent_payout_cents|cad_cents }}</dd></div>
+        </dl>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if file.representation != 'buyer' %}
+    <section class="card overflow-hidden mt-6">
+      <div class="card-head bg-inset">
+        <div><h2 class="section-title">Trust balance record</h2><p class="section-hint">Cheque deposit and balance tracking. Deposited dates turn green once recorded.</p></div>
+        {% if not read_only and not trust_editing %}
+          <a class="btn btn-secondary btn-sm" href="?tab=details&trust_edit=1"><span class="material-symbols-outlined text-[16px]">edit</span>Edit Record</a>
+        {% endif %}
+      </div>
+      <div class="card-body{% if not trust_editing %} !p-0{% endif %}">
+        {% if trust_editing %}
+          {% for error in trust_form.non_field_errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          <form method="post" action="{% url 'trust_record_update' pk=file.pk %}" data-dirty-form class="grid md:grid-cols-2 gap-x-6 gap-y-5">
+            {% csrf_token %}
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_form.trust_balance %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_form.date_cheque_received %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_form.date_cheque_deposited %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_form.balance %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_form.balance_received_date %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_form.balance_deposited_date %}</div>
+            <div class="md:col-span-2 flex justify-end gap-2 border-t border-line pt-4">
+              <a href="?tab=details" class="btn btn-secondary">Cancel</a>
+              <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Record</span></button>
+            </div>
+          </form>
+        {% else %}
+          <div class="px-5 py-4 border-b border-line">
+            <div class="max-w-sm">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust balance</p>
+              <p class="num text-lg font-semibold mt-0.5">{{ file.trust_balance_cents|cad_cents }}</p>
+            </div>
+            <div class="mt-4 grid sm:grid-cols-2 gap-x-6 gap-y-3">
+              <div>
+                <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust date cheque received</p>
+                <p class="text-sm font-medium mt-0.5">{{ file.date_cheque_received|default:'Not entered' }}</p>
+              </div>
+              <div>
+                <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust date cheque deposited</p>
+                {% if file.date_cheque_deposited %}
+                  <p class="text-sm font-semibold mt-0.5 text-emerald-700">{{ file.date_cheque_deposited }}</p>
+                  <p class="text-[11px] font-semibold text-emerald-700 mt-0.5">Deposited</p>
+                {% else %}
+                  <p class="text-sm text-ink-3 mt-0.5">Not deposited</p>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+          <div class="px-5 py-4">
+            <div class="max-w-sm">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Balance</p>
+              <p class="num text-lg font-semibold mt-0.5">{{ file.balance_cents|cad_cents }}</p>
+            </div>
+            <div class="mt-4 grid sm:grid-cols-2 gap-x-6 gap-y-3">
+              <div>
+                <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Balance received date</p>
+                <p class="text-sm font-medium mt-0.5">{{ file.balance_received_date|default:'Not entered' }}</p>
+              </div>
+              <div>
+                <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Balance deposited date</p>
+                {% if file.balance_deposited_date %}
+                  <p class="text-sm font-semibold mt-0.5 text-emerald-700">{{ file.balance_deposited_date }}</p>
+                  <p class="text-[11px] font-semibold text-emerald-700 mt-0.5">Deposited</p>
+                {% else %}
+                  <p class="text-sm text-ink-3 mt-0.5">Not deposited</p>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+
+  <section class="mt-6">
+    <div class="flex items-center justify-between gap-3 mb-3">
+      <div><h2 class="section-title">Contacts on this file</h2><p class="section-hint">Also available in the Contacts tab.</p></div>
+      {% if not read_only %}
+        <a href="{% url 'file_contact_add' pk=file.pk %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">person_add</span>Add Contact</a>
+      {% endif %}
+    </div>
+    {% if file_contacts %}
+      <div class="grid md:grid-cols-2 gap-3">
+        {% for link in file_contacts %}{% include 'components/contact_card.html' with link=link %}{% endfor %}
+      </div>
+    {% elif read_only %}
+      {% include 'components/empty_state.html' with title='No contacts on this file' description='Contacts added by the brokerage will appear here.' %}
+    {% else %}
+      {% url 'file_contact_add' pk=file.pk as add_contact_url %}
+      {% include 'components/empty_state.html' with title='No contacts on this file' description='Add a contact or reuse one from the brokerage address book.' action_url=add_contact_url action_label='Add Contact' %}
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if tab == 'contacts' %}
+  <div class="flex items-center justify-between gap-3 mb-4">
+    <div><h2 class="section-title text-base">Contacts ({{ file_contacts|length }})</h2><p class="section-hint">Contacts on this file with the role recorded for each.</p></div>
+    {% if not read_only %}
+      <a href="{% url 'file_contact_add' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">person_add</span>Add Contact</a>
+    {% endif %}
+  </div>
+  {% if file_contacts %}
+    <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+      {% for link in file_contacts %}{% include 'components/contact_card.html' with link=link %}{% endfor %}
+    </div>
+  {% else %}
+    {% include 'components/empty_state.html' with title='No contacts yet' description='Add a new contact or select an existing saved contact to attach to this file.' %}
+  {% endif %}
+{% endif %}
+
+{% if tab == 'billing' %}
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div>
+      <h2 class="section-title text-base">Billing</h2>
+      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>. Draft figures only. Unresolved policies are shown explicitly.</p>
+    </div>
+    {% if not read_only %}
+      <a href="{% url 'billing_edit' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Billing</a>
+    {% endif %}
+  </div>
+  {% if billing_incomplete_reason %}<div class="notice notice-warn mb-4"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ billing_incomplete_reason }}</span></div>{% endif %}
+  {% include 'components/billing_summary.html' %}
+{% endif %}
+{% endblock %}
