@@ -1,16 +1,21 @@
 from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from billing.forms import BillingSideForm
+from agents.models import AgentProfile
+from billing.forms import BillingSideForm, MonthlyDueDeductionForm
 from billing.models import BillingSide
 from billing.services import (
-    apply_file_cap_charge, billing_accessible, billing_preview_sides,
+    agent_sides, apply_file_cap_charge, billing_accessible, billing_preview_sides,
     billing_sides_summary, billing_totals_summary, calculate_side_values,
-    cap_posted, ensure_billing_sides, office_breakdown_summary, office_breakdowns,
-    refresh_file_commission, represented_sides, side_completion_reason,
+    cap_posted, clear_monthly_due_deduction, ensure_billing_sides,
+    office_breakdown_summary, office_breakdowns, refresh_file_commission,
+    represented_sides, set_monthly_due_deduction, side_completion_reason,
 )
 from core.models import AuditLog
+from core.money import to_cents
 from transactions.models import TransactionFile
 
 
@@ -65,6 +70,51 @@ def billing_edit(request, pk):
         'billing_incomplete_reason': side_completion_reason(),
         'cap_posted': cap_posted(file),
     })
+
+
+@require_POST
+def billing_deduction_update(request, pk, agent_pk):
+    """Admin-only set or clear of one agent's monthly due deduction.
+
+    The role check is repeated here on purpose: the Edit button being hidden
+    from agents is presentation, not authorization.
+    """
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile.objects.select_related('agent__user'), pk=pk)
+    if not billing_accessible(file):
+        messages.error(request, 'Billing opens after this file is finalized.')
+        return redirect(f'{file.get_absolute_url()}?tab=details')
+    agent = get_object_or_404(AgentProfile, pk=agent_pk)
+    if agent.pk not in {represented.pk for represented in agent_sides(file)}:
+        raise Http404('This agent does not represent a side of this file.')
+
+    if request.POST.get('action') == 'clear':
+        if clear_monthly_due_deduction(file, agent, actor=request.user):
+            messages.success(
+                request, f'Monthly due deduction removed for {agent.full_name}.'
+            )
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
+
+    form = MonthlyDueDeductionForm(request.POST)
+    if form.is_valid():
+        try:
+            set_monthly_due_deduction(
+                file, agent, to_cents(form.cleaned_data['amount']),
+                form.cleaned_data['comment'], actor=request.user,
+            )
+        except ValidationError as error:
+            messages.error(request, error.messages[0])
+        else:
+            messages.success(
+                request,
+                f'Monthly due deduction saved for {agent.full_name}. Final pay updated.',
+            )
+            return redirect(f'{file.get_absolute_url()}?tab=billing')
+    else:
+        messages.error(request, 'Enter a valid deduction amount and a comment.')
+
+    return redirect(f'{file.get_absolute_url()}?tab=billing&deduction_edit={agent.pk}')
 
 
 @require_POST

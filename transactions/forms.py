@@ -286,14 +286,14 @@ class FileDetailsForm(forms.ModelForm):
 
 
 class TrustBalanceRecordForm(forms.ModelForm):
-    """Admin-only editable trust balance record on the Details tab."""
+    """Admin-only editable trust deposit record on the Details tab.
+
+    The Balance amount is no longer entered here: it is derived from the
+    billing draft. Only the dates stay editable so the deposit status is kept.
+    """
 
     trust_balance = forms.DecimalField(
-        label='Trust balance', max_digits=14, decimal_places=2, required=False,
-        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
-    )
-    balance = forms.DecimalField(
-        label='Balance', max_digits=14, decimal_places=2, required=False,
+        label='Trust deposit', max_digits=14, decimal_places=2, required=False,
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
     )
 
@@ -301,7 +301,7 @@ class TrustBalanceRecordForm(forms.ModelForm):
         model = TransactionFile
         fields = [
             'trust_balance', 'date_cheque_received', 'date_cheque_deposited',
-            'balance', 'balance_received_date', 'balance_deposited_date',
+            'balance_received_date', 'balance_deposited_date',
         ]
         labels = {
             'date_cheque_received': 'Trust date cheque received',
@@ -318,18 +318,14 @@ class TrustBalanceRecordForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if self.instance.pk:
-            if self.instance.trust_balance_cents is not None:
-                self.fields['trust_balance'].initial = from_cents(self.instance.trust_balance_cents)
-            if self.instance.balance_cents is not None:
-                self.fields['balance'].initial = from_cents(self.instance.balance_cents)
+        if self.instance.pk and self.instance.trust_balance_cents is not None:
+            self.fields['trust_balance'].initial = from_cents(
+                self.instance.trust_balance_cents
+            )
 
     def clean(self):
         cleaned = super().clean()
         self.instance.trust_balance_cents = (
             to_cents(cleaned['trust_balance']) if cleaned.get('trust_balance') is not None else None
-        )
-        self.instance.balance_cents = (
-            to_cents(cleaned['balance']) if cleaned.get('balance') is not None else None
         )
         return cleaned

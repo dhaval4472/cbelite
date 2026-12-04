@@ -119,6 +119,25 @@ A local `runserver 127.0.0.1:8123 --noreload` was started and exercised with CSR
 - Admin Edit Agent now shows a collapsible per-file draft earnings table with file links,
   represented sides and the same commission/split/final-pay figures as the aggregate totals.
   Agent self-service profile pages still never show these figures.
+- The user-facing label **Trust balance** is now **Trust deposit** everywhere (file form hint,
+  Details tab card, record heading, totals row and validation messages). The stored field and
+  its cents value are unchanged, so no data is migrated.
+- The Details tab **Balance** is no longer hand-entered. It shows the billing draft's
+  **Net Balance** (Total including GST − Trust deposit) and explains when it is calculated from
+  calculated sides only, or "Not calculated yet" before a billing draft exists. The Balance
+  received/deposited dates stay editable in the Trust deposit record, and the old stored
+  `balance_cents` value is no longer displayed or overwritten.
+- **Monthly due deduction on commission** (`billing.FileMonthlyDueDeduction`): admins get an
+  **Edit** control in each Office Breakdown on the Billing tab. They enter a free dollar amount
+  plus a required comment; the amount is withheld from that agent's final pay and the comment is
+  shown to the agent (and admins) on the same breakdown. One deduction per file and agent, so
+  editing replaces the amount instead of stacking. The amount cannot exceed the pre-deduction
+  final pay, billing figures must be complete, and deductions remain allowed after finalization.
+  Setting, editing and removing are audited and recalculated through
+  `refresh_file_commission`, which snapshots `deduction_cents`/`deduction_comment` on
+  `AgentCommissionRecord`. The agent page shows final pay before deductions, total monthly due
+  deductions and net final pay, with a per-file Deduction column. Agents never see the Edit,
+  Remove or Save controls; the view re-checks the admin role on POST.
 
 Earlier fixes also preserved `fee_after_cap_cents` on agent edits, made agent Status required,
 added the visible after-cap fee input, hardened `post_cap_contribution()` with an `F()`

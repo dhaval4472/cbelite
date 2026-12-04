@@ -6,6 +6,8 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.views.generic import ListView
 
+from billing.forms import MonthlyDueDeductionForm
+from billing.models import FileMonthlyDueDeduction
 from billing.services import (
     apply_file_cap_charge, billing_accessible, billing_sides_summary,
     billing_totals_summary, cap_posted, ensure_billing_sides,
@@ -15,6 +17,7 @@ from billing.services import (
 from contacts.services import sync_agent_contacts
 from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
+from core.money import from_cents
 from transactions.forms import FileDetailsForm, TransactionFileForm, TrustBalanceRecordForm
 from transactions.models import TransactionFile
 from transactions.services import allocate_file_number, files_for_user
@@ -191,16 +194,16 @@ def file_details_update(request, pk):
 
 @require_POST
 def trust_record_update(request, pk):
-    """Admin-only POST for the editable Trust balance record."""
+    """Admin-only POST for the editable Trust deposit record."""
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
     form = TrustBalanceRecordForm(request.POST, instance=file)
     if form.is_valid():
         form.save()
-        AuditLog.record(request.user, 'Trust balance record updated', 'TransactionFile', file.pk,
-                        f'{file.file_number} trust balance record updated')
-        messages.success(request, 'Trust balance record has been saved.')
+        AuditLog.record(request.user, 'Trust deposit record updated', 'TransactionFile', file.pk,
+                        f'{file.file_number} trust deposit record updated')
+        messages.success(request, 'Trust deposit record has been saved.')
         return redirect(f"{file.get_absolute_url()}?tab=details")
 
     messages.error(request, 'Please correct the errors below.')
@@ -228,9 +231,28 @@ def _detail_context(request, file, read_only):
             numbered[link.pk] = link.get_role_display()
     for link in links:
         link.role_label = numbered[link.pk]
+
+    deduction_edit_raw = request.GET.get('deduction_edit') or ''
+    deduction_editing_agent_id = None
+    deduction_form = None
+    if not read_only and deduction_edit_raw.isdigit():
+        deduction_editing_agent_id = int(deduction_edit_raw)
+        existing = FileMonthlyDueDeduction.objects.filter(
+            file=file, agent_id=deduction_editing_agent_id,
+        ).first()
+        initial = {}
+        if existing is not None:
+            initial = {
+                'amount': from_cents(existing.amount_cents),
+                'comment': existing.comment,
+            }
+        deduction_form = MonthlyDueDeductionForm(initial=initial)
+
     return {
         'file': file,
         'read_only': read_only,
+        'deduction_form': deduction_form,
+        'deduction_editing_agent_id': deduction_editing_agent_id,
         'is_admin_view': not read_only,
         'tab': tab,
         'billing_accessible': billing_open,

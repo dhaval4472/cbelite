@@ -106,7 +106,7 @@ class FileNumberTests(TestCase):
         self.assertNotContains(page, 'name="payout_date"')
         self.assertContains(page, 'Internal Comments')
         self.assertContains(page, 'Condominium')
-        self.assertContains(page, 'The trust balance can be edited later in the Trust balance record.')
+        self.assertContains(page, 'The trust deposit can be edited later in the Trust deposit record.')
         self.assertLess(
             page.content.index(b'name="postal_code"'),
             page.content.index(b'name="sale_price"'),
@@ -318,7 +318,7 @@ class FileSearchAndDetailsTests(TestCase):
         self.assertContains(page, '$499,000.00 CAD')
         self.assertContains(page, '$15,750.00 CAD')
         self.assertContains(page, 'Expected Agent Payout')
-        self.assertNotContains(page, 'Trust balance record')
+        self.assertNotContains(page, 'Trust deposit record')
         self.assertNotContains(page, '>Trust Balance<')
         self.assertNotContains(page, 'unit to be confirmed')
         self.assertNotContains(page, '<script>alert(1)</script>')
@@ -344,7 +344,7 @@ class FileSearchAndDetailsTests(TestCase):
 
         edit_page = self.client.get(f'/files/{self.file_a.pk}/?tab=details&edit=1')
         self.assertNotContains(edit_page, 'name="trust_balance"')
-        self.assertNotContains(edit_page, 'Trust balance record')
+        self.assertNotContains(edit_page, 'Trust deposit record')
 
     def test_details_endpoint_is_post_only(self):
         self.assertEqual(self.client.get(f'/files/{self.file_a.pk}/details/').status_code, 405)
@@ -531,14 +531,13 @@ class TrustLedgerTests(TestCase):
             'trust_balance': '',
             'date_cheque_received': '',
             'date_cheque_deposited': '',
-            'balance': '',
             'balance_received_date': '',
             'balance_deposited_date': '',
         }
         payload.update(extra)
         return payload
 
-    def test_creation_amount_is_the_trust_balance_in_the_record(self):
+    def test_creation_amount_is_the_trust_deposit_in_the_record(self):
         self.client.post('/files/add/', file_form_payload(
             self.agent, address='22 Record Street', representation='seller',
             cheque_amount='12500.50',
@@ -547,7 +546,7 @@ class TrustLedgerTests(TestCase):
         self.assertEqual(file.trust_balance_cents, to_cents('12500.50'))
 
         page = self.client.get(f'/files/{file.pk}/?tab=details')
-        self.assertContains(page, 'Trust balance record')
+        self.assertContains(page, 'Trust deposit record')
         self.assertContains(page, '$12,500.50 CAD')
 
     def test_general_details_form_no_longer_contains_record_fields(self):
@@ -560,12 +559,11 @@ class TrustLedgerTests(TestCase):
         ):
             self.assertNotContains(page, f'name="{field_name}"')
 
-    def test_admin_can_edit_and_see_the_trust_balance_record(self):
+    def test_admin_can_edit_and_see_the_trust_deposit_record(self):
         response = self.client.post(f'/files/{self.file.pk}/trust-record/', self._record_payload(
             trust_balance='12500.50',
             date_cheque_received='2026-11-20',
             date_cheque_deposited='2026-11-22',
-            balance='4300.25',
             balance_received_date='2026-11-23',
             balance_deposited_date='2026-11-24',
         ))
@@ -574,14 +572,15 @@ class TrustLedgerTests(TestCase):
         self.assertEqual(self.file.trust_balance_cents, to_cents('12500.50'))
         self.assertEqual(str(self.file.date_cheque_received), '2026-11-20')
         self.assertEqual(str(self.file.date_cheque_deposited), '2026-11-22')
-        self.assertEqual(self.file.balance_cents, to_cents('4300.25'))
+        # Balance is no longer entered by hand; it comes from the billing draft.
+        self.assertIsNone(self.file.balance_cents)
         self.assertEqual(str(self.file.balance_received_date), '2026-11-23')
         self.assertEqual(str(self.file.balance_deposited_date), '2026-11-24')
 
         page = self.client.get(f'/files/{self.file.pk}/?tab=details')
-        self.assertContains(page, 'Trust balance record')
+        self.assertContains(page, 'Trust deposit record')
         self.assertContains(page, '$12,500.50 CAD')
-        self.assertContains(page, '$4,300.25 CAD')
+        self.assertContains(page, 'Not calculated yet')
         self.assertContains(page, '20 Nov 2026')
         self.assertContains(page, '23 Nov 2026')
         self.assertEqual(
@@ -593,11 +592,32 @@ class TrustLedgerTests(TestCase):
         record_edit_page = self.client.get(f'/files/{self.file.pk}/?tab=details&trust_edit=1')
         for field_name in (
             'trust_balance', 'date_cheque_received', 'date_cheque_deposited',
-            'balance', 'balance_received_date', 'balance_deposited_date',
+            'balance_received_date', 'balance_deposited_date',
         ):
             self.assertContains(record_edit_page, f'name="{field_name}"')
+        self.assertNotContains(record_edit_page, 'name="balance"')
         self.assertContains(record_edit_page, 'Trust date cheque received')
         self.assertContains(record_edit_page, 'Trust date cheque deposited')
+
+    def test_balance_shows_the_billing_net_balance(self):
+        self.client.post(f'/files/{self.file.pk}/billing/edit/', {
+            'buyer-commission_mode': '$',
+            'buyer-entered_value': '',
+            'buyer-brokerage_contact': '',
+            'buyer-percentage_base': '',
+            'seller-commission_mode': '$',
+            'seller-entered_value': '10000',
+            'seller-brokerage_contact': '',
+            'seller-percentage_base': '',
+        })
+        self.file.refresh_from_db()
+        self.file.trust_balance_cents = to_cents('2000')
+        self.file.save(update_fields=['trust_balance_cents'])
+
+        page = self.client.get(f'/files/{self.file.pk}/?tab=details')
+        # $10,000 commission + 5% GST ($500) minus the $2,000 deposit = $8,500.
+        self.assertContains(page, '$8,500.00 CAD')
+        self.assertContains(page, 'Calculated from the billing draft')
 
     def test_trust_record_edit_form_layout(self):
         page = self.client.get(f'/files/{self.file.pk}/?tab=details&trust_edit=1')
@@ -606,7 +626,6 @@ class TrustLedgerTests(TestCase):
             'name="trust_balance"',
             'name="date_cheque_received"',
             'name="date_cheque_deposited"',
-            'name="balance"',
             'name="balance_received_date"',
             'name="balance_deposited_date"',
         ]
@@ -616,11 +635,6 @@ class TrustLedgerTests(TestCase):
             body,
             r'<div class="md:col-span-2">\s*<div class="min-w-0">\s*'
             r'<label[^>]*for="id_trust_balance"',
-        )
-        self.assertRegex(
-            body,
-            r'<div class="md:col-span-2">\s*<div class="min-w-0">\s*'
-            r'<label[^>]*for="id_balance"',
         )
 
     def test_invalid_trust_record_preserves_values_and_errors(self):
@@ -644,7 +658,7 @@ class TrustLedgerTests(TestCase):
         self.assertEqual(self.file.sale_price_cents, to_cents('450000'))
         self.assertEqual(self.file.expected_agent_payout_cents, to_cents('7000'))
 
-    def test_buyer_file_hides_the_trust_balance_record_even_with_saved_values(self):
+    def test_buyer_file_hides_the_trust_deposit_record_even_with_saved_values(self):
         buyer_file = create_file(
             self.agent, '21 Buyer Ledger Street', representation='buyer',
             trust_balance_cents=to_cents('12500.50'),
@@ -653,15 +667,14 @@ class TrustLedgerTests(TestCase):
             balance_deposited_date=date(2026, 11, 24),
         )
         page = self.client.get(f'/files/{buyer_file.pk}/?tab=details')
-        self.assertNotContains(page, 'Trust balance record')
+        self.assertNotContains(page, 'Trust deposit record')
         self.assertNotContains(page, '$12,500.50 CAD')
         self.assertNotContains(page, '$4,300.25 CAD')
 
-    def test_agent_cannot_change_the_trust_balance_record(self):
+    def test_agent_cannot_change_the_trust_deposit_record(self):
         self.client.force_login(self.agent.user)
         response = self.client.post(f'/files/{self.file.pk}/trust-record/', self._record_payload(
             trust_balance='999999',
-            balance='888888',
         ))
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response['Location'], '/admin-login/')

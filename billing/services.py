@@ -18,9 +18,11 @@ from agents.services import (
     cap_snapshot, effective_cap_accumulated, ensure_cap_period,
     sync_commission_record,
 )
-from billing.models import BillingSide
+from billing.models import BillingSide, FileMonthlyDueDeduction
 from contacts.models import FileContact
-from core.money import apply_percentage, from_cents, round_money, to_cents
+from core.money import (
+    apply_percentage, format_cad_cents, from_cents, round_money, to_cents,
+)
 from core.models import AuditLog, BusinessConfig
 from transactions.services import side_agents
 
@@ -347,6 +349,77 @@ def billing_totals_summary(transaction_file, sides: dict) -> dict:
     }
 
 
+def monthly_due_deduction_for(transaction_file, agent):
+    """Return this file's monthly due deduction for one agent, if any."""
+    if agent is None or agent.pk is None:
+        return None
+    return FileMonthlyDueDeduction.objects.filter(
+        file=transaction_file, agent=agent,
+    ).first()
+
+
+def set_monthly_due_deduction(transaction_file, agent, amount_cents, comment, actor=None):
+    """Create or replace one agent's monthly due deduction.
+
+    Validation lives here so the view cannot bypass it: the amount must be
+    positive, a comment is required (the agent reads it), the billing figures
+    must be complete, and the deduction cannot exceed the final pay before it.
+    """
+    comment = (comment or '').strip()
+    if amount_cents is None or amount_cents <= 0:
+        raise ValidationError('Enter a monthly due deduction greater than zero.')
+    if not comment:
+        raise ValidationError(
+            'Add a comment explaining the deduction; the agent sees it on the file.'
+        )
+    breakdown = office_breakdown_summary(transaction_file, agent=agent)
+    if not breakdown['complete']:
+        raise ValidationError('Enter this agent\'s billing figures before deducting a monthly due.')
+    if amount_cents > breakdown['final_pay_cents']:
+        raise ValidationError(
+            'The deduction cannot exceed the final pay of '
+            f'{format_cad_cents(breakdown["final_pay_cents"])}.'
+        )
+
+    deduction, created = FileMonthlyDueDeduction.objects.update_or_create(
+        file=transaction_file, agent=agent,
+        defaults={
+            'amount_cents': amount_cents,
+            'comment': comment,
+            'updated_by': actor,
+        },
+    )
+    if created and actor is not None:
+        deduction.created_by = actor
+        deduction.save(update_fields=['created_by'])
+
+    refresh_file_commission(transaction_file)
+    if actor is not None:
+        AuditLog.record(
+            actor, 'Monthly due deduction recorded', 'TransactionFile', transaction_file.pk,
+            f'{transaction_file.file_number} — {agent.full_name}: '
+            f'{format_cad_cents(amount_cents)} deducted. {comment}',
+        )
+    return deduction
+
+
+def clear_monthly_due_deduction(transaction_file, agent, actor=None):
+    """Remove one agent's monthly due deduction, keeping an audit trail."""
+    deduction = monthly_due_deduction_for(transaction_file, agent)
+    if deduction is None:
+        return False
+    amount_cents = deduction.amount_cents
+    deduction.delete()
+    refresh_file_commission(transaction_file)
+    if actor is not None:
+        AuditLog.record(
+            actor, 'Monthly due deduction removed', 'TransactionFile', transaction_file.pk,
+            f'{transaction_file.file_number} — {agent.full_name}: '
+            f'{format_cad_cents(amount_cents)} deduction removed.',
+        )
+    return True
+
+
 def side_completion_reason() -> str:
     config = BusinessConfig.get_singleton()
     if not config.percentage_base_mode:
@@ -417,6 +490,9 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
             cap_status = 'crossing'
 
     final_pay_cents = commission_cents - split_cents
+    deduction = monthly_due_deduction_for(transaction_file, agent)
+    deduction_cents = deduction.amount_cents if deduction else 0
+    net_pay_cents = final_pay_cents - deduction_cents
     if sorted(represented) == ['buyer', 'seller']:
         sides_label = 'both Buyer and Seller sides'
     elif represented:
@@ -442,6 +518,11 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
         'commission': from_cents(commission_cents),
         'office_split': from_cents(split_cents),
         'final_pay': from_cents(final_pay_cents),
+        'deduction_cents': deduction_cents,
+        'deduction': from_cents(deduction_cents),
+        'deduction_comment': deduction.comment if deduction else '',
+        'net_pay_cents': net_pay_cents,
+        'net_pay': from_cents(net_pay_cents),
         'cap_before_cents': accumulated,
         'cap_after_cents': projected_cap_cents,
         'cap_before': from_cents(accumulated),

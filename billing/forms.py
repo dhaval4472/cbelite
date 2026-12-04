@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django import forms
 
 from billing.models import BillingSide
@@ -5,6 +7,22 @@ from contacts.models import Contact
 
 INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
 SELECT = INPUT
+TEXTAREA = 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
+
+
+class MonthlyDueDeductionForm(forms.Form):
+    """Admin-only monthly due deduction withheld from one agent's final pay."""
+
+    amount = forms.DecimalField(
+        label='Monthly due deduction', max_digits=14, decimal_places=2,
+        min_value=Decimal('0.01'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
+    )
+    comment = forms.CharField(
+        label='Comment (visible to the agent)',
+        max_length=500,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3, 'maxlength': 500}),
+    )
 
 
 class BillingSideForm(forms.ModelForm):

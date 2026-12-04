@@ -208,6 +208,10 @@ class AgentCommissionRecord(models.Model):
     commission_cents = models.BigIntegerField()
     office_split_cents = models.BigIntegerField()
     final_pay_cents = models.BigIntegerField()
+    # Monthly due deduction withheld from final pay, snapshotted with its reason
+    # so agent-wide totals stay correct without re-reading the billing tab.
+    deduction_cents = models.BigIntegerField(default=0)
+    deduction_comment = models.TextField(blank=True)
     plan = models.CharField(max_length=10, choices=AgentProfile.PLAN_CHOICES)
     split_percentage = models.DecimalField(max_digits=6, decimal_places=3, null=True, blank=True)
     fixed_fee_cents = models.BigIntegerField(default=0)

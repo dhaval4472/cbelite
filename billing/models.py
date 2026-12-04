@@ -52,3 +52,46 @@ class BillingSide(models.Model):
 
     def __str__(self):
         return f'{self.file.file_number} — {self.get_side_display()}'
+
+
+class FileMonthlyDueDeduction(models.Model):
+    """Admin-entered monthly due deduction against one agent's final pay.
+
+    One row per file and agent, so an administrator edits a single deduction
+    instead of stacking them. The comment is shown to the agent on the file's
+    Billing tab, explaining why the amount was withheld.
+    """
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='monthly_due_deductions',
+    )
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='monthly_due_deductions',
+    )
+    amount_cents = models.BigIntegerField()
+    comment = models.TextField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['file', 'agent'], name='unique_file_agent_monthly_due_deduction',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount_cents__gt=0),
+                name='file_monthly_due_deduction_amount_positive',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.agent.full_name} · {self.file.file_number} · deduction'

@@ -197,6 +197,8 @@ def sync_commission_record(transaction_file, breakdown: dict):
             'commission_cents': breakdown['commission_cents'],
             'office_split_cents': breakdown['office_split_cents'],
             'final_pay_cents': breakdown['final_pay_cents'],
+            'deduction_cents': breakdown.get('deduction_cents', 0),
+            'deduction_comment': breakdown.get('deduction_comment', ''),
             'plan': breakdown['plan'],
             'split_percentage': breakdown['split_percentage'],
             'fixed_fee_cents': breakdown['fixed_fee_cents'],
@@ -219,10 +221,13 @@ def agent_earnings_summary(agent: AgentProfile, today: date = None) -> dict:
         commission=Sum('commission_cents'),
         office_split=Sum('office_split_cents'),
         final_pay=Sum('final_pay_cents'),
+        deduction=Sum('deduction_cents'),
     )
     commission = totals['commission'] or 0
     office_split = totals['office_split'] or 0
     final_pay = totals['final_pay'] or 0
+    deduction = totals['deduction'] or 0
+    net_final_pay = final_pay - deduction
     side_labels = {'buyer': 'Buyer', 'seller': 'Seller'}
     saved = list(agent.commission_records.select_related('transaction').all())
     posted_file_ids = set(
@@ -241,6 +246,9 @@ def agent_earnings_summary(agent: AgentProfile, today: date = None) -> dict:
             'commission': from_cents(record.commission_cents),
             'office_split': from_cents(record.office_split_cents),
             'final_pay': from_cents(record.final_pay_cents),
+            'deduction': from_cents(record.deduction_cents),
+            'deduction_comment': record.deduction_comment,
+            'net_final_pay': from_cents(record.final_pay_cents - record.deduction_cents),
             'cap_posted': record.transaction_id in posted_file_ids,
         })
 
@@ -263,10 +271,14 @@ def agent_earnings_summary(agent: AgentProfile, today: date = None) -> dict:
         'commission_cents': commission,
         'office_split_cents': office_split,
         'final_pay_cents': final_pay,
+        'deduction_cents': deduction,
+        'net_final_pay_cents': net_final_pay,
         'draft_cap_cents': draft_cap_cents,
         'commission': from_cents(commission),
         'office_split': from_cents(office_split),
         'final_pay': from_cents(final_pay),
+        'deduction': from_cents(deduction),
+        'net_final_pay': from_cents(net_final_pay),
         'draft_cap': from_cents(draft_cap_cents),
         'records': records,
     }

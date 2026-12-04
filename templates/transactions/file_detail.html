@@ -96,7 +96,7 @@
   {% if file.representation != 'buyer' %}
     <section class="card overflow-hidden mt-6">
       <div class="card-head bg-inset">
-        <div><h2 class="section-title">Trust balance record</h2><p class="section-hint">Cheque deposit and balance tracking. Deposited dates turn green once recorded.</p></div>
+        <div><h2 class="section-title">Trust deposit record</h2><p class="section-hint">Cheque deposit tracking. The balance is calculated from the billing draft. Deposited dates turn green once recorded.</p></div>
         {% if not read_only and not trust_editing %}
           <a class="btn btn-secondary btn-sm" href="?tab=details&trust_edit=1"><span class="material-symbols-outlined text-[16px]">edit</span>Edit Record</a>
         {% endif %}
@@ -109,7 +109,6 @@
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_form.trust_balance %}</div>
             <div>{% include 'components/form_field.html' with field=trust_form.date_cheque_received %}</div>
             <div>{% include 'components/form_field.html' with field=trust_form.date_cheque_deposited %}</div>
-            <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_form.balance %}</div>
             <div>{% include 'components/form_field.html' with field=trust_form.balance_received_date %}</div>
             <div>{% include 'components/form_field.html' with field=trust_form.balance_deposited_date %}</div>
             <div class="md:col-span-2 flex justify-end gap-2 border-t border-line pt-4">
@@ -120,7 +119,7 @@
         {% else %}
           <div class="px-5 py-4 border-b border-line">
             <div class="max-w-sm">
-              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust balance</p>
+              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust deposit</p>
               <p class="num text-lg font-semibold mt-0.5">{{ file.trust_balance_cents|cad_cents }}</p>
             </div>
             <div class="mt-4 grid sm:grid-cols-2 gap-x-6 gap-y-3">
@@ -142,7 +141,15 @@
           <div class="px-5 py-4">
             <div class="max-w-sm">
               <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Balance</p>
-              <p class="num text-lg font-semibold mt-0.5">{{ file.balance_cents|cad_cents }}</p>
+              {% if billing_totals.total_cents %}
+                <p class="num text-lg font-semibold mt-0.5">{{ billing_totals.net|cad_signed }}</p>
+                <p class="text-[11px] text-ink-3 mt-0.5">
+                  Calculated from the billing draft{% if not billing_totals.complete %} (calculated sides only){% endif %}.
+                </p>
+              {% else %}
+                <p class="text-sm text-ink-3 mt-0.5">Not calculated yet</p>
+                <p class="text-[11px] text-ink-3 mt-0.5">Enter the billing draft to calculate this balance.</p>
+              {% endif %}
             </div>
             <div class="mt-4 grid sm:grid-cols-2 gap-x-6 gap-y-3">
               <div>
