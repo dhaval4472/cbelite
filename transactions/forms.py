@@ -1,3 +1,5 @@
+import re
+
 from django import forms
 from django.db.models import Q
 
@@ -17,22 +19,39 @@ class AgentChoiceField(forms.ModelChoiceField):
 
 
 class TransactionFileForm(forms.ModelForm):
+    file_number = forms.CharField(
+        label='File Number', required=False, max_length=20,
+        help_text=(
+            'Optional. Leave blank to use the next number automatically. '
+            'The file number cannot be changed after the file is created.'
+        ),
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'autocomplete': 'off',
+            'placeholder': 'Auto (e.g. CBE-000001)',
+        }),
+    )
     agent = AgentChoiceField(
-        queryset=AgentProfile.objects.select_related('user').filter(status='active'),
+        queryset=AgentProfile.objects.select_related('user').filter(
+            status='active', user__is_active=True,
+        ),
         label='Assigned Agent',
         empty_label='Select an agent',
         required=False,
         widget=forms.Select(attrs={'class': SELECT, 'data-agent-select': 'true'}),
     )
     buyer_agent = AgentChoiceField(
-        queryset=AgentProfile.objects.select_related('user').filter(status='active'),
+        queryset=AgentProfile.objects.select_related('user').filter(
+            status='active', user__is_active=True,
+        ),
         label='Buyer-side Agent',
         empty_label='Select a buyer-side agent',
         required=False,
         widget=forms.Select(attrs={'class': SELECT, 'data-agent-select': 'true'}),
     )
     seller_agent = AgentChoiceField(
-        queryset=AgentProfile.objects.select_related('user').filter(status='active'),
+        queryset=AgentProfile.objects.select_related('user').filter(
+            status='active', user__is_active=True,
+        ),
         label='Seller-side Agent',
         empty_label='Select a seller-side agent',
         required=False,
@@ -85,6 +104,10 @@ class TransactionFileForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['dual_agent_mode'].required = False
+        # The number is chosen once on creation and is immutable afterwards.
+        # Removing the field on edit also means a posted file_number is ignored.
+        if self.instance and self.instance.pk:
+            self.fields.pop('file_number', None)
         self._restrict_agent_choices()
         if self.instance and self.instance.pk:
             if self.instance.trust_balance_cents is not None:
@@ -94,11 +117,31 @@ class TransactionFileForm(forms.ModelForm):
             if self.instance.list_price_cents is not None:
                 self.fields['list_price'].initial = from_cents(self.instance.list_price_cents)
 
+    def clean_file_number(self):
+        """Normalise an admin-entered file number and keep it unique.
+
+        Any short, readable format is allowed. Blank stays blank so the view
+        can allocate the next CBE sequence number.
+        """
+        value = (self.cleaned_data.get('file_number') or '').strip().upper()
+        if not value:
+            return ''
+        if not re.fullmatch(r'[A-Z0-9][A-Z0-9._/-]{0,19}', value):
+            raise forms.ValidationError(
+                'Use up to 20 letters, numbers, hyphens, dots, underscores or '
+                'slashes, starting with a letter or number.'
+            )
+        if TransactionFile.objects.filter(file_number__iexact=value).exists():
+            raise forms.ValidationError('That file number is already in use.')
+        return value
+
     def _restrict_agent_choices(self):
         """Only active agents for new assignments; keep already-saved ones.
 
         An existing file whose agent later moved to On Hold keeps that agent
         selectable so editing unrelated fields cannot silently reassign it.
+        A deactivated (deleted with history) agent is also kept for the same
+        reason but never offered for a new assignment.
         """
         current_ids = set()
         if self.instance and self.instance.pk:
@@ -110,7 +153,7 @@ class TransactionFileForm(forms.ModelForm):
                 ) if pk
             }
         queryset = AgentProfile.objects.select_related('user').filter(
-            Q(status='active') | Q(pk__in=current_ids)
+            Q(status='active', user__is_active=True) | Q(pk__in=current_ids)
         ).order_by('last_name', 'first_name', 'pk')
         for name in ('agent', 'buyer_agent', 'seller_agent'):
             self.fields[name].queryset = queryset

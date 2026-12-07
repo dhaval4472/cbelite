@@ -21,6 +21,8 @@
 - Excluded fields: DBA Name, Home Phone, Office Phone, Default Phone, Member ID, Contract Anniversary, Region Anniversary.
 - Identifiers and phone numbers are strings. Email, first name and last name are required for account creation; other profile fields are optional rather than silently required.
 - Search by name or email (also MLS ID), status filter, pagination.
+- **Agent deletion:** an admin can delete an agent from the Edit Agent page. If the agent has no files, dues, billing, cap or contact history, the account and profile are removed. If any of those records exist, the account is deactivated instead: the login is disabled immediately (including existing sessions), the agent disappears from the agent list and file assignment pickers, and all historical files, billing and audit records remain. Every delete/deactivation is audited. Financial history is never erased to force a deletion.
+- **Monthly Dues:** one admin-entered due per agent per month, separate from the Monthly Brokerage Fee, with append-only partial payments and a derived remaining balance. On Add Agent the first due is optional: leaving **Amount due** blank creates no due even though the Due month input is pre-filled with the current month. An amount is still required when adding a due later from the Edit Agent page.
 
 ### Commission plans
 - One selected plan per agent: Fixed (admin-entered brokerage fee per transaction) or Split (brokerage percentage default 13.5%, annual cap default $10,000, after-cap fee $250 per transaction).
@@ -30,7 +32,7 @@
 - Effective-dated plan history preserves historical terms. UI shows selected plan, applicable rate/fee, cap, accumulated contributions, remaining cap and after-cap fee.
 
 ### Files
-- Immutable concurrency-safe file number `CBE-000001`, separate from MLS No.
+- Immutable, unique file number separate from MLS No. On Add File an admin may type their own number (letters, numbers, hyphens, dots, underscores or slashes, max 20, normalised to uppercase); leaving it blank allocates the next database sequence number `CBE-000001`. Auto-allocation skips any number already used. The number cannot be changed after creation.
 - Admin create/edit; fields: Assigned Agent (searchable dropdown, “Full Name — Email”, search by name/email), Status (Active/Pending/Sold/Void), Type (Residential/Condo/Commercial), MLS No., Address, City, Postal Code, Representation (Buyer/Seller/Dual).
 - Conditional fields: Buyer → Offer/condition-removal/possession dates. Seller or Dual → List Date, Offer/condition-removal/possession dates, Date Cheque Received, Cheque Amount, Date Cheque Deposited. Server-side validation plus browser enhancement. Changing representation never erases saved data.
 - Excluded: Office, second property type, Country, Province.

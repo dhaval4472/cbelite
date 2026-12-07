@@ -9,6 +9,7 @@
 ## Permissions
 - Two explicit roles: `admin` and `agent`. Separate login pages (`/admin-login/`, `/agent-login/`) with login throttling, CSRF and POST-only logout.
 - No public registration. Admins create agent accounts and set/replace passwords.
+- Admins may delete an agent from the Edit Agent page. An agent with no files or financial history is removed; an agent with any file, due, billing, cap or contact history is deactivated instead (login disabled, hidden from the agent list and assignment pickers, records kept). Never hard-delete historical financial records to make a delete succeed.
 - Agents may access only their assigned files, contacts attached to those files, and billing for those files. They may change only their own profile **Status** (Active / Moved / On Hold) and their own password (current password required; 4–12 letters or numbers).
 - Enforce role and object-level permissions in every view and mutation, including HTMX partial requests. Hiding a button is not authorization.
 - Never store, reveal, log, email or audit plaintext passwords. Existing passwords are not recoverable.
@@ -21,7 +22,7 @@
 - Keep property cheque/deposit records, commission earnings, GST and payout amounts conceptually separate. A Payout Date does not record payment.
 
 ## Data and history
-- File numbers come from a database-generated sequence (`CBE-000001`), never `max()+1`. They are immutable.
+- File numbers may be entered by an admin when a file is created, or allocated from the database-generated sequence (`CBE-000001`), never `max()+1`. They are unique, normalised to uppercase and immutable after creation; the sequence skips any number an admin already used.
 - Changing representation must not erase previously saved dates or financial data.
 - Contacts are reusable; roles live on the file-contact relation. File-contact rows carry snapshots. Editing a shared contact defaults to this-file-only and requires an explicit choice to update the address-book copy.
 - Commission plans are effective-dated (`CommissionPlanHistory`). Never rewrite historical plan terms.

@@ -4,8 +4,18 @@ from core.models import FileNumberSequence
 
 
 def allocate_file_number() -> str:
-    """Concurrency-safe immutable file number, e.g. CBE-000001."""
-    return FileNumberSequence.allocate()
+    """Concurrency-safe immutable file number, e.g. CBE-000001.
+
+    An administrator may enter a number manually, including one in the CBE
+    format. The sequence's next candidate must therefore skip numbers that are
+    already in use instead of colliding on the unique constraint.
+    """
+    from transactions.models import TransactionFile
+
+    while True:
+        candidate = FileNumberSequence.allocate()
+        if not TransactionFile.objects.filter(file_number__iexact=candidate).exists():
+            return candidate
 
 
 def side_agents(transaction_file) -> dict:

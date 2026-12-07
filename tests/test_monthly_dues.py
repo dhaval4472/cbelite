@@ -39,6 +39,31 @@ class MonthlyDueCreatePageTests(MonthlyDueTestBase):
             AgentMonthlyDue.objects.filter(agent__user__email='no.due@cbelite.ca').exists()
         )
 
+    def test_prefilled_month_with_blank_amount_creates_no_due(self):
+        """The month is pre-filled, but a blank amount must still mean no due."""
+        response = self.client.post('/agents/add/', agent_form_payload(
+            email='blank.amount@cbelite.ca', first='Blank', last='Amount',
+            **{'due-period': '2026-12', 'due-amount': '', 'due-note': ''},
+        ))
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(
+            AgentMonthlyDue.objects.filter(
+                agent__user__email='blank.amount@cbelite.ca',
+            ).exists()
+        )
+
+    def test_note_without_an_amount_does_not_create_a_due(self):
+        response = self.client.post('/agents/add/', agent_form_payload(
+            email='note.only@cbelite.ca', first='Note', last='Only',
+            **{'due-period': '2026-12', 'due-amount': '', 'due-note': 'Call about dues'},
+        ))
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(
+            AgentMonthlyDue.objects.filter(
+                agent__user__email='note.only@cbelite.ca',
+            ).exists()
+        )
+
     def test_create_agent_with_partial_due_shows_error_and_creates_nothing(self):
         response = self.client.post('/agents/add/', agent_form_payload(
             email='partial.due@cbelite.ca', first='Partial', last='Due',
@@ -56,7 +81,7 @@ class MonthlyDueCreatePageTests(MonthlyDueTestBase):
         self.assertContains(page, 'Monthly Dues')
         self.assertContains(page, 'name="due-period"')
         self.assertContains(page, 'name="due-amount"')
-        self.assertContains(page, 'Leave the month and amount blank to create no due')
+        self.assertContains(page, 'blank to create no due')
 
     def test_create_page_monthly_brokerage_fee_is_unchanged(self):
         page = self.client.get('/agents/add/')

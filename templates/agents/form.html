@@ -14,6 +14,15 @@
 
 {% include 'components/error_summary.html' with form=profile_form %}
 {% if account_form %}{% include 'components/error_summary.html' with form=account_form %}{% endif %}
+{% if agent and not agent.user.is_active %}
+  <div class="notice notice-warn mb-5" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
+    <div>
+      <p class="font-semibold">This agent's login is disabled.</p>
+      <p>Their records are kept, but they cannot sign in and do not appear in the agent list or file assignment pickers.</p>
+    </div>
+  </div>
+{% endif %}
 <div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved changes. Save or cancel before leaving this page.</span></div>
 
 <form method="post" data-dirty-form class="space-y-5">
@@ -267,7 +276,7 @@
           <div>{% include 'components/form_field.html' with field=due_add_form.amount %}</div>
           <div>{% include 'components/form_field.html' with field=due_add_form.note %}</div>
         </div>
-        <p class="field-hint">Optional first monthly due. Leave the month and amount blank to create no due; dues can be added later from this page or the agent list.</p>
+        <p class="field-hint">Leave <span class="font-semibold">Amount due</span> blank to create no due. The month and note only apply when an amount is entered; dues can be added later from this page or the agent list.</p>
       {% endif %}
     </div>
   </section>
@@ -355,6 +364,23 @@
   </section>
   {% endif %}
 
+  {% if agent %}
+  <section class="card overflow-hidden border-red-200">
+    <div class="card-head bg-inset">
+      <div>
+        <h2 class="section-title text-rose-700">Delete agent</h2>
+        <p class="section-hint">Only an administrator can do this. Clean accounts are removed. Accounts with files or financial history have their login disabled and are hidden, but their records are kept.</p>
+      </div>
+    </div>
+    <div class="card-body flex flex-wrap items-center justify-between gap-3">
+      <p class="text-xs text-ink-2">This cannot be undone. Files, billing and audit history are never erased.</p>
+      <button type="submit" form="agent-delete-form" class="btn btn-secondary text-rose-700" data-confirm="Delete this agent? If they have files or financial history, their login will be disabled and they will be hidden, but all records will be kept.">
+        <span class="material-symbols-outlined text-[18px]">delete</span>Delete agent
+      </button>
+    </div>
+  </section>
+  {% endif %}
+
   <div class="sticky bottom-0 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-white/95 backdrop-blur border-t border-line flex justify-end gap-2">
     <a href="{% url 'agent_list' %}" class="btn btn-secondary">Cancel</a>
     <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>{% if agent %}Save Changes{% else %}Save Agent{% endif %}</span></button>
@@ -362,6 +388,9 @@
 </form>
 
 {% if agent %}
+<form id="agent-delete-form" method="post" action="{% url 'agent_delete' pk=agent.pk %}">
+  {% csrf_token %}
+</form>
 <form id="due-add-form" method="post" action="{% url 'agent_edit' pk=agent.pk %}">
   {% csrf_token %}
   <input type="hidden" name="due_action" value="add">

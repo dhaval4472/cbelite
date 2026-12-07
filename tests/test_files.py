@@ -38,6 +38,54 @@ class FileNumberTests(TestCase):
         self.assertRegex(created.file_number, r'^CBE-\d{6}$')
         self.assertEqual(created.agent, self.agent)
 
+    def test_admin_can_enter_a_custom_file_number(self):
+        response = self.client.post('/files/add/', file_form_payload(
+            self.agent, address='55 Custom Number Way', file_number='a-1042',
+        ))
+        self.assertEqual(response.status_code, 302)
+        created = TransactionFile.objects.get(address='55 Custom Number Way')
+        self.assertEqual(created.file_number, 'A-1042')
+
+    def test_add_form_shows_the_optional_file_number_field(self):
+        page = self.client.get('/files/add/')
+        self.assertContains(page, 'name="file_number"')
+        self.assertContains(page, 'Leave blank to use the next number automatically')
+
+    def test_edit_form_shows_the_number_as_permanent(self):
+        file = create_file(self.agent, '66 Permanent Lane')
+        page = self.client.get(f'/files/{file.pk}/edit/')
+        self.assertContains(page, 'File numbers are permanent and cannot be changed.')
+        self.assertNotContains(page, 'name="file_number"')
+
+    def test_duplicate_file_number_is_rejected_case_insensitively(self):
+        create_file(self.agent, '77 First Custom Lane', file_number='CBE-000123')
+        response = self.client.post('/files/add/', file_form_payload(
+            self.agent, address='78 Duplicate Lane', file_number='cbe-000123',
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'already in use')
+        self.assertFalse(TransactionFile.objects.filter(address='78 Duplicate Lane').exists())
+
+    def test_invalid_file_number_format_is_rejected(self):
+        response = self.client.post('/files/add/', file_form_payload(
+            self.agent, address='79 Invalid Lane', file_number='bad space',
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'letters, numbers')
+        self.assertFalse(TransactionFile.objects.filter(address='79 Invalid Lane').exists())
+
+    def test_auto_number_skips_a_number_an_admin_already_used(self):
+        response = self.client.post('/files/add/', file_form_payload(
+            self.agent, address='80 Admin Sequence Lane', file_number='CBE-000001',
+        ))
+        self.assertEqual(response.status_code, 302)
+        response = self.client.post('/files/add/', file_form_payload(
+            self.agent, address='81 Auto Sequence Lane',
+        ))
+        self.assertEqual(response.status_code, 302)
+        created = TransactionFile.objects.get(address='81 Auto Sequence Lane')
+        self.assertNotEqual(created.file_number, 'CBE-000001')
+
     def test_sale_price_on_add_and_edit_form_uses_cents_and_preserves_when_omitted(self):
         response = self.client.post('/files/add/', file_form_payload(
             self.agent, address='44 Sale Price Lane', sale_price='350000.00'

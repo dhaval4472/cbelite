@@ -204,9 +204,10 @@ class AgentProfileForm(forms.ModelForm):
 class MonthlyDueForm(forms.Form):
     """Admin-only creation of one monthly due for one agent.
 
-    ``optional`` is used on the Add Agent page, where leaving every field blank
-    means "no first due". ``form_id`` associates the inputs with a separate
-    form element placed outside the profile form (nested forms are invalid).
+    ``optional`` is used on the Add Agent page, where leaving the amount blank
+    means "no first due" even though the month is pre-filled. ``form_id``
+    associates the inputs with a separate form element placed outside the
+    profile form (nested forms are invalid).
     """
 
     period = forms.DateField(
@@ -249,10 +250,15 @@ class MonthlyDueForm(forms.Form):
 
     @property
     def is_empty(self):
-        """True when the optional first-due fields were left fully blank."""
+        """True when the optional first-due amount was left blank.
+
+        The Due month input is pre-filled with the current month, so the form
+        cannot use "every field blank" as the signal. The amount is the only
+        field that actually creates an obligation.
+        """
         if not self.is_bound:
             return True
-        return not any(self._submitted(name) for name in ('period', 'amount', 'note'))
+        return not self._submitted('amount')
 
     def clean_period(self):
         period = self.cleaned_data.get('period')
@@ -260,15 +266,15 @@ class MonthlyDueForm(forms.Form):
 
     def clean(self):
         cleaned = super().clean()
-        if self.optional and self.is_empty:
+        amount = cleaned.get('amount')
+        # On Add Agent, a blank amount means "no first due". The pre-filled
+        # month and any note are ignored rather than turning the amount into a
+        # required field. A malformed amount still leaves its own field error.
+        if self.optional and amount is None:
             return cleaned
         period = cleaned.get('period')
-        amount = cleaned.get('amount')
-        if self.optional:
-            if period is None:
-                self.add_error('period', 'Choose the month this due covers.')
-            if amount is None:
-                self.add_error('amount', 'Enter the amount due.')
+        if self.optional and period is None:
+            self.add_error('period', 'Choose the month this due covers.')
         if period and self.agent is not None:
             if AgentMonthlyDue.objects.filter(agent=self.agent, period=period).exists():
                 self.add_error(

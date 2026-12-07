@@ -2,7 +2,8 @@ from datetime import date
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import ProtectedError, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -43,7 +44,9 @@ class AgentListView(AdminRequiredMixin, ListView):
         return source.get('q', '').strip(), source.get('status', '')
 
     def get_queryset(self):
-        qs = AgentProfile.objects.select_related('user').prefetch_related(
+        qs = AgentProfile.objects.select_related('user').filter(
+            user__is_active=True,
+        ).prefetch_related(
             'monthly_dues__payments',
         )
         q, status = self._filters()
@@ -318,3 +321,74 @@ def set_agent_password(request, pk):
     else:
         messages.error(request, 'The new password did not meet the brokerage password rule.')
     return redirect('agent_edit', pk=agent.pk)
+
+
+def _agent_has_history(agent):
+    """True when deleting the agent would erase or break historical records.
+
+    ``CommissionPlanHistory`` is deliberately not checked: every agent gets an
+    initial row, so counting it would make every account undeletable.
+    """
+    from billing.models import BillingSide, FileMonthlyDueDeduction
+    from contacts.models import FileContact
+    from transactions.models import TransactionFile
+
+    checks = (
+        TransactionFile.objects.filter(
+            Q(agent=agent) | Q(buyer_agent=agent) | Q(seller_agent=agent)
+        ),
+        agent.monthly_dues.all(),
+        agent.commission_records.all(),
+        agent.cap_contributions.all(),
+        agent.file_cap_postings.all(),
+        BillingSide.objects.filter(agent=agent),
+        FileMonthlyDueDeduction.objects.filter(agent=agent),
+        FileContact.objects.filter(auto_agent=agent),
+    )
+    return any(queryset.exists() for queryset in checks)
+
+
+def _deactivate_agent(request, agent, name, email):
+    """Keep the history but block the login and hide the agent from new work."""
+    if agent.user.is_active:
+        agent.user.is_active = False
+        agent.user.save(update_fields=['is_active'])
+    AuditLog.record(
+        request.user, 'Agent deactivated', 'AgentProfile', agent.pk,
+        f'{name} ({email}) has files or financial history; login disabled and hidden from agent lists.',
+    )
+    messages.warning(
+        request,
+        f'{name} has files or financial history, so their records were kept. '
+        'Their login is disabled and they no longer appear in the agent list or '
+        'file assignment pickers.',
+    )
+
+
+@require_POST
+def agent_delete(request, pk):
+    """Remove a clean agent, otherwise deactivate the account but keep history."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    agent = get_object_or_404(AgentProfile, pk=pk)
+    name = agent.full_name
+    email = agent.user.email
+
+    if _agent_has_history(agent):
+        _deactivate_agent(request, agent, name, email)
+        return redirect('agent_list')
+
+    try:
+        with transaction.atomic():
+            AuditLog.record(
+                request.user, 'Agent deleted', 'AgentProfile', agent.pk,
+                f'{name} ({email}) removed; no files or financial history existed.',
+            )
+            agent.user.delete()
+    except ProtectedError:
+        # A relation added after the check (or not covered above) still holds
+        # the account. Keep the records and deactivate instead of failing.
+        _deactivate_agent(request, agent, name, email)
+    else:
+        messages.success(request, f'{name} has been deleted.')
+    return redirect('agent_list')

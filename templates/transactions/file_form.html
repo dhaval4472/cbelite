@@ -23,6 +23,15 @@
     <section class="card">
       <div class="card-head bg-inset rounded-t-lg"><div><h2 class="section-title">File information</h2><p class="section-hint">Status, type and property address.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
+        {% if file %}
+          <div>
+            <p class="field-label">File Number</p>
+            <p class="num font-semibold">{{ file.file_number }}</p>
+            <p class="field-hint">File numbers are permanent and cannot be changed.</p>
+          </div>
+        {% else %}
+          <div>{% include 'components/form_field.html' with field=form.file_number %}</div>
+        {% endif %}
         <div>{% include 'components/form_field.html' with field=form.status %}</div>
         <div>{% include 'components/form_field.html' with field=form.type %}</div>
         <div>{% include 'components/form_field.html' with field=form.mls_no %}</div>

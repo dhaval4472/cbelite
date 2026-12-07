@@ -1,5 +1,5 @@
 from django.contrib import messages
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -93,16 +93,25 @@ def file_create(request):
         return redirect('admin_login')
     form = TransactionFileForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
-        with transaction.atomic():
-            file = form.save(commit=False)
-            file.file_number = allocate_file_number()
-            file.save()
-            ensure_billing_sides(file)
-            sync_agent_contacts(file, actor=request.user)
-            AuditLog.record(request.user, 'File created', 'TransactionFile', file.pk,
-                            f'{file.file_number} — {file.address}')
-        messages.success(request, f'File {file.file_number} has been created.')
-        return redirect('file_detail', pk=file.pk)
+        try:
+            with transaction.atomic():
+                file = form.save(commit=False)
+                # Blank means the admin let the database sequence choose.
+                file.file_number = (
+                    form.cleaned_data.get('file_number') or allocate_file_number()
+                )
+                file.save()
+                ensure_billing_sides(file)
+                sync_agent_contacts(file, actor=request.user)
+                AuditLog.record(request.user, 'File created', 'TransactionFile', file.pk,
+                                f'{file.file_number} — {file.address}')
+        except IntegrityError:
+            # A concurrent create could take the same number between the form
+            # check and the insert. Re-render with a readable field error.
+            form.add_error('file_number', 'That file number was just used. Choose another.')
+        else:
+            messages.success(request, f'File {file.file_number} has been created.')
+            return redirect('file_detail', pk=file.pk)
     return render(request, 'transactions/file_form.html', {
         'form': form, 'title': 'Add File', 'submit_label': 'Save File',
     })
