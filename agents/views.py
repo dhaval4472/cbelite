@@ -316,5 +316,5 @@ def set_agent_password(request, pk):
                         'Password replaced by administrator; value not stored in audit log.')
         messages.success(request, 'A new password has been set for this agent.')
     else:
-        messages.error(request, 'The new password did not meet the pilot rule.')
+        messages.error(request, 'The new password did not meet the brokerage password rule.')
     return redirect('agent_edit', pk=agent.pk)

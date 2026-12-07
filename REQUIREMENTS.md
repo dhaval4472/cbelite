@@ -13,7 +13,8 @@
 - A custom brokerage dashboard is the primary UI. Django admin is optional and disabled unless `TECH_ADMIN_ENABLED=true`.
 - Admins manage agents, files, contacts, billing and set/replace agent passwords.
 - Agents see only their assigned files, contacts attached to those files and billing for those files; they can change only their own Status (Active, Moved, On Hold). Moved/On Hold do not disable login or hide agents from file selection.
-- **Pilot password rule:** agent passwords must be 4–12 digits, configurable via `AGENT_PASSWORD_MIN_DIGITS` / `AGENT_PASSWORD_MAX_DIGITS`. Passwords are never stored in plaintext, revealed, logged or emailed. **This rule needs a security review before public production use.**
+- **Pilot password rule:** account passwords are 4–12 letters or numbers, configurable via `AGENT_PASSWORD_MIN_LENGTH` / `AGENT_PASSWORD_MAX_LENGTH` (the older `..._DIGITS` names are still read). The same rule applies when an administrator creates or replaces a password and when an agent changes their own. Passwords are never stored in plaintext, revealed, logged or emailed. **This rule needs a security review before public production use.**
+- **Agent password change:** an agent can change their own password at `/my-profile/password/` by confirming the current password, then entering the new one twice. The current browser stays signed in, other sessions are invalidated, the change is audited without the value, and repeated wrong current-password attempts use the same login lockout. An agent never sees or changes another account's password, and administrators can only replace a forgotten password, not recover it.
 
 ### Agents
 - Fields: MLS ID (replaces Internal ID), First/Last Name, Date of Birth, Gender, Email (username), admin-created password, Cell Phone, Emergency Number (optional), Address, City, Status, GST No., Date Joined CB Elite, MSC Renewal day and month only (no year; real month/day combinations validated).

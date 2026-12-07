@@ -122,9 +122,15 @@ SESSION_COOKIE_SAMESITE = 'Lax'
 if env_bool('TRUST_X_FORWARDED_PROTO'):
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
-# Pilot-only agent password policy. Flagged for security review in REQUIREMENTS.md.
-AGENT_PASSWORD_MIN_DIGITS = int(os.environ.get('AGENT_PASSWORD_MIN_DIGITS', '4'))
-AGENT_PASSWORD_MAX_DIGITS = int(os.environ.get('AGENT_PASSWORD_MAX_DIGITS', '12'))
+# Pilot-only agent password policy (letters or numbers). Flagged for security
+# review in REQUIREMENTS.md. The older *_DIGITS env names are still read so an
+# existing deployment .env keeps working until it is updated.
+AGENT_PASSWORD_MIN_LENGTH = int(os.environ.get(
+    'AGENT_PASSWORD_MIN_LENGTH', os.environ.get('AGENT_PASSWORD_MIN_DIGITS', '4')
+))
+AGENT_PASSWORD_MAX_LENGTH = int(os.environ.get(
+    'AGENT_PASSWORD_MAX_LENGTH', os.environ.get('AGENT_PASSWORD_MAX_DIGITS', '12')
+))
 LOGIN_FAILURE_LIMIT = int(os.environ.get('LOGIN_FAILURE_LIMIT', '5'))
 LOGIN_LOCKOUT_MINUTES = int(os.environ.get('LOGIN_LOCKOUT_MINUTES', '15'))
 

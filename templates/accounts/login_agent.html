@@ -48,7 +48,7 @@
           {{ form.password }}
           <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-ink-2 hover:text-accent px-2 py-1" data-password-toggle aria-label="Show password">Show</button>
         </div>
-        <p class="field-hint">Agent passwords use the brokerage pilot rule: 4–12 digits.</p>
+        <p class="field-hint">Agent passwords use the brokerage pilot rule: 4–12 letters or numbers.</p>
         {% for error in form.password.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
       </div>
       <button type="submit" class="btn btn-primary btn-block btn-lg" data-submit-button><span data-submit-label>Sign In</span></button>

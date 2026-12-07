@@ -1,12 +1,11 @@
 import calendar
-import re
 from datetime import date
 from decimal import Decimal
 
 from django import forms
-from django.conf import settings
 from django.core.exceptions import ValidationError
 
+from accounts.passwords import password_rule_error, password_rule_text
 from agents.models import AgentMonthlyDue, AgentProfile
 from agents.services import (
     add_monthly_due, due_paid_cents, due_remaining_cents, record_due_payment,
@@ -43,8 +42,8 @@ class AgentAccountForm(forms.Form):
         strip=False,
         widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
         help_text=(
-            f'Pilot rule set by the brokerage: {settings.AGENT_PASSWORD_MIN_DIGITS}–'
-            f'{settings.AGENT_PASSWORD_MAX_DIGITS} digits only. This rule is pending security review.'
+            f'Pilot rule set by the brokerage: {password_rule_text()}. '
+            'This rule is pending security review.'
         ),
     )
     password2 = forms.CharField(
@@ -62,13 +61,9 @@ class AgentAccountForm(forms.Form):
         if p1 and p2 and p1 != p2:
             self.add_error('password2', 'The passwords do not match.')
         if p1:
-            pattern = rf'^\d{{{settings.AGENT_PASSWORD_MIN_DIGITS},{settings.AGENT_PASSWORD_MAX_DIGITS}}}$'
-            if not re.fullmatch(pattern, p1):
-                self.add_error(
-                    'password1',
-                    f'Use {settings.AGENT_PASSWORD_MIN_DIGITS}–'
-                    f'{settings.AGENT_PASSWORD_MAX_DIGITS} digits only.',
-                )
+            error = password_rule_error(p1)
+            if error:
+                self.add_error('password1', error)
         return cleaned
 
 
@@ -79,8 +74,8 @@ class SetAgentPasswordForm(forms.Form):
         label='New password', strip=False,
         widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
         help_text=(
-            f'Pilot rule set by the brokerage: {settings.AGENT_PASSWORD_MIN_DIGITS}–'
-            f'{settings.AGENT_PASSWORD_MAX_DIGITS} digits only. This rule is pending security review.'
+            f'Pilot rule set by the brokerage: {password_rule_text()}. '
+            'This rule is pending security review.'
         ),
     )
     password2 = forms.CharField(
@@ -94,9 +89,9 @@ class SetAgentPasswordForm(forms.Form):
         if p1 and p2 and p1 != p2:
             self.add_error('password2', 'The passwords do not match.')
         if p1:
-            pattern = rf'^\d{{{settings.AGENT_PASSWORD_MIN_DIGITS},{settings.AGENT_PASSWORD_MAX_DIGITS}}}$'
-            if not re.fullmatch(pattern, p1):
-                self.add_error('password1', 'Use digits only, within the configured pilot length.')
+            error = password_rule_error(p1)
+            if error:
+                self.add_error('password1', error)
         return cleaned
 
 

@@ -49,8 +49,20 @@
           {% csrf_token %}
           {% include 'components/form_field.html' with field=status_form.status %}
           <button type="submit" class="btn btn-primary btn-block" data-submit-button><span data-submit-label>Update Status</span></button>
-          <p class="field-hint">You can change only this field. All other profile information is managed by your brokerage administrator.</p>
+          <p class="field-hint">You can change only this field here. Use the Password card to change your password.</p>
         </form>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Password</h2></div>
+      <div class="card-body">
+        <p class="text-sm font-semibold">Sign-in password</p>
+        <p class="text-xs text-ink-2 mt-1">Use 4–12 letters or numbers. Confirm your current password before choosing a new one.</p>
+        <a href="{% url 'my_profile_password' %}" class="btn btn-secondary btn-block mt-4">
+          <span class="material-symbols-outlined text-[18px]">password</span>Change password
+        </a>
+        <p class="field-hint">Your password is never displayed or emailed. If you forget it, an administrator can set a new one.</p>
       </div>
     </section>
 

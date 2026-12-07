@@ -1,11 +1,11 @@
 from django.contrib import messages
-from django.contrib.auth import authenticate, login
+from django.contrib.auth import authenticate, login, update_session_auth_hash
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 from django.views.generic import TemplateView
 
 from accounts import throttling
-from accounts.forms import AgentStatusForm, LoginForm
+from accounts.forms import AgentStatusForm, ChangePasswordForm, LoginForm
 from accounts.mixins import AgentRequiredMixin
 from agents.services import ensure_cap_period, monthly_due_ledger
 from billing.services import cap_summary
@@ -65,6 +65,50 @@ class MyProfileView(AgentRequiredMixin, TemplateView):
         context['due_ledger'] = monthly_due_ledger(profile)
         context['status_form'] = kwargs.get('status_form') or AgentStatusForm(instance=profile)
         return context
+
+
+def change_my_password(request):
+    """Agents change their own password after proving the current one.
+
+    GET renders the form; POST validates and either re-renders with field
+    errors or saves and redirects. Other sessions are signed out by Django's
+    session auth hash, while this browser stays signed in.
+    """
+    if not request.user.is_authenticated:
+        return redirect('agent_login')
+    if request.user.role != 'agent':
+        return redirect('home')
+    profile = request.user.agent_profile
+
+    if request.method != 'POST':
+        return render(request, 'accounts/password_change.html', {
+            'form': ChangePasswordForm(user=request.user),
+        })
+
+    if throttling.is_locked(request.user.email):
+        return render(request, 'accounts/password_change.html', {
+            'form': ChangePasswordForm(user=request.user),
+            'lockout_error': 'Too many failed attempts. Please wait before trying again.',
+        })
+
+    form = ChangePasswordForm(request.POST, user=request.user)
+    if not form.is_valid():
+        # Only a wrong current password counts towards the lockout; a mismatch
+        # or a weak new password must not lock the agent out.
+        if 'current_password' in form.errors:
+            throttling.record_failure(request, request.user.email)
+        return render(request, 'accounts/password_change.html', {'form': form})
+
+    request.user.set_password(form.cleaned_data['new_password1'])
+    request.user.save(update_fields=['password'])
+    update_session_auth_hash(request, request.user)
+    throttling.clear_failures(request.user.email)
+    AuditLog.record(
+        request.user, 'Agent password changed', 'AgentProfile', profile.pk,
+        'Password changed by the agent; value not stored.',
+    )
+    messages.success(request, 'Your password has been changed.')
+    return redirect('my_profile')
 
 
 @require_POST

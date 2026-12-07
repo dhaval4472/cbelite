@@ -233,7 +233,7 @@ class AgentCreationTests(TestCase):
         ))
         self.assertEqual(response.status_code, 200)
         self.assertFalse(AgentProfile.objects.filter(user__email='bad@cbelite.ca').exists())
-        self.assertContains(response, 'digits only')
+        self.assertContains(response, 'letters or numbers')
 
     def test_plan_change_creates_history_without_erasing_old_terms(self):
         from agents.services import ensure_initial_history

@@ -110,7 +110,7 @@ Copy `.env.example` to `.env`. Important settings:
 - `TRUST_X_FORWARDED_PROTO` — set `true` only behind a trusted HTTPS proxy/tunnel so Django recognises forwarded HTTPS requests.
 - `DB_PATH` — SQLite path relative to the project root.
 - `TECH_ADMIN_ENABLED` — separate Django admin (default false).
-- `AGENT_PASSWORD_MIN_DIGITS`, `AGENT_PASSWORD_MAX_DIGITS` — pilot password rule (needs security review).
+- `AGENT_PASSWORD_MIN_LENGTH`, `AGENT_PASSWORD_MAX_LENGTH` — pilot password rule (4–12 letters or numbers; needs security review). The older `..._DIGITS` names still work if the new ones are absent.
 - `LOGIN_FAILURE_LIMIT`, `LOGIN_LOCKOUT_MINUTES` — throttling.
 - `SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SECURE_HSTS_SECONDS` — production HTTPS hardening.
 

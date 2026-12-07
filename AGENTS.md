@@ -9,7 +9,7 @@
 ## Permissions
 - Two explicit roles: `admin` and `agent`. Separate login pages (`/admin-login/`, `/agent-login/`) with login throttling, CSRF and POST-only logout.
 - No public registration. Admins create agent accounts and set/replace passwords.
-- Agents may access only their assigned files, contacts attached to those files, and billing for those files. They may change only their own profile **Status** (Active / Moved / On Hold).
+- Agents may access only their assigned files, contacts attached to those files, and billing for those files. They may change only their own profile **Status** (Active / Moved / On Hold) and their own password (current password required; 4–12 letters or numbers).
 - Enforce role and object-level permissions in every view and mutation, including HTMX partial requests. Hiding a button is not authorization.
 - Never store, reveal, log, email or audit plaintext passwords. Existing passwords are not recoverable.
 
