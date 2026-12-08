@@ -11,7 +11,9 @@ from django.views.generic import TemplateView
 from contacts.models import Contact
 from core.mixins import AdminRequiredMixin
 from transactions.models import TransactionFile
-from transactions.services import trust_account_report
+from transactions.services import (
+    parse_as_of, shift_month, trust_account_report, trust_ledger_trial_balance,
+)
 
 
 def home(request):
@@ -114,6 +116,12 @@ class OverviewView(AdminRequiredMixin, TemplateView):
         return context
 
 
+class ReportsHomeView(AdminRequiredMixin, TemplateView):
+    """Administrator-only landing page listing the available reports."""
+
+    template_name = 'reports/home.html'
+
+
 class TrustAccountReportView(AdminRequiredMixin, TemplateView):
     """Administrator-only trust account report grouped by transaction file."""
 
@@ -130,3 +138,85 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
         if self.request.headers.get('HX-Request'):
             return render(self.request, 'reports/partials/trust_results.html', context)
         return super().render_to_response(context, **response_kwargs)
+
+
+def _truthy(value) -> bool:
+    return str(value or '').strip().lower() in {'1', 'true', 'on', 'yes'}
+
+
+def _trial_balance_query(as_of, search, include_zero, only_negative) -> str:
+    from urllib.parse import urlencode
+
+    params = {'as_of': as_of.isoformat()}
+    if search:
+        params['q'] = search
+    if include_zero:
+        params['include_zero'] = '1'
+    if only_negative:
+        params['only_negative'] = '1'
+    return urlencode(params)
+
+
+def _trial_balance_context(request) -> dict:
+    as_of, date_error = parse_as_of(request.GET.get('as_of'))
+    search = (request.GET.get('q') or '').strip()
+    include_zero = _truthy(request.GET.get('include_zero'))
+    only_negative = _truthy(request.GET.get('only_negative'))
+
+    context = {
+        'as_of': as_of,
+        'date_error': date_error,
+        'q': search,
+        'include_zero': include_zero,
+        'only_negative': only_negative,
+        'prev_as_of': shift_month(as_of, -1),
+        'next_as_of': shift_month(as_of, 1),
+        'generated_at': timezone.localtime(),
+    }
+    context.update(trust_ledger_trial_balance(
+        as_of=as_of,
+        search=search,
+        include_zero=include_zero,
+        only_negative=only_negative,
+    ))
+    current_query = _trial_balance_query(as_of, search, include_zero, only_negative)
+    context['current_query'] = current_query
+    context['print_query'] = current_query
+    context['prev_query'] = _trial_balance_query(
+        context['prev_as_of'], search, include_zero, only_negative,
+    )
+    context['next_query'] = _trial_balance_query(
+        context['next_as_of'], search, include_zero, only_negative,
+    )
+    return context
+
+
+class TrustTrialBalanceView(AdminRequiredMixin, TemplateView):
+    """Per-file trust balances as of a selected date, administrator only."""
+
+    template_name = 'reports/trial_balance.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(_trial_balance_context(self.request))
+        return context
+
+    def render_to_response(self, context, **response_kwargs):
+        if self.request.headers.get('HX-Request'):
+            return render(
+                self.request,
+                'reports/partials/trial_balance_results.html',
+                context,
+            )
+        return super().render_to_response(context, **response_kwargs)
+
+
+class TrustTrialBalancePrintView(AdminRequiredMixin, TemplateView):
+    """Printable / save-as-PDF version using the same balances."""
+
+    template_name = 'reports/trial_balance_print.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(_trial_balance_context(self.request))
+        return context

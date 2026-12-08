@@ -29,7 +29,7 @@ class TrustAccountReportTests(TestCase):
     def test_admin_can_open_the_report_and_sidebar_link(self):
         page = self.client.get('/reports/trust-account/')
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, 'Trust Account Report')
+        self.assertContains(page, 'Trust Ledger by Trade')
         self.assertContains(page, 'Reports')
 
     def test_agent_cannot_open_the_report(self):
@@ -42,7 +42,7 @@ class TrustAccountReportTests(TestCase):
         agent_client = Client()
         agent_client.force_login(self.agent.user)
         page = agent_client.get('/my-files/')
-        self.assertNotContains(page, 'Trust Account Report')
+        self.assertNotContains(page, 'Trust Ledger by Trade')
 
     def test_anonymous_visitor_is_sent_to_admin_login(self):
         page = Client().get('/reports/trust-account/')

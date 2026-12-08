@@ -1,13 +1,26 @@
 {% extends 'base.html' %}
-{% block title %}Trust Account Report — CB Elite{% endblock %}
-{% block breadcrumb %}<span class="text-ink-2">Reports</span><span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span><span class="font-semibold text-accent">Trust Account Report</span>{% endblock %}
+{% block title %}Trust Ledger by Trade — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="text-ink-2"><a href="{% url 'reports_home' %}" class="hover:underline">Reports</a></span><span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span><span class="font-semibold text-accent">Trust Ledger by Trade</span>{% endblock %}
 {% block content %}
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
-    <h1 class="text-2xl font-semibold tracking-tight">Trust Account Report</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Trust money held for each transaction file. Credits come from the trust cheque deposit recorded on the file.</p>
+    <h1 class="text-2xl font-semibold tracking-tight">Trust Ledger by Trade</h1>
+    <p class="text-sm text-ink-2 mt-1.5">The detailed trust ledger for each file. Credits come from the trust cheque deposit recorded on the file.</p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'trust_trial_balance' %}" class="btn btn-secondary">
+      <span class="material-symbols-outlined text-[18px]">balance</span>Trial Balance
+    </a>
   </div>
 </header>
+
+<div class="notice notice-warn mb-4" role="note" aria-label="Draft report notice">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">edit_note</span>
+  <div>
+    <p class="font-semibold">Draft — incomplete trust activity</p>
+    <p class="mt-0.5">Debits, withdrawals, and verified opening balances are not recorded yet. DR stays a placeholder until those rules are supplied.</p>
+  </div>
+</div>
 
 <section class="mb-5">
   {% url 'trust_account_report' as report_url %}

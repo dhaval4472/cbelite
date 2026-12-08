@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}Reports — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Reports</span>{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Reports</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Trust accounting reports for the brokerage. Administrator access only.</p>
+  </div>
+</header>
+
+<section class="grid gap-3 md:gap-4 md:grid-cols-2" aria-label="Available reports">
+  <a href="{% url 'trust_account_report' %}" class="card p-5 flex flex-col gap-3 hover:border-line-strong transition-colors">
+    <span class="w-10 h-10 rounded-lg bg-accent-soft text-accent grid place-items-center">
+      <span class="material-symbols-outlined text-[22px]">receipt_long</span>
+    </span>
+    <div>
+      <h2 class="text-base font-semibold">Trust Ledger by Trade</h2>
+      <p class="text-sm text-ink-2 mt-1">The detailed ledger for each transaction file: every trust deposit with its date, particulars, and running balance.</p>
+    </div>
+    <span class="mt-auto inline-flex items-center gap-1 text-xs font-semibold text-accent">
+      Open detailed ledger<span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+    </span>
+  </a>
+
+  <a href="{% url 'trust_trial_balance' %}" class="card p-5 flex flex-col gap-3 hover:border-line-strong transition-colors">
+    <span class="w-10 h-10 rounded-lg bg-accent-soft text-accent grid place-items-center">
+      <span class="material-symbols-outlined text-[22px]">balance</span>
+    </span>
+    <div>
+      <h2 class="text-base font-semibold">Trust Ledger Trial Balance</h2>
+      <p class="text-sm text-ink-2 mt-1">One trust balance per file as of a selected date, with a net CR/DR total across the brokerage.</p>
+    </div>
+    <span class="mt-auto inline-flex items-center gap-1 text-xs font-semibold text-accent">
+      Open trial balance<span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+    </span>
+  </a>
+</section>
+
+<p class="mt-6 text-xs text-ink-3">
+  Both reports read the trust deposit record on each file. No balance is entered or stored separately.
+</p>
+{% endblock %}

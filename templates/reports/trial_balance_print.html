@@ -1,0 +1,106 @@
+{% load portal_tags static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trust Ledger Trial Balance — {{ as_of|date:"F j, Y" }} — CB Elite</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  <style>
+    body { background: #fff; }
+    @page { size: letter; margin: 14mm; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff; }
+      .print-card { box-shadow: none !important; border-color: #cbd5e1 !important; }
+      a { text-decoration: none !important; color: inherit !important; }
+    }
+  </style>
+</head>
+<body class="bg-white font-sans text-ink antialiased">
+<main class="max-w-4xl mx-auto px-6 py-8">
+  <div class="no-print flex flex-wrap items-center justify-between gap-3 mb-6">
+    <a href="{% url 'trust_trial_balance' %}?{{ current_query }}" class="btn btn-secondary btn-sm">
+      <span class="material-symbols-outlined text-[18px]">arrow_back</span>Back to report
+    </a>
+    <button type="button" onclick="window.print()" class="btn btn-primary btn-sm">
+      <span class="material-symbols-outlined text-[18px]">print</span>Print / Save as PDF
+    </button>
+  </div>
+
+  <header class="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5 mb-5">
+    <div>
+      <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">CB Elite Brokerage</p>
+      <h1 class="text-2xl font-semibold tracking-tight mt-1">Trust Ledger Trial Balance</h1>
+      <p class="text-sm text-ink-2 mt-1.5">Balances as of <span class="font-semibold text-ink">{{ as_of|date:"F j, Y" }}</span></p>
+    </div>
+    <div class="text-right text-[11px] text-ink-3">
+      <p>Generated {{ generated_at|date:"F j, Y, g:i a" }}</p>
+      <p class="mt-0.5">{{ row_count }} file{{ row_count|pluralize }} listed</p>
+    </div>
+  </header>
+
+  <div class="notice notice-warn mb-5">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">edit_note</span>
+    <div>
+      <p class="font-semibold">Draft — incomplete trust activity</p>
+      <p class="mt-0.5">Debits, withdrawals, verified opening balances, and adjustments are not recorded yet, so these balances are incomplete. The total covers only transactions entered in this site and is <span class="font-semibold">not a bank balance or a bank reconciliation</span>.</p>
+    </div>
+  </div>
+
+  {% if totals_differ %}
+    <p class="text-xs text-ink-2 mb-4">
+      Filters applied{% if q %} — search “{{ q }}”{% endif %}{% if only_negative %} — negatives only{% endif %}.
+      The filtered total is shown below; the all-files total is {{ all_total_cents|money }} {{ all_total_type }}.
+    </p>
+  {% endif %}
+
+  <table class="data-table print-card border border-line">
+    <thead>
+      <tr>
+        <th>Trade / File No.</th>
+        <th>Property Address</th>
+        <th class="text-right">Trust Balance</th>
+        <th class="text-right">Type</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        <tr {% if row.balance_cents < 0 %}class="bg-rose-50"{% endif %}>
+          <td class="num font-semibold whitespace-nowrap">{{ row.trade_number }}</td>
+          <td>
+            {{ row.address }}{% if row.city %}, {{ row.city }}{% endif %}
+          </td>
+          <td class="text-right num font-semibold whitespace-nowrap {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money }}</td>
+          <td class="text-right font-semibold">{{ row.balance_type }}</td>
+        </tr>
+      {% empty %}
+        <tr>
+          <td colspan="4" class="text-center text-ink-2 py-6">No trust balances on this date.</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="bg-inset">
+        <td colspan="2" class="font-semibold">Total{% if totals_differ %} (filtered){% endif %}</td>
+        <td class="text-right num font-bold whitespace-nowrap {% if displayed_total_cents < 0 %}text-rose-700{% endif %}">{{ displayed_total_cents|money }}</td>
+        <td class="text-right font-bold">{{ displayed_total_type }}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  {% if pending_count %}
+    <p class="text-xs text-ink-2 mt-4">
+      {{ pending_count }} file{{ pending_count|pluralize }} with a trust amount but no deposit date {{ pending_count|pluralize:"is,are" }} excluded ({{ pending_total_cents|money }} pending).
+    </p>
+  {% endif %}
+
+  <footer class="mt-6 pt-4 border-t border-line text-[11px] text-ink-3 space-y-1">
+    <p>A positive balance is CR (trust money held). A negative balance is DR and needs administrator review; it is not corrected or hidden automatically.</p>
+    <p>This report recalculates from the trust records stored on each file. Editing a deposit date or amount can change a historical report; it is not an audit-proof record.</p>
+  </footer>
+</main>
+</body>
+</html>

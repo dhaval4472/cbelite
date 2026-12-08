@@ -1,0 +1,170 @@
+{% load portal_tags %}
+<div id="tb-results" aria-live="polite" aria-busy="false" aria-label="Trial balance results">
+  {% if date_error %}
+    <div class="notice notice-error mb-4" role="alert">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+      <span>{{ date_error }}</span>
+    </div>
+  {% endif %}
+
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <p class="text-sm text-ink-2">
+      Balances as of <span class="font-semibold text-ink">{{ as_of|date:"F j, Y" }}</span>
+      <span class="text-ink-3">· transactions dated after this day are excluded</span>
+    </p>
+    <a href="{% url 'trust_trial_balance_print' %}?{{ print_query }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+      <span class="material-symbols-outlined text-[18px]">print</span>Print / PDF
+    </a>
+  </div>
+
+  <section class="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4 mb-5" aria-label="Trial balance summary">
+    <div class="card p-4">
+      <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Files listed</p>
+      <p class="text-2xl font-semibold num mt-2">{{ row_count }}</p>
+      <p class="text-[11px] text-ink-3 mt-1">
+        {% if hidden_zero_count %}{{ hidden_zero_count }} zero balance{{ hidden_zero_count|pluralize }} hidden{% else %}Files with a trust record{% endif %}
+      </p>
+    </div>
+    <div class="card p-4">
+      <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">
+        {% if totals_differ %}Filtered total{% else %}Net trust balance{% endif %}
+      </p>
+      <div class="flex items-center gap-2 mt-2">
+        <p class="text-2xl font-semibold num {% if displayed_total_cents < 0 %}text-rose-700{% else %}text-accent{% endif %}">{{ displayed_total_cents|money }}</p>
+        {% if displayed_total_type == 'CR' %}<span class="badge badge-active">CR</span>
+        {% elif displayed_total_type == 'DR' %}<span class="badge badge-void">DR</span>
+        {% else %}<span class="badge badge-neutral">No balance</span>{% endif %}
+      </div>
+      <p class="text-[11px] text-ink-3 mt-1">{{ row_count }} listed file{{ row_count|pluralize }}</p>
+    </div>
+    <div class="card p-4 col-span-2 lg:col-span-1">
+      <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Negative balances</p>
+      <p class="text-2xl font-semibold num mt-2 {% if negative_count %}text-rose-700{% endif %}">{{ negative_count }}</p>
+      <p class="text-[11px] text-ink-3 mt-1">
+        {% if negative_count %}Need administrator review — more debited than credited{% else %}Nothing below zero in this view{% endif %}
+      </p>
+    </div>
+    {% if totals_differ %}
+      <div class="card p-4 col-span-2 lg:col-span-3 border-accent/30 bg-accent-soft/40">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">All files total (filters ignored)</p>
+            <p class="text-[11px] text-ink-3 mt-0.5">Shown because a search or the negatives filter is active.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <p class="text-lg font-semibold num">{{ all_total_cents|money }}</p>
+            {% if all_total_type == 'CR' %}<span class="badge badge-active">CR</span>
+            {% elif all_total_type == 'DR' %}<span class="badge badge-void">DR</span>
+            {% else %}<span class="badge badge-neutral">No balance</span>{% endif %}
+          </div>
+        </div>
+      </div>
+    {% endif %}
+  </section>
+
+  {% if pending_files %}
+    <div class="mb-5">{% include 'reports/partials/pending_deposits.html' %}</div>
+  {% endif %}
+
+  {% if rows %}
+    <div class="card overflow-hidden">
+      <div class="hidden md:block overflow-x-auto">
+        <table class="data-table min-w-[720px]">
+          <thead>
+            <tr>
+              <th>Trade / File No.</th>
+              <th>Property Address</th>
+              <th class="text-right">Trust Balance</th>
+              <th class="text-right">Type</th>
+              <th class="text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              <tr {% if row.balance_cents < 0 %}class="bg-rose-50"{% endif %}>
+                <td class="num font-semibold whitespace-nowrap">{{ row.trade_number }}</td>
+                <td>
+                  <span class="font-medium">{{ row.address }}</span>
+                  {% if row.city or row.postal_code %}
+                    <span class="block text-[11px] text-ink-3">{{ row.city }}{% if row.city and row.postal_code %} · {% endif %}{{ row.postal_code }}</span>
+                  {% endif %}
+                </td>
+                <td class="text-right num font-semibold whitespace-nowrap {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money }}</td>
+                <td class="text-right">
+                  {% if row.balance_type == 'CR' %}<span class="badge badge-active">CR</span>
+                  {% elif row.balance_type == 'DR' %}<span class="badge badge-void">DR</span>
+                  {% else %}<span class="badge badge-neutral">—</span>{% endif %}
+                </td>
+                <td class="text-right whitespace-nowrap">
+                  <a href="{% url 'trust_account_report' %}?q={{ row.trade_number|urlencode }}" class="text-xs font-semibold text-accent hover:underline">View Ledger</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr class="bg-inset">
+              <td colspan="2" class="font-semibold">
+                Total{% if totals_differ %} (filtered){% endif %}
+              </td>
+              <td class="text-right num font-bold whitespace-nowrap {% if displayed_total_cents < 0 %}text-rose-700{% endif %}">{{ displayed_total_cents|money }}</td>
+              <td class="text-right">
+                {% if displayed_total_type == 'CR' %}<span class="badge badge-active">CR</span>
+                {% elif displayed_total_type == 'DR' %}<span class="badge badge-void">DR</span>
+                {% else %}<span class="badge badge-neutral">—</span>{% endif %}
+              </td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <ul class="md:hidden divide-y divide-line">
+        {% for row in rows %}
+          <li class="p-4 {% if row.balance_cents < 0 %}bg-rose-50{% endif %}">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <p class="num text-xs font-semibold text-ink-3">{{ row.trade_number }}</p>
+                <p class="text-sm font-medium mt-0.5">{{ row.address }}</p>
+                {% if row.city or row.postal_code %}
+                  <p class="text-[11px] text-ink-3">{{ row.city }}{% if row.city and row.postal_code %} · {% endif %}{{ row.postal_code }}</p>
+                {% endif %}
+              </div>
+              {% if row.balance_type == 'CR' %}<span class="badge badge-active">CR</span>
+              {% elif row.balance_type == 'DR' %}<span class="badge badge-void">DR</span>
+              {% else %}<span class="badge badge-neutral">—</span>{% endif %}
+            </div>
+            <div class="mt-3 flex items-end justify-between gap-3">
+              <div>
+                <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust balance</p>
+                <p class="num text-lg font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money }}</p>
+              </div>
+              <a href="{% url 'trust_account_report' %}?q={{ row.trade_number|urlencode }}" class="text-xs font-semibold text-accent hover:underline">View Ledger</a>
+            </div>
+          </li>
+        {% endfor %}
+        <li class="p-4 bg-inset flex items-center justify-between gap-3">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Total{% if totals_differ %} (filtered){% endif %}</p>
+            <p class="num text-lg font-bold {% if displayed_total_cents < 0 %}text-rose-700{% endif %}">{{ displayed_total_cents|money }}</p>
+          </div>
+          {% if displayed_total_type == 'CR' %}<span class="badge badge-active">CR</span>
+          {% elif displayed_total_type == 'DR' %}<span class="badge badge-void">DR</span>
+          {% else %}<span class="badge badge-neutral">—</span>{% endif %}
+        </li>
+      </ul>
+    </div>
+
+    <div class="notice notice-info mt-4">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+      <span>A positive balance is <span class="font-semibold">CR</span> (trust money held). A negative balance is <span class="font-semibold">DR</span> and needs review; it is not corrected or hidden automatically. This trial balance is not a bank balance or reconciliation.</span>
+    </div>
+  {% else %}
+    {% if q or only_negative %}
+      {% include 'components/empty_state.html' with title='No files match these filters' description='No trust balances as of this date match the search or the negatives-only filter. Clear the filters to see every file.' %}
+    {% elif hidden_zero_count %}
+      {% include 'components/empty_state.html' with title='All listed balances are zero' description='Every file with trust activity has a zero balance on this date. Tick “Show zero balances” to list them.' %}
+    {% else %}
+      {% include 'components/empty_state.html' with title='No trust balances on this date' description='No file has a trust deposit dated on or before this day. A deposit needs both a positive trust cheque amount and a trust date cheque deposited.' %}
+    {% endif %}
+  {% endif %}
+</div>
