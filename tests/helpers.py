@@ -11,8 +11,11 @@ from transactions.models import TransactionFile
 from transactions.services import allocate_file_number
 
 
-def create_admin(email='admin@cbelite.ca', password='1234'):
-    return User.objects.create_user(email=email, password=password, role='admin')
+def create_admin(email='admin@cbelite.ca', password='1234', first='', last=''):
+    return User.objects.create_user(
+        email=email, password=password, role='admin',
+        first_name=first, last_name=last,
+    )
 
 
 def create_agent(email, first='Test', last='Agent', password='1234', plan='split', **extra):

@@ -27,6 +27,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     ROLE_CHOICES = [('admin', 'Admin'), ('agent', 'Agent')]
 
     email = models.EmailField('email address', unique=True)
+    # Names live on the account so admins (who have no AgentProfile) can show a
+    # real name too. Agent accounts are backfilled from their profile.
+    first_name = models.CharField(max_length=100, blank=True)
+    last_name = models.CharField(max_length=100, blank=True)
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='agent')
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
@@ -46,15 +50,36 @@ class User(AbstractBaseUser, PermissionsMixin):
     def __str__(self):
         return self.email
 
+    @property
+    def role_label(self):
+        """Human label for the sidebar and messages."""
+        return 'Administrator' if self.role == 'admin' else 'Agent'
+
     def get_full_name(self):
-        profile = getattr(self, 'agent_profile', None)
-        if profile:
-            return f'{profile.first_name} {profile.last_name}'.strip()
-        return self.email
+        # The agent profile stays the source of truth for agents so editing it
+        # can never leave a stale name on the account. Admins have no profile,
+        # so their account fields are used instead.
+        if self.role == 'agent':
+            profile = getattr(self, 'agent_profile', None)
+            if profile:
+                name = f'{profile.first_name} {profile.last_name}'.strip()
+                if name:
+                    return name
+        name = f'{self.first_name} {self.last_name}'.strip()
+        if name:
+            return name
+        # Never fall back to the email for an admin; the sidebar shows the role
+        # underneath, so "Administrator" is a readable name until one is set.
+        return 'Administrator' if self.role == 'admin' else self.email
 
     def get_short_name(self):
-        profile = getattr(self, 'agent_profile', None)
-        return profile.first_name if profile else self.email.split('@')[0]
+        if self.role == 'agent':
+            profile = getattr(self, 'agent_profile', None)
+            if profile and profile.first_name:
+                return profile.first_name
+        if self.first_name:
+            return self.first_name
+        return 'Admin' if self.role == 'admin' else self.email.split('@')[0]
 
 
 class LoginAttempt(models.Model):

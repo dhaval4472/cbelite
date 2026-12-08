@@ -1,9 +1,15 @@
 from django import forms
 
+from accounts.models import User
 from accounts.passwords import password_rule_error, password_rule_text
 
 
 INPUT = 'w-full h-10 pl-10 pr-16 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
+FORM_INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
+PASSWORD_HELP = (
+    f'Pilot rule set by the brokerage: {password_rule_text()}. '
+    'This rule is pending security review.'
+)
 
 
 class LoginForm(forms.Form):
@@ -74,3 +80,103 @@ class AgentStatusForm(forms.ModelForm):
         from agents.models import AgentProfile
         model = AgentProfile
         fields = ['status']
+
+
+class AdminAccountForm(forms.Form):
+    """Create another administrator account.
+
+    Admins have no AgentProfile, so the name and login live on ``User``. The
+    shared brokerage password rule is enforced here like every other form.
+    """
+
+    first_name = forms.CharField(
+        label='First name', max_length=100,
+        widget=forms.TextInput(attrs={'class': FORM_INPUT, 'autocomplete': 'off'}),
+    )
+    last_name = forms.CharField(
+        label='Last name', max_length=100,
+        widget=forms.TextInput(attrs={'class': FORM_INPUT, 'autocomplete': 'off'}),
+    )
+    email = forms.EmailField(
+        label='Email (used as username)',
+        widget=forms.EmailInput(attrs={
+            'class': FORM_INPUT, 'autocomplete': 'off',
+            'placeholder': 'name@cbelite.ca',
+        }),
+    )
+    password1 = forms.CharField(
+        label='Password', strip=False,
+        widget=forms.PasswordInput(attrs={'class': FORM_INPUT, 'autocomplete': 'new-password'}),
+        help_text=PASSWORD_HELP,
+    )
+    password2 = forms.CharField(
+        label='Confirm password', strip=False,
+        widget=forms.PasswordInput(attrs={'class': FORM_INPUT, 'autocomplete': 'new-password'}),
+    )
+
+    def clean_email(self):
+        email = self.cleaned_data['email'].strip().lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise forms.ValidationError('An account already uses that email address.')
+        return email
+
+    def clean(self):
+        cleaned = super().clean()
+        p1, p2 = cleaned.get('password1'), cleaned.get('password2')
+        if p1 and p2 and p1 != p2:
+            self.add_error('password2', 'The passwords do not match.')
+        if p1:
+            error = password_rule_error(p1)
+            if error:
+                self.add_error('password1', error)
+        return cleaned
+
+
+class AdminDetailsForm(forms.ModelForm):
+    """Edit an existing administrator's name and login email."""
+
+    class Meta:
+        model = User
+        fields = ['first_name', 'last_name', 'email']
+        widgets = {
+            'first_name': forms.TextInput(attrs={'class': FORM_INPUT, 'autocomplete': 'off'}),
+            'last_name': forms.TextInput(attrs={'class': FORM_INPUT, 'autocomplete': 'off'}),
+            'email': forms.EmailInput(attrs={'class': FORM_INPUT, 'autocomplete': 'off'}),
+        }
+        labels = {
+            'email': 'Email (used as username)',
+        }
+
+    def clean_email(self):
+        email = self.cleaned_data['email'].strip().lower()
+        duplicates = User.objects.filter(email__iexact=email)
+        if self.instance.pk:
+            duplicates = duplicates.exclude(pk=self.instance.pk)
+        if duplicates.exists():
+            raise forms.ValidationError('An account already uses that email address.')
+        return email
+
+
+class AdminPasswordForm(forms.Form):
+    """Admin-only password replacement. No stored password is ever displayed."""
+
+    password1 = forms.CharField(
+        label='New password', strip=False,
+        widget=forms.PasswordInput(attrs={'class': FORM_INPUT, 'autocomplete': 'new-password'}),
+        help_text=PASSWORD_HELP,
+    )
+    password2 = forms.CharField(
+        label='Confirm new password', strip=False,
+        widget=forms.PasswordInput(attrs={'class': FORM_INPUT, 'autocomplete': 'new-password'}),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        p1, p2 = cleaned.get('password1'), cleaned.get('password2')
+        if p1 and p2 and p1 != p2:
+            self.add_error('password2', 'The passwords do not match.')
+        if p1:
+            error = password_rule_error(p1)
+            if error:
+                self.add_error('password1', error)
+        return cleaned

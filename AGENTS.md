@@ -9,6 +9,7 @@
 ## Permissions
 - Two explicit roles: `admin` and `agent`. Separate login pages (`/admin-login/`, `/agent-login/`) with login throttling, CSRF and POST-only logout.
 - No public registration. Admins create agent accounts and set/replace passwords.
+- Admins manage other administrator accounts from **Manage Admins**: create (first name, last name, email, password), edit name/email, replace the password, and disable/enable. Role is always `admin`. An administrator cannot disable their own account, and the last active administrator cannot be disabled. Administrator accounts are never hard-deleted; disabling blocks the login immediately and keeps the audit history.
 - Admins may delete an agent from the Edit Agent page. An agent with no files or financial history is removed; an agent with any file, due, billing, cap or contact history is deactivated instead (login disabled, hidden from the agent list and assignment pickers, records kept). Never hard-delete historical financial records to make a delete succeed.
 - Agents may access only their assigned files, contacts attached to those files, and billing for those files. They may change only their own profile **Status** (Active / Moved / On Hold) and their own password (current password required; 4–12 letters or numbers).
 - Enforce role and object-level permissions in every view and mutation, including HTMX partial requests. Hiding a button is not authorization.

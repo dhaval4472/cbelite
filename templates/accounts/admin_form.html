@@ -1,0 +1,128 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'admin_list' %}">Manage Admins</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">{{ title }}</span>
+{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl font-semibold tracking-tight">{{ title }}</h1>
+  <p class="text-sm text-ink-2 mt-1.5">
+    {% if admin_account %}
+      {{ admin_account.get_full_name }} · {{ admin_account.email }}
+    {% else %}
+      Administrator accounts have full access to every file, agent and billing record.
+    {% endif %}
+  </p>
+</header>
+
+{% if admin_account and not admin_account.is_active %}
+  <div class="notice notice-warn mb-5" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
+    <div>
+      <p class="font-semibold">This administrator's login is disabled.</p>
+      <p>They cannot sign in at the admin login page until the account is enabled again.</p>
+    </div>
+  </div>
+{% endif %}
+
+{% include 'components/error_summary.html' with form=form %}
+
+<form method="post" action="{% if admin_account %}{% url 'admin_edit' pk=admin_account.pk %}{% else %}{% url 'admin_add' %}{% endif %}" data-dirty-form class="space-y-5">
+  {% csrf_token %}
+  <section class="card overflow-hidden">
+    <div class="card-head bg-inset"><div><h2 class="section-title">Administrator details</h2><p class="section-hint">The name is shown in the sidebar and audit log. The email is the username.</p></div></div>
+    <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
+      <div>{% include 'components/form_field.html' with field=form.first_name %}</div>
+      <div>{% include 'components/form_field.html' with field=form.last_name %}</div>
+      <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.email %}</div>
+    </div>
+  </section>
+
+  {% if not admin_account %}
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Login</h2><p class="section-hint">Passwords are hashed and never recoverable.</p></div></div>
+      <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
+        <div>
+          <label class="field-label" for="{{ form.password1.id_for_label }}">{{ form.password1.label }}</label>
+          <div class="relative">
+            {{ form.password1 }}
+            <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-ink-2 hover:text-accent px-2 py-1" data-password-toggle aria-label="Show password">Show</button>
+          </div>
+          <p class="field-hint">{{ form.password1.help_text }}</p>
+          {% for error in form.password1.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+        <div>{% include 'components/form_field.html' with field=form.password2 %}</div>
+      </div>
+    </section>
+    <div class="sticky bottom-0 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-white/95 backdrop-blur border-t border-line flex justify-end gap-2">
+      <a href="{% url 'admin_list' %}" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-primary">Add Administrator</button>
+    </div>
+  {% else %}
+    <div class="sticky bottom-0 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-white/95 backdrop-blur border-t border-line flex justify-end gap-2">
+      <a href="{% url 'admin_list' %}" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-primary">Save changes</button>
+    </div>
+  {% endif %}
+</form>
+
+{% if admin_account %}
+  <section class="card overflow-hidden mt-5">
+    <div class="card-head bg-inset"><div><h2 class="section-title">Password</h2><p class="section-hint">Set a new password. The stored password cannot be displayed or recovered.</p></div></div>
+    <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
+      <div>
+        <label class="field-label" for="id_new_password1">New password</label>
+        <input type="password" name="password1" id="id_new_password1" form="admin-password-form" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" autocomplete="new-password">
+        <p class="field-hint">4–12 letters or numbers (pilot rule). Pending security review.</p>
+      </div>
+      <div>
+        <label class="field-label" for="id_new_password2">Confirm new password</label>
+        <input type="password" name="password2" id="id_new_password2" form="admin-password-form" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" autocomplete="new-password">
+      </div>
+      <div class="md:col-span-2 flex justify-end">
+        <button form="admin-password-form" type="submit" class="btn btn-secondary">Replace password</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card overflow-hidden border-red-200 mt-5">
+    <div class="card-head bg-inset">
+      <div>
+        <h2 class="section-title text-rose-700">{% if admin_account.is_active %}Disable{% else %}Enable{% endif %} account</h2>
+        <p class="section-hint">Disabling blocks the login immediately and keeps the account and its audit history. The last active administrator cannot be disabled.</p>
+      </div>
+    </div>
+    <div class="card-body flex flex-wrap items-center justify-between gap-3">
+      <p class="text-xs text-ink-2">
+        {% if admin_account.pk == request.user.pk %}
+          This is your own account. Another administrator must disable it.
+        {% elif is_last_active_admin %}
+          This is the only active administrator, so it cannot be disabled.
+        {% else %}
+          The account is never deleted, so audit history stays intact.
+        {% endif %}
+      </p>
+      {% if admin_account.is_active %}
+        {% if admin_account.pk != request.user.pk and not is_last_active_admin %}
+          <button type="submit" form="admin-toggle-form" name="action" value="disable" class="btn btn-secondary text-rose-700" data-confirm="Disable this administrator? They will be signed out and cannot sign in again until re-enabled.">
+            <span class="material-symbols-outlined text-[18px]">block</span>Disable account
+          </button>
+        {% endif %}
+      {% else %}
+        <button type="submit" form="admin-toggle-form" name="action" value="enable" class="btn btn-secondary">
+          <span class="material-symbols-outlined text-[18px]">check_circle</span>Enable account
+        </button>
+      {% endif %}
+    </div>
+  </section>
+
+  <form id="admin-password-form" method="post" action="{% url 'admin_set_password' pk=admin_account.pk %}" class="hidden">
+    {% csrf_token %}
+  </form>
+  <form id="admin-toggle-form" method="post" action="{% url 'admin_toggle' pk=admin_account.pk %}" class="hidden">
+    {% csrf_token %}
+  </form>
+{% endif %}
+{% endblock %}
