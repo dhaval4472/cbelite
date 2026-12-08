@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+#
+# Git pre-commit hook: rebuild Tailwind CSS so the committed
+# static/css/app.css is never stale.
+#
+# Install once per clone:
+#   ln -sf ../../deploy/pre-commit .git/hooks/pre-commit
+#
+# Skip for one commit with:
+#   git commit --no-verify
+#
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# Never interfere with merges, rebases or partial commits.
+git_dir="$(git rev-parse --git-dir)"
+if [[ -f "$git_dir/MERGE_HEAD" || -d "$git_dir/rebase-merge" || -d "$git_dir/rebase-apply" ]]; then
+  exit 0
+fi
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "pre-commit: npm not found, so the CSS was not rebuilt." >&2
+  echo "pre-commit: run 'npm install' once, or commit with --no-verify." >&2
+  exit 0
+fi
+
+if [[ ! -d node_modules ]]; then
+  echo "pre-commit: node_modules is missing, so the CSS was not rebuilt." >&2
+  echo "pre-commit: run 'npm install' once, or commit with --no-verify." >&2
+  exit 0
+fi
+
+echo "pre-commit: rebuilding static/css/app.css"
+npm run build:css >/dev/null
+git add static/css/app.css

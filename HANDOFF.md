@@ -9,8 +9,8 @@ The Django brokerage portal is implemented and locally verified. The Stitch expo
 Django monolith at the repository root with the apps `core`, `accounts`, `agents`,
 `transactions`, `contacts` and `billing`.
 
-No public deployment was performed. Example Gunicorn/systemd/Nginx files are in `deploy/`.
-No git repository was detected in this workspace, so no commits or pushes were made.
+The portal is deployed at `/srv/cbelite` on the Oracle VM (systemd `cbelite`, Gunicorn,
+Nginx + Certbot on `168.138.77.25.sslip.io`). Releases run through `deploy/deploy.sh`.
 
 ## What works
 
@@ -191,6 +191,34 @@ User.objects.create_user(email="admin2@example.com", password="<strong-password>
 Create real agents through **Manage Agents → Add Agent**. Never run `demo_data` on a public
 deployment.
 
+## Releasing changes
+
+The built `static/css/app.css` is committed (it is no longer gitignored), so the server
+never needs a manual `scp`. `deploy/deploy.sh` pulls `main`, runs `manage.py check`,
+`migrate --noinput` and `collectstatic --noinput`, restarts `cbelite`, and polls `/health/`
+for up to 15 seconds. It refuses to run if the server checkout has uncommitted changes, and
+on failure it prints the recent `journalctl` lines and exits non-zero. `--dry-run` shows the
+incoming commits, migration plan and collectstatic result without changing anything.
+
+```bash
+# laptop
+git push
+
+# server
+sudo /srv/cbelite/deploy/deploy.sh
+```
+
+Bootstrap once, because the script itself arrives with a pull:
+
+```bash
+sudo -u cbelite git -C /srv/cbelite pull --ff-only
+sudo /srv/cbelite/deploy/deploy.sh
+```
+
+The `deploy/pre-commit` hook rebuilds and stages the CSS before each commit. Install it
+once per clone with `ln -sf ../../deploy/pre-commit .git/hooks/pre-commit`; use
+`git commit --no-verify` on a machine without Node.
+
 ## Deliberate blockers and unresolved business decisions
 
 Final posting is intentionally blocked until all policies are configured in
@@ -210,8 +238,9 @@ Confirmed examples implemented and tested: `$10,000 × 13.5% = $1,350`, and
 - Browser-based desktop/mobile visual verification was unavailable in this environment.
   Responsive behaviour is implemented in templates/CSS but should be reviewed in a real
   browser before pilot use.
-- No public deployment, TLS certificate installation or production data migration was done.
-  `deploy/` contains examples only.
+- The portal runs on the Oracle VM at `/srv/cbelite` (systemd `cbelite`, Gunicorn on
+  `127.0.0.1:8000`, Nginx + Certbot). `deploy/` contains the release script
+  (`deploy.sh`) and the CSS pre-commit hook in addition to the example configs.
 - The 4–12 digit pilot password rule is weak by modern standards and needs a security review
   before public production use.
 - No document uploads, payments, SMS, push notifications, Vero/QuickBooks integrations,

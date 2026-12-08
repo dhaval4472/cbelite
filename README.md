@@ -128,6 +128,48 @@ Example configs are in `deploy/`: `nginx.conf.example`, `gunicorn.service.exampl
 4. Configure Gunicorn + systemd + Nginx, then obtain a certificate with Certbot.
 5. Keep SQLite local and schedule `backup_db` to a protected local path.
 
+### Releasing changes
+
+The built Tailwind CSS is committed, so the server no longer needs a manual
+`scp`. After the one-time bootstrap below, a release is one command:
+
+```bash
+# laptop
+git add -A && git commit -m "..." && git push
+
+# server — pull, check, migrate, collectstatic, restart, health-check
+sudo /srv/cbelite/deploy/deploy.sh
+```
+
+`sudo /srv/cbelite/deploy/deploy.sh --dry-run` previews the incoming commits,
+migration plan and collectstatic without changing anything.
+
+One-time bootstrap, because the script does not exist on the server until it is
+pulled once:
+
+```bash
+sudo -u cbelite git -C /srv/cbelite pull --ff-only
+sudo /srv/cbelite/deploy/deploy.sh
+```
+
+An older server may still have an untracked `static/css/app.css` from the old
+`scp` step. Git replaces ignored files on a fast-forward pull, so that file is
+updated automatically.
+
+Install the CSS pre-commit hook once per clone so `static/css/app.css` is rebuilt
+and staged before every commit:
+
+```bash
+ln -sf ../../deploy/pre-commit .git/hooks/pre-commit
+```
+
+If a release is bad, roll back and re-run the script:
+
+```bash
+sudo -u cbelite git -C /srv/cbelite reset --hard <previous-sha>
+sudo /srv/cbelite/deploy/deploy.sh
+```
+
 ## Limitations
 
 - Browser-based visual verification (desktop/mobile screenshots) was not available in this environment; responsive behaviour is implemented in templates/CSS but should be reviewed in a real browser before pilot use.
