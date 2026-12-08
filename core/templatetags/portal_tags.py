@@ -49,6 +49,12 @@ def display_or_default(value, default='Not entered'):
     return value
 
 
+@register.filter
+def field_value(obj, name):
+    """Read one whitelisted model attribute by name (for optional columns)."""
+    return getattr(obj, name, None)
+
+
 @register.simple_tag
 def today():
     return timezone.localdate().strftime('%b %-d, %Y') if hasattr(timezone, 'localdate') else ''

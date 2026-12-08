@@ -1,8 +1,11 @@
+from urllib.parse import urlencode
+
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 from django.views.generic import ListView
 
@@ -23,14 +26,96 @@ from transactions.models import TransactionFile
 from transactions.services import allocate_file_number, files_for_user
 
 
-def _filtered_files(request, queryset):
+FILE_DATE_FIELDS = {
+    'offer_date': 'Offer date',
+    'condition_removal_date': 'Condition removal',
+    'possession_date': 'Possession date',
+}
+DEFAULT_FILE_DATE_FIELD = 'offer_date'
+
+
+def _format_filter_date(value):
+    """Month name, day and year without platform-specific strftime flags."""
+    return f'{value:%b} {value.day}, {value.year}'
+
+
+def _parse_date_filter(request, name, label):
+    """Return (date, error) for one optional ISO date input."""
+    raw = (request.GET.get(name) or '').strip()
+    if not raw:
+        return None, ''
+    value = parse_date(raw)
+    if value is None:
+        return None, f'"{raw}" is not a valid {label} date. Use the date picker.'
+    return value, ''
+
+
+def _file_date_filters(request, allow_dates):
+    """Parse the admin date range. Returns a context dict used by both views."""
+    field = DEFAULT_FILE_DATE_FIELD
+    date_from = date_to = None
+    error = ''
+
+    if allow_dates:
+        requested = request.GET.get('date_field') or DEFAULT_FILE_DATE_FIELD
+        if requested in FILE_DATE_FIELDS:
+            field = requested
+        date_from, from_error = _parse_date_filter(request, 'date_from', 'From')
+        date_to, to_error = _parse_date_filter(request, 'date_to', 'To')
+        if from_error or to_error:
+            error = from_error or to_error
+        elif date_from and date_to and date_from > date_to:
+            error = 'The From date must be on or before the To date.'
+        if error:
+            # A range that cannot be trusted is not applied; the list stays
+            # complete and the message explains what to fix.
+            date_from = date_to = None
+
+    has_date_filter = bool(date_from or date_to)
+    if date_from and date_to:
+        summary = f'{FILE_DATE_FIELDS[field]}: {_format_filter_date(date_from)} – {_format_filter_date(date_to)}'
+    elif date_from:
+        summary = f'{FILE_DATE_FIELDS[field]}: from {_format_filter_date(date_from)}'
+    elif date_to:
+        summary = f'{FILE_DATE_FIELDS[field]}: up to {_format_filter_date(date_to)}'
+    else:
+        summary = ''
+
+    return {
+        'date_field': field,
+        'date_field_label': FILE_DATE_FIELDS[field],
+        'date_from': date_from,
+        'date_to': date_to,
+        'date_error': error,
+        'has_date_filter': has_date_filter,
+        'date_filter_summary': summary,
+    }
+
+
+def _filtered_files(request, queryset, allow_dates=False):
+    """Apply the shared search/status filters plus the admin-only date range."""
     q = request.GET.get('q', '').strip()
     status = request.GET.get('status', '')
     if q:
         queryset = queryset.filter(Q(file_number__icontains=q) | Q(address__icontains=q))
     if status in dict(TransactionFile.STATUS_CHOICES):
         queryset = queryset.filter(status=status)
-    return queryset, q, status
+
+    dates = _file_date_filters(request, allow_dates)
+    if dates['date_from']:
+        queryset = queryset.filter(**{f"{dates['date_field']}__gte": dates['date_from']})
+    if dates['date_to']:
+        queryset = queryset.filter(**{f"{dates['date_field']}__lte": dates['date_to']})
+
+    clear_params = {
+        key: value for key, value in (('q', q), ('status', status)) if value
+    }
+    return queryset, {
+        'q': q,
+        'status': status,
+        **dates,
+        'date_clear_query': urlencode(clear_params),
+    }
 
 
 class FileListView(AdminRequiredMixin, ListView):
@@ -43,14 +128,14 @@ class FileListView(AdminRequiredMixin, ListView):
         qs = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user'
         )
-        qs, _, _ = _filtered_files(self.request, qs)
+        qs, self.filters = _filtered_files(self.request, qs, allow_dates=True)
         return qs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['q'] = self.request.GET.get('q', '')
-        context['status'] = self.request.GET.get('status', '')
+        context.update(self.filters)
         context['status_choices'] = TransactionFile.STATUS_CHOICES
+        context['date_fields'] = FILE_DATE_FIELDS
         context['is_admin_view'] = True
         context['add_url'] = reverse('file_add')
         context['add_label'] = 'Add File'
@@ -72,13 +157,12 @@ class AgentFileListView(AgentRequiredMixin, ListView):
         qs = files_for_user(self.request.user).select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user'
         )
-        qs, _, _ = _filtered_files(self.request, qs)
+        qs, self.filters = _filtered_files(self.request, qs)
         return qs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['q'] = self.request.GET.get('q', '')
-        context['status'] = self.request.GET.get('status', '')
+        context.update(self.filters)
         context['status_choices'] = TransactionFile.STATUS_CHOICES
         return context
 
