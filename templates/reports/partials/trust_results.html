@@ -18,7 +18,13 @@
         <p class="text-[11px] text-ink-3 mt-1">Sum of the current balances below</p>
       </div>
     </section>
+  {% endif %}
 
+  {% if pending_files %}
+    {% include 'reports/partials/pending_deposits.html' %}
+  {% endif %}
+
+  {% if groups %}
     <div class="space-y-5">
       {% for group in groups %}
         <section class="card overflow-hidden" aria-label="Trust activity for trade {{ group.trade_number }}">
@@ -89,7 +95,9 @@
       {% endfor %}
     </div>
   {% else %}
-    {% if q %}
+    {% if pending_files %}
+      {% include 'components/empty_state.html' with title='No deposited credits yet' description='The files above have a trust amount but still need a deposit date. Add the date and their credits will appear here.' %}
+    {% elif q %}
       {% include 'components/empty_state.html' with title='No matching trust deposits' description='No files with trust deposits match that file number or address. Try another search.' %}
     {% else %}
       {% include 'components/empty_state.html' with title='No trust deposits yet' description='A credit appears here once a file has a trust cheque amount greater than zero and a trust date cheque deposited.' %}

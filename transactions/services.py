@@ -119,17 +119,18 @@ def _trust_account_rows(transaction_file) -> list:
 def trust_account_report(search='') -> dict:
     """Trust report grouped by file, newest activity first.
 
-    Only files with at least one eligible trust credit appear, so a file with
-    no deposit never produces an empty group. Repeated saves cannot duplicate a
-    credit because the report reads the trust fields instead of copying them,
-    and edits to the amount or deposit date are reflected immediately.
+    Only files with at least one eligible trust credit appear in the balance
+    groups, so a file with no deposit never produces an empty group. Files that
+    have a trust amount but no deposit date are returned separately as
+    ``pending_files``: they stay out of the credits and totals, but the report
+    can point the administrator at the missing date instead of hiding them.
+    Repeated saves cannot duplicate a credit because the report reads the trust
+    fields instead of copying them, and edits to the amount or deposit date are
+    reflected immediately.
     """
     from transactions.models import TransactionFile
 
-    files = TransactionFile.objects.filter(
-        trust_balance_cents__gt=0,
-        date_cheque_deposited__isnull=False,
-    )
+    files = TransactionFile.objects.all()
     if search:
         files = files.filter(
             Q(file_number__icontains=search) | Q(address__icontains=search)
@@ -139,7 +140,10 @@ def trust_account_report(search='') -> dict:
     )
 
     groups = []
-    for transaction_file in files:
+    for transaction_file in files.filter(
+        trust_balance_cents__gt=0,
+        date_cheque_deposited__isnull=False,
+    ):
         rows = _trust_account_rows(transaction_file)
         if not rows:
             continue
@@ -154,6 +158,19 @@ def trust_account_report(search='') -> dict:
             'last_date': rows[-1]['date'],
         })
 
+    pending_files = [
+        {
+            'file': transaction_file,
+            'trade_number': transaction_file.file_number,
+            'address': transaction_file.address,
+            'amount_cents': transaction_file.trust_balance_cents,
+        }
+        for transaction_file in files.filter(
+            trust_balance_cents__gt=0,
+            date_cheque_deposited__isnull=True,
+        ).order_by('file_number')
+    ]
+
     # Stable two-pass sort: most recent activity first, then trade number.
     groups.sort(key=lambda group: group['trade_number'])
     groups.sort(key=lambda group: group['last_date'], reverse=True)
@@ -163,4 +180,9 @@ def trust_account_report(search='') -> dict:
         'file_count': len(groups),
         'entry_count': sum(len(group['rows']) for group in groups),
         'total_balance_cents': sum(group['balance_cents'] for group in groups),
+        'pending_files': pending_files,
+        'pending_count': len(pending_files),
+        'pending_total_cents': sum(
+            item['amount_cents'] for item in pending_files
+        ),
     }

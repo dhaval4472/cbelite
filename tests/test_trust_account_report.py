@@ -88,8 +88,11 @@ class TrustAccountReportTests(TestCase):
         )
         page = self.client.get('/reports/trust-account/')
         self.assertEqual(len(page.context['groups']), 1)
-        self.assertNotContains(page, no_date.address)
         self.assertEqual(page.context['total_balance_cents'], to_cents('10000'))
+        self.assertEqual(
+            [item['trade_number'] for item in page.context['pending_files']],
+            [no_date.file_number],
+        )
 
     def test_missing_amount_creates_no_credit(self):
         no_amount = create_file(
@@ -108,6 +111,7 @@ class TrustAccountReportTests(TestCase):
         self.assertEqual(len(page.context['groups']), 1)
         self.assertNotContains(page, no_amount.address)
         self.assertNotContains(page, zero_amount.address)
+        self.assertEqual(page.context['pending_files'], [])
 
     def test_a_file_without_a_deposit_does_not_affect_the_report(self):
         create_file(self.agent, '55 Empty Trust Road', representation='buyer')
@@ -115,6 +119,7 @@ class TrustAccountReportTests(TestCase):
         self.assertEqual(page.context['file_count'], 1)
         self.assertEqual(page.context['entry_count'], 1)
         self.assertEqual(page.context['total_balance_cents'], to_cents('10000'))
+        self.assertEqual(page.context['pending_files'], [])
 
     def test_repeated_saves_do_not_duplicate_the_credit(self):
         for _ in range(3):
@@ -142,7 +147,8 @@ class TrustAccountReportTests(TestCase):
         self.file.save()
         page = self.client.get('/reports/trust-account/')
         self.assertEqual(page.context['groups'], [])
-        self.assertContains(page, 'No trust deposits yet')
+        self.assertEqual(page.context['pending_count'], 1)
+        self.assertContains(page, 'No deposited credits yet')
 
     def test_setting_the_amount_to_zero_removes_the_credit(self):
         self.file.trust_balance_cents = 0
@@ -185,6 +191,98 @@ class TrustAccountReportTests(TestCase):
         report = self.client.get('/reports/trust-account/')
         self.assertEqual(report.context['groups'], [])
         self.assertContains(report, 'No trust deposits yet')
+
+    # -- pending deposits -------------------------------------------------
+    def test_amount_without_deposit_date_is_pending_not_a_credit(self):
+        pending = create_file(
+            self.agent, '400 Pending Place',
+            file_number='400',
+            representation='seller',
+            trust_balance_cents=to_cents('5000'),
+            date_cheque_received=date(2026, 12, 1),
+        )
+        page = self.client.get('/reports/trust-account/')
+
+        # The deposited file is still the only credit and the only total.
+        self.assertEqual(page.context['file_count'], 1)
+        self.assertEqual(page.context['entry_count'], 1)
+        self.assertEqual(page.context['total_balance_cents'], to_cents('10000'))
+
+        self.assertEqual(page.context['pending_count'], 1)
+        self.assertEqual(page.context['pending_total_cents'], to_cents('5000'))
+        item = page.context['pending_files'][0]
+        self.assertEqual(item['trade_number'], '400')
+        self.assertEqual(item['amount_cents'], to_cents('5000'))
+
+        self.assertContains(page, 'with a trust amount but no deposit date')
+        self.assertContains(page, '$5,000.00 pending')
+        self.assertContains(page, '400 Pending Place')
+        self.assertContains(
+            page, f'/files/{pending.pk}/?tab=details&trust_edit=1'
+        )
+
+    def test_deposited_file_is_not_pending(self):
+        page = self.client.get('/reports/trust-account/')
+        self.assertEqual(page.context['pending_files'], [])
+        self.assertNotContains(page, 'with a trust amount but no deposit date')
+
+    def test_pending_list_respects_search(self):
+        north = create_file(
+            self.agent, '401 Pending North',
+            file_number='401',
+            representation='seller',
+            trust_balance_cents=to_cents('100'),
+        )
+        create_file(
+            self.agent, '402 Pending South',
+            file_number='402',
+            representation='seller',
+            trust_balance_cents=to_cents('200'),
+        )
+
+        page = self.client.get('/reports/trust-account/?q=North')
+        self.assertEqual(
+            [item['trade_number'] for item in page.context['pending_files']],
+            ['401'],
+        )
+        self.assertEqual(page.context['pending_total_cents'], to_cents('100'))
+        self.assertContains(page, north.address)
+        self.assertNotContains(page, '402 Pending South')
+
+    def test_only_pending_files_show_a_notice_and_no_false_credit(self):
+        create_file(
+            self.agent, '403 Pending Only',
+            file_number='403',
+            representation='seller',
+            trust_balance_cents=to_cents('5000'),
+        )
+        page = self.client.get('/reports/trust-account/?q=403')
+
+        self.assertEqual(page.context['groups'], [])
+        self.assertEqual(page.context['pending_count'], 1)
+        self.assertContains(page, 'No deposited credits yet')
+        self.assertContains(page, '$5,000.00 pending')
+        self.assertNotContains(page, 'No matching trust deposits')
+        self.assertNotContains(page, 'Trust cheque deposited')
+
+    def test_adding_the_deposit_date_moves_the_file_out_of_pending(self):
+        pending = create_file(
+            self.agent, '404 Settled Later',
+            file_number='404',
+            representation='seller',
+            trust_balance_cents=to_cents('5000'),
+        )
+        page = self.client.get('/reports/trust-account/')
+        self.assertEqual(page.context['pending_count'], 1)
+
+        pending.date_cheque_deposited = date(2026, 12, 6)
+        pending.save()
+
+        page = self.client.get('/reports/trust-account/')
+        self.assertEqual(page.context['pending_files'], [])
+        self.assertEqual(page.context['file_count'], 2)
+        groups = self._groups_by_trade(page)
+        self.assertEqual(groups['404']['balance_cents'], to_cents('5000'))
 
     # -- separate balances -----------------------------------------------
     def test_each_file_keeps_its_own_balance(self):

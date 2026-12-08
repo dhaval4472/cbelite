@@ -1,0 +1,31 @@
+{% load portal_tags %}
+<section class="notice notice-warn mb-4" aria-label="Files awaiting a trust deposit date">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">schedule</span>
+  <div class="min-w-0 flex-1">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="font-semibold">
+        {{ pending_count }} file{{ pending_count|pluralize }} with a trust amount but no deposit date
+      </p>
+      <p class="num font-semibold whitespace-nowrap">{{ pending_total_cents|money }} pending</p>
+    </div>
+    <p class="mt-0.5">
+      These stay out of the credits and totals until a
+      <span class="font-semibold">Trust date cheque deposited</span> is saved.
+    </p>
+    <ul class="mt-2 max-h-64 overflow-y-auto divide-y divide-amber-200">
+      {% for item in pending_files %}
+        <li>
+          <a href="{{ item.file.get_absolute_url }}?tab=details&trust_edit=1"
+             class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 hover:underline">
+            <span class="num font-semibold">{{ item.trade_number }}</span>
+            <span class="min-w-0 flex-1 truncate">{{ item.address }}</span>
+            <span class="num font-semibold whitespace-nowrap">{{ item.amount_cents|money }}</span>
+            <span class="inline-flex items-center gap-0.5 text-[11px] font-semibold">
+              Add deposit date<span class="material-symbols-outlined text-[14px]">chevron_right</span>
+            </span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
