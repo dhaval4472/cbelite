@@ -23,9 +23,15 @@ class AgentObjectIsolationTests(TestCase):
         response = self.client.get('/my-files/')
         self.assertContains(response, '10 Alpha Avenue')
         self.assertNotContains(response, '20 Beta Boulevard')
-        self.assertContains(
-            response, f'data-row-href="/my-files/{self.file_a.pk}/"'
+        html = response.content.decode()
+        self.assertEqual(
+            html.count(f'data-row-href="/my-files/{self.file_a.pk}/"'), 2
         )
+        self.assertEqual(
+            html.count(f'data-row-href="/my-files/{self.file_b.pk}/"'), 0
+        )
+        self.assertContains(response, 'tabindex="0"')
+        self.assertNotContains(response, 'Open File')
 
     def test_agent_file_search_cannot_reveal_another_agents_file(self):
         response = self.client.get('/my-files/?q=Beta')

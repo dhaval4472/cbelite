@@ -339,12 +339,22 @@ class FileSearchAndDetailsTests(TestCase):
         self.assertContains(page, 'hx-select="#results"')
         self.assertContains(page, 'hx-swap="outerHTML"')
 
-    def test_every_row_and_card_opens_the_file(self):
+    def test_every_row_and_card_opens_its_own_file(self):
         page = self.client.get('/files/')
+        html = page.content.decode()
         for file in (self.file_a, self.file_b):
-            self.assertContains(page, f'data-row-href="/files/{file.pk}/"')
-        self.assertContains(page, 'Open File')
+            # One desktop row and one mobile card per file.
+            self.assertEqual(
+                html.count(f'data-row-href="/files/{file.pk}/"'), 2
+            )
+        self.assertContains(page, 'tabindex="0"')
+        self.assertContains(page, 'role="link"')
         self.assertContains(page, 'cursor-pointer')
+
+    def test_the_action_column_and_open_file_link_are_gone(self):
+        page = self.client.get('/files/')
+        self.assertNotContains(page, '>Action<')
+        self.assertNotContains(page, 'Open File')
 
     def test_search_parameters_are_preserved_in_pagination_links(self):
         for index in range(20):

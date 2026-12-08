@@ -89,13 +89,23 @@
     });
 
     // Whole-row/card navigation: open the row target unless the click landed on
-    // a link, form control or another interactive element.
+    // a link, form control or another interactive element. Rows are focusable,
+    // so Enter or Space opens the same target from the keyboard.
     document.querySelectorAll('[data-row-href]').forEach(function (row) {
+      function openRow() {
+        window.location.href = row.getAttribute('data-row-href');
+      }
       row.addEventListener('click', function (event) {
         if (event.defaultPrevented || event.button !== 0) return;
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         if (event.target.closest('a, button, input, select, textarea, label, form, [data-no-row-link]')) return;
-        window.location.href = row.getAttribute('data-row-href');
+        openRow();
+      });
+      row.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return;
+        if (event.target !== row) return;
+        event.preventDefault();
+        openRow();
       });
     });
 
