@@ -19,14 +19,15 @@ from transactions.services import (
 def home(request):
     if not request.user.is_authenticated:
         return redirect('admin_login')
-    return redirect('overview' if request.user.role == 'admin' else 'agent_files')
+    return redirect('overview' if request.user.role == 'admin' else 'agent_home')
 
 
 @require_POST
 def logout_view(request):
+    login_page = 'agent_login' if request.user.is_authenticated and request.user.role == 'agent' else 'admin_login'
     logout(request)
     messages.success(request, 'You have been signed out.')
-    return redirect('admin_login')
+    return redirect(login_page)
 
 
 def health(request):

@@ -17,8 +17,8 @@ from agents.forms import (
 )
 from agents.models import AgentMonthlyDue, AgentMonthlyDuePayment, AgentProfile
 from agents.services import (
-    agent_earnings_summary, cap_snapshot, delete_due_payment, ensure_cap_period,
-    ensure_initial_history, monthly_due_ledger, monthly_due_month_summary,
+    agent_earnings_summary, cap_period_bounds, cap_snapshot, delete_due_payment,
+    ensure_cap_period, ensure_initial_history, monthly_due_ledger, monthly_due_month_summary,
     parse_due_month, plan_display, plan_terms_snapshot, record_plan_change,
 )
 from billing.services import reconcile_agent_commissions
@@ -44,9 +44,8 @@ class AgentListView(AdminRequiredMixin, ListView):
         return source.get('q', '').strip(), source.get('status', '')
 
     def get_queryset(self):
-        qs = AgentProfile.objects.select_related('user').filter(
-            user__is_active=True,
-        ).prefetch_related(
+        # Administrators retain access to On Hold, Moved and disabled accounts.
+        qs = AgentProfile.objects.select_related('user').prefetch_related(
             'monthly_dues__payments',
         )
         q, status = self._filters()
@@ -196,20 +195,29 @@ def agent_create(request):
         request.method == 'POST' and profile_form.is_valid()
         and account_form.is_valid() and due_form.is_valid()
     ):
-        user = User.objects.create_user(
-            email=account_form.cleaned_data['email'],
-            password=account_form.cleaned_data['password1'],
-            role='agent',
-        )
-        agent = profile_form.save_money_fields(commit=False)
-        agent.user = user
-        agent.save()
-        ensure_initial_history(agent, actor=request.user)
+        with transaction.atomic():
+            user = User.objects.create_user(
+                email=account_form.cleaned_data['email'],
+                password=account_form.cleaned_data['password1'],
+                role='agent',
+            )
+            agent = profile_form.save_money_fields(commit=False)
+            agent.user = user
+            agent.save()
+            if agent.status == 'moved':
+                user.is_active = False
+                user.save(update_fields=['is_active'])
+            ensure_initial_history(agent, actor=request.user)
         AuditLog.record(request.user, 'Agent created', 'AgentProfile', agent.pk,
                         f'{agent.full_name} ({user.email})')
         if not due_form.is_empty:
             due_form.save(agent=agent, actor=request.user)
-        messages.success(request, f'{agent.full_name} has been added and can now be assigned to files.')
+        if agent.status == 'active':
+            messages.success(request, f'{agent.full_name} has been added and can now be assigned to files.')
+        elif agent.status == 'on_hold':
+            messages.success(request, f'{agent.full_name} has been added On Hold and cannot sign in.')
+        else:
+            messages.warning(request, f'{agent.full_name} has been added as Moved with a closed account.')
         return redirect('agent_edit', pk=agent.pk)
     return _render_agent_form(
         request, profile_form, account_form, due_add_form=due_form,
@@ -294,14 +302,32 @@ def agent_edit(request, pk):
     agent = get_object_or_404(AgentProfile, pk=pk)
     if request.method == 'POST' and request.POST.get('due_action'):
         return _handle_due_action(request, agent)
+    previous_status = agent.status
     profile_form = AgentProfileForm(request.POST or None, instance=agent)
     if request.method == 'POST' and profile_form.is_valid():
         before = plan_terms_snapshot(agent)
-        saved = profile_form.save_money_fields()
+        with transaction.atomic():
+            saved = profile_form.save_money_fields(commit=False)
+            cap_reset = previous_status == 'on_hold' and saved.status == 'active'
+            if cap_reset:
+                saved.cap_accumulated_cents = 0
+                saved.cap_period_start = cap_period_bounds(saved)[0]
+            saved.save()
+            if saved.status == 'moved' and saved.user.is_active:
+                saved.user.is_active = False
+                saved.user.save(update_fields=['is_active'])
         record_plan_change(saved, before, actor=request.user)
-        AuditLog.record(request.user, 'Agent updated', 'AgentProfile', agent.pk,
-                        f'Profile and commission plan updated for {saved.full_name}')
-        messages.success(request, 'Agent details saved.')
+        detail = f'Profile and commission plan updated for {saved.full_name}'
+        if previous_status != saved.status:
+            detail += f'; status {previous_status} → {saved.status}'
+        if cap_reset:
+            detail += '; accumulated cap reset to zero on reactivation'
+        AuditLog.record(request.user, 'Agent updated', 'AgentProfile', agent.pk, detail)
+        messages.success(
+            request,
+            'Agent details saved. The accumulated cap was reset to zero.'
+            if cap_reset else 'Agent details saved.',
+        )
         return redirect('agent_edit', pk=agent.pk)
     return _render_agent_form(request, profile_form, None, agent=agent, title='Edit Agent')
 
@@ -320,6 +346,46 @@ def set_agent_password(request, pk):
         messages.success(request, 'A new password has been set for this agent.')
     else:
         messages.error(request, 'The new password did not meet the brokerage password rule.')
+    return redirect('agent_edit', pk=agent.pk)
+
+
+@require_POST
+def agent_toggle_access(request, pk):
+    """Enable or disable the login independently of profile visibility."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    agent = get_object_or_404(AgentProfile.objects.select_related('user'), pk=pk)
+    action = request.POST.get('action')
+    user = agent.user
+
+    if action == 'enable':
+        if agent.status != 'active':
+            messages.error(
+                request,
+                'Set the agent status to Active before enabling account access. '
+                'Moved accounts cannot be reopened.',
+            )
+        else:
+            user.is_active = True
+            user.save(update_fields=['is_active'])
+            AuditLog.record(
+                request.user, 'Agent account access enabled', 'AgentProfile', agent.pk,
+                f'{agent.full_name} ({user.email}) can sign in.',
+            )
+            messages.success(request, f'{agent.full_name} can now sign in.')
+    elif action == 'disable':
+        user.is_active = False
+        user.save(update_fields=['is_active'])
+        AuditLog.record(
+            request.user, 'Agent account access disabled', 'AgentProfile', agent.pk,
+            f'{agent.full_name} ({user.email}) cannot sign in.',
+        )
+        messages.success(
+            request,
+            f'{agent.full_name} can no longer sign in. Their records are retained.',
+        )
+    else:
+        messages.error(request, 'Unknown account access action.')
     return redirect('agent_edit', pk=agent.pk)
 
 
@@ -353,15 +419,18 @@ def _deactivate_agent(request, agent, name, email):
     if agent.user.is_active:
         agent.user.is_active = False
         agent.user.save(update_fields=['is_active'])
+    if agent.status != 'moved':
+        agent.status = 'moved'
+        agent.save(update_fields=['status', 'updated_at'])
     AuditLog.record(
         request.user, 'Agent deactivated', 'AgentProfile', agent.pk,
-        f'{name} ({email}) has files or financial history; login disabled and hidden from agent lists.',
+        f'{name} ({email}) has files or financial history; account marked Moved and login permanently closed.',
     )
     messages.warning(
         request,
         f'{name} has files or financial history, so their records were kept. '
-        'Their login is disabled and they no longer appear in the agent list or '
-        'file assignment pickers.',
+        'Their account is now Moved, their login is permanently closed, and they '
+        'cannot be assigned to new files. Create a new account if they return.',
     )
 
 

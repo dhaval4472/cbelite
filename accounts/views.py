@@ -7,8 +7,7 @@ from django.views.generic import ListView, TemplateView
 
 from accounts import throttling
 from accounts.forms import (
-    AdminAccountForm, AdminDetailsForm, AdminPasswordForm, AgentStatusForm,
-    ChangePasswordForm, LoginForm,
+    AdminAccountForm, AdminDetailsForm, AdminPasswordForm, ChangePasswordForm, LoginForm,
 )
 from accounts.mixins import AgentRequiredMixin
 from accounts.models import User
@@ -16,6 +15,7 @@ from agents.services import ensure_cap_period, monthly_due_ledger
 from billing.services import cap_summary
 from core.mixins import AdminRequiredMixin
 from core.models import AuditLog
+from transactions.services import files_for_user
 
 
 def _login_view(request, role, template_name):
@@ -41,12 +41,27 @@ def _login_view(request, role, template_name):
             )
             if user is None or user.role != role:
                 throttling.record_failure(request, email)
-                form.add_error(None, 'Invalid email or password for this sign-in page.')
+                blocked_agent = False
+                if role == 'agent':
+                    candidate = User.objects.filter(email__iexact=email, role='agent').first()
+                    if candidate:
+                        profile = getattr(candidate, 'agent_profile', None)
+                        unavailable = (
+                            not candidate.is_active or profile is None
+                            or not profile.can_access_account
+                        )
+                        if unavailable and candidate.check_password(form.cleaned_data['password']):
+                            blocked_agent = True
+                form.add_error(
+                    None,
+                    'Your agent account is not available. Please contact your administrator.'
+                    if blocked_agent else 'Invalid email or password for this sign-in page.',
+                )
             else:
                 throttling.clear_failures(email)
                 login(request, user)
-                messages.success(request, f'Signed in as {user.get_full_name() or user.email}.')
-                return redirect('overview' if role == 'admin' else 'agent_files')
+                messages.success(request, f'Welcome, {user.get_short_name()}.')
+                return redirect('overview' if role == 'admin' else 'agent_home')
 
     return render(request, template_name, context)
 
@@ -59,8 +74,31 @@ def agent_login(request):
     return _login_view(request, 'agent', 'accounts/login_agent.html')
 
 
+class AgentHomeView(AgentRequiredMixin, TemplateView):
+    template_name = 'accounts/agent_home.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        profile = self.request.user.agent_profile
+        files = files_for_user(self.request.user)
+        context['profile'] = profile
+        context['due_ledger'] = monthly_due_ledger(profile)
+        context['file_count'] = files.count()
+        context['recent_files'] = files.order_by('-created_at', '-pk')[:4]
+        return context
+
+
 class MyProfileView(AgentRequiredMixin, TemplateView):
     template_name = 'accounts/my_profile.html'
+
+    def dispatch(self, request, *args, **kwargs):
+        if (
+            request.user.is_authenticated and request.user.role == 'agent'
+            and not request.user.agent_profile.profile_visible_to_agent
+        ):
+            messages.info(request, 'Your profile is not available. Contact your administrator.')
+            return redirect('agent_home')
+        return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -69,7 +107,6 @@ class MyProfileView(AgentRequiredMixin, TemplateView):
         ensure_cap_period(profile)
         context['cap'] = cap_summary(profile)
         context['due_ledger'] = monthly_due_ledger(profile)
-        context['status_form'] = kwargs.get('status_form') or AgentStatusForm(instance=profile)
         return context
 
 
@@ -114,24 +151,6 @@ def change_my_password(request):
         'Password changed by the agent; value not stored.',
     )
     messages.success(request, 'Your password has been changed.')
-    return redirect('my_profile')
-
-
-@require_POST
-def update_my_status(request):
-    """POST-only. Agents can change only their own profile Status."""
-    if not request.user.is_authenticated or request.user.role != 'agent':
-        return redirect('agent_login')
-    profile = request.user.agent_profile
-    form = AgentStatusForm(request.POST, instance=profile)
-    if form.is_valid():
-        old = profile.status
-        form.save()
-        AuditLog.record(request.user, 'Profile status updated', 'AgentProfile', profile.pk,
-                        f'{old} → {profile.status}')
-        messages.success(request, 'Your status has been updated.')
-    else:
-        messages.error(request, 'Choose a valid status: Active, Moved or On Hold.')
     return redirect('my_profile')
 
 

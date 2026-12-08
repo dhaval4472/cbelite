@@ -98,41 +98,27 @@ class AgentObjectIsolationTests(TestCase):
         self.assertEqual(self.file_a.file_contacts.count(), 0)
         self.assertEqual(self.file_a.billing_sides.count(), 0)
 
-    def test_agent_can_update_only_own_status(self):
-        before = self.agent_a.first_name
+    def test_agent_cannot_change_own_status(self):
         response = self.client.post('/my-profile/status/', {
-            'status': 'on_hold',
-            'first_name': 'Hacked',
-            'mls_id': 'HACKED',
-            'plan': 'fixed',
+            'status': 'on_hold', 'first_name': 'Hacked', 'plan': 'fixed',
         })
-        self.assertRedirects(response, '/my-profile/')
+        self.assertEqual(response.status_code, 404)
         self.agent_a.refresh_from_db()
-        self.assertEqual(self.agent_a.status, 'on_hold')
-        self.assertEqual(self.agent_a.first_name, before)
-        self.assertNotEqual(self.agent_a.mls_id, 'HACKED')
+        self.assertEqual(self.agent_a.status, 'active')
+        self.assertEqual(self.agent_a.first_name, 'Alice')
         self.assertEqual(self.agent_a.plan, 'split')
-        self.assertTrue(AuditLog.objects.filter(
-            action='Profile status updated', object_type='AgentProfile',
-            object_id=str(self.agent_a.pk),
-        ).exists())
 
     def test_split_percentage_is_displayed_as_a_trimmed_percentage(self):
         response = self.client.get('/my-profile/')
         self.assertContains(response, 'Brokerage percentage: 13.5 %')
         self.assertNotContains(response, '13.500')
 
-    def test_invalid_status_is_rejected_without_changing_profile(self):
-        response = self.client.post('/my-profile/status/', {'status': 'admin'})
-        self.assertRedirects(response, '/my-profile/')
+    def test_self_service_status_endpoint_is_removed(self):
+        self.assertEqual(self.client.get('/my-profile/status/').status_code, 404)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post('/my-profile/status/', {'status': 'moved'}).status_code, 404)
         self.agent_a.refresh_from_db()
         self.assertEqual(self.agent_a.status, 'active')
-
-    def test_status_endpoint_is_post_only_and_admin_cannot_use_it(self):
-        self.assertEqual(self.client.get('/my-profile/status/').status_code, 405)
-        self.client.force_login(self.admin)
-        response = self.client.post('/my-profile/status/', {'status': 'moved'})
-        self.assertRedirects(response, '/agent-login/')
 
     def test_admin_sees_all_files_and_can_open_any_file(self):
         self.client.force_login(self.admin)

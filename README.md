@@ -59,6 +59,16 @@ User.objects.create_user(email="admin2@example.com", password="<strong-password>
 
 Use **Manage Agents → Add Agent** in the dashboard. Enter the agent's email (username), first/last name and a 4–12 digit pilot password. The email becomes available immediately in file assignment dropdowns. An existing agent's password can be replaced from their edit page; current passwords are never displayed.
 
+### Agent access, status and home
+
+An agent can sign in only when their status is **Active** and **Account access** is enabled on the Edit Agent page. The same page has a separate **Show My Profile to this agent** checkbox; hiding the profile does not block the home page, assigned files, monthly dues or password changes.
+
+- **Active:** the agent is working and can use an enabled account.
+- **On Hold:** login and existing sessions are blocked, while administrators retain all details. Returning the agent to Active resets the accumulated cap to zero, preserves cap/file/billing history and restores access to previous files when account access is enabled.
+- **Moved:** permanently closes that account and removes the agent from new assignment pickers. Administrators retain the profile and all historical records. Create a new account if the person returns; do not reopen the Moved account.
+
+Agents land on `/my-home/`, which welcomes them by name and shows outstanding/paid monthly dues, recent assigned files and quick links. Only administrators can change agent status. Agents can still change their own password with their current password.
+
 Set `TECH_ADMIN_ENABLED=true` in `.env` only if you need the technical `/django-admin/` interface; it is separate from the brokerage dashboard.
 
 ## E-Signatures — Demo / Test Mode

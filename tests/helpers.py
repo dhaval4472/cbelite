@@ -83,6 +83,7 @@ def agent_form_payload(email, first='New', last='Agent', plan='split', **extra):
         'last_name': last,
         'mls_id': 'MB-1234567',
         'status': 'active',
+        'profile_visible_to_agent': 'on',
         'plan': plan,
         'cell_phone': '(204) 555-0199',
         'address': '2 New Street',

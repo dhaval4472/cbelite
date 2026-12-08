@@ -14,13 +14,20 @@
 
 {% include 'components/error_summary.html' with form=profile_form %}
 {% if account_form %}{% include 'components/error_summary.html' with form=account_form %}{% endif %}
-{% if agent and not agent.user.is_active %}
+{% if agent and agent.status == 'moved' %}
   <div class="notice notice-warn mb-5" role="status">
     <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
-    <div>
-      <p class="font-semibold">This agent's login is disabled.</p>
-      <p>Their records are kept, but they cannot sign in and do not appear in the agent list or file assignment pickers.</p>
-    </div>
+    <div><p class="font-semibold">Moved — this account is permanently closed.</p><p>The agent cannot sign in or be assigned to new files. Historical records remain available to administrators. Create a new account if the agent returns.</p></div>
+  </div>
+{% elif agent and agent.status == 'on_hold' %}
+  <div class="notice notice-warn mb-5" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">pause_circle</span>
+    <div><p class="font-semibold">On Hold — agent access is blocked.</p><p>Only administrators can view these details. Changing the status back to Active resets the accumulated cap to zero and restores access to previous files when account access is enabled.</p></div>
+  </div>
+{% elif agent and not agent.user.is_active %}
+  <div class="notice notice-warn mb-5" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
+    <div><p class="font-semibold">Account access is disabled.</p><p>The agent's status is Active, but the administrator has disabled sign-in. Records and previous files are retained.</p></div>
   </div>
 {% endif %}
 <div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved changes. Save or cancel before leaving this page.</span></div>
@@ -38,6 +45,13 @@
         <div class="flex-1">{% include 'components/form_field.html' with field=profile_form.msc_renewal_day %}</div>
       </div>
       <p class="field-hint self-end col-span-full">MSC Renewal Date uses month and day only; no year is stored.</p>
+      <div class="col-span-full border-t border-line pt-4">
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ profile_form.profile_visible_to_agent }}
+          <span><span class="text-sm font-semibold">Show My Profile to this agent</span><span class="block field-hint mt-1">Controls only the agent's profile page. Account access is controlled separately in the Login section.</span></span>
+        </label>
+        {% for error in profile_form.profile_visible_to_agent.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      </div>
     </div>
   </section>
 
@@ -71,6 +85,23 @@
         </div>
         <div class="notice notice-warn mt-4"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>The requested 4–12 digit rule is a brokerage pilot requirement, not a recommended security policy. Final requirements will be reviewed before production use.</span></div>
       {% else %}
+        <div class="mb-5 p-4 border border-line rounded-md bg-inset flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Account access</p>
+            <p class="text-sm font-semibold mt-1">
+              {% if agent.user.is_active %}Login permission enabled{% else %}Login permission disabled{% endif %}
+            </p>
+            <p class="field-hint mt-1">
+              {% if agent.can_access_account %}The agent can sign in.{% elif agent.status == 'active' %}Sign-in is blocked by this account setting.{% else %}The {{ agent.get_status_display }} status prevents sign-in.{% endif %}
+              Both Active status and enabled login permission are required.
+            </p>
+          </div>
+          {% if agent.user.is_active %}
+            <button type="submit" form="agent-access-form" class="btn btn-secondary text-rose-700" data-confirm="Disable this agent's account access? Their records will be kept."><span class="material-symbols-outlined text-[18px]">block</span>Disable account access</button>
+          {% else %}
+            <button type="submit" form="agent-access-form" class="btn btn-secondary {% if agent.status != 'active' %}opacity-50 cursor-not-allowed{% endif %}" {% if agent.status != 'active' %}disabled title="Set status to Active before enabling access"{% endif %}><span class="material-symbols-outlined text-[18px]">check_circle</span>Enable account access</button>
+          {% endif %}
+        </div>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div><p class="text-sm font-semibold">{{ agent.user.email }}</p><p class="text-xs text-ink-2">The stored password cannot be displayed or recovered.</p></div>
           <details class="w-full sm:w-auto">
@@ -369,12 +400,12 @@
     <div class="card-head bg-inset">
       <div>
         <h2 class="section-title text-rose-700">Delete agent</h2>
-        <p class="section-hint">Only an administrator can do this. Clean accounts are removed. Accounts with files or financial history have their login disabled and are hidden, but their records are kept.</p>
+        <p class="section-hint">Only an administrator can do this. Clean accounts are removed. Accounts with files or financial history are marked Moved, their login is permanently closed, and their records remain visible to administrators.</p>
       </div>
     </div>
     <div class="card-body flex flex-wrap items-center justify-between gap-3">
       <p class="text-xs text-ink-2">This cannot be undone. Files, billing and audit history are never erased.</p>
-      <button type="submit" form="agent-delete-form" class="btn btn-secondary text-rose-700" data-confirm="Delete this agent? If they have files or financial history, their login will be disabled and they will be hidden, but all records will be kept.">
+      <button type="submit" form="agent-delete-form" class="btn btn-secondary text-rose-700" data-confirm="Delete this agent? If they have files or financial history, their account will be marked Moved and permanently closed, but all records will be kept.">
         <span class="material-symbols-outlined text-[18px]">delete</span>Delete agent
       </button>
     </div>
@@ -388,6 +419,10 @@
 </form>
 
 {% if agent %}
+<form id="agent-access-form" method="post" action="{% url 'agent_toggle_access' pk=agent.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="{% if agent.user.is_active %}disable{% else %}enable{% endif %}">
+</form>
 <form id="agent-delete-form" method="post" action="{% url 'agent_delete' pk=agent.pk %}">
   {% csrf_token %}
 </form>

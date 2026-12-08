@@ -55,6 +55,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'accounts.middleware.AgentAccountAccessMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'esignatures.middleware.RedactSigningTokenFromRequestLogs',
 ]

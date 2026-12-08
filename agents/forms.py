@@ -96,6 +96,11 @@ class SetAgentPasswordForm(forms.Form):
 
 
 class AgentProfileForm(forms.ModelForm):
+    profile_visible_to_agent = forms.BooleanField(
+        label='Show My Profile to this agent', required=False, initial=True,
+        help_text='Controls only the profile page. Account access is managed separately below.',
+        widget=forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+    )
     fixed_fee = forms.DecimalField(
         label='Brokerage Fee per Transaction', max_digits=12, decimal_places=2,
         required=False, widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
@@ -132,8 +137,8 @@ class AgentProfileForm(forms.ModelForm):
         fields = [
             'mls_id', 'first_name', 'last_name', 'dob', 'gender',
             'cell_phone', 'emergency_number', 'address', 'city', 'postal_code',
-            'status', 'gst_no', 'date_joined_cb', 'msc_renewal_month', 'msc_renewal_day',
-            'plan',
+            'status', 'profile_visible_to_agent', 'gst_no', 'date_joined_cb',
+            'msc_renewal_month', 'msc_renewal_day', 'plan',
         ]
         widgets = {
             'mls_id': forms.TextInput(attrs={'class': INPUT}),
@@ -156,6 +161,14 @@ class AgentProfileForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.require_identity = require_identity
         self.fields['gender'].required = False
+        self.fields['status'].help_text = (
+            'Active allows an enabled account to sign in. On Hold blocks sign-in and resets '
+            'the accumulated cap when reactivated. Moved permanently closes this account; '
+            'historical records are retained.'
+        )
+        if self.instance and self.instance.pk and self.instance.status == 'moved':
+            self.fields['status'].choices = [('moved', 'Moved — account closed')]
+            self.fields['status'].disabled = True
         if self.instance and self.instance.pk:
             from core.money import from_cents
             self.fields['fixed_fee'].initial = from_cents(self.instance.fixed_fee_cents)
@@ -169,6 +182,14 @@ class AgentProfileForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
+        if (
+            self.instance and self.instance.pk and self.instance.status == 'moved'
+            and cleaned.get('status') != 'moved'
+        ):
+            self.add_error(
+                'status',
+                'A Moved account cannot be reopened. Create a new account if the agent returns.',
+            )
         if self.require_identity:
             for field in ('first_name', 'last_name'):
                 if not cleaned.get(field):

@@ -25,8 +25,8 @@
   </div>
   <div class="card overflow-hidden hidden md:block">
     <div class="overflow-x-auto">
-      <table class="data-table min-w-[1080px]">
-        <thead><tr><th>Agent Name</th><th>Email</th><th>MLS ID</th><th>Status</th><th>Commission Plan</th><th>Monthly Due</th><th class="text-right">Action</th></tr></thead>
+      <table class="data-table min-w-[1280px]">
+        <thead><tr><th>Agent Name</th><th>Email</th><th>MLS ID</th><th>Status</th><th>Account Access</th><th>Profile</th><th>Commission Plan</th><th>Monthly Due</th><th class="text-right">Action</th></tr></thead>
         <tbody>
           {% for agent in page_obj.object_list %}
             <tr data-row-href="{% url 'agent_edit' pk=agent.pk %}" class="cursor-pointer">
@@ -34,6 +34,8 @@
               <td><a href="{% url 'agent_edit' pk=agent.pk %}" class="text-ink-2 hover:text-accent hover:underline break-all">{{ agent.user.email }}</a></td>
               <td class="num">{{ agent.mls_id|display_or_default }}</td>
               <td>{% include 'components/status_badge.html' with status=agent.status domain='agent' %}</td>
+              <td>{% if agent.can_access_account %}<span class="badge badge-active">Enabled</span>{% else %}<span class="badge badge-neutral">Blocked</span>{% endif %}</td>
+              <td>{% if agent.profile_visible_to_agent %}<span class="text-xs font-semibold">Visible</span>{% else %}<span class="text-xs text-ink-3">Hidden</span>{% endif %}</td>
               <td>{% if agent.plan == 'fixed' %}Fixed{% else %}Split{% endif %}</td>
               <td>{% include 'agents/partials/monthly_due_cell.html' %}</td>
               <td class="text-right"><a href="{% url 'agent_edit' pk=agent.pk %}" class="text-xs font-semibold text-accent hover:underline">Edit / View</a></td>
@@ -56,6 +58,8 @@
         <div class="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-3 text-xs">
           <div><span class="block text-[10px] font-bold uppercase text-ink-3">MLS ID</span><span class="num">{{ agent.mls_id|display_or_default }}</span></div>
           <div><span class="block text-[10px] font-bold uppercase text-ink-3">Plan</span><span>{% if agent.plan == 'fixed' %}Fixed{% else %}Split{% endif %}</span></div>
+          <div><span class="block text-[10px] font-bold uppercase text-ink-3">Account access</span><span>{% if agent.can_access_account %}Enabled{% else %}Blocked{% endif %}</span></div>
+          <div><span class="block text-[10px] font-bold uppercase text-ink-3">Agent profile</span><span>{% if agent.profile_visible_to_agent %}Visible{% else %}Hidden{% endif %}</span></div>
         </div>
         <div class="mt-3 pt-3 border-t border-slate-100 text-xs space-y-1">
           <div class="flex items-center justify-between gap-2">

@@ -5,7 +5,7 @@
 {% block content %}
 <header class="mb-6">
   <h1 class="text-2xl font-semibold tracking-tight">My Profile</h1>
-  <p class="text-sm text-ink-2 mt-1.5">Your brokerage profile information. Only your Status can be changed here.</p>
+  <p class="text-sm text-ink-2 mt-1.5">Your brokerage profile information. Contact your administrator if any details need to change.</p>
 </header>
 
 <div class="grid lg:grid-cols-3 gap-5">
@@ -45,12 +45,11 @@
     <section class="card overflow-hidden">
       <div class="card-head"><h2 class="section-title">Status</h2></div>
       <div class="card-body">
-        <form method="post" action="{% url 'my_profile_status' %}" class="space-y-4">
-          {% csrf_token %}
-          {% include 'components/form_field.html' with field=status_form.status %}
-          <button type="submit" class="btn btn-primary btn-block" data-submit-button><span data-submit-label>Update Status</span></button>
-          <p class="field-hint">You can change only this field here. Use the Password card to change your password.</p>
-        </form>
+        <div class="flex items-center justify-between gap-3">
+          <p class="text-sm font-semibold">Current working status</p>
+          {% include 'components/status_badge.html' with status=profile.status domain='agent' %}
+        </div>
+        <p class="field-hint mt-3">Only your administrator can change your status. Use the Password card below to change your own password.</p>
       </div>
     </section>
 

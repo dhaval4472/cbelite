@@ -73,15 +73,6 @@ class ChangePasswordForm(forms.Form):
         return value
 
 
-class AgentStatusForm(forms.ModelForm):
-    """The only profile field an agent may change on their own page."""
-
-    class Meta:
-        from agents.models import AgentProfile
-        model = AgentProfile
-        fields = ['status']
-
-
 class AdminAccountForm(forms.Form):
     """Create another administrator account.
 

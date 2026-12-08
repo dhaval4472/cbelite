@@ -1,0 +1,98 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Home — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Home</span>{% endblock %}
+{% block content %}
+<section class="card overflow-hidden mb-5">
+  <div class="p-6 md:p-8 bg-navy-900 text-white">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-300">CB Elite Agent Desk</p>
+        <h1 class="text-2xl md:text-3xl font-semibold tracking-tight mt-2">Welcome back, {{ profile.first_name|default:request.user.get_short_name }}.</h1>
+        <p class="text-sm text-slate-300 mt-2 max-w-2xl">Your assigned files, monthly dues and brokerage information are here in one place.</p>
+      </div>
+      <span class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 text-xs font-semibold">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>Active agent
+      </span>
+    </div>
+  </div>
+  <div class="card-body grid sm:grid-cols-3 gap-4">
+    <a href="#monthly-dues" class="border border-line rounded-md p-4 hover:border-accent transition-colors">
+      <p class="text-xs text-ink-2">Outstanding monthly dues</p>
+      <p class="num text-xl font-semibold mt-1">{{ due_ledger.outstanding|cad_amount }}</p>
+    </a>
+    <a href="#monthly-dues" class="border border-line rounded-md p-4 hover:border-accent transition-colors">
+      <p class="text-xs text-ink-2">Total dues paid</p>
+      <p class="num text-xl font-semibold mt-1">{{ due_ledger.paid|cad_amount }}</p>
+    </a>
+    <a href="{% url 'agent_files' %}" class="border border-line rounded-md p-4 hover:border-accent transition-colors">
+      <p class="text-xs text-ink-2">Assigned transaction files</p>
+      <p class="num text-xl font-semibold mt-1">{{ file_count }}</p>
+    </a>
+  </div>
+</section>
+
+<div class="grid lg:grid-cols-3 gap-5">
+  <section class="card overflow-hidden lg:col-span-2" id="monthly-dues">
+    <div class="card-head">
+      <div><h2 class="section-title">Monthly Dues</h2><p class="section-hint">Your latest office dues and remaining balances. This information is read-only.</p></div>
+      {% if agent_profile_visible %}<a href="{% url 'my_profile' %}#monthly-dues" class="text-xs font-semibold text-accent hover:underline">Full history</a>{% endif %}
+    </div>
+    <div class="card-body">
+      {% if due_ledger.rows %}
+        <div class="overflow-x-auto">
+          <table class="data-table min-w-[560px]">
+            <thead><tr><th>Month</th><th class="text-right">Due</th><th class="text-right">Paid</th><th class="text-right">Remaining</th><th>Status</th></tr></thead>
+            <tbody>
+              {% for row in due_ledger.rows|slice:':6' %}
+                <tr>
+                  <td class="font-semibold">{{ row.due.period|date:'F Y' }}</td>
+                  <td class="num text-right">{{ row.amount|cad_amount }}</td>
+                  <td class="num text-right">{{ row.paid|cad_amount }}</td>
+                  <td class="num text-right font-semibold">{{ row.remaining|cad_amount }}</td>
+                  <td>
+                    {% if row.status == 'paid' %}<span class="badge badge-active">Paid</span>
+                    {% elif row.status == 'part_paid' %}<span class="badge badge-pending">Part paid</span>
+                    {% else %}<span class="badge badge-neutral">Unpaid</span>{% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="text-center py-8">
+          <span class="material-symbols-outlined text-[36px] text-accent">check_circle</span>
+          <p class="font-semibold mt-2">No monthly dues recorded</p>
+          <p class="text-sm text-ink-2 mt-1">There is nothing to pay right now. New dues will appear here when your administrator records them.</p>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <div class="space-y-5">
+    <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Quick links</h2></div>
+      <div class="card-body grid gap-2">
+        <a href="{% url 'agent_files' %}" class="btn btn-primary justify-start"><span class="material-symbols-outlined text-[18px]">topic</span>Open my files</a>
+        {% if agent_profile_visible %}<a href="{% url 'my_profile' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">account_box</span>View my profile</a>{% endif %}
+        <a href="{% url 'my_profile_password' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">password</span>Change my password</a>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head"><div><h2 class="section-title">Recent files</h2><p class="section-hint">Read-only access to your assigned files.</p></div></div>
+      <div class="card-body space-y-3">
+        {% for file in recent_files %}
+          <a href="{% url 'agent_file_detail' pk=file.pk %}" class="block border border-line rounded-md p-3 hover:border-accent transition-colors">
+            <p class="text-sm font-semibold">{{ file.address }}</p>
+            <p class="text-xs text-ink-2 mt-1"><span class="num">{{ file.file_number }}</span> · {{ file.city }}</p>
+          </a>
+        {% empty %}
+          <p class="text-sm text-ink-2">No files are assigned to you yet.</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

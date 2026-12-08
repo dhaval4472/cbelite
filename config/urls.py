@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
+from accounts.views import AgentHomeView
 from core import views as core_views
 
 urlpatterns = [
@@ -20,6 +21,7 @@ urlpatterns = [
     path('files/<int:pk>/contacts/', include('contacts.urls')),
     path('files/<int:pk>/billing/', include('billing.urls')),
     path('files/', include('transactions.urls')),
+    path('my-home/', AgentHomeView.as_view(), name='agent_home'),
     path('my-files/', include('transactions.urls_agent')),
     path('my-profile/', include('accounts.urls_profile')),
     path('health/', core_views.health, name='health'),

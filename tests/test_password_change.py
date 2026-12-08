@@ -114,7 +114,7 @@ class AgentPasswordChangeTests(TestCase):
         signed_in = self.client.post('/agent-login/', {
             'email': 'self.change@cbelite.ca', 'password': 'ab12',
         })
-        self.assertRedirects(signed_in, '/my-files/')
+        self.assertRedirects(signed_in, '/my-home/')
 
     def test_digits_only_and_letters_only_new_passwords_are_accepted(self):
         current = '1234'

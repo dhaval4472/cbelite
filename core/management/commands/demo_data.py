@@ -51,6 +51,7 @@ class Command(BaseCommand):
         for email, first, last, mls, status, plan, pct, cap, after, accumulated in agent_specs:
             user, _ = User.objects.get_or_create(email=email, defaults={'role': 'agent'})
             user.set_password(password)
+            user.is_active = status != 'moved'
             user.save()
             agent, _ = AgentProfile.objects.get_or_create(
                 user=user,

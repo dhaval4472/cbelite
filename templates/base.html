@@ -57,12 +57,17 @@
       {% else %}
         <span class="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">Agent Desk</span>
         <div class="mt-2 flex flex-col gap-1">
+          <a href="{% url 'agent_home' %}" class="nav-link {% if request.resolver_match.url_name == 'agent_home' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name == 'agent_home' %}aria-current="page"{% endif %}>
+            <span class="material-symbols-outlined text-[20px]">home</span><span>Home</span>
+          </a>
           <a href="{% url 'agent_files' %}" class="nav-link {% if request.resolver_match.url_name in 'agent_files,agent_file_detail' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'agent_files,agent_file_detail' %}aria-current="page"{% endif %}>
             <span class="material-symbols-outlined text-[20px]">topic</span><span>My Files</span>
           </a>
-          <a href="{% url 'my_profile' %}" class="nav-link {% if request.resolver_match.url_name == 'my_profile' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name == 'my_profile' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">account_box</span><span>My Profile</span>
-          </a>
+          {% if agent_profile_visible %}
+            <a href="{% url 'my_profile' %}" class="nav-link {% if request.resolver_match.url_name == 'my_profile' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name == 'my_profile' %}aria-current="page"{% endif %}>
+              <span class="material-symbols-outlined text-[20px]">account_box</span><span>My Profile</span>
+            </a>
+          {% endif %}
         </div>
       {% endif %}
     </nav>

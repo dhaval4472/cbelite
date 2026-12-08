@@ -38,6 +38,7 @@ class AgentProfile(models.Model):
     postal_code = models.CharField(max_length=20, blank=True)
 
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='active')
+    profile_visible_to_agent = models.BooleanField(default=True)
     gst_no = models.CharField('GST No.', max_length=40, blank=True)
     date_joined_cb = models.DateField('Date Joined CB Elite', null=True, blank=True)
     msc_renewal_month = models.PositiveSmallIntegerField(
@@ -75,6 +76,11 @@ class AgentProfile(models.Model):
     @property
     def display_label(self):
         return f'{self.full_name} — {self.user.email}'
+
+    @property
+    def can_access_account(self):
+        """Only an enabled Active account may use the agent portal."""
+        return self.status == 'active' and self.user.is_active
 
     @property
     def msc_renewal_display(self):

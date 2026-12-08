@@ -27,12 +27,12 @@ class RoleLoginTests(TestCase):
         self.assertRedirects(response, '/overview/')
         self.assertEqual(self.client.get('/overview/').status_code, 200)
 
-    def test_agent_login_redirects_directly_to_my_files(self):
+    def test_agent_login_redirects_to_agent_home(self):
         create_agent('agent@cbelite.ca')
         response = self.client.post('/agent-login/', {
             'email': 'agent@cbelite.ca', 'password': '1234',
         })
-        self.assertRedirects(response, '/my-files/')
+        self.assertRedirects(response, '/my-home/')
 
     def test_admin_cannot_use_agent_login_and_vice_versa(self):
         create_admin()
@@ -63,7 +63,7 @@ class RoleLoginTests(TestCase):
         response = self.client.post('/agent-login/', {
             'email': 'MIXED.case@cbelite.ca', 'password': '1234',
         })
-        self.assertRedirects(response, '/my-files/')
+        self.assertRedirects(response, '/my-home/')
 
     def test_case_insensitive_email_uniqueness(self):
         User.objects.create_user(
@@ -115,7 +115,8 @@ class RoleLoginTests(TestCase):
     def test_agent_scoped_home_and_navigation(self):
         agent = create_agent('agent@cbelite.ca')
         self.client.force_login(agent.user)
-        self.assertRedirects(self.client.get('/'), '/my-files/')
+        self.assertRedirects(self.client.get('/'), '/my-home/')
+        self.assertContains(self.client.get('/my-home/'), 'Welcome back, Test')
         self.assertContains(self.client.get('/my-files/'), 'My Files')
         self.assertContains(self.client.get('/my-profile/'), 'My Profile')
 

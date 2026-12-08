@@ -14,6 +14,10 @@ class CaseInsensitiveEmailBackend(ModelBackend):
             user = UserModel.objects.get(email__iexact=email)
         except UserModel.DoesNotExist:
             return None
-        if user.check_password(password) and self.user_can_authenticate(user):
-            return user
-        return None
+        if not user.check_password(password) or not self.user_can_authenticate(user):
+            return None
+        if user.role == 'agent':
+            profile = getattr(user, 'agent_profile', None)
+            if profile is None or not profile.can_access_account:
+                return None
+        return user

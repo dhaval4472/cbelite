@@ -62,13 +62,16 @@ class AgentDeleteTests(TestCase):
         self.assertFalse(agent.user.is_active)
         self.assertTrue(AgentProfile.objects.filter(pk=agent.pk).exists())
 
-    def test_deactivated_agent_is_hidden_from_the_list_and_file_picker(self):
+    def test_moved_agent_remains_visible_to_admin_but_not_file_picker(self):
         agent = create_agent('hidden.agent@cbelite.ca', first='Hidden', last='Agent')
         create_file(agent, '2 Hidden Street')
         self._delete(agent)
+        agent.refresh_from_db()
+        self.assertEqual(agent.status, 'moved')
 
         page = self.client.get('/agents/', {'q': 'hidden.agent@cbelite.ca'})
-        self.assertNotContains(page, f'/agents/{agent.pk}/edit/')
+        self.assertContains(page, f'/agents/{agent.pk}/edit/')
+        self.assertContains(page, 'Blocked')
 
         page = self.client.get('/files/add/')
         self.assertNotContains(page, 'hidden.agent@cbelite.ca')
