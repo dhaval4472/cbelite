@@ -6,7 +6,11 @@ DEBUG=false
 SECRET_KEY=replace-with-a-long-random-secret-key
 ALLOWED_HOSTS=YOUR_DOMAIN,www.YOUR_DOMAIN
 DB_PATH=db.sqlite3
+PRIVATE_MEDIA_ROOT=private_media
 TECH_ADMIN_ENABLED=false
+TRUST_X_FORWARDED_PROTO=true
+# The supplied Nginx example overwrites X-Forwarded-For with $remote_addr.
+TRUST_X_FORWARDED_FOR=true
 
 AGENT_PASSWORD_MIN_DIGITS=4
 AGENT_PASSWORD_MAX_DIGITS=12

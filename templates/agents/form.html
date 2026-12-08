@@ -28,6 +28,20 @@
 <form method="post" data-dirty-form class="space-y-5">
   {% csrf_token %}
   <section class="card overflow-hidden">
+    <div class="card-head bg-inset"><h2 class="section-title">Brokerage details</h2></div>
+    <div class="card-body grid md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
+      <div>{% include 'components/form_field.html' with field=profile_form.status %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.gst_no %}</div>
+      <div>{% include 'components/form_field.html' with field=profile_form.date_joined_cb %}</div>
+      <div class="flex gap-4">
+        <div class="flex-1">{% include 'components/form_field.html' with field=profile_form.msc_renewal_month %}</div>
+        <div class="flex-1">{% include 'components/form_field.html' with field=profile_form.msc_renewal_day %}</div>
+      </div>
+      <p class="field-hint self-end col-span-full">MSC Renewal Date uses month and day only; no year is stored.</p>
+    </div>
+  </section>
+
+  <section class="card overflow-hidden">
     <div class="card-head bg-inset"><h2 class="section-title">Identity</h2></div>
     <div class="card-body grid md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
       <div>{% include 'components/form_field.html' with field=profile_form.mls_id %}</div>
@@ -88,20 +102,6 @@
       <div>{% include 'components/form_field.html' with field=profile_form.address %}</div>
       <div>{% include 'components/form_field.html' with field=profile_form.city %}</div>
       <div>{% include 'components/form_field.html' with field=profile_form.postal_code %}</div>
-    </div>
-  </section>
-
-  <section class="card overflow-hidden">
-    <div class="card-head bg-inset"><h2 class="section-title">Brokerage details</h2></div>
-    <div class="card-body grid md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
-      <div>{% include 'components/form_field.html' with field=profile_form.status %}</div>
-      <div>{% include 'components/form_field.html' with field=profile_form.gst_no %}</div>
-      <div>{% include 'components/form_field.html' with field=profile_form.date_joined_cb %}</div>
-      <div class="flex gap-4">
-        <div class="flex-1">{% include 'components/form_field.html' with field=profile_form.msc_renewal_month %}</div>
-        <div class="flex-1">{% include 'components/form_field.html' with field=profile_form.msc_renewal_day %}</div>
-      </div>
-      <p class="field-hint self-end col-span-full">MSC Renewal Date uses month and day only; no year is stored.</p>
     </div>
   </section>
 

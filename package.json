@@ -9,5 +9,8 @@
   },
   "devDependencies": {
     "tailwindcss": "3.4.19"
+  },
+  "dependencies": {
+    "pdfjs-dist": "4.10.38"
   }
 }

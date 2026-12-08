@@ -10,6 +10,11 @@ server {
         root /var/www/html;
     }
 
+    location /sign/ {
+        access_log off;
+        return 301 https://$host$request_uri;
+    }
+
     location / {
         return 301 https://$host$request_uri;
     }
@@ -23,7 +28,7 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/YOUR_DOMAIN/privkey.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
 
-    client_max_body_size 2m;
+    client_max_body_size 16m;
 
     location /static/ {
         alias /srv/cbelite/staticfiles/;
@@ -31,14 +36,26 @@ server {
         add_header Cache-Control "public, immutable";
     }
 
-    # No /media/ route: uploads are intentionally not supported.
+    # No /media/ route: demo signing PDFs stay in PRIVATE_MEDIA_ROOT and are
+    # readable only through the portal's authorised Django download views.
     # Never expose .env, *.sqlite3, /backups/ or source files.
+
+    # Do not write bearer signing links to Nginx access logs.
+    location /sign/ {
+        access_log off;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_redirect off;
+    }
 
     location / {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_redirect off;
     }

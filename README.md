@@ -61,6 +61,40 @@ Use **Manage Agents → Add Agent** in the dashboard. Enter the agent's email (u
 
 Set `TECH_ADMIN_ENABLED=true` in `.env` only if you need the technical `/django-admin/` interface; it is separate from the brokerage dashboard.
 
+## E-Signatures — Demo / Test Mode
+
+The admin sidebar includes **E-Signatures** for a DocuSign-style workflow demonstration using test PDFs and fictional data. It is not presented as legally compliant, equivalent to DocuSign, or suitable for real transactions.
+
+### Create and demonstrate
+
+1. Install the updated Python and Node dependencies and migrate:
+   ```bash
+   .venv/bin/pip install -r requirements.txt
+   npm install
+   npm run build:css
+   .venv/bin/python manage.py migrate --noinput
+   .venv/bin/python manage.py collectstatic --noinput
+   ```
+2. Sign in as an administrator and open **E-Signatures → New signing request**.
+3. Upload a test PDF (1–100 pages, maximum 15 MB), enter a title, optionally link a transaction file, and add signers. Roles are free text; use separate rows for multiple roles belonging to one person/email.
+4. On **Prepare document**, select a signer and a field type, then click the PDF. Place Signature, Initials, Full name, Date signed, Text, or Checkbox fields on any page. Drag fields to move them, drag the lower-right handle to resize, and use **×** (or the Delete key) to remove them. The layout autosaves; **Save layout** is also available.
+5. Choose **Save & start demo signing**. This locks the layout but sends no email.
+6. On request details, open each role's signing page. Draw with a mouse/touchscreen, choose **Review & apply**, complete the highlighted fields, tick the explicitly placeholder test consent, and finish. A signer can decline instead.
+7. Status moves through Draft, Sent, Partially Signed, and Completed (or Declined). Once every signer role finishes, request details provides the generated completed PDF and separate completion certificate. The original upload is preserved byte-for-byte.
+
+### Demo storage and access
+
+- Original PDFs, completed PDFs and completion certificates are stored under `PRIVATE_MEDIA_ROOT` (default `private_media/`), outside static files. Do not configure Nginx to serve this directory.
+- Every admin preview/download is role-checked. Signer PDF previews use the same random per-role token as the signing page; tokens use `secrets.token_urlsafe(48)`.
+- Signing URLs contain bearer tokens, not login sessions. Each role receives a different token, even when names/emails repeat. Django redacts `/sign/` paths from its request logs; the supplied Nginx/Gunicorn examples disable raw signer access logs. Never add tokens or drawn-image data to application/audit log messages.
+- A successful finish records the exact placeholder notice version and acceptance timestamp. If available, it also records the validated client IP and browser user agent. `TRUST_X_FORWARDED_FOR` must remain false unless the trusted proxy overwrites/sanitises forwarded IP headers.
+- PDF.js is pinned through `pdfjs-dist`; the runtime worker/module files are committed in `static/vendor/` and collected normally.
+- Completed PDFs are server-generated overlays merged onto a copy of the original. Privately stored certificates include document/certificate page counts, actual signature/initial counts, per-signer drawing previews and timestamps, consent version, configured-time-zone display, and only metadata/events actually recorded. The certificate references were used for structure only; their branding and legal disclosure wording were not copied.
+
+### Before any production or real-world use
+
+Obtain legal/compliance review and a full approved Electronic Record and Signature Disclosure (including paper copies, withdrawal, retention and support wording); add authenticated signer identity verification, token hashing/expiry/revocation, secure email delivery, rate limiting, malware scanning, encryption and monitored private object storage, immutable/tamper-evident audit protection, reliable timestamping, backup/restore of uploaded documents, and operational security review. Complete privacy/retention review for IP addresses, user agents and signature images, and keep upstream access/error logs token-safe. Add concurrency controls and broader PDF compatibility testing (rotation, forms, unusual encodings). Move drawn-image data out of field text rows, add lifecycle/deletion policies, and assess accessibility with assistive technology. The demo has no digital certificate, trusted timestamp, witnessing, identity assertion, non-repudiation guarantee, or DocuSign integration.
+
 ## Tests and checks
 
 ```bash
@@ -108,6 +142,8 @@ Copy `.env.example` to `.env`. Important settings:
 - `ALLOWED_HOSTS` — comma-separated hostnames.
 - `CSRF_TRUSTED_ORIGINS` — comma-separated `https://host` origins when behind a trusted proxy or tunnel such as ngrok.
 - `TRUST_X_FORWARDED_PROTO` — set `true` only behind a trusted HTTPS proxy/tunnel so Django recognises forwarded HTTPS requests.
+- `TRUST_X_FORWARDED_FOR` — set `true` only when that proxy overwrites/sanitises `X-Forwarded-For`; otherwise the demo records `REMOTE_ADDR` and ignores a spoofable forwarded IP.
+- `PRIVATE_MEDIA_ROOT` — private original, completed and certificate PDF storage; never serve it directly.
 - `DB_PATH` — SQLite path relative to the project root.
 - `TECH_ADMIN_ENABLED` — separate Django admin (default false).
 - `AGENT_PASSWORD_MIN_LENGTH`, `AGENT_PASSWORD_MAX_LENGTH` — pilot password rule (4–12 letters or numbers; needs security review). The older `..._DIGITS` names still work if the new ones are absent.

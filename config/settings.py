@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     'transactions',
     'contacts',
     'billing',
+    'esignatures',
 ]
 
 MIDDLEWARE = [
@@ -55,6 +56,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'esignatures.middleware.RedactSigningTokenFromRequestLogs',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -67,6 +69,7 @@ TEMPLATES = [
         'DIRS': [BASE_DIR / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
+            'debug': DEBUG,
             'context_processors': [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
@@ -112,7 +115,34 @@ STATIC_URL = '/static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
+# Uploaded and completed signing PDFs stay outside the web root. There is no
+# media route; esignatures views authorise every download.
+PRIVATE_MEDIA_ROOT = BASE_DIR / os.environ.get('PRIVATE_MEDIA_ROOT', 'private_media')
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {
+        'redact_signing_tokens': {
+            '()': 'esignatures.log_filters.RedactSigningTokenFilter',
+        },
+    },
+    'handlers': {
+        'redacted_django_server': {
+            'class': 'logging.StreamHandler',
+            'filters': ['redact_signing_tokens'],
+        },
+    },
+    'loggers': {
+        'django.server': {
+            'handlers': ['redacted_django_server'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
+}
 LOGIN_URL = '/admin-login/'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/admin-login/'
@@ -121,6 +151,9 @@ CSRF_COOKIE_HTTPONLY = False
 SESSION_COOKIE_SAMESITE = 'Lax'
 if env_bool('TRUST_X_FORWARDED_PROTO'):
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# Trust forwarded client IPs only when the proxy is explicitly configured to
+# sanitise X-Forwarded-For. Otherwise REMOTE_ADDR is recorded.
+TRUST_X_FORWARDED_FOR = env_bool('TRUST_X_FORWARDED_FOR')
 
 # Pilot-only agent password policy (letters or numbers). Flagged for security
 # review in REQUIREMENTS.md. The older *_DIGITS env names are still read so an

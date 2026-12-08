@@ -43,7 +43,7 @@ Nginx + Certbot on `168.138.77.25.sslip.io`). Releases run through `deploy/deplo
 
 | Command | Result |
 | --- | --- |
-| `.venv/bin/python manage.py test -v 1` | `Ran 363 tests in 504.995s` — `OK`; `Found 363 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
+| `.venv/bin/python manage.py test -v 1` | `Ran 380 tests in 475.499s` — `OK`; `Found 380 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
 | `.venv/bin/python manage.py check` | `System check identified no issues (0 silenced).` |
 | `.venv/bin/python manage.py makemigrations --check --dry-run` | `No changes detected`. |
 | `.venv/bin/python manage.py migrate --noinput` | Applied `transactions.0002_transactionfile_expected_agent_payout_cents` to the local database. |
@@ -154,6 +154,8 @@ Earlier fixes also preserved `fee_after_cap_cents` on agent edits, made agent St
 added the visible after-cap fee input, hardened `post_cap_contribution()` with an `F()`
 comparison and savepoint, and removed deprecated `USE_L10N`.
 
+- **E-Signatures demo:** an admin-only `/e-signatures/` dashboard creates requests from private test PDFs with optional transaction links and flexible duplicate signer roles. PDF.js supports per-page Signature, Initials, Full name, Date signed, Text and Checkbox placement, autosave, drag/resize/remove and keyboard movement/removal. Random per-role signing tokens open responsive drawn-signature pages with required-field tracking, versioned placeholder test consent and decline. Server services enforce field ownership and required values, move Sent → Partially Signed → Completed/Declined, and merge submitted images/text onto a copy of the original. Originals, completed PDFs and certificates live under `PRIVATE_MEDIA_ROOT` with authorised Django downloads only. The certificate follows the two supplied references' summary/request record/signer events/disclosure structure without their branding or legal wording, and includes document/certificate pages, actual field counts and drawing previews, configured-time-zone timestamps, consent version/event, and collected IP/user-agent values only when available. Django request middleware and the Nginx/Gunicorn examples redact/disable signer-token access logs. Every screen says **Demo / Test Mode** and disclaims identity verification, digital certification, witnessing and legal compliance. 17 tests cover access, duplicate roles, field bounds, statuses, four signature/four initials fields over two pages, original preservation, consent, decline, proxy IP handling, actual access-log redaction, token-safe event details and stored certificate contents. Headless Chrome verified field placement, pointer move/resize/remove, autosave/send, drawing/applying/finishing, no JS errors and a 390px layout without horizontal overflow; generated PDFs and both certificate pages were also rendered and inspected.
+
 ## Start locally
 
 ```bash
@@ -239,16 +241,17 @@ Confirmed examples implemented and tested: `$10,000 × 13.5% = $1,350`, and
 
 ## Limitations / not performed
 
-- Browser-based desktop/mobile visual verification was unavailable in this environment.
-  Responsive behaviour is implemented in templates/CSS but should be reviewed in a real
-  browser before pilot use.
+- The E-Signatures demo was checked in headless Chrome at desktop and 390px mobile widths,
+  including PDF placement, saving/sending, drawing and applying signatures. The rest of the
+  portal should still receive normal cross-browser and assistive-technology review before pilot use.
 - The portal runs on the Oracle VM at `/srv/cbelite` (systemd `cbelite`, Gunicorn on
   `127.0.0.1:8000`, Nginx + Certbot). `deploy/` contains the release script
   (`deploy.sh`) and the CSS pre-commit hook in addition to the example configs.
 - The 4–12 digit pilot password rule is weak by modern standards and needs a security review
   before public production use.
-- No document uploads, payments, SMS, push notifications, Vero/QuickBooks integrations,
-  Redis/Celery, Docker, React/Next.js or separate REST frontend were added.
+- Document uploads are limited to the explicitly demo-only E-Signatures workflow. No payments,
+  SMS, push notifications, Vero/QuickBooks/DocuSign integrations, Redis/Celery, Docker,
+  React/Next.js or separate REST frontend were added.
 - SQLite is suitable for this small pilot but serializes writes; keep write transactions short
   and use `backup_db`, not raw file copies, for backups.
 
@@ -260,4 +263,4 @@ Confirmed examples implemented and tested: `$10,000 × 13.5% = $1,350`, and
 - `HANDOFF.md` — this report.
 - `.env.example`, `.gitignore`, `deploy/` — configuration and deployment examples.
 - `core/money.py`, `agents/services.py`, `billing/services.py` — authoritative calculations.
-- `tests/` — 363 passing tests.
+- `tests/` — 380 passing tests.
