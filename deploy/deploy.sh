@@ -76,10 +76,23 @@ else
 fi
 echo ""
 
+incoming_migrations="$(as_app git diff --name-only "HEAD..origin/$BRANCH" -- '*migrations/*.py' \
+  | grep -v '__init__.py' || true)"
+if [[ -n "$incoming_migrations" ]]; then
+  echo "Incoming migrations (applied after the pull):"
+  echo "$incoming_migrations" | sed 's/^/  /'
+  echo ""
+fi
+
 if [[ "$DRY_RUN" -eq 1 ]]; then
   as_app "$PYTHON" manage.py check
   echo ""
-  echo "Migration plan:"
+  if [[ -n "$incoming_migrations" ]]; then
+    echo "Migration plan for the code currently on the server (the incoming"
+    echo "migrations above are not in this plan yet):"
+  else
+    echo "Migration plan:"
+  fi
   as_app "$PYTHON" manage.py migrate --plan
   echo ""
   as_app "$PYTHON" manage.py collectstatic --noinput --dry-run | tail -3
