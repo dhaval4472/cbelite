@@ -339,6 +339,13 @@ class FileSearchAndDetailsTests(TestCase):
         self.assertContains(page, 'hx-select="#results"')
         self.assertContains(page, 'hx-swap="outerHTML"')
 
+    def test_every_row_and_card_opens_the_file(self):
+        page = self.client.get('/files/')
+        for file in (self.file_a, self.file_b):
+            self.assertContains(page, f'data-row-href="/files/{file.pk}/"')
+        self.assertContains(page, 'Open File')
+        self.assertContains(page, 'cursor-pointer')
+
     def test_search_parameters_are_preserved_in_pagination_links(self):
         for index in range(20):
             create_file(self.agent, f'Paged {index} Road')
