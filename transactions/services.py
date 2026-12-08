@@ -84,3 +84,83 @@ def files_for_user(user):
     return TransactionFile.objects.filter(
         Q(agent__user=user) | Q(buyer_agent__user=user) | Q(seller_agent__user=user)
     ).distinct()
+
+
+def _trust_account_rows(transaction_file) -> list:
+    """Running trust rows for one file, in transaction-date order.
+
+    The file's own trust deposit record is the source of truth. A credit exists
+    only when the amount is positive and the deposit date is recorded; a
+    missing date or amount therefore removes the credit without leaving a
+    stale copy behind.
+
+    Debits are intentionally absent at this stage. They can be added here as
+    negative entries later and the running balance will continue from the same
+    logic.
+    """
+    credit_cents = transaction_file.trust_balance_cents or 0
+    entries = []
+    if credit_cents > 0 and transaction_file.date_cheque_deposited:
+        entries.append({
+            'date': transaction_file.date_cheque_deposited,
+            'particulars': 'Trust cheque deposited',
+            'debit_cents': None,
+            'credit_cents': credit_cents,
+        })
+
+    entries.sort(key=lambda entry: (entry['date'], entry['particulars']))
+    balance_cents = 0
+    for entry in entries:
+        balance_cents += (entry['credit_cents'] or 0) - (entry['debit_cents'] or 0)
+        entry['balance_cents'] = balance_cents
+    return entries
+
+
+def trust_account_report(search='') -> dict:
+    """Trust report grouped by file, newest activity first.
+
+    Only files with at least one eligible trust credit appear, so a file with
+    no deposit never produces an empty group. Repeated saves cannot duplicate a
+    credit because the report reads the trust fields instead of copying them,
+    and edits to the amount or deposit date are reflected immediately.
+    """
+    from transactions.models import TransactionFile
+
+    files = TransactionFile.objects.filter(
+        trust_balance_cents__gt=0,
+        date_cheque_deposited__isnull=False,
+    )
+    if search:
+        files = files.filter(
+            Q(file_number__icontains=search) | Q(address__icontains=search)
+        )
+    files = files.select_related(
+        'agent__user', 'buyer_agent__user', 'seller_agent__user'
+    )
+
+    groups = []
+    for transaction_file in files:
+        rows = _trust_account_rows(transaction_file)
+        if not rows:
+            continue
+        groups.append({
+            'file': transaction_file,
+            'trade_number': transaction_file.file_number,
+            'address': transaction_file.address,
+            'city': transaction_file.city,
+            'postal_code': transaction_file.postal_code,
+            'rows': rows,
+            'balance_cents': rows[-1]['balance_cents'],
+            'last_date': rows[-1]['date'],
+        })
+
+    # Stable two-pass sort: most recent activity first, then trade number.
+    groups.sort(key=lambda group: group['trade_number'])
+    groups.sort(key=lambda group: group['last_date'], reverse=True)
+
+    return {
+        'groups': groups,
+        'file_count': len(groups),
+        'entry_count': sum(len(group['rows']) for group in groups),
+        'total_balance_cents': sum(group['balance_cents'] for group in groups),
+    }

@@ -2,7 +2,7 @@ from django.contrib import messages
 from django.contrib.auth import logout
 from django.db.models import Q
 from django.http import JsonResponse
-from django.shortcuts import redirect
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.utils import timezone
@@ -11,6 +11,7 @@ from django.views.generic import TemplateView
 from contacts.models import Contact
 from core.mixins import AdminRequiredMixin
 from transactions.models import TransactionFile
+from transactions.services import trust_account_report
 
 
 def home(request):
@@ -111,3 +112,21 @@ class OverviewView(AdminRequiredMixin, TemplateView):
         context['today'] = timezone.localdate()
         context['recent_files'] = files.order_by('-created_at', '-pk')[:8]
         return context
+
+
+class TrustAccountReportView(AdminRequiredMixin, TemplateView):
+    """Administrator-only trust account report grouped by transaction file."""
+
+    template_name = 'reports/trust_account_report.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        search = (self.request.GET.get('q') or '').strip()
+        context['q'] = search
+        context.update(trust_account_report(search))
+        return context
+
+    def render_to_response(self, context, **response_kwargs):
+        if self.request.headers.get('HX-Request'):
+            return render(self.request, 'reports/partials/trust_results.html', context)
+        return super().render_to_response(context, **response_kwargs)

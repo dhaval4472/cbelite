@@ -10,6 +10,7 @@ urlpatterns = [
     path('agent-login/', include('accounts.urls_agent_login')),
     path('logout/', core_views.logout_view, name='logout'),
     path('overview/', include('core.urls_overview')),
+    path('reports/', include('core.urls_reports')),
     path('file-suggestions/', core_views.file_suggestions, name='file_suggestions'),
     path('address-suggestions/', core_views.address_suggestions, name='address_suggestions'),
     path('agents/', include('agents.urls')),

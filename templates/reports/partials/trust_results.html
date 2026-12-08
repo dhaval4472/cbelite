@@ -1,0 +1,98 @@
+{% load portal_tags %}
+<div id="results" aria-live="polite" aria-busy="false" aria-label="Trust account report results">
+  {% if groups %}
+    <section class="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4 mb-5" aria-label="Trust account summary">
+      <div class="card p-4">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Files with deposits</p>
+        <p class="text-2xl font-semibold num mt-2">{{ file_count }}</p>
+        <p class="text-[11px] text-ink-3 mt-1">{% if q %}Matching this search{% else %}Across the brokerage{% endif %}</p>
+      </div>
+      <div class="card p-4">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Credits recorded</p>
+        <p class="text-2xl font-semibold num mt-2">{{ entry_count }}</p>
+        <p class="text-[11px] text-ink-3 mt-1">Debits are not recorded yet</p>
+      </div>
+      <div class="card p-4 col-span-2 lg:col-span-1">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Total trust held</p>
+        <p class="text-2xl font-semibold num mt-2 text-accent">{{ total_balance_cents|money }}</p>
+        <p class="text-[11px] text-ink-3 mt-1">Sum of the current balances below</p>
+      </div>
+    </section>
+
+    <div class="space-y-5">
+      {% for group in groups %}
+        <section class="card overflow-hidden" aria-label="Trust activity for trade {{ group.trade_number }}">
+          <header class="card-head flex-wrap bg-inset">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-wide text-ink-3">
+                <span>Trade</span>
+                <a href="{{ group.file.get_absolute_url }}" class="num text-xs font-semibold text-accent hover:underline normal-case tracking-normal">{{ group.trade_number }}</a>
+                {% include 'components/status_badge.html' with status=group.file.status %}
+              </div>
+              <p class="text-sm font-semibold mt-1">{{ group.address }}</p>
+              {% if group.city or group.postal_code %}
+                <p class="text-xs text-ink-3">{{ group.city }}{% if group.city and group.postal_code %} · {% endif %}{{ group.postal_code }}</p>
+              {% endif %}
+            </div>
+            <div class="text-right shrink-0">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Current trust balance</p>
+              <p class="num text-lg font-semibold text-accent">{{ group.balance_cents|money }}</p>
+            </div>
+          </header>
+
+          <div class="hidden md:block overflow-x-auto">
+            <table class="data-table min-w-[640px]">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Particulars</th>
+                  <th class="text-right">DR</th><th class="text-right">CR</th>
+                  <th class="text-right">Trust Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in group.rows %}
+                  <tr>
+                    <td class="num whitespace-nowrap">{{ row.date|date:"F j, Y" }}</td>
+                    <td class="font-medium">{{ row.particulars }}</td>
+                    <td class="text-right num text-ink-3">{{ row.debit_cents|money }}</td>
+                    <td class="text-right num font-semibold text-emerald-700">{{ row.credit_cents|money }}</td>
+                    <td class="text-right num font-semibold">{{ row.balance_cents|money }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <ul class="md:hidden divide-y divide-line">
+            {% for row in group.rows %}
+              <li class="p-4">
+                <p class="text-sm font-medium">{{ row.particulars }}</p>
+                <p class="text-xs text-ink-3 mt-0.5">{{ row.date|date:"F j, Y" }}</p>
+                <div class="mt-3 grid grid-cols-3 gap-2 rounded-md bg-inset p-3 text-xs">
+                  <div>
+                    <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">DR</p>
+                    <p class="num mt-1 text-ink-3">{{ row.debit_cents|money }}</p>
+                  </div>
+                  <div>
+                    <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">CR</p>
+                    <p class="num mt-1 font-semibold text-emerald-700">{{ row.credit_cents|money }}</p>
+                  </div>
+                  <div class="text-right">
+                    <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust balance</p>
+                    <p class="num mt-1 font-semibold">{{ row.balance_cents|money }}</p>
+                  </div>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endfor %}
+    </div>
+  {% else %}
+    {% if q %}
+      {% include 'components/empty_state.html' with title='No matching trust deposits' description='No files with trust deposits match that file number or address. Try another search.' %}
+    {% else %}
+      {% include 'components/empty_state.html' with title='No trust deposits yet' description='A credit appears here once a file has a trust cheque amount greater than zero and a trust date cheque deposited.' %}
+    {% endif %}
+  {% endif %}
+</div>

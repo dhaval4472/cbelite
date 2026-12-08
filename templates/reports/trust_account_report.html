@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Trust Account Report — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="text-ink-2">Reports</span><span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span><span class="font-semibold text-accent">Trust Account Report</span>{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Trust Account Report</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Trust money held for each transaction file. Credits come from the trust cheque deposit recorded on the file.</p>
+  </div>
+</header>
+
+<section class="mb-5">
+  {% url 'trust_account_report' as report_url %}
+  {% include 'components/search_bar.html' with action=report_url placeholder='Search by file number or address' %}
+</section>
+<section>{% include 'reports/partials/trust_results.html' %}</section>
+{% endblock %}

@@ -1,7 +1,9 @@
 from django import template
 from django.utils import timezone
 
-from core.money import format_cad, format_cad_cents, format_cad_signed, format_percentage
+from core.money import (
+    format_cad, format_cad_cents, format_cad_signed, format_percentage, from_cents,
+)
 
 register = template.Library()
 
@@ -33,6 +35,14 @@ def cad_signed(value):
     if value is None:
         return 'Not calculated'
     return format_cad_signed(value)
+
+
+@register.filter
+def money(value):
+    """Report-table amount: two decimals and a dollar sign, without 'CAD'."""
+    if value is None:
+        return '—'
+    return f'${from_cents(value):,.2f}'
 
 
 @register.filter
