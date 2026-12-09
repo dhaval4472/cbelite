@@ -164,7 +164,7 @@
     {% elif hidden_zero_count %}
       {% include 'components/empty_state.html' with title='All listed balances are zero' description='Every file with trust activity has a zero balance on this date. Tick “Show zero balances” to list them.' %}
     {% else %}
-      {% include 'components/empty_state.html' with title='No trust balances on this date' description='No file has a trust deposit dated on or before this day. A deposit needs both a positive trust cheque amount and a trust date cheque deposited.' %}
+      {% include 'components/empty_state.html' with title='No trust balances on this date' description='No file has a trust entry dated on or before this day. An entry needs both an amount and a date deposited.' %}
     {% endif %}
   {% endif %}
 </div>

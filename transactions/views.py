@@ -39,8 +39,9 @@ from transactions.models import (
 )
 from transactions.services import (
     allocate_file_number, apply_task_template, files_for_user,
-    record_workspace_event, sync_opening_trust_deposit, trust_opening_breakdown,
-    trust_transactions, workspace_participants, workspace_task_progress,
+    record_workspace_event, sync_opening_trust_deposit, trust_history_rows,
+    trust_opening_breakdown, trust_transactions, workspace_participants,
+    workspace_task_progress,
 )
 
 
@@ -316,7 +317,7 @@ def trust_record_update(request, pk):
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
     imported = file.trust_deposits.filter(legacy_imported=True).first()
-    if imported is not None and imported.counts_as_credit:
+    if imported is not None and imported.is_posted:
         messages.error(
             request,
             'This original record is already confirmed as trust history and cannot be '
@@ -331,8 +332,7 @@ def trust_record_update(request, pk):
             imported.date_received = file.date_cheque_received
             imported.date_deposited = file.date_cheque_deposited
             imported.deposited = bool(
-                file.trust_balance_cents and file.trust_balance_cents > 0
-                and file.date_cheque_deposited
+                file.trust_balance_cents and file.date_cheque_deposited
             )
             imported.save()
         AuditLog.record(request.user, 'Trust deposit record updated', 'TransactionFile', file.pk,
@@ -371,7 +371,7 @@ def trust_deposit_save(request, pk):
     instance = None
     if deposit_raw.isdigit():
         instance = get_object_or_404(TrustDeposit, pk=int(deposit_raw), file=file)
-        if instance.counts_as_credit:
+        if instance.is_posted:
             messages.error(
                 request,
                 'A deposited trust entry is posted history and cannot be changed. '
@@ -384,15 +384,23 @@ def trust_deposit_save(request, pk):
         record.file = file
         record.save()
         AuditLog.record(
-            request.user, 'Trust deposit saved', 'TrustDeposit', record.pk,
+            request.user, 'Trust entry saved', 'TrustDeposit', record.pk,
             f'{file.file_number}: {record.amount_cents or 0} cents, '
-            f'{"deposited" if record.counts_as_credit else "not deposited"}',
+            f'{"counted" if record.is_posted else "not counted yet"}',
         )
-        messages.success(
-            request,
-            'Trust deposit confirmed and added to trust history.'
-            if record.counts_as_credit else 'Trust cheque recorded. It is not a credit until deposited.',
-        )
+        if record.is_posted:
+            messages.success(
+                request,
+                'Trust entry confirmed and added to the trust history.'
+                if record.amount_cents > 0
+                else 'Trust adjustment recorded and added to the trust history.',
+            )
+        else:
+            messages.success(
+                request,
+                'Trust entry recorded. It is not counted in Current Trust until a '
+                'deposit date is entered.',
+            )
         return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the deposit errors below.')
     return _render_trust_with_errors(
@@ -406,7 +414,7 @@ def trust_deposit_delete(request, pk, deposit_pk):
     if denied:
         return denied
     deposit = get_object_or_404(TrustDeposit, pk=deposit_pk, file=file)
-    if deposit.counts_as_credit:
+    if deposit.is_posted:
         messages.error(
             request,
             'A deposited trust entry is posted history and cannot be deleted. '
@@ -432,7 +440,7 @@ def trust_balance_save(request, pk):
     instance = None
     if payment_raw.isdigit():
         instance = get_object_or_404(TrustBalancePayment, pk=int(payment_raw), file=file)
-        if instance.counts_as_credit:
+        if instance.is_posted:
             messages.error(
                 request,
                 'A deposited balance payment is posted history and cannot be changed. '
@@ -445,15 +453,23 @@ def trust_balance_save(request, pk):
         record.file = file
         record.save()
         AuditLog.record(
-            request.user, 'Balance payment saved', 'TrustBalancePayment', record.pk,
+            request.user, 'Balance entry saved', 'TrustBalancePayment', record.pk,
             f'{file.file_number}: {record.amount_cents or 0} cents, '
-            f'{"deposited" if record.counts_as_credit else "not deposited"}',
+            f'{"counted" if record.is_posted else "not counted yet"}',
         )
-        messages.success(
-            request,
-            'Balance payment confirmed and added to trust history.'
-            if record.counts_as_credit else 'Balance payment recorded. It is not a credit until deposited.',
-        )
+        if record.is_posted:
+            messages.success(
+                request,
+                'Balance entry confirmed and added to the trust history.'
+                if record.amount_cents > 0
+                else 'Trust adjustment recorded and added to the trust history.',
+            )
+        else:
+            messages.success(
+                request,
+                'Balance entry recorded. It is not counted in Current Trust until a '
+                'deposit date is entered.',
+            )
         return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the balance payment errors below.')
     return _render_trust_with_errors(
@@ -467,7 +483,7 @@ def trust_balance_delete(request, pk, payment_pk):
     if denied:
         return denied
     payment = get_object_or_404(TrustBalancePayment, pk=payment_pk, file=file)
-    if payment.counts_as_credit:
+    if payment.is_posted:
         messages.error(
             request,
             'A deposited balance payment is posted history and cannot be deleted. '
@@ -566,7 +582,7 @@ def _detail_context(request, file, read_only):
             deposit_editing = 'add'
         elif deposit_raw.isdigit():
             existing = next((item for item in deposits if item.pk == int(deposit_raw)), None)
-            if existing is not None and not existing.counts_as_credit:
+            if existing is not None and not existing.is_posted:
                 deposit_form = TrustDepositForm(instance=existing)
                 deposit_editing = str(existing.pk)
     if not read_only and balance_raw:
@@ -575,7 +591,7 @@ def _detail_context(request, file, read_only):
             balance_editing = 'add'
         elif balance_raw.isdigit():
             existing = next((item for item in balance_payments if item.pk == int(balance_raw)), None)
-            if existing is not None and not existing.counts_as_credit:
+            if existing is not None and not existing.is_posted:
                 balance_form = TrustBalancePaymentForm(instance=existing)
                 balance_editing = str(existing.pk)
 
@@ -629,11 +645,12 @@ def _detail_context(request, file, read_only):
         'trust_rows': trust_rows,
         'trust_current_cents': trust_current_cents,
         'trust_breakdown': trust_opening_breakdown(file),
+        'trust_history_rows': trust_history_rows(file),
         'trust_net_cents': billing_totals['total_cents'] - trust_current_cents,
         'trust_credit_cents': sum(row['credit_cents'] or 0 for row in trust_rows),
         'trust_debit_cents': sum(row['debit_cents'] or 0 for row in trust_rows),
         'legacy_record_locked': (
-            imported_deposit is not None and imported_deposit.counts_as_credit
+            imported_deposit is not None and imported_deposit.is_posted
         ),
         'trust_deposits': deposits,
         'trust_balance_payments': balance_payments,

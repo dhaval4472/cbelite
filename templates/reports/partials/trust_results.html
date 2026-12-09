@@ -8,9 +8,9 @@
         <p class="text-[11px] text-ink-3 mt-1">{% if q %}Matching this search{% else %}Across the brokerage{% endif %}</p>
       </div>
       <div class="card p-4">
-        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Credits recorded</p>
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Entries recorded</p>
         <p class="text-2xl font-semibold num mt-2">{{ entry_count }}</p>
-        <p class="text-[11px] text-ink-3 mt-1">Debits are not recorded yet</p>
+        <p class="text-[11px] text-ink-3 mt-1">Credits and adjustments</p>
       </div>
       <div class="card p-4 col-span-2 lg:col-span-1">
         <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Total trust held</p>
@@ -100,7 +100,7 @@
     {% elif q %}
       {% include 'components/empty_state.html' with title='No matching trust deposits' description='No files with trust deposits match that file number or address. Try another search.' %}
     {% else %}
-      {% include 'components/empty_state.html' with title='No trust deposits yet' description='A credit appears here once a file has a trust cheque amount greater than zero and a trust date cheque deposited.' %}
+      {% include 'components/empty_state.html' with title='No trust deposits yet' description='A credit appears here once a file has a trust cheque amount and a trust date cheque deposited. An adjustment shows as a debit.' %}
     {% endif %}
   {% endif %}
 </div>

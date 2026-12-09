@@ -197,11 +197,12 @@ class TransactionFile(models.Model):
 
 
 class TrustDeposit(models.Model):
-    """One trust cheque or deposit received for a file.
+    """One trust entry for a file: a cheque received, or an adjustment.
 
-    A cheque may be recorded before it is deposited. It counts as a trust
-    credit only when it is marked deposited with a positive amount and a
-    deposit date, so an undeposited cheque never increases the trust balance.
+    An entry may be recorded before it is deposited. It counts towards the
+    trust balance once it has a deposit date and a non-zero amount, so an
+    undeposited cheque never changes the balance. The amount may be negative:
+    a negative entry is an adjustment and shows as a debit.
     """
 
     file = models.ForeignKey(
@@ -210,6 +211,8 @@ class TrustDeposit(models.Model):
     amount_cents = models.BigIntegerField(null=True, blank=True)
     date_received = models.DateField(null=True, blank=True)
     date_deposited = models.DateField(null=True, blank=True)
+    # Kept for the record only. The deposit date now decides whether an entry
+    # is counted, so this column is not read when the balance is worked out.
     deposited = models.BooleanField(default=False)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
@@ -230,23 +233,30 @@ class TrustDeposit(models.Model):
 
     @property
     def is_posted(self):
-        """True once this entry is part of the confirmed trust history."""
-        return self.counts_as_credit
+        """True once this entry is part of the confirmed trust history.
+
+        A deposit date and a non-zero amount are both required. The amount may
+        be negative: a negative entry is an adjustment and reduces the
+        balance rather than adding to it.
+        """
+        return bool(self.date_deposited and self.amount_cents)
 
     @property
-    def counts_as_credit(self):
-        return bool(
-            self.deposited and self.date_deposited
-            and self.amount_cents and self.amount_cents > 0
-        )
+    def is_adjustment(self):
+        return bool(self.amount_cents and self.amount_cents < 0)
+
+    @property
+    def entry_type(self):
+        return 'Adjustment' if self.is_adjustment else 'Deposit'
 
 
 class TrustBalancePayment(models.Model):
     """An additional amount received (for example from a lawyer) for a file.
 
     Separate from the initial trust deposit and never calculated automatically:
-    an administrator records the actual amount. It is a trust credit only when
-    marked deposited with a positive amount and a deposit date.
+    an administrator records the actual amount. It counts towards the trust
+    balance once it has a deposit date and a non-zero amount. A negative
+    amount is an adjustment and shows as a debit.
     """
 
     file = models.ForeignKey(
@@ -256,6 +266,7 @@ class TrustBalancePayment(models.Model):
     received_from = models.CharField('Received from', max_length=150, blank=True)
     date_received = models.DateField(null=True, blank=True)
     date_deposited = models.DateField(null=True, blank=True)
+    # Kept for the record only; the deposit date decides what is counted.
     deposited = models.BooleanField(default=False)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
@@ -269,11 +280,17 @@ class TrustBalancePayment(models.Model):
         return f'{self.file.file_number} · balance payment #{self.pk}'
 
     @property
-    def counts_as_credit(self):
-        return bool(
-            self.deposited and self.date_deposited
-            and self.amount_cents and self.amount_cents > 0
-        )
+    def is_posted(self):
+        """True once this entry is part of the confirmed trust history."""
+        return bool(self.date_deposited and self.amount_cents)
+
+    @property
+    def is_adjustment(self):
+        return bool(self.amount_cents and self.amount_cents < 0)
+
+    @property
+    def entry_type(self):
+        return 'Adjustment' if self.is_adjustment else 'Balance'
 
 
 class OutsideBrokeragePayment(models.Model):

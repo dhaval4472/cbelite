@@ -218,7 +218,7 @@ class TrustAccountReportTests(TestCase):
         self.assertContains(page, '$5,000.00 pending')
         self.assertContains(page, '400 Pending Place')
         self.assertContains(
-            page, f'/files/{pending.pk}/?tab=details&trust_edit=1'
+            page, f'/files/{pending.pk}/?tab=trust&amp;trust_edit=1'
         )
 
     def test_deposited_file_is_not_pending(self):

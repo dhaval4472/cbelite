@@ -46,6 +46,17 @@ def money(value):
 
 
 @register.filter
+def money_signed(value):
+    """Amount with the sign outside the dollar sign, e.g. -$1,000.00."""
+    if value is None:
+        return '—'
+    amount = from_cents(value)
+    if amount < 0:
+        return f'-${abs(amount):,.2f}'
+    return f'${amount:,.2f}'
+
+
+@register.filter
 def percentage(value):
     if value is None:
         return 'Not entered'

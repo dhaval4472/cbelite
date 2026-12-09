@@ -142,51 +142,73 @@ def _legacy_trust_entry(transaction_file, as_of=None):
     }
 
 
+def _trust_particulars(entry, label, source=None) -> str:
+    """Ledger wording for one trust entry.
+
+    A negative entry is an adjustment, so it is worded differently and its
+    reason is shown: the trust history has to explain the entry.
+    """
+    if entry.is_adjustment:
+        particulars = 'Trust adjustment' if label == 'Trust deposit' else 'Balance adjustment'
+        reason = (entry.notes or '').strip()
+        if reason:
+            particulars += f' — {reason}'
+        if entry.reference:
+            particulars += f' ({entry.reference})'
+        return particulars
+    particulars = label
+    if source:
+        particulars += f' from {source}'
+    if entry.reference:
+        particulars += f' ({entry.reference})'
+    return particulars
+
+
 def trust_transactions(transaction_file, as_of=None) -> list:
     """Running trust rows for one file, in transaction-date order.
 
-    Confirmed deposits and balance payments are the source of truth: a credit
-    exists only when an entry is marked deposited with a positive amount and a
-    deposit date. The original single trust record is used only while a file
-    has no deposit rows, so migrating it cannot double count it. When ``as_of``
-    is supplied, a transaction dated after it is excluded, so a past report
-    never includes later activity.
-
-    Debits are intentionally absent until a confirmed debit workflow exists.
-    They can be added here as negative entries later and the running balance
-    will continue from the same logic; the trial balance already sums
-    ``credit - debit``.
+    Dated entries are the source of truth: a deposit date and a non-zero
+    amount are both required before an entry counts. The amount may be
+    negative, so an administrator-recorded adjustment reduces the balance and
+    shows as a debit. The original single trust record is used only while a
+    file has no deposit rows, so migrating it cannot double count it. When
+    ``as_of`` is supplied, a transaction dated after it is excluded, so a past
+    report never includes later activity.
     """
     deposits = list(transaction_file.trust_deposits.all())
     entries = []
     for deposit in deposits:
-        if not deposit.counts_as_credit:
+        if not deposit.is_posted:
             continue
         if as_of is not None and deposit.date_deposited > as_of:
             continue
-        particulars = 'Trust deposit'
-        if deposit.reference:
-            particulars += f' ({deposit.reference})'
+        amount = deposit.amount_cents
         entries.append({
             'date': deposit.date_deposited,
-            'particulars': particulars,
-            'debit_cents': None,
-            'credit_cents': deposit.amount_cents,
+            'particulars': _trust_particulars(deposit, 'Trust deposit'),
+            'debit_cents': abs(amount) if amount < 0 else None,
+            'credit_cents': amount if amount > 0 else None,
+            'entry': deposit,
+            'type_label': deposit.entry_type,
+            'description': deposit.notes,
         })
 
     for payment in transaction_file.trust_balance_payments.all():
-        if not payment.counts_as_credit:
+        if not payment.is_posted:
             continue
         if as_of is not None and payment.date_deposited > as_of:
             continue
-        particulars = 'Balance payment received'
-        if payment.received_from:
-            particulars += f' from {payment.received_from}'
+        amount = payment.amount_cents
         entries.append({
             'date': payment.date_deposited,
-            'particulars': particulars,
-            'debit_cents': None,
-            'credit_cents': payment.amount_cents,
+            'particulars': _trust_particulars(
+                payment, 'Balance payment received', payment.received_from,
+            ),
+            'debit_cents': abs(amount) if amount < 0 else None,
+            'credit_cents': amount if amount > 0 else None,
+            'entry': payment,
+            'type_label': payment.entry_type,
+            'description': payment.notes,
         })
 
     if not deposits:
@@ -202,6 +224,55 @@ def trust_transactions(transaction_file, as_of=None) -> list:
     return entries
 
 
+def trust_history_rows(transaction_file) -> list:
+    """Every trust entry for a file, counted or not, with a running balance.
+
+    An entry with a deposit date and a non-zero amount is counted and changes
+    the running balance. An entry without a deposit date stays visible and is
+    listed as not counted yet, so a recorded cheque is never hidden.
+    """
+    rows = []
+    for deposit in transaction_file.trust_deposits.all():
+        rows.append({
+            'kind': 'deposit',
+            'entry': deposit,
+            'type_label': deposit.entry_type,
+            'date_received': deposit.date_received,
+            'date_deposited': deposit.date_deposited,
+            'description': (deposit.notes or '').strip(),
+            'reference': deposit.reference,
+            'amount_cents': deposit.amount_cents,
+            'posted': deposit.is_posted,
+            'sort_date': deposit.date_deposited or deposit.date_received,
+        })
+    for payment in transaction_file.trust_balance_payments.all():
+        rows.append({
+            'kind': 'balance',
+            'entry': payment,
+            'type_label': payment.entry_type,
+            'date_received': payment.date_received,
+            'date_deposited': payment.date_deposited,
+            'description': (payment.notes or '').strip(),
+            'reference': payment.reference,
+            'amount_cents': payment.amount_cents,
+            'posted': payment.is_posted,
+            'sort_date': payment.date_deposited or payment.date_received,
+        })
+
+    # Entries with no date at all sort last so they never displace a dated one.
+    rows.sort(key=lambda row: (
+        row['sort_date'] or date.max, row['kind'], row['entry'].pk,
+    ))
+    balance_cents = 0
+    for row in rows:
+        if row['posted']:
+            balance_cents += row['amount_cents']
+            row['balance_cents'] = balance_cents
+        else:
+            row['balance_cents'] = None
+    return rows
+
+
 def trust_current_balance_cents(transaction_file) -> int:
     """The recorded trust balance: confirmed credits minus recorded debits."""
     rows = trust_transactions(transaction_file)
@@ -209,14 +280,14 @@ def trust_current_balance_cents(transaction_file) -> int:
 
 
 def pending_trust_amount_cents(transaction_file) -> int:
-    """Cheques or payments recorded but not yet confirmed as deposited."""
+    """Entries recorded without a deposit date, so not counted yet."""
     total = 0
     deposits = list(transaction_file.trust_deposits.all())
     for deposit in deposits:
-        if not deposit.counts_as_credit and deposit.amount_cents and deposit.amount_cents > 0:
+        if not deposit.is_posted and deposit.amount_cents:
             total += deposit.amount_cents
     for payment in transaction_file.trust_balance_payments.all():
-        if not payment.counts_as_credit and payment.amount_cents and payment.amount_cents > 0:
+        if not payment.is_posted and payment.amount_cents:
             total += payment.amount_cents
     if not deposits:
         legacy_cents = transaction_file.trust_balance_cents or 0
@@ -242,14 +313,13 @@ def sync_opening_trust_deposit(transaction_file, actor=None):
     amount_cents = transaction_file.trust_balance_cents
     opening = transaction_file.trust_deposits.filter(is_opening=True).first()
     if opening is not None:
-        if opening.counts_as_credit:
+        if opening.is_posted:
             return opening
         opening.amount_cents = amount_cents
         opening.date_received = transaction_file.date_cheque_received
         opening.date_deposited = transaction_file.date_cheque_deposited
         opening.deposited = bool(
-            amount_cents and amount_cents > 0
-            and transaction_file.date_cheque_deposited
+            amount_cents and transaction_file.date_cheque_deposited
         )
         opening.save(update_fields=[
             'amount_cents', 'date_received', 'date_deposited', 'deposited', 'updated_at',
@@ -272,23 +342,24 @@ def trust_opening_breakdown(transaction_file) -> dict:
     """Split the recorded trust into the opening deposit and later entries.
 
     ``opening`` is the cheque entered when the file was created. Everything
-    else counted as credit is trust received afterwards, so the two add up to
-    the same Current Trust figure shown on the tab.
+    else that is counted is trust received or adjusted afterwards, so the two
+    add up to the same Current Trust figure shown on the tab. Adjustments are
+    negative and reduce the later-entries total.
     """
     deposits = list(transaction_file.trust_deposits.all())
     opening = next((item for item in deposits if item.is_opening), None)
     if opening is None:
         opening = next((item for item in deposits if item.legacy_imported), None)
     if opening is None:
-        credited = [item for item in deposits if item.counts_as_credit]
-        if credited:
-            opening = min(credited, key=lambda item: (item.date_deposited, item.pk))
+        counted = [item for item in deposits if item.is_posted]
+        if counted:
+            opening = min(counted, key=lambda item: (item.date_deposited, item.pk))
 
     opening_cents = 0
     additional_cents = 0
     additional_count = 0
     for deposit in deposits:
-        if not deposit.counts_as_credit:
+        if not deposit.is_posted:
             continue
         if opening is not None and deposit.pk == opening.pk:
             opening_cents += deposit.amount_cents
@@ -305,7 +376,7 @@ def trust_opening_breakdown(transaction_file) -> dict:
 
     payments_cents = sum(
         payment.amount_cents for payment in transaction_file.trust_balance_payments.all()
-        if payment.counts_as_credit
+        if payment.is_posted
     )
     return {
         'opening': opening,

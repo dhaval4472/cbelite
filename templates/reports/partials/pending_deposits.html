@@ -15,7 +15,7 @@
     <ul class="mt-2 max-h-64 overflow-y-auto divide-y divide-amber-200">
       {% for item in pending_files %}
         <li>
-          <a href="{{ item.file.get_absolute_url }}?tab=details&trust_edit=1"
+          <a href="{{ item.file.get_absolute_url }}?tab=trust&amp;trust_edit=1"
              class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 hover:underline">
             <span class="num font-semibold">{{ item.trade_number }}</span>
             <span class="min-w-0 flex-1 truncate">{{ item.address }}</span>

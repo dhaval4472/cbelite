@@ -8,9 +8,21 @@
         <div class="flex items-center gap-2">
           {% if trust_current_cents < 0 %}<span class="badge badge-void">DR — needs review</span>{% elif trust_rows %}<span class="badge badge-active">Recorded</span>{% else %}<span class="badge badge-neutral">No transactions</span>{% endif %}
           {% if not read_only %}
-            <a href="?tab=trust&amp;deposit=add#trust-entry" class="w-7 h-7 rounded-full bg-accent text-white grid place-items-center hover:bg-accent-dark transition-colors" title="Add a trust entry" aria-label="Add a trust entry">
-              <span class="material-symbols-outlined text-[18px] leading-none">add</span>
-            </a>
+            <details class="relative">
+              <summary class="w-7 h-7 rounded-full bg-accent text-white grid place-items-center hover:bg-accent-dark transition-colors cursor-pointer list-none" title="Add a trust entry" aria-label="Add a trust entry">
+                <span class="material-symbols-outlined text-[18px] leading-none">add</span>
+              </summary>
+              <div class="absolute right-0 mt-1 z-20 w-56 card p-1 shadow-panel" role="menu">
+                <a href="?tab=trust&amp;deposit=add" class="flex items-center gap-2 px-3 py-2 rounded text-sm hover:bg-inset" role="menuitem">
+                  <span class="material-symbols-outlined text-[18px] text-accent">payments</span>
+                  <span><span class="font-semibold block">Deposit</span><span class="text-[11px] text-ink-3">A cheque received for this file</span></span>
+                </a>
+                <a href="?tab=trust&amp;balance=add" class="flex items-center gap-2 px-3 py-2 rounded text-sm hover:bg-inset" role="menuitem">
+                  <span class="material-symbols-outlined text-[18px] text-accent">account_balance_wallet</span>
+                  <span><span class="font-semibold block">Balance</span><span class="text-[11px] text-ink-3">An amount received from elsewhere</span></span>
+                </a>
+              </div>
+            </details>
           {% endif %}
         </div>
       </div>
@@ -48,7 +60,7 @@
 
       {% if not read_only %}
         <p class="text-[11px] text-ink-3 mt-3">
-          Use the <span class="material-symbols-outlined text-[13px] align-middle">add</span> button to record more trust received. Enter the date received and the date deposited for each entry.
+          Use the <span class="material-symbols-outlined text-[13px] align-middle">add</span> button to record a Deposit or a Balance. Enter the date deposited to count the entry in Current Trust; a negative amount records an adjustment.
         </p>
       {% endif %}
       <p class="text-[11px] text-ink-3 mt-2">
@@ -113,99 +125,44 @@
           <p class="text-sm mt-0.5">
             Amount {{ file.balance_cents|cad_cents }} · received {{ file.balance_received_date|default:'Not entered' }} · deposited {{ file.balance_deposited_date|default:'Not entered' }}
           </p>
-          <p class="text-[11px] text-ink-3 mt-1">The Balance amount was derived from billing rather than an entered receipt, so it is not turned into a confirmed deposit. Review it before recording an actual payment in Balance Received.</p>
+          <p class="text-[11px] text-ink-3 mt-1">The Balance amount was derived from billing rather than an entered receipt, so it is not turned into a confirmed deposit. Review it before recording an actual payment as a Balance entry.</p>
         </div>
       </div>
     </section>
   {% endif %}
 
-  {# ---------- 2. Deposit ---------- #}
-  <section class="card overflow-hidden" aria-label="Trust deposits" id="trust-entry">
-    <div class="card-head">
-      <div><h2 class="section-title">Deposit</h2><p class="section-hint">Trust cheques or deposits received for this file. The first row is the cheque entered when the file was created; any further trust received is added on top of it. A cheque counts as a credit only once it is marked deposited with an amount and deposit date.</p></div>
-      {% if not read_only %}<a href="?tab=trust&amp;deposit=add" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">add</span>Add Deposit</a>{% endif %}
-    </div>
-
-    {% if trust_deposit_form %}
-      <div class="card-body border-b border-line bg-inset">
+  {# ---------- 2. Add a trust entry (from the + beside Current Trust) ---------- #}
+  {% if not read_only and trust_deposit_form %}
+    <section class="card overflow-hidden" aria-label="Add a trust deposit" id="trust-entry">
+      <div class="card-head">
+        <div><h2 class="section-title">Add a Deposit</h2><p class="section-hint">A trust cheque received for this file. Enter the date deposited to count it in Current Trust. Use a negative amount to record an adjustment, which needs a reason.</p></div>
+        <a href="?tab=trust" class="btn btn-ghost btn-sm">Cancel</a>
+      </div>
+      <div class="card-body">
         {% for error in trust_deposit_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
         <form method="post" action="{% url 'trust_deposit_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4" data-trust-deposit-form>
           {% csrf_token %}
           {% if trust_deposit_editing and trust_deposit_editing != 'add' %}<input type="hidden" name="deposit" value="{{ trust_deposit_editing }}">{% endif %}
           <div>{% include 'components/form_field.html' with field=trust_deposit_form.amount %}</div>
           <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_received %}</div>
-          <div class="min-w-0">
-            <label class="field-label" for="{{ trust_deposit_form.date_deposited.id_for_label }}">{{ trust_deposit_form.date_deposited.label }}</label>
-            {{ trust_deposit_form.date_deposited }}
-            {% for error in trust_deposit_form.date_deposited.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-          </div>
+          <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_deposited %}</div>
           <div>{% include 'components/form_field.html' with field=trust_deposit_form.reference %}</div>
           <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_deposit_form.notes %}</div>
-          <div class="md:col-span-3 flex items-center gap-3">
-            <div class="min-w-0">
-              <label class="field-label" for="{{ trust_deposit_form.deposited.id_for_label }}">{{ trust_deposit_form.deposited.label }}</label>
-              {{ trust_deposit_form.deposited }}
-            </div>
-            <span class="field-hint">Entering the date deposited confirms the cheque is in trust and adds it to Current Trust straight away. Ticking this box does the same. Once confirmed it becomes part of the posted history and can no longer be edited here.</span>
-          </div>
           <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
-            <a href="?tab=trust" class="btn btn-secondary">Cancel</a>
-            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Deposit</span></button>
+            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Entry</span></button>
           </div>
         </form>
       </div>
-    {% endif %}
+    </section>
+  {% endif %}
 
-    {% if trust_deposits %}
-      <div class="overflow-x-auto">
-        <table class="data-table min-w-[760px]">
-          <thead><tr><th>Amount</th><th>Received</th><th>Deposited</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
-          <tbody>
-            {% for deposit in trust_deposits %}
-              <tr>
-                <td class="num font-semibold">
-                  {{ deposit.amount_cents|money }}
-                  {% if deposit.is_opening %}<span class="block text-[10px] font-bold uppercase tracking-wide text-accent">Opening deposit</span>{% endif %}
-                </td>
-                <td>{{ deposit.date_received|date:'M j, Y'|default:'Not entered' }}</td>
-                <td>{{ deposit.date_deposited|date:'M j, Y'|default:'Not entered' }}</td>
-                <td>
-                  {% if deposit.counts_as_credit %}<span class="badge badge-active">Deposited</span>
-                  {% elif deposit.date_deposited %}<span class="badge badge-pending">Amount not entered</span>
-                  {% elif deposit.amount_cents %}<span class="badge badge-neutral">Not deposited yet</span>
-                  {% else %}<span class="badge badge-neutral">Nothing entered</span>{% endif %}
-                </td>
-                <td class="text-ink-2">{{ deposit.reference|default:'—' }}</td>
-                <td class="text-right">
-                  {% if not read_only and not deposit.counts_as_credit %}
-                    <a href="?tab=trust&amp;deposit={{ deposit.pk }}" class="btn btn-ghost btn-sm">Edit</a>
-                    <form method="post" action="{% url 'trust_deposit_delete' pk=file.pk deposit_pk=deposit.pk %}" class="inline">
-                      {% csrf_token %}
-                      <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this undeposited trust cheque?">Remove</button>
-                    </form>
-                  {% elif deposit.counts_as_credit %}
-                    <span class="text-[11px] text-ink-3">Posted history</span>
-                  {% endif %}
-                </td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+  {% if not read_only and trust_balance_form %}
+    <section class="card overflow-hidden" aria-label="Add a trust balance" id="trust-entry">
+      <div class="card-head">
+        <div><h2 class="section-title">Add a Balance</h2><p class="section-hint">An amount received for this file from somewhere other than the trust cheque, for example from a lawyer. Enter the date deposited to count it in Current Trust. Use a negative amount to record an adjustment, which needs a reason.</p></div>
+        <a href="?tab=trust" class="btn btn-ghost btn-sm">Cancel</a>
       </div>
-    {% else %}
-      <div class="card-body"><p class="text-sm text-ink-3">No trust cheque recorded yet.</p></div>
-    {% endif %}
-  </section>
-
-  {# ---------- 3. Balance Received ---------- #}
-  <section class="card overflow-hidden" aria-label="Balance received">
-    <div class="card-head">
-      <div><h2 class="section-title">Balance Received</h2><p class="section-hint">Additional amounts received, for example from a lawyer. Separate from the initial trust deposit and never calculated automatically.</p></div>
-      {% if not read_only %}<a href="?tab=trust&amp;balance=add" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">add</span>Add Balance Payment</a>{% endif %}
-    </div>
-
-    {% if trust_balance_form %}
-      <div class="card-body border-b border-line bg-inset">
+      <div class="card-body">
         {% for error in trust_balance_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
         <form method="post" action="{% url 'trust_balance_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4" data-trust-deposit-form>
           {% csrf_token %}
@@ -215,54 +172,14 @@
           <div>{% include 'components/form_field.html' with field=trust_balance_form.reference %}</div>
           <div>{% include 'components/form_field.html' with field=trust_balance_form.date_received %}</div>
           <div>{% include 'components/form_field.html' with field=trust_balance_form.date_deposited %}</div>
-          <div class="flex items-end">{% include 'components/form_field.html' with field=trust_balance_form.deposited %}</div>
           <div class="md:col-span-3">{% include 'components/form_field.html' with field=trust_balance_form.notes %}</div>
           <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
-            <a href="?tab=trust" class="btn btn-secondary">Cancel</a>
-            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Balance Payment</span></button>
+            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Entry</span></button>
           </div>
         </form>
       </div>
-    {% endif %}
-
-    {% if trust_balance_payments %}
-      <div class="overflow-x-auto">
-        <table class="data-table min-w-[860px]">
-          <thead><tr><th>Amount</th><th>Received from</th><th>Received</th><th>Deposited</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
-          <tbody>
-            {% for payment in trust_balance_payments %}
-              <tr>
-                <td class="num font-semibold">{{ payment.amount_cents|money }}</td>
-                <td>{{ payment.received_from|default:'—' }}</td>
-                <td>{{ payment.date_received|date:'M j, Y'|default:'Not entered' }}</td>
-                <td>{{ payment.date_deposited|date:'M j, Y'|default:'Not entered' }}</td>
-                <td>
-                  {% if payment.counts_as_credit %}<span class="badge badge-active">Deposited</span>
-                  {% elif payment.date_deposited %}<span class="badge badge-pending">Amount not entered</span>
-                  {% elif payment.amount_cents %}<span class="badge badge-neutral">Not deposited yet</span>
-                  {% else %}<span class="badge badge-neutral">Nothing entered</span>{% endif %}
-                </td>
-                <td class="text-ink-2">{{ payment.reference|default:'—' }}</td>
-                <td class="text-right">
-                  {% if not read_only and not payment.counts_as_credit %}
-                    <a href="?tab=trust&amp;balance={{ payment.pk }}" class="btn btn-ghost btn-sm">Edit</a>
-                    <form method="post" action="{% url 'trust_balance_delete' pk=file.pk payment_pk=payment.pk %}" class="inline">
-                      {% csrf_token %}
-                      <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this undeposited balance payment?">Remove</button>
-                    </form>
-                  {% elif payment.counts_as_credit %}
-                    <span class="text-[11px] text-ink-3">Posted history</span>
-                  {% endif %}
-                </td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}
-      <div class="card-body"><p class="text-sm text-ink-3">No balance payment recorded. Not every file has one.</p></div>
-    {% endif %}
-  </section>
+    </section>
+  {% endif %}
 
   {# ---------- 4. Outside Brokerage ---------- #}
   <section class="card overflow-hidden" aria-label="Outside brokerage">
@@ -362,29 +279,64 @@
   {# ---------- 6. Trust History ---------- #}
   <section class="card overflow-hidden" aria-label="Trust transaction history">
     <div class="card-head">
-      <div><h2 class="section-title">Trust History</h2><p class="section-hint">Chronological confirmed transactions. The same rows feed Current Trust and the Trust Ledger reports.</p></div>
+      <div><h2 class="section-title">Trust History</h2><p class="section-hint">Every trust entry for this file, oldest first. An entry is counted in Current Trust once it has a date deposited and an amount; a negative amount is an adjustment and shows as a debit.</p></div>
+      {% if not read_only %}<a href="?tab=trust&amp;deposit=add" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">add</span>Add Entry</a>{% endif %}
     </div>
-    {% if trust_rows %}
+    {% if trust_history_rows %}
       <div class="overflow-x-auto">
-        <table class="data-table min-w-[720px]">
-          <thead><tr><th>Date</th><th>Particulars</th><th class="text-right">DR</th><th class="text-right">CR</th><th class="text-right">Trust Balance</th></tr></thead>
+        <table class="data-table min-w-[980px]">
+          <thead><tr><th>Type</th><th>Received</th><th>Deposited</th><th>Description</th><th class="text-right">Amount</th><th>Status</th><th class="text-right">Trust Balance</th><th class="text-right">Action</th></tr></thead>
           <tbody>
-            {% for row in trust_rows %}
+            {% for row in trust_history_rows %}
               <tr>
-                <td>{{ row.date|date:'M j, Y' }}</td>
-                <td>{{ row.particulars }}</td>
-                <td class="num text-right">{% if row.debit_cents %}{{ row.debit_cents|money }}{% else %}—{% endif %}</td>
-                <td class="num text-right">{% if row.credit_cents %}{{ row.credit_cents|money }}{% else %}—{% endif %}</td>
-                <td class="num text-right font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money }}</td>
+                <td class="font-semibold">
+                  {{ row.type_label }}
+                  {% if row.entry.is_opening %}<span class="block text-[10px] font-bold uppercase tracking-wide text-accent">Opening</span>{% endif %}
+                </td>
+                <td>{{ row.date_received|date:'M j, Y'|default:'—' }}</td>
+                <td>{{ row.date_deposited|date:'M j, Y'|default:'—' }}</td>
+                <td class="text-ink-2">
+                  {{ row.description|default:'—' }}
+                  {% if row.reference %}<span class="block text-[11px] text-ink-3">{{ row.reference }}</span>{% endif %}
+                </td>
+                <td class="num text-right font-semibold {% if row.amount_cents < 0 %}text-rose-700{% endif %}">{{ row.amount_cents|money_signed }}</td>
+                <td>
+                  {% if row.posted %}<span class="badge badge-active">Counted</span>
+                  {% else %}<span class="badge badge-neutral">Not counted yet</span>{% endif %}
+                </td>
+                <td class="num text-right font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">
+                  {% if row.balance_cents is not None %}{{ row.balance_cents|money }}{% else %}—{% endif %}
+                </td>
+                <td class="text-right whitespace-nowrap">
+                  {% if not read_only %}
+                    {% if row.posted %}
+                      <span class="text-[11px] text-ink-3">Posted history</span>
+                    {% else %}
+                      <a href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% else %}balance{% endif %}={{ row.entry.pk }}" class="btn btn-ghost btn-sm">Edit</a>
+                      <form method="post" action="{% if row.kind == 'deposit' %}{% url 'trust_deposit_delete' pk=file.pk deposit_pk=row.entry.pk %}{% else %}{% url 'trust_balance_delete' pk=file.pk payment_pk=row.entry.pk %}{% endif %}" class="inline">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this trust entry?">Remove</button>
+                      </form>
+                    {% endif %}
+                  {% endif %}
+                </td>
               </tr>
             {% endfor %}
           </tbody>
-          <tfoot><tr><td colspan="4" class="font-semibold">Current Trust</td><td class="num text-right font-semibold">{{ trust_current_cents|money }}</td></tr></tfoot>
+          <tfoot>
+            <tr>
+              <td colspan="4" class="font-semibold">Current Trust</td>
+              <td class="num text-right font-semibold"></td>
+              <td></td>
+              <td class="num text-right font-bold {% if trust_current_cents < 0 %}text-rose-700{% endif %}">{{ trust_current_cents|money }}</td>
+              <td></td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     {% else %}
       <div class="card-body">
-        <p class="text-sm text-ink-3">No confirmed trust transactions yet. A cheque appears here after it is marked deposited with a date and amount.</p>
+        <p class="text-sm text-ink-3">No trust entries yet. Use the + button beside Current Trust to record a Deposit or a Balance.</p>
       </div>
     {% endif %}
   </section>

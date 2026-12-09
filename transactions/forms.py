@@ -397,54 +397,56 @@ class TrustBalanceRecordForm(forms.ModelForm):
 
 
 class TrustDepositForm(forms.ModelForm):
-    """One trust cheque. Deposited requires a positive amount and a date."""
+    """One trust entry: a cheque received, or an adjustment.
+
+    The amount may be negative to record an adjustment, which then needs a
+    reason so the trust history explains it. A deposit date is what makes an
+    entry count towards Current Trust; there is no separate checkbox.
+    """
 
     amount = forms.DecimalField(
         label='Amount', max_digits=14, decimal_places=2, required=False,
-        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+        help_text='Enter a negative amount to record an adjustment.',
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01'}),
     )
 
     class Meta:
         model = TrustDeposit
-        fields = ['amount', 'date_received', 'date_deposited', 'deposited', 'reference', 'notes']
+        fields = ['amount', 'date_received', 'date_deposited', 'reference', 'notes']
         widgets = {
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'date_deposited': forms.DateInput(
                 attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
             ),
-            'deposited': forms.CheckboxInput(
-                attrs={'class': 'w-4 h-4 accent-accent', 'data-trust-deposited': 'true'},
-            ),
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
         }
         labels = {
-            'date_received': 'Date cheque received',
-            'date_deposited': 'Date cheque deposited',
-            'deposited': 'Deposited',
+            'date_received': 'Date received',
+            'date_deposited': 'Date deposited',
+            'notes': 'Reason / description',
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+        self.fields['notes'].help_text = (
+            'Required when the amount is negative, so the trust history '
+            'explains the adjustment.'
+        )
 
     def clean(self):
         cleaned = super().clean()
         amount = cleaned.get('amount')
-        if amount is not None and amount < 0:
-            self.add_error('amount', 'The amount cannot be negative.')
-        # Entering the date deposited is the explicit confirmation that the
-        # cheque is in trust, so the Deposited box follows it. Without this an
-        # entry with an amount and both dates would sit in the list and never
-        # reach Current Trust, which is the merged figure the file shows.
-        if cleaned.get('date_deposited') and amount is not None and amount > 0:
-            cleaned['deposited'] = True
-        if cleaned.get('deposited'):
-            if amount is None or amount <= 0:
-                self.add_error('amount', 'Enter a positive amount before marking this deposit deposited.')
-            if not cleaned.get('date_deposited'):
-                self.add_error('date_deposited', 'Enter the date deposited before marking this deposit deposited.')
+        if amount is None:
+            self.add_error('amount', 'Enter the amount.')
+        elif amount == 0:
+            self.add_error('amount', 'The amount cannot be zero.')
+        if amount is not None and amount < 0 and not (cleaned.get('notes') or '').strip():
+            self.add_error(
+                'notes', 'Give a reason for the adjustment so the history explains it.',
+            )
         return cleaned
 
     def save(self, commit=True):
@@ -457,18 +459,23 @@ class TrustDepositForm(forms.ModelForm):
 
 
 class TrustBalancePaymentForm(forms.ModelForm):
-    """An additional amount received, entered by the administrator."""
+    """An additional amount received, entered by the administrator.
+
+    The amount may be negative to record an adjustment, which then needs a
+    reason. A deposit date is what makes an entry count towards Current Trust.
+    """
 
     amount = forms.DecimalField(
         label='Amount', max_digits=14, decimal_places=2, required=False,
-        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+        help_text='Enter a negative amount to record an adjustment.',
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01'}),
     )
 
     class Meta:
         model = TrustBalancePayment
         fields = [
             'amount', 'received_from', 'date_received', 'date_deposited',
-            'deposited', 'reference', 'notes',
+            'reference', 'notes',
         ]
         widgets = {
             'received_from': forms.TextInput(attrs={'class': INPUT}),
@@ -476,37 +483,35 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'date_deposited': forms.DateInput(
                 attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
             ),
-            'deposited': forms.CheckboxInput(
-                attrs={'class': 'w-4 h-4 accent-accent', 'data-trust-deposited': 'true'},
-            ),
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
         }
         labels = {
             'date_received': 'Date received',
             'date_deposited': 'Date deposited',
-            'deposited': 'Deposited',
+            'notes': 'Reason / description',
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+        self.fields['notes'].help_text = (
+            'Required when the amount is negative, so the trust history '
+            'explains the adjustment.'
+        )
 
     def clean(self):
         cleaned = super().clean()
         amount = cleaned.get('amount')
-        if amount is not None and amount < 0:
-            self.add_error('amount', 'The amount cannot be negative.')
-        # The deposit date confirms the payment, so the Deposited box follows
-        # it. This keeps Balance Received consistent with the Deposit list.
-        if cleaned.get('date_deposited') and amount is not None and amount > 0:
-            cleaned['deposited'] = True
-        if cleaned.get('deposited'):
-            if amount is None or amount <= 0:
-                self.add_error('amount', 'Enter a positive amount before marking this payment deposited.')
-            if not cleaned.get('date_deposited'):
-                self.add_error('date_deposited', 'Enter the date deposited before marking this payment deposited.')
+        if amount is None:
+            self.add_error('amount', 'Enter the amount.')
+        elif amount == 0:
+            self.add_error('amount', 'The amount cannot be zero.')
+        if amount is not None and amount < 0 and not (cleaned.get('notes') or '').strip():
+            self.add_error(
+                'notes', 'Give a reason for the adjustment so the history explains it.',
+            )
         return cleaned
 
     def save(self, commit=True):
