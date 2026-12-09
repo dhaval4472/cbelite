@@ -4,8 +4,14 @@ from django import forms
 from django.db.models import Q
 
 from agents.models import AgentProfile, FileCapPosting
+from accounts.models import User
+from company.models import Office, Role
+from contacts.models import Contact, FileContact
 from core.money import from_cents, to_cents
-from transactions.models import TransactionFile
+from transactions.models import (
+    OutsideBrokeragePayment, TaskTemplate, TaskTemplateItem, TransactionFile,
+    TrustBalancePayment, TrustDeposit, WorkspaceDocument,
+)
 
 INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
 SELECT = INPUT
@@ -75,7 +81,7 @@ class TransactionFileForm(forms.ModelForm):
         fields = [
             'agent', 'dual_agent_mode', 'buyer_agent', 'seller_agent',
             'status', 'type', 'mls_no', 'address', 'city', 'postal_code',
-            'representation',
+            'office', 'representation',
             'offer_date', 'condition_removal_date', 'possession_date',
             'list_date', 'date_cheque_received', 'date_cheque_deposited',
             'comments',
@@ -91,6 +97,7 @@ class TransactionFileForm(forms.ModelForm):
             'address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
             'city': forms.TextInput(attrs={'class': INPUT}),
             'postal_code': forms.TextInput(attrs={'class': INPUT}),
+            'office': forms.Select(attrs={'class': SELECT}),
             'representation': forms.Select(attrs={'class': SELECT, 'data-representation': 'true'}),
             'offer_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
             'condition_removal_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
@@ -104,6 +111,8 @@ class TransactionFileForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['dual_agent_mode'].required = False
+        self.fields['office'].queryset = Office.objects.filter(is_active=True)
+        self.fields['office'].required = False
         # The number is chosen once on creation and is immutable afterwards.
         # Removing the field on edit also means a posted file_number is ignored.
         if self.instance and self.instance.pk:
@@ -294,10 +303,16 @@ class FileDetailsForm(forms.ModelForm):
         model = TransactionFile
         fields = [
             'sale_price', 'list_price', 'expected_agent_payout',
-            'payout_date', 'comments',
+            'pending_date', 'close_date', 'payout_date', 'comments',
         ]
+        labels = {
+            'pending_date': 'Pending Date',
+            'close_date': 'Close Date',
+        }
         widgets = {
             'comments': forms.Textarea(attrs={'class': 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none', 'rows': 4}),
+            'pending_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'close_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'payout_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
         }
 
@@ -315,6 +330,13 @@ class FileDetailsForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
+        pending_date = cleaned.get('pending_date')
+        close_date = cleaned.get('close_date')
+        if pending_date and close_date and close_date < pending_date:
+            self.add_error(
+                'close_date',
+                'Close Date cannot be earlier than the Pending Date.',
+            )
         self.instance.sale_price_cents = (
             to_cents(cleaned['sale_price']) if cleaned.get('sale_price') is not None else None
         )
@@ -371,4 +393,345 @@ class TrustBalanceRecordForm(forms.ModelForm):
         self.instance.trust_balance_cents = (
             to_cents(cleaned['trust_balance']) if cleaned.get('trust_balance') is not None else None
         )
+        return cleaned
+
+
+class TrustDepositForm(forms.ModelForm):
+    """One trust cheque. Deposited requires a positive amount and a date."""
+
+    amount = forms.DecimalField(
+        label='Amount', max_digits=14, decimal_places=2, required=False,
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+
+    class Meta:
+        model = TrustDeposit
+        fields = ['amount', 'date_received', 'date_deposited', 'deposited', 'reference', 'notes']
+        widgets = {
+            'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'date_deposited': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'deposited': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'reference': forms.TextInput(attrs={'class': INPUT}),
+            'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+        }
+        labels = {
+            'date_received': 'Date cheque received',
+            'date_deposited': 'Date cheque deposited',
+            'deposited': 'Deposited',
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk and self.instance.amount_cents is not None:
+            self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+
+    def clean(self):
+        cleaned = super().clean()
+        amount = cleaned.get('amount')
+        if amount is not None and amount < 0:
+            self.add_error('amount', 'The amount cannot be negative.')
+        if cleaned.get('deposited'):
+            if amount is None or amount <= 0:
+                self.add_error('amount', 'Enter a positive amount before marking this deposit deposited.')
+            if not cleaned.get('date_deposited'):
+                self.add_error('date_deposited', 'Enter the date deposited before marking this deposit deposited.')
+        return cleaned
+
+    def save(self, commit=True):
+        record = super().save(commit=False)
+        amount = self.cleaned_data.get('amount')
+        record.amount_cents = to_cents(amount) if amount is not None else None
+        if commit:
+            record.save()
+        return record
+
+
+class TrustBalancePaymentForm(forms.ModelForm):
+    """An additional amount received, entered by the administrator."""
+
+    amount = forms.DecimalField(
+        label='Amount', max_digits=14, decimal_places=2, required=False,
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+
+    class Meta:
+        model = TrustBalancePayment
+        fields = [
+            'amount', 'received_from', 'date_received', 'date_deposited',
+            'deposited', 'reference', 'notes',
+        ]
+        widgets = {
+            'received_from': forms.TextInput(attrs={'class': INPUT}),
+            'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'date_deposited': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'deposited': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'reference': forms.TextInput(attrs={'class': INPUT}),
+            'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+        }
+        labels = {
+            'date_received': 'Date received',
+            'date_deposited': 'Date deposited',
+            'deposited': 'Deposited',
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk and self.instance.amount_cents is not None:
+            self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+
+    def clean(self):
+        cleaned = super().clean()
+        amount = cleaned.get('amount')
+        if amount is not None and amount < 0:
+            self.add_error('amount', 'The amount cannot be negative.')
+        if cleaned.get('deposited'):
+            if amount is None or amount <= 0:
+                self.add_error('amount', 'Enter a positive amount before marking this payment deposited.')
+            if not cleaned.get('date_deposited'):
+                self.add_error('date_deposited', 'Enter the date deposited before marking this payment deposited.')
+        return cleaned
+
+    def save(self, commit=True):
+        record = super().save(commit=False)
+        amount = self.cleaned_data.get('amount')
+        record.amount_cents = to_cents(amount) if amount is not None else None
+        if commit:
+            record.save()
+        return record
+
+
+class OutsideBrokerageForm(forms.ModelForm):
+    """Record only: never posts a trust debit until the workflow is defined."""
+
+    amount = forms.DecimalField(
+        label='Amount payable', max_digits=14, decimal_places=2, required=False,
+        help_text='Leave blank if not entered. Enter 0 only when no payment is required.',
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    brokerage_contact = forms.ModelChoiceField(
+        queryset=Contact.objects.none(), required=False,
+        label='Outside brokerage contact',
+        empty_label='No saved contact',
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+
+    class Meta:
+        model = OutsideBrokeragePayment
+        fields = [
+            'brokerage_contact', 'brokerage_name', 'amount',
+            'cheque_date_sent', 'cheque_date_deposited', 'reference', 'status', 'notes',
+        ]
+        widgets = {
+            'brokerage_name': forms.TextInput(attrs={'class': INPUT}),
+            'cheque_date_sent': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'cheque_date_deposited': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'reference': forms.TextInput(attrs={'class': INPUT}),
+            'status': forms.Select(attrs={'class': SELECT}),
+            'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+        }
+
+    def __init__(self, *args, transaction_file=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if transaction_file is not None:
+            contact_ids = FileContact.objects.filter(
+                file=transaction_file,
+            ).values_list('contact_id', flat=True)
+            self.fields['brokerage_contact'].queryset = Contact.objects.filter(
+                pk__in=contact_ids,
+            ).order_by('company', 'last_name', 'first_name', 'pk')
+        if self.instance.pk and self.instance.amount_cents is not None:
+            self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+
+    def clean(self):
+        cleaned = super().clean()
+        amount = cleaned.get('amount')
+        if amount is not None and amount < 0:
+            self.add_error('amount', 'The amount cannot be negative.')
+        sent = cleaned.get('cheque_date_sent')
+        deposited = cleaned.get('cheque_date_deposited')
+        if sent and deposited and deposited < sent:
+            self.add_error(
+                'cheque_date_deposited',
+                'The cheque deposit date cannot be earlier than the date sent.',
+            )
+        return cleaned
+
+    def save(self, commit=True):
+        record = super().save(commit=False)
+        amount = self.cleaned_data.get('amount')
+        record.amount_cents = to_cents(amount) if amount is not None else None
+        if commit:
+            record.save()
+        return record
+
+
+# -- transaction workspace ------------------------------------------------
+class TaskTemplateForm(forms.ModelForm):
+    class Meta:
+        model = TaskTemplate
+        fields = ['name', 'description', 'is_active', 'availability', 'regions', 'offices']
+        widgets = {
+            'name': forms.TextInput(attrs={'class': INPUT}),
+            'description': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+            'is_active': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'availability': forms.Select(attrs={'class': SELECT}),
+            'regions': forms.SelectMultiple(attrs={'class': SELECT, 'size': '5'}),
+            'offices': forms.SelectMultiple(attrs={'class': SELECT, 'size': '5'}),
+        }
+        labels = {
+            'availability': 'Available to',
+            'regions': 'Selected regions',
+            'offices': 'Selected offices',
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from company.models import Office, Region
+        self.fields['regions'].queryset = Region.objects.filter(is_active=True)
+        self.fields['offices'].queryset = Office.objects.filter(is_active=True)
+        for name in ('regions', 'offices'):
+            self.fields[name].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('availability') == 'regions' and not cleaned.get('regions'):
+            self.add_error('regions', 'Choose at least one region.')
+        if cleaned.get('availability') == 'offices' and not cleaned.get('offices'):
+            self.add_error('offices', 'Choose at least one office.')
+        return cleaned
+
+
+class TaskTemplateItemForm(forms.ModelForm):
+    class Meta:
+        model = TaskTemplateItem
+        fields = [
+            'name', 'description', 'is_required', 'requires_review',
+            'due_offset_days', 'assigned_role', 'document_type',
+        ]
+        widgets = {
+            'name': forms.TextInput(attrs={'class': INPUT}),
+            'description': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+            'is_required': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'requires_review': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'due_offset_days': forms.NumberInput(attrs={'class': INPUT, 'min': '0'}),
+            'assigned_role': forms.Select(attrs={'class': SELECT}),
+            'document_type': forms.TextInput(attrs={'class': INPUT}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from company.models import Role
+        self.fields['assigned_role'].queryset = Role.objects.filter(is_active=True)
+        self.fields['assigned_role'].required = False
+        self.fields['due_offset_days'].required = False
+
+
+class ApplyTemplateForm(forms.Form):
+    template = forms.ModelChoiceField(
+        queryset=TaskTemplate.objects.none(), empty_label='Choose a task template',
+        label='Task template',
+    )
+
+    def __init__(self, *args, transaction_file=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if transaction_file is not None:
+            templates = TaskTemplate.objects.filter(is_active=True).prefetch_related(
+                'regions', 'offices',
+            )
+            allowed = [item.pk for item in templates if item.is_available_for(transaction_file)]
+            self.fields['template'].queryset = TaskTemplate.objects.filter(pk__in=allowed)
+
+
+class WorkspaceTaskCreateForm(forms.Form):
+    name = forms.CharField(label='Task name', max_length=150)
+    description = forms.CharField(required=False, widget=forms.Textarea(attrs={'rows': 2}))
+    is_required = forms.BooleanField(required=False, initial=True)
+    requires_review = forms.BooleanField(required=False)
+    due_date = forms.DateField(required=False)
+    assigned_role = forms.ModelChoiceField(
+        queryset=Role.objects.none(), required=False, empty_label='No role',
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['assigned_role'].queryset = Role.objects.filter(is_active=True)
+        for name in ('name', 'description', 'due_date'):
+            self.fields[name].widget.attrs.setdefault('class', INPUT if name != 'description' else TEXTAREA)
+        self.fields['due_date'].widget.input_type = 'date'
+        self.fields['assigned_role'].widget.attrs['class'] = SELECT
+
+
+class WorkspaceTaskActionForm(forms.Form):
+    ACTION_CHOICES = [
+        ('save', 'Save assignment'),
+        ('complete', 'Mark complete / send for review'),
+        ('approve', 'Approve review'),
+        ('reopen', 'Reopen'),
+    ]
+
+    action = forms.ChoiceField(choices=ACTION_CHOICES)
+    assigned_user = forms.ModelChoiceField(
+        queryset=User.objects.none(), required=False, empty_label='No person assigned',
+    )
+    due_date = forms.DateField(required=False, widget=forms.DateInput(attrs={'type': 'date'}))
+    document = forms.ModelChoiceField(
+        queryset=WorkspaceDocument.objects.none(), required=False, empty_label='No document',
+    )
+
+    def __init__(self, *args, transaction_file=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['assigned_user'].queryset = User.objects.filter(
+            is_active=True,
+        ).order_by('email')
+        if transaction_file is not None:
+            self.fields['document'].queryset = WorkspaceDocument.objects.filter(
+                file=transaction_file,
+            )
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('class', INPUT)
+
+
+class WorkspaceDocumentForm(forms.ModelForm):
+    class Meta:
+        model = WorkspaceDocument
+        fields = ['name', 'document_type', 'uploaded_file']
+        widgets = {
+            'name': forms.TextInput(attrs={'class': INPUT}),
+            'document_type': forms.TextInput(attrs={'class': INPUT}),
+            'uploaded_file': forms.ClearableFileInput(attrs={'class': INPUT, 'accept': '.pdf,.jpg,.jpeg,.png,.doc,.docx'}),
+        }
+        labels = {'uploaded_file': 'Document file'}
+
+
+class WorkspaceParticipantForm(forms.Form):
+    role = forms.CharField(
+        max_length=80,
+        help_text='For example Buyer, Seller, Lawyer, Buyer agent, Seller agent.',
+    )
+    user = forms.ModelChoiceField(
+        queryset=User.objects.none(), required=False, empty_label='No existing agent',
+        label='Existing agent account',
+    )
+    contact = forms.ModelChoiceField(
+        queryset=Contact.objects.none(), required=False, empty_label='No saved contact',
+    )
+    name = forms.CharField(required=False, max_length=150, label='External name')
+    email = forms.EmailField(required=False, label='External email')
+
+    def __init__(self, *args, transaction_file=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['user'].queryset = User.objects.filter(
+            role='agent', is_active=True,
+        ).order_by('email')
+        if transaction_file is not None:
+            self.fields['contact'].queryset = Contact.objects.filter(
+                file_links__file=transaction_file,
+            ).distinct().order_by('company', 'last_name', 'first_name', 'pk')
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('class', INPUT)
+
+    def clean(self):
+        cleaned = super().clean()
+        if not (cleaned.get('user') or cleaned.get('contact') or cleaned.get('name')):
+            self.add_error('name', 'Choose an existing agent or contact, or enter an external name.')
         return cleaned

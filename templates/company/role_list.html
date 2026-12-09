@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block title %}Roles &amp; Permissions — Company Settings{% endblock %}
+{% block breadcrumb %}<span class="text-ink-2"><a href="{% url 'company_home' %}" class="hover:underline">Company Settings</a></span><span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span><span class="font-semibold text-accent">Roles &amp; Permissions</span>{% endblock %}
+{% block content %}
+<header class="mb-5">
+  <h1 class="text-2xl font-semibold tracking-tight">Roles &amp; Permissions</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Brokerage roles are separate from the existing admin/agent login role. Permissions are enforced on the server and denied by default.</p>
+</header>
+
+<div class="grid xl:grid-cols-3 gap-5">
+  <section class="card overflow-hidden xl:col-span-2">
+    <div class="card-head"><h2 class="section-title">All roles</h2></div>
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[560px]">
+        <thead><tr><th>Role</th><th>Permissions</th><th>Status</th><th class="text-right">Action</th></tr></thead>
+        <tbody>
+          {% for role in roles %}
+            <tr>
+              <td class="font-semibold">{{ role.name }}{% if role.is_system %}<span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Built-in</span>{% endif %}</td>
+              <td class="num">{{ role.permissions.count }}</td>
+              <td>{% if role.is_active %}<span class="badge badge-active">Enabled</span>{% else %}<span class="badge badge-neutral">Disabled</span>{% endif %}</td>
+              <td class="text-right">
+                <a href="?edit={{ role.pk }}" class="btn btn-ghost btn-sm">Edit</a>
+                <form method="post" action="{% url 'role_toggle' pk=role.pk %}" class="inline">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-ghost btn-sm">{% if role.is_active %}Disable{% else %}Enable{% endif %}</button>
+                </form>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4" class="text-center text-ink-3 py-6">No roles yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card overflow-hidden">
+    <div class="card-head">
+      <div><h2 class="section-title">{% if editing %}Edit role{% else %}Add role{% endif %}</h2></div>
+      {% if editing %}<a href="{% url 'role_list' %}" class="btn btn-ghost btn-sm">Cancel</a>{% endif %}
+    </div>
+    <div class="card-body">
+      <form method="post" action="{% if editing %}?edit={{ editing.pk }}{% endif %}" class="space-y-4">
+        {% csrf_token %}
+        {% include 'components/form_field.html' with field=form.name %}
+        {% include 'components/form_field.html' with field=form.is_active %}
+        {% include 'company/partials/permission_checkboxes.html' %}
+        <button type="submit" class="btn btn-primary btn-block">Save Role</button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

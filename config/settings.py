@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     'core',
     'accounts',
     'agents',
+    'company',
     'transactions',
     'contacts',
     'billing',

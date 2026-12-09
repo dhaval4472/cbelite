@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}Agent Volume Report — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="text-ink-2"><a href="{% url 'reports_home' %}" class="hover:underline">Reports</a></span><span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span><span class="font-semibold text-accent">Agent Volume Report</span>{% endblock %}
+{% block content %}
+<header class="mb-5">
+  <h1 class="text-2xl font-semibold tracking-tight">Agent Volume Report</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Active listings, pending sides and closed sides for one agent and period, with volume and commission totals.</p>
+</header>
+
+<form method="get" action="{% url 'volume_report' %}"
+      hx-get="{% url 'volume_report' %}" hx-target="#volume-results" hx-select="#volume-results" hx-swap="outerHTML"
+      hx-trigger="change from:#volume-agent, change from:#volume-start, change from:#volume-end"
+      hx-indicator="#volume-indicator"
+      class="card p-4 mb-5" aria-label="Volume report filters">
+  <div class="flex flex-wrap items-end gap-3">
+    <div class="min-w-[240px] flex-1">
+      <label class="field-label" for="volume-agent">Agent</label>
+      <select id="volume-agent" name="agent"
+              class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+        <option value="">Select an agent</option>
+        {% for candidate in agents %}
+          <option value="{{ candidate.pk }}" {% if agent_id == candidate.pk|stringformat:'s' %}selected{% endif %}>{{ candidate.full_name }} ({{ candidate.user.email }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="field-label" for="volume-start">Period start</label>
+      <input id="volume-start" type="date" name="start" value="{{ start_value }}"
+             class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+    </div>
+    <div>
+      <label class="field-label" for="volume-end">Period end</label>
+      <input id="volume-end" type="date" name="end" value="{{ end_value }}"
+             class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+    </div>
+    <div class="flex items-center gap-2">
+      <button type="submit" class="btn btn-primary">Apply</button>
+      <a href="{% url 'volume_report' %}" class="btn btn-ghost">Reset</a>
+      <span id="volume-indicator" class="htmx-indicator items-center gap-1.5 text-xs text-accent" role="status">
+        <span class="material-symbols-outlined text-[16px]">sync</span>Updating…
+      </span>
+    </div>
+  </div>
+</form>
+
+{% include 'reports/partials/volume_results.html' %}
+{% endblock %}

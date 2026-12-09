@@ -22,6 +22,8 @@ from agents.services import (
     parse_due_month, plan_display, plan_terms_snapshot, record_plan_change,
 )
 from billing.services import reconcile_agent_commissions
+from company.forms import MemberProfileForm
+from company.models import MemberProfile
 from core.mixins import AdminRequiredMixin
 from core.models import AuditLog
 from core.money import format_cad_cents
@@ -136,7 +138,7 @@ class AgentListView(AdminRequiredMixin, ListView):
 
 def _render_agent_form(request, profile_form, account_form, agent=None, title='Add Agent',
                        due_add_form=None, bound_payment=None, bound_payment_due_pk=None,
-                       bound_amount=None, bound_amount_due_pk=None):
+                       bound_amount=None, bound_amount_due_pk=None, member_form=None):
     earnings = None
     cap = None
     ledger = None
@@ -175,6 +177,7 @@ def _render_agent_form(request, profile_form, account_form, agent=None, title='A
     return render(request, 'agents/form.html', {
         'profile_form': profile_form,
         'account_form': account_form,
+        'member_form': member_form,
         'agent': agent,
         'title': title,
         'cap': cap,
@@ -190,10 +193,11 @@ def agent_create(request):
         return redirect('admin_login')
     profile_form = AgentProfileForm(request.POST or None, require_identity=True)
     account_form = AgentAccountForm(request.POST or None)
+    member_form = MemberProfileForm(request.POST or None)
     due_form = MonthlyDueForm(request.POST or None, prefix='due', optional=True)
     if (
         request.method == 'POST' and profile_form.is_valid()
-        and account_form.is_valid() and due_form.is_valid()
+        and account_form.is_valid() and due_form.is_valid() and member_form.is_valid()
     ):
         with transaction.atomic():
             user = User.objects.create_user(
@@ -204,6 +208,10 @@ def agent_create(request):
             agent = profile_form.save_money_fields(commit=False)
             agent.user = user
             agent.save()
+            member = member_form.save(commit=False)
+            member.user = user
+            member.save()
+            member_form.save_m2m()
             if agent.status == 'moved':
                 user.is_active = False
                 user.save(update_fields=['is_active'])
@@ -220,7 +228,7 @@ def agent_create(request):
             messages.warning(request, f'{agent.full_name} has been added as Moved with a closed account.')
         return redirect('agent_edit', pk=agent.pk)
     return _render_agent_form(
-        request, profile_form, account_form, due_add_form=due_form,
+        request, profile_form, account_form, due_add_form=due_form, member_form=member_form,
     )
 
 
@@ -303,8 +311,10 @@ def agent_edit(request, pk):
     if request.method == 'POST' and request.POST.get('due_action'):
         return _handle_due_action(request, agent)
     previous_status = agent.status
+    member = getattr(agent.user, 'member_profile', None)
     profile_form = AgentProfileForm(request.POST or None, instance=agent)
-    if request.method == 'POST' and profile_form.is_valid():
+    member_form = MemberProfileForm(request.POST or None, instance=member)
+    if request.method == 'POST' and profile_form.is_valid() and member_form.is_valid():
         before = plan_terms_snapshot(agent)
         with transaction.atomic():
             saved = profile_form.save_money_fields(commit=False)
@@ -313,6 +323,10 @@ def agent_edit(request, pk):
                 saved.cap_accumulated_cents = 0
                 saved.cap_period_start = cap_period_bounds(saved)[0]
             saved.save()
+            member = member_form.save(commit=False)
+            member.user = saved.user
+            member.save()
+            member_form.save_m2m()
             if saved.status == 'moved' and saved.user.is_active:
                 saved.user.is_active = False
                 saved.user.save(update_fields=['is_active'])
@@ -329,7 +343,10 @@ def agent_edit(request, pk):
             if cap_reset else 'Agent details saved.',
         )
         return redirect('agent_edit', pk=agent.pk)
-    return _render_agent_form(request, profile_form, None, agent=agent, title='Edit Agent')
+    return _render_agent_form(
+        request, profile_form, None, agent=agent, title='Edit Agent',
+        member_form=member_form,
+    )
 
 
 @require_POST

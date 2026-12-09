@@ -1,19 +1,24 @@
+from datetime import date
+
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.db.models import Q
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.utils import timezone
-from django.views.generic import TemplateView
+from django.views.generic import TemplateView, View
 
+from agents.models import AgentProfile
 from contacts.models import Contact
 from core.mixins import AdminRequiredMixin
 from transactions.models import TransactionFile
 from transactions.services import (
-    parse_as_of, shift_month, trust_account_report, trust_ledger_trial_balance,
+    agent_volume_report, parse_as_of, shift_month, trust_account_report,
+    trust_ledger_trial_balance,
 )
+from transactions.volume_pdf import build_volume_report_pdf
 
 
 def home(request):
@@ -221,3 +226,99 @@ class TrustTrialBalancePrintView(AdminRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         context.update(_trial_balance_context(self.request))
         return context
+
+
+def _parse_report_date(value, fallback):
+    """Parse a YYYY-MM-DD filter, keeping the raw value for redisplay."""
+    if not value:
+        return fallback, ''
+    try:
+        return date.fromisoformat(value), ''
+    except (TypeError, ValueError):
+        return fallback, 'Enter dates as YYYY-MM-DD.'
+
+
+def _volume_report_context(request) -> dict:
+    today = timezone.localdate()
+    start, start_error = _parse_report_date(
+        request.GET.get('start'), date(today.year, 1, 1),
+    )
+    end, end_error = _parse_report_date(
+        request.GET.get('end'), date(today.year, 12, 31),
+    )
+    date_error = start_error or end_error
+    if not date_error and start > end:
+        date_error = 'The start date must be on or before the end date.'
+
+    agent_raw = (request.GET.get('agent') or '').strip()
+    agent = None
+    agent_error = ''
+    if agent_raw:
+        try:
+            agent = AgentProfile.objects.select_related('user').get(pk=int(agent_raw))
+        except (TypeError, ValueError, AgentProfile.DoesNotExist):
+            agent_error = 'That agent could not be found.'
+
+    report = None
+    if agent is not None and not date_error:
+        report = agent_volume_report(agent, start, end)
+
+    return {
+        'agents': AgentProfile.objects.select_related('user').order_by(
+            'last_name', 'first_name', 'pk',
+        ),
+        'selected_agent': agent,
+        'agent_id': agent_raw,
+        'start': start,
+        'end': end,
+        'start_value': request.GET.get('start') or start.isoformat(),
+        'end_value': request.GET.get('end') or end.isoformat(),
+        'date_error': date_error,
+        'agent_error': agent_error,
+        'report': report,
+        'generated_at': timezone.localtime(),
+    }
+
+
+class VolumeReportView(AdminRequiredMixin, TemplateView):
+    """Administrator-only active/pending/closed volume report per agent."""
+
+    template_name = 'reports/volume_report.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(_volume_report_context(self.request))
+        return context
+
+    def render_to_response(self, context, **response_kwargs):
+        if self.request.headers.get('HX-Request'):
+            return render(self.request, 'reports/partials/volume_results.html', context)
+        return super().render_to_response(context, **response_kwargs)
+
+
+class VolumeReportPdfView(AdminRequiredMixin, View):
+    """Server-generated PDF download with the same filters as the report."""
+
+    def get(self, request):
+        context = _volume_report_context(request)
+        if context['report'] is None:
+            reason = (
+                context['date_error'] or context['agent_error']
+                or 'Choose an agent to download the report.'
+            )
+            messages.error(request, reason)
+            return redirect('volume_report')
+        pdf = build_volume_report_pdf(context['report'])
+        agent = context['selected_agent']
+        slug = ''.join(
+            character if character.isalnum() else '-'
+            for character in agent.full_name.lower()
+        ).strip('-') or 'agent'
+        period = f'{context["start"].isoformat()}-to-{context["end"].isoformat()}'
+        response = HttpResponse(pdf, content_type='application/pdf')
+        response['Content-Disposition'] = (
+            f'attachment; filename="volume-report-{slug}-{period}.pdf"'
+        )
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['Cache-Control'] = 'private, no-store'
+        return response

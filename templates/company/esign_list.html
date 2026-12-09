@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block title %}E-Signature Profiles — Company Settings{% endblock %}
+{% block breadcrumb %}<span class="text-ink-2"><a href="{% url 'company_home' %}" class="hover:underline">Company Settings</a></span><span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span><span class="font-semibold text-accent">E-Signature Profiles</span>{% endblock %}
+{% block content %}
+<header class="mb-5">
+  <h1 class="text-2xl font-semibold tracking-tight">E-Signature Profiles</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Independent of the brokerage role. These are our own profile names, not DocuSign profiles.</p>
+</header>
+
+<div class="grid xl:grid-cols-3 gap-5">
+  <section class="card overflow-hidden xl:col-span-2">
+    <div class="card-head"><h2 class="section-title">All profiles</h2></div>
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[560px]">
+        <thead><tr><th>Profile</th><th>Permissions</th><th>Status</th><th class="text-right">Action</th></tr></thead>
+        <tbody>
+          {% for profile in profiles %}
+            <tr>
+              <td class="font-semibold">{{ profile.name }}</td>
+              <td class="num">{{ profile.permissions.count }}</td>
+              <td>{% if profile.is_active %}<span class="badge badge-active">Enabled</span>{% else %}<span class="badge badge-neutral">Disabled</span>{% endif %}</td>
+              <td class="text-right">
+                <a href="?edit={{ profile.pk }}" class="btn btn-ghost btn-sm">Edit</a>
+                <form method="post" action="{% url 'esign_profile_toggle' pk=profile.pk %}" class="inline">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-ghost btn-sm">{% if profile.is_active %}Disable{% else %}Enable{% endif %}</button>
+                </form>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4" class="text-center text-ink-3 py-6">No e-signature profiles yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card overflow-hidden">
+    <div class="card-head">
+      <div><h2 class="section-title">{% if editing %}Edit profile{% else %}Add profile{% endif %}</h2></div>
+      {% if editing %}<a href="{% url 'esign_profile_list' %}" class="btn btn-ghost btn-sm">Cancel</a>{% endif %}
+    </div>
+    <div class="card-body">
+      <form method="post" action="{% if editing %}?edit={{ editing.pk }}{% endif %}" class="space-y-4">
+        {% csrf_token %}
+        {% include 'components/form_field.html' with field=form.name %}
+        {% include 'components/form_field.html' with field=form.is_active %}
+        {% include 'company/partials/permission_checkboxes.html' %}
+        <button type="submit" class="btn btn-primary btn-block">Save Profile</button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

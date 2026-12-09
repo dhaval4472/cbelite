@@ -122,29 +122,77 @@ def parse_as_of(value, today=None):
         return fallback, 'Enter the as-of date as YYYY-MM-DD. Showing the default date instead.'
 
 
+def _legacy_trust_entry(transaction_file, as_of=None):
+    """The original single-record trust credit, if it still applies.
+
+    It is read only when the file has no trust deposit rows, so an imported or
+    newly recorded deposit is never counted twice. Test-created files and
+    untouched records keep working exactly as before.
+    """
+    credit_cents = transaction_file.trust_balance_cents or 0
+    if credit_cents <= 0 or not transaction_file.date_cheque_deposited:
+        return None
+    if as_of is not None and transaction_file.date_cheque_deposited > as_of:
+        return None
+    return {
+        'date': transaction_file.date_cheque_deposited,
+        'particulars': 'Trust cheque deposited',
+        'debit_cents': None,
+        'credit_cents': credit_cents,
+    }
+
+
 def trust_transactions(transaction_file, as_of=None) -> list:
     """Running trust rows for one file, in transaction-date order.
 
-    The file's own trust deposit record is the source of truth. A credit exists
-    only when the amount is positive and the deposit date is recorded; a
-    missing date or amount therefore removes the credit without leaving a
-    stale copy behind. When ``as_of`` is supplied, a transaction dated after it
-    is excluded, so a past report never includes later activity.
+    Confirmed deposits and balance payments are the source of truth: a credit
+    exists only when an entry is marked deposited with a positive amount and a
+    deposit date. The original single trust record is used only while a file
+    has no deposit rows, so migrating it cannot double count it. When ``as_of``
+    is supplied, a transaction dated after it is excluded, so a past report
+    never includes later activity.
 
-    Debits are intentionally absent at this stage. They can be added here as
-    negative entries later and the running balance will continue from the same
-    logic; the trial balance already sums ``credit - debit``.
+    Debits are intentionally absent until a confirmed debit workflow exists.
+    They can be added here as negative entries later and the running balance
+    will continue from the same logic; the trial balance already sums
+    ``credit - debit``.
     """
-    credit_cents = transaction_file.trust_balance_cents or 0
+    deposits = list(transaction_file.trust_deposits.all())
     entries = []
-    if credit_cents > 0 and transaction_file.date_cheque_deposited:
-        if as_of is None or transaction_file.date_cheque_deposited <= as_of:
-            entries.append({
-                'date': transaction_file.date_cheque_deposited,
-                'particulars': 'Trust cheque deposited',
-                'debit_cents': None,
-                'credit_cents': credit_cents,
-            })
+    for deposit in deposits:
+        if not deposit.counts_as_credit:
+            continue
+        if as_of is not None and deposit.date_deposited > as_of:
+            continue
+        particulars = 'Trust deposit'
+        if deposit.reference:
+            particulars += f' ({deposit.reference})'
+        entries.append({
+            'date': deposit.date_deposited,
+            'particulars': particulars,
+            'debit_cents': None,
+            'credit_cents': deposit.amount_cents,
+        })
+
+    for payment in transaction_file.trust_balance_payments.all():
+        if not payment.counts_as_credit:
+            continue
+        if as_of is not None and payment.date_deposited > as_of:
+            continue
+        particulars = 'Balance payment received'
+        if payment.received_from:
+            particulars += f' from {payment.received_from}'
+        entries.append({
+            'date': payment.date_deposited,
+            'particulars': particulars,
+            'debit_cents': None,
+            'credit_cents': payment.amount_cents,
+        })
+
+    if not deposits:
+        legacy = _legacy_trust_entry(transaction_file, as_of)
+        if legacy is not None:
+            entries.append(legacy)
 
     entries.sort(key=lambda entry: (entry['date'], entry['particulars']))
     balance_cents = 0
@@ -152,6 +200,29 @@ def trust_transactions(transaction_file, as_of=None) -> list:
         balance_cents += (entry['credit_cents'] or 0) - (entry['debit_cents'] or 0)
         entry['balance_cents'] = balance_cents
     return entries
+
+
+def trust_current_balance_cents(transaction_file) -> int:
+    """The recorded trust balance: confirmed credits minus recorded debits."""
+    rows = trust_transactions(transaction_file)
+    return rows[-1]['balance_cents'] if rows else 0
+
+
+def pending_trust_amount_cents(transaction_file) -> int:
+    """Cheques or payments recorded but not yet confirmed as deposited."""
+    total = 0
+    deposits = list(transaction_file.trust_deposits.all())
+    for deposit in deposits:
+        if not deposit.counts_as_credit and deposit.amount_cents and deposit.amount_cents > 0:
+            total += deposit.amount_cents
+    for payment in transaction_file.trust_balance_payments.all():
+        if not payment.counts_as_credit and payment.amount_cents and payment.amount_cents > 0:
+            total += payment.amount_cents
+    if not deposits:
+        legacy_cents = transaction_file.trust_balance_cents or 0
+        if legacy_cents > 0 and not transaction_file.date_cheque_deposited:
+            total += legacy_cents
+    return total
 
 
 def balance_type(balance_cents) -> str:
@@ -177,46 +248,44 @@ def trust_account_report(search='') -> dict:
     """
     from transactions.models import TransactionFile
 
-    files = TransactionFile.objects.all()
+    files = TransactionFile.objects.filter(
+        Q(trust_balance_cents__gt=0)
+        | Q(trust_deposits__isnull=False)
+        | Q(trust_balance_payments__isnull=False)
+    )
     if search:
         files = files.filter(
             Q(file_number__icontains=search) | Q(address__icontains=search)
         )
     files = files.select_related(
         'agent__user', 'buyer_agent__user', 'seller_agent__user'
-    )
+    ).prefetch_related(
+        'trust_deposits', 'trust_balance_payments',
+    ).distinct().order_by('file_number')
 
     groups = []
-    for transaction_file in files.filter(
-        trust_balance_cents__gt=0,
-        date_cheque_deposited__isnull=False,
-    ):
+    pending_files = []
+    for transaction_file in files:
         rows = trust_transactions(transaction_file)
-        if not rows:
-            continue
-        groups.append({
-            'file': transaction_file,
-            'trade_number': transaction_file.file_number,
-            'address': transaction_file.address,
-            'city': transaction_file.city,
-            'postal_code': transaction_file.postal_code,
-            'rows': rows,
-            'balance_cents': rows[-1]['balance_cents'],
-            'last_date': rows[-1]['date'],
-        })
-
-    pending_files = [
-        {
-            'file': transaction_file,
-            'trade_number': transaction_file.file_number,
-            'address': transaction_file.address,
-            'amount_cents': transaction_file.trust_balance_cents,
-        }
-        for transaction_file in files.filter(
-            trust_balance_cents__gt=0,
-            date_cheque_deposited__isnull=True,
-        ).order_by('file_number')
-    ]
+        if rows:
+            groups.append({
+                'file': transaction_file,
+                'trade_number': transaction_file.file_number,
+                'address': transaction_file.address,
+                'city': transaction_file.city,
+                'postal_code': transaction_file.postal_code,
+                'rows': rows,
+                'balance_cents': rows[-1]['balance_cents'],
+                'last_date': rows[-1]['date'],
+            })
+        pending_cents = pending_trust_amount_cents(transaction_file)
+        if pending_cents > 0:
+            pending_files.append({
+                'file': transaction_file,
+                'trade_number': transaction_file.file_number,
+                'address': transaction_file.address,
+                'amount_cents': pending_cents,
+            })
 
     # Stable two-pass sort: most recent activity first, then trade number.
     groups.sort(key=lambda group: group['trade_number'])
@@ -254,21 +323,25 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
 
     as_of = as_of or last_day_of_previous_month()
     files = TransactionFile.objects.filter(
-        trust_balance_cents__gt=0,
+        Q(trust_balance_cents__gt=0)
+        | Q(trust_deposits__isnull=False)
+        | Q(trust_balance_payments__isnull=False)
     ).select_related(
         'agent__user', 'buyer_agent__user', 'seller_agent__user'
-    ).order_by('file_number')
+    ).prefetch_related(
+        'trust_deposits', 'trust_balance_payments',
+    ).distinct().order_by('file_number')
 
     all_rows = []
     pending_files = []
     for transaction_file in files:
-        amount_cents = transaction_file.trust_balance_cents or 0
-        if not transaction_file.date_cheque_deposited:
+        pending_cents = pending_trust_amount_cents(transaction_file)
+        if pending_cents > 0:
             pending_files.append({
                 'file': transaction_file,
                 'trade_number': transaction_file.file_number or '—',
                 'address': transaction_file.address or 'Address not recorded',
-                'amount_cents': amount_cents,
+                'amount_cents': pending_cents,
             })
         rows = trust_transactions(transaction_file, as_of=as_of)
         balance_cents = rows[-1]['balance_cents'] if rows else 0
@@ -330,3 +403,225 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
             item['amount_cents'] for item in pending_files
         ),
     }
+
+
+def _seller_names(transaction_file) -> str:
+    """Seller-role contact snapshots for one file, joined and de-duplicated."""
+    names = []
+    for link in transaction_file.file_contacts.all():
+        if link.role != 'seller':
+            continue
+        name = link.snapshot_display_name
+        if name and name not in names:
+            names.append(name)
+    return ', '.join(names)
+
+
+def _listing_number(transaction_file) -> str:
+    return (transaction_file.mls_no or '').strip() or transaction_file.file_number
+
+
+def agent_volume_report(agent, start: date, end: date) -> dict:
+    """Active listings, pending and closed sides for one agent and period.
+
+    Sections follow the client's sample report:
+    - Active: seller-side listings still open at the period end (a snapshot,
+      so an older listing that is still active is included).
+    - Pending: a Pending Date inside the period and not closed by the end.
+    - Closed: a Sold file with a Close Date inside the period.
+
+    Void files are excluded. Volume is the recorded sale price and commission
+    is this agent's own saved commission share; missing values stay ``None`` so
+    they can show as ``—`` and are excluded from totals.
+    """
+    from agents.models import AgentCommissionRecord
+
+    files = list(
+        files_for_agent(agent)
+        .select_related('agent', 'buyer_agent', 'seller_agent')
+        .prefetch_related('file_contacts')
+        .distinct()
+    )
+    commissions = {
+        record.transaction_id: record.commission_cents
+        for record in AgentCommissionRecord.objects.filter(
+            agent=agent, transaction__in=files,
+        )
+    }
+
+    active_rows, pending_rows, closed_rows = [], [], []
+    missing_close_count = 0
+
+    for transaction_file in files:
+        if transaction_file.status == 'void':
+            continue
+        commission_cents = commissions.get(transaction_file.pk)
+        common = {
+            'file_pk': transaction_file.pk,
+            'file_number': transaction_file.file_number,
+            'listing_no': _listing_number(transaction_file),
+            'type_label': transaction_file.get_type_display(),
+            'address': transaction_file.address,
+        }
+
+        if transaction_file.status == 'sold':
+            if transaction_file.close_date is None:
+                missing_close_count += 1
+            elif start <= transaction_file.close_date <= end:
+                closed_rows.append({
+                    **common,
+                    'date': transaction_file.close_date,
+                    'volume_cents': transaction_file.sale_price_cents,
+                    'commission_cents': commission_cents,
+                })
+            continue
+
+        # Pending and Finalized files are still open deals.
+        if (
+            transaction_file.pending_date
+            and start <= transaction_file.pending_date <= end
+            and (
+                transaction_file.close_date is None
+                or transaction_file.close_date > end
+            )
+        ):
+            pending_rows.append({
+                **common,
+                'date': transaction_file.pending_date,
+                'volume_cents': transaction_file.sale_price_cents,
+                'commission_cents': commission_cents,
+            })
+            # A pending listing is no longer "active" in this period.
+            continue
+
+        seller_agent = side_agents(transaction_file).get('seller')
+        is_seller_side = seller_agent is not None and seller_agent.pk == agent.pk
+        if (
+            is_seller_side
+            and transaction_file.list_date
+            and transaction_file.list_date <= end
+            and (
+                transaction_file.pending_date is None
+                or transaction_file.pending_date > end
+            )
+            and (
+                transaction_file.close_date is None
+                or transaction_file.close_date > end
+            )
+        ):
+            active_rows.append({
+                **common,
+                'seller_name': _seller_names(transaction_file) or '—',
+                'list_date': transaction_file.list_date,
+                'list_price_cents': transaction_file.list_price_cents,
+            })
+
+    active_rows.sort(key=lambda row: (row['list_date'], row['listing_no']))
+    pending_rows.sort(key=lambda row: (row['date'], row['listing_no']))
+    closed_rows.sort(key=lambda row: (row['date'], row['listing_no']))
+
+    def money_total(rows, key):
+        return sum(row[key] for row in rows if row[key] is not None)
+
+    def missing(rows, key):
+        return sum(1 for row in rows if row[key] is None)
+
+    return {
+        'agent': agent,
+        'start': start,
+        'end': end,
+        'active_rows': active_rows,
+        'pending_rows': pending_rows,
+        'closed_rows': closed_rows,
+        'active_count': len(active_rows),
+        'pending_volume_cents': money_total(pending_rows, 'volume_cents'),
+        'pending_commission_cents': money_total(pending_rows, 'commission_cents'),
+        'closed_volume_cents': money_total(closed_rows, 'volume_cents'),
+        'closed_commission_cents': money_total(closed_rows, 'commission_cents'),
+        'missing_close_count': missing_close_count,
+        'missing_commission_count': missing(pending_rows, 'commission_cents') + missing(
+            closed_rows, 'commission_cents'
+        ),
+        'missing_volume_count': missing(pending_rows, 'volume_cents') + missing(
+            closed_rows, 'volume_cents'
+        ),
+    }
+
+
+def record_workspace_event(transaction_file, actor, kind, detail=''):
+    """Append one workspace activity row (never rewrites earlier history)."""
+    from transactions.models import WorkspaceEvent
+
+    return WorkspaceEvent.objects.create(
+        file=transaction_file, actor=actor, kind=kind, detail=detail[:255],
+    )
+
+
+def apply_task_template(transaction_file, template, actor=None):
+    """Copy a template's items into real tasks.
+
+    The item values are copied, not linked: editing the template later never
+    changes tasks that were already applied.
+    """
+    from datetime import timedelta
+
+    from transactions.models import WorkspaceTask
+
+    today = timezone.localdate()
+    created = []
+    for item in template.items.all():
+        created.append(WorkspaceTask.objects.create(
+            file=transaction_file,
+            name=item.name,
+            description=item.description,
+            is_required=item.is_required,
+            requires_review=item.requires_review,
+            due_date=(
+                today + timedelta(days=item.due_offset_days)
+                if item.due_offset_days is not None else None
+            ),
+            assigned_role=item.assigned_role,
+            document_type=item.document_type,
+            source_template_name=template.name,
+        ))
+    record_workspace_event(
+        transaction_file, actor, 'Template applied',
+        f'“{template.name}” created {len(created)} task(s)',
+    )
+    return created
+
+
+def workspace_task_progress(transaction_file) -> dict:
+    tasks = list(transaction_file.workspace_tasks.all())
+    completed = sum(1 for task in tasks if task.status == 'completed')
+    return {
+        'total': len(tasks),
+        'completed': completed,
+        'in_review': sum(1 for task in tasks if task.status == 'in_review'),
+        'label': f'{completed} of {len(tasks)} tasks completed',
+    }
+
+
+def workspace_participants(transaction_file):
+    """Existing agents on the file, plus recorded participants."""
+    from agents.models import AgentProfile
+    from transactions.models import WorkspaceParticipant
+
+    agents = [{
+        'name': agent.full_name,
+        'email': agent.user.email,
+        'role': 'Assigned agent',
+        'is_external': False,
+        'existing': True,
+    } for agent in assigned_agents(transaction_file)]
+    recorded = [{
+        'name': participant.name,
+        'email': participant.email,
+        'role': participant.role,
+        'is_external': participant.is_external,
+        'existing': False,
+        'pk': participant.pk,
+    } for participant in WorkspaceParticipant.objects.filter(
+        file=transaction_file,
+    ).select_related('user', 'contact')]
+    return agents + recorded

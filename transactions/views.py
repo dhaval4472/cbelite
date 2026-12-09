@@ -1,12 +1,15 @@
 from urllib.parse import urlencode
 
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.dateparse import parse_date
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import ListView
 
 from billing.forms import MonthlyDueDeductionForm
@@ -17,13 +20,28 @@ from billing.services import (
     office_breakdown_summary, office_breakdowns, refresh_file_commission,
     side_completion_reason,
 )
+from company.permissions import can_access_workspace, has_permission
 from contacts.services import sync_agent_contacts
 from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
 from core.money import from_cents
-from transactions.forms import FileDetailsForm, TransactionFileForm, TrustBalanceRecordForm
-from transactions.models import TransactionFile
-from transactions.services import allocate_file_number, files_for_user
+from transactions.forms import (
+    ApplyTemplateForm, FileDetailsForm, OutsideBrokerageForm,
+    TaskTemplateForm, TaskTemplateItemForm, TransactionFileForm,
+    TrustBalancePaymentForm, TrustBalanceRecordForm, TrustDepositForm,
+    WorkspaceDocumentForm, WorkspaceParticipantForm, WorkspaceTaskActionForm,
+    WorkspaceTaskCreateForm,
+)
+from transactions.models import (
+    OutsideBrokeragePayment, TaskTemplate, TaskTemplateItem, TransactionFile,
+    TrustBalancePayment, TrustDeposit, WorkspaceDocument, WorkspaceParticipant,
+    WorkspaceTask,
+)
+from transactions.services import (
+    allocate_file_number, apply_task_template, files_for_user,
+    record_workspace_event, trust_transactions, workspace_participants,
+    workspace_task_progress,
+)
 
 
 FILE_DATE_FIELDS = {
@@ -274,15 +292,19 @@ def file_details_update(request, pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
-    form = FileDetailsForm(request.POST or None, instance=file)
-    if request.method == 'POST' and form.is_valid():
+    form = FileDetailsForm(request.POST, instance=file)
+    if form.is_valid():
         form.save()
         AuditLog.record(request.user, 'File details updated', 'TransactionFile', file.pk,
                         f'{file.file_number} details updated')
         messages.success(request, 'File details have been saved.')
-    else:
-        messages.error(request, 'Please correct the errors below.')
-    return redirect(f"{file.get_absolute_url()}?tab=details&edit=1")
+        return redirect(f"{file.get_absolute_url()}?tab=details&edit=1")
+
+    messages.error(request, 'Please correct the errors below.')
+    context = _detail_context(request, file, False)
+    context['details_form'] = form
+    context['details_editing'] = True
+    return render(request, 'transactions/file_detail.html', context)
 
 
 @require_POST
@@ -291,19 +313,200 @@ def trust_record_update(request, pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
+    imported = file.trust_deposits.filter(legacy_imported=True).first()
+    if imported is not None and imported.counts_as_credit:
+        messages.error(
+            request,
+            'This original record is already confirmed as trust history and cannot be '
+            'changed here. Record a correction for review instead.',
+        )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = TrustBalanceRecordForm(request.POST, instance=file)
     if form.is_valid():
         form.save()
+        if imported is not None:
+            imported.amount_cents = file.trust_balance_cents
+            imported.date_received = file.date_cheque_received
+            imported.date_deposited = file.date_cheque_deposited
+            imported.deposited = bool(
+                file.trust_balance_cents and file.trust_balance_cents > 0
+                and file.date_cheque_deposited
+            )
+            imported.save()
         AuditLog.record(request.user, 'Trust deposit record updated', 'TransactionFile', file.pk,
                         f'{file.file_number} trust deposit record updated')
         messages.success(request, 'Trust deposit record has been saved.')
-        return redirect(f"{file.get_absolute_url()}?tab=details")
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
 
     messages.error(request, 'Please correct the errors below.')
     context = _detail_context(request, file, False)
+    context['tab'] = 'trust'
     context['trust_form'] = form
     context['trust_editing'] = True
     return render(request, 'transactions/file_detail.html', context)
+
+
+def _trust_admin_file(request, pk):
+    """Shared admin-only guard for the Trust tab mutations."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return None, redirect('admin_login')
+    return get_object_or_404(TransactionFile, pk=pk), None
+
+
+def _render_trust_with_errors(request, file, **extra):
+    context = _detail_context(request, file, False)
+    context['tab'] = 'trust'
+    context.update(extra)
+    return render(request, 'transactions/file_detail.html', context)
+
+
+@require_POST
+def trust_deposit_save(request, pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    deposit_raw = (request.POST.get('deposit') or '').strip()
+    instance = None
+    if deposit_raw.isdigit():
+        instance = get_object_or_404(TrustDeposit, pk=int(deposit_raw), file=file)
+        if instance.counts_as_credit:
+            messages.error(
+                request,
+                'A deposited trust entry is posted history and cannot be changed. '
+                'Record a correction for review instead.',
+            )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
+    form = TrustDepositForm(request.POST, instance=instance)
+    if form.is_valid():
+        record = form.save(commit=False)
+        record.file = file
+        record.save()
+        AuditLog.record(
+            request.user, 'Trust deposit saved', 'TrustDeposit', record.pk,
+            f'{file.file_number}: {record.amount_cents or 0} cents, '
+            f'{"deposited" if record.counts_as_credit else "not deposited"}',
+        )
+        messages.success(
+            request,
+            'Trust deposit confirmed and added to trust history.'
+            if record.counts_as_credit else 'Trust cheque recorded. It is not a credit until deposited.',
+        )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    messages.error(request, 'Please correct the deposit errors below.')
+    return _render_trust_with_errors(
+        request, file, trust_deposit_form=form, trust_deposit_editing=deposit_raw or 'add',
+    )
+
+
+@require_POST
+def trust_deposit_delete(request, pk, deposit_pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    deposit = get_object_or_404(TrustDeposit, pk=deposit_pk, file=file)
+    if deposit.counts_as_credit:
+        messages.error(
+            request,
+            'A deposited trust entry is posted history and cannot be deleted. '
+            'Record a correction for review instead.',
+        )
+    else:
+        AuditLog.record(
+            request.user, 'Trust deposit removed', 'TrustDeposit', deposit.pk,
+            f'{file.file_number}: removed an undeposited cheque of '
+            f'{deposit.amount_cents or 0} cents',
+        )
+        deposit.delete()
+        messages.success(request, 'Undeposited trust cheque removed.')
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+@require_POST
+def trust_balance_save(request, pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    payment_raw = (request.POST.get('payment') or '').strip()
+    instance = None
+    if payment_raw.isdigit():
+        instance = get_object_or_404(TrustBalancePayment, pk=int(payment_raw), file=file)
+        if instance.counts_as_credit:
+            messages.error(
+                request,
+                'A deposited balance payment is posted history and cannot be changed. '
+                'Record a correction for review instead.',
+            )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
+    form = TrustBalancePaymentForm(request.POST, instance=instance)
+    if form.is_valid():
+        record = form.save(commit=False)
+        record.file = file
+        record.save()
+        AuditLog.record(
+            request.user, 'Balance payment saved', 'TrustBalancePayment', record.pk,
+            f'{file.file_number}: {record.amount_cents or 0} cents, '
+            f'{"deposited" if record.counts_as_credit else "not deposited"}',
+        )
+        messages.success(
+            request,
+            'Balance payment confirmed and added to trust history.'
+            if record.counts_as_credit else 'Balance payment recorded. It is not a credit until deposited.',
+        )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    messages.error(request, 'Please correct the balance payment errors below.')
+    return _render_trust_with_errors(
+        request, file, trust_balance_form=form, trust_balance_editing=payment_raw or 'add',
+    )
+
+
+@require_POST
+def trust_balance_delete(request, pk, payment_pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    payment = get_object_or_404(TrustBalancePayment, pk=payment_pk, file=file)
+    if payment.counts_as_credit:
+        messages.error(
+            request,
+            'A deposited balance payment is posted history and cannot be deleted. '
+            'Record a correction for review instead.',
+        )
+    else:
+        AuditLog.record(
+            request.user, 'Balance payment removed', 'TrustBalancePayment', payment.pk,
+            f'{file.file_number}: removed an undeposited balance payment of '
+            f'{payment.amount_cents or 0} cents',
+        )
+        payment.delete()
+        messages.success(request, 'Undeposited balance payment removed.')
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+@require_POST
+def trust_outside_brokerage_save(request, pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    instance = OutsideBrokeragePayment.objects.filter(file=file).first()
+    form = OutsideBrokerageForm(request.POST, instance=instance, transaction_file=file)
+    if form.is_valid():
+        record = form.save(commit=False)
+        record.file = file
+        record.save()
+        AuditLog.record(
+            request.user, 'Outside brokerage record saved', 'OutsideBrokeragePayment',
+            record.pk,
+            f'{file.file_number}: amount state {record.amount_state}, status {record.status}',
+        )
+        messages.success(
+            request,
+            'Outside brokerage record saved. No trust debit was posted.',
+        )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    messages.error(request, 'Please correct the outside brokerage errors below.')
+    return _render_trust_with_errors(
+        request, file, outside_form=form, outside_editing=True,
+    )
 
 
 def _detail_context(request, file, read_only):
@@ -341,6 +544,73 @@ def _detail_context(request, file, read_only):
             }
         deduction_form = MonthlyDueDeductionForm(initial=initial)
 
+    trust_rows = trust_transactions(file)
+    trust_current_cents = trust_rows[-1]['balance_cents'] if trust_rows else 0
+    billing_totals = billing_totals_summary(file, sides)
+    deposits = list(file.trust_deposits.all())
+    balance_payments = list(file.trust_balance_payments.all())
+    outside = OutsideBrokeragePayment.objects.filter(file=file).first()
+    imported_deposit = next((item for item in deposits if item.legacy_imported), None)
+
+    deposit_raw = (request.GET.get('deposit') or '').strip()
+    balance_raw = (request.GET.get('balance') or '').strip()
+    deposit_form = None
+    deposit_editing = ''
+    balance_form = None
+    balance_editing = ''
+    if not read_only and deposit_raw:
+        if deposit_raw == 'add':
+            deposit_form = TrustDepositForm()
+            deposit_editing = 'add'
+        elif deposit_raw.isdigit():
+            existing = next((item for item in deposits if item.pk == int(deposit_raw)), None)
+            if existing is not None and not existing.counts_as_credit:
+                deposit_form = TrustDepositForm(instance=existing)
+                deposit_editing = str(existing.pk)
+    if not read_only and balance_raw:
+        if balance_raw == 'add':
+            balance_form = TrustBalancePaymentForm()
+            balance_editing = 'add'
+        elif balance_raw.isdigit():
+            existing = next((item for item in balance_payments if item.pk == int(balance_raw)), None)
+            if existing is not None and not existing.counts_as_credit:
+                balance_form = TrustBalancePaymentForm(instance=existing)
+                balance_editing = str(existing.pk)
+
+    outside_editing = (
+        not read_only
+        and (request.GET.get('outside') == '1' or outside is None)
+    )
+    outside_form = (
+        OutsideBrokerageForm(instance=outside, transaction_file=file)
+        if outside_editing else None
+    )
+    payout_records = [
+        {
+            'agent': record.agent.full_name,
+            'final_pay_cents': record.final_pay_cents,
+        }
+        for record in file.commission_records.select_related('agent').all()
+    ]
+
+    workspace_tasks = list(file.workspace_tasks.select_related(
+        'assigned_user', 'assigned_role', 'document', 'completed_by', 'reviewed_by',
+    ).all())
+    task_action_forms = {
+        task.pk: WorkspaceTaskActionForm(
+            transaction_file=file, prefix=f'task-{task.pk}',
+            initial={
+                'assigned_user': task.assigned_user_id,
+                'due_date': task.due_date,
+                'document': task.document_id,
+            },
+        )
+        for task in workspace_tasks
+    }
+    can_manage_tasks = has_permission(request.user, 'task.manage')
+    can_upload_documents = has_permission(request.user, 'document.upload')
+    can_manage_people = has_permission(request.user, 'people.manage')
+
     return {
         'file': file,
         'read_only': read_only,
@@ -354,9 +624,55 @@ def _detail_context(request, file, read_only):
         'details_editing': request.GET.get('edit') == '1' and not read_only,
         'trust_form': None if read_only else TrustBalanceRecordForm(instance=file),
         'trust_editing': request.GET.get('trust_edit') == '1' and not read_only,
+        'trust_rows': trust_rows,
+        'trust_current_cents': trust_current_cents,
+        'trust_net_cents': billing_totals['total_cents'] - trust_current_cents,
+        'trust_credit_cents': sum(row['credit_cents'] or 0 for row in trust_rows),
+        'trust_debit_cents': sum(row['debit_cents'] or 0 for row in trust_rows),
+        'legacy_record_locked': (
+            imported_deposit is not None and imported_deposit.counts_as_credit
+        ),
+        'trust_deposits': deposits,
+        'trust_balance_payments': balance_payments,
+        'trust_deposit_form': deposit_form,
+        'trust_deposit_editing': deposit_editing,
+        'trust_balance_form': balance_form,
+        'trust_balance_editing': balance_editing,
+        'outside_brokerage': outside,
+        'outside_form': outside_form,
+        'outside_editing': outside_editing,
+        'payout_records': payout_records,
+        'workspace_tasks': workspace_tasks,
+        'workspace_progress': workspace_task_progress(file),
+        'workspace_documents': list(
+            file.workspace_documents.select_related('uploaded_by').all()
+        ),
+        'workspace_participants': workspace_participants(file),
+        'workspace_events': list(
+            file.workspace_events.select_related('actor').all()[:50]
+        ),
+        'signing_requests': list(
+            file.signing_requests.select_related('created_by').all()
+        ),
+        'workspace_template_form': ApplyTemplateForm(transaction_file=file),
+        'task_create_form': WorkspaceTaskCreateForm(),
+        'task_action_forms': task_action_forms,
+        'workspace_document_form': WorkspaceDocumentForm(),
+        'workspace_participant_form': WorkspaceParticipantForm(transaction_file=file),
+        'can_manage_tasks': can_manage_tasks,
+        'can_upload_documents': can_upload_documents,
+        'can_manage_people': can_manage_people,
+        'has_legacy_trust_record': any([
+            file.trust_balance_cents is not None,
+            file.date_cheque_received,
+            file.date_cheque_deposited,
+            file.balance_cents is not None,
+            file.balance_received_date,
+            file.balance_deposited_date,
+        ]),
         'file_contacts': links,
         'billing_sides': sides,
-        'billing_totals': billing_totals_summary(file, sides),
+        'billing_totals': billing_totals,
         'billing_incomplete_reason': side_completion_reason(),
         'office_breakdown': office_breakdown_summary(file),
         'office_breakdowns': office_breakdowns(file),
@@ -386,3 +702,295 @@ def agent_file_detail(request, pk):
         pk=pk,
     )
     return render(request, 'transactions/file_detail.html', _detail_context(request, file, True))
+
+
+# -- transaction workspace -------------------------------------------------
+def _workspace_file(request, pk, codename=None):
+    if not request.user.is_authenticated:
+        return None, redirect('admin_login')
+    transaction_file = get_object_or_404(TransactionFile, pk=pk)
+    if not can_access_workspace(request.user, transaction_file, codename):
+        raise PermissionDenied('You do not have access to this workspace action.')
+    return transaction_file, None
+
+
+def _file_redirect(transaction_file, tab):
+    return redirect(f'{transaction_file.get_absolute_url()}?tab={tab}')
+
+
+@require_POST
+def workspace_apply_template(request, pk):
+    transaction_file, denied = _workspace_file(request, pk, 'task.manage')
+    if denied:
+        return denied
+    form = ApplyTemplateForm(request.POST, transaction_file=transaction_file)
+    if form.is_valid():
+        template = form.cleaned_data['template']
+        created = apply_task_template(transaction_file, template, request.user)
+        AuditLog.record(
+            request.user, 'Task template applied', 'TransactionFile', transaction_file.pk,
+            f'{transaction_file.file_number}: “{template.name}” ({len(created)} tasks)',
+        )
+        messages.success(
+            request, f'Applied “{template.name}”: {len(created)} task(s) created.',
+        )
+    else:
+        messages.error(request, 'Choose a task template available to this office.')
+    return _file_redirect(transaction_file, 'tasks')
+
+
+@require_POST
+def workspace_task_add(request, pk):
+    transaction_file, denied = _workspace_file(request, pk, 'task.manage')
+    if denied:
+        return denied
+    form = WorkspaceTaskCreateForm(request.POST)
+    if form.is_valid():
+        task = WorkspaceTask.objects.create(
+            file=transaction_file,
+            name=form.cleaned_data['name'],
+            description=form.cleaned_data['description'],
+            is_required=form.cleaned_data['is_required'],
+            requires_review=form.cleaned_data['requires_review'],
+            due_date=form.cleaned_data['due_date'],
+            assigned_role=form.cleaned_data['assigned_role'],
+        )
+        record_workspace_event(transaction_file, request.user, 'Task added', task.name)
+        AuditLog.record(
+            request.user, 'Workspace task added', 'WorkspaceTask', task.pk,
+            f'{transaction_file.file_number}: {task.name}',
+        )
+        messages.success(request, f'Task “{task.name}” added.')
+    else:
+        messages.error(request, 'The task could not be added. Check the entered values.')
+    return _file_redirect(transaction_file, 'tasks')
+
+
+@require_POST
+def workspace_task_update(request, pk, task_pk):
+    transaction_file, denied = _workspace_file(request, pk, 'task.manage')
+    if denied:
+        return denied
+    task = get_object_or_404(WorkspaceTask, pk=task_pk, file=transaction_file)
+    form = WorkspaceTaskActionForm(
+        request.POST, transaction_file=transaction_file, prefix=f'task-{task.pk}',
+    )
+    if not form.is_valid():
+        messages.error(request, 'The task update could not be saved. Check the entered values.')
+        return _file_redirect(transaction_file, 'tasks')
+
+    action = form.cleaned_data['action']
+    task.assigned_user = form.cleaned_data.get('assigned_user')
+    task.due_date = form.cleaned_data.get('due_date')
+    task.document = form.cleaned_data.get('document')
+    if action == 'complete':
+        if task.requires_review and task.status != 'in_review':
+            task.status = 'in_review'
+            task.completed_at = None
+            task.completed_by = None
+            detail = 'sent for review'
+        else:
+            task.status = 'completed'
+            task.completed_at = timezone.now()
+            task.completed_by = request.user
+            detail = 'completed'
+    elif action == 'approve':
+        if task.status != 'in_review':
+            messages.error(request, 'Only a task in review can be approved.')
+            return _file_redirect(transaction_file, 'tasks')
+        task.status = 'completed'
+        task.reviewed_at = timezone.now()
+        task.reviewed_by = request.user
+        task.completed_at = timezone.now()
+        task.completed_by = request.user
+        detail = 'review approved'
+    elif action == 'reopen':
+        task.status = 'pending'
+        task.completed_at = None
+        task.completed_by = None
+        task.reviewed_at = None
+        task.reviewed_by = None
+        detail = 'reopened'
+    else:
+        detail = 'assignment saved'
+    task.save()
+    record_workspace_event(
+        transaction_file, request.user, 'Task updated', f'{task.name}: {detail}',
+    )
+    AuditLog.record(
+        request.user, 'Workspace task updated', 'WorkspaceTask', task.pk,
+        f'{transaction_file.file_number}: {task.name} {detail}',
+    )
+    messages.success(request, f'Task “{task.name}” {detail}.')
+    return _file_redirect(transaction_file, 'tasks')
+
+
+@require_POST
+def workspace_document_upload(request, pk):
+    transaction_file, denied = _workspace_file(request, pk, 'document.upload')
+    if denied:
+        return denied
+    form = WorkspaceDocumentForm(request.POST, request.FILES)
+    if form.is_valid():
+        document = form.save(commit=False)
+        document.file = transaction_file
+        document.uploaded_by = request.user
+        document.save()
+        record_workspace_event(
+            transaction_file, request.user, 'Document uploaded', document.name,
+        )
+        AuditLog.record(
+            request.user, 'Workspace document uploaded', 'WorkspaceDocument', document.pk,
+            f'{transaction_file.file_number}: {document.name}',
+        )
+        messages.success(request, f'Document “{document.name}” uploaded privately.')
+    else:
+        messages.error(request, 'The document could not be uploaded. Check the file and fields.')
+    return _file_redirect(transaction_file, 'documents')
+
+
+@require_GET
+def workspace_document_download(request, pk, document_pk):
+    transaction_file, denied = _workspace_file(request, pk, 'document.view')
+    if denied:
+        return denied
+    document = get_object_or_404(WorkspaceDocument, pk=document_pk, file=transaction_file)
+    try:
+        handle = document.uploaded_file.open('rb')
+    except (FileNotFoundError, ValueError):
+        raise Http404('The document file is missing from private storage.')
+    filename = document.uploaded_file.name.rsplit('/', 1)[-1]
+    response = FileResponse(handle, as_attachment=True, filename=filename)
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@require_POST
+def workspace_participant_add(request, pk):
+    transaction_file, denied = _workspace_file(request, pk, 'people.manage')
+    if denied:
+        return denied
+    form = WorkspaceParticipantForm(request.POST, transaction_file=transaction_file)
+    if form.is_valid():
+        user = form.cleaned_data.get('user')
+        contact = form.cleaned_data.get('contact')
+        if user is not None:
+            name = user.get_full_name() or user.email
+            email = user.email
+            is_external = False
+        elif contact is not None:
+            name = contact.display_name
+            email = contact.email
+            is_external = False
+        else:
+            name = form.cleaned_data['name']
+            email = form.cleaned_data.get('email') or ''
+            is_external = True
+        participant = WorkspaceParticipant.objects.create(
+            file=transaction_file, user=user, contact=contact, name=name,
+            email=email, role=form.cleaned_data['role'], is_external=is_external,
+        )
+        record_workspace_event(
+            transaction_file, request.user, 'Participant added',
+            f'{participant.role}: {participant.name}',
+        )
+        AuditLog.record(
+            request.user, 'Workspace participant added', 'WorkspaceParticipant',
+            participant.pk,
+            f'{transaction_file.file_number}: {participant.role} {participant.name}',
+        )
+        messages.success(request, f'{participant.role} “{participant.name}” added.')
+    else:
+        messages.error(request, 'The participant could not be added. Check the entered values.')
+    return _file_redirect(transaction_file, 'people')
+
+
+# -- task list templates (administrator) ------------------------------------
+def _admin_redirect(request):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    return None
+
+
+def task_template_list(request):
+    denied = _admin_redirect(request)
+    if denied:
+        return denied
+    return render(request, 'task_templates/list.html', {
+        'templates': TaskTemplate.objects.prefetch_related('items', 'regions', 'offices'),
+    })
+
+
+def task_template_edit(request, pk=None):
+    denied = _admin_redirect(request)
+    if denied:
+        return denied
+    template = get_object_or_404(TaskTemplate, pk=pk) if pk else None
+    form = TaskTemplateForm(request.POST or None, instance=template)
+    if request.method == 'POST' and form.is_valid():
+        saved = form.save()
+        AuditLog.record(
+            request.user, 'Task template saved', 'TaskTemplate', saved.pk, saved.name,
+        )
+        messages.success(request, 'Task template saved.')
+        return redirect('task_template_edit', pk=saved.pk)
+    item_form = TaskTemplateItemForm()
+    return render(request, 'task_templates/form.html', {
+        'template': template, 'form': form, 'item_form': item_form,
+        'items': template.items.select_related('assigned_role').all() if template else [],
+    })
+
+
+@require_POST
+def task_template_item_save(request, pk):
+    denied = _admin_redirect(request)
+    if denied:
+        return denied
+    template = get_object_or_404(TaskTemplate, pk=pk)
+    item_id = request.POST.get('item') or ''
+    instance = None
+    if item_id.isdigit():
+        instance = get_object_or_404(TaskTemplateItem, pk=int(item_id), template=template)
+    form = TaskTemplateItemForm(request.POST, instance=instance)
+    if form.is_valid():
+        item = form.save(commit=False)
+        item.template = template
+        if instance is None:
+            last = template.items.order_by('-position').first()
+            item.position = (last.position + 1) if last else 0
+        item.save()
+        messages.success(request, 'Template task saved.')
+    else:
+        messages.error(request, 'The template task could not be saved. Check the entered values.')
+    return redirect('task_template_edit', pk=template.pk)
+
+
+@require_POST
+def task_template_item_delete(request, pk, item_pk):
+    denied = _admin_redirect(request)
+    if denied:
+        return denied
+    template = get_object_or_404(TaskTemplate, pk=pk)
+    item = get_object_or_404(TaskTemplateItem, pk=item_pk, template=template)
+    item.delete()
+    messages.success(request, 'Template task removed.')
+    return redirect('task_template_edit', pk=template.pk)
+
+
+@require_POST
+def task_template_item_move(request, pk, item_pk, direction):
+    denied = _admin_redirect(request)
+    if denied:
+        return denied
+    template = get_object_or_404(TaskTemplate, pk=pk)
+    item = get_object_or_404(TaskTemplateItem, pk=item_pk, template=template)
+    items = list(template.items.order_by('position', 'pk'))
+    index = items.index(item)
+    target = index - 1 if direction == 'up' else index + 1
+    if 0 <= target < len(items):
+        other = items[target]
+        item.position, other.position = other.position, item.position
+        item.save(update_fields=['position'])
+        other.save(update_fields=['position'])
+    return redirect('task_template_edit', pk=template.pk)

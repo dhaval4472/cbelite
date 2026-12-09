@@ -1,7 +1,10 @@
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from agents.models import AgentProfile
+from esignatures.storage import private_document_storage
 
 
 class TransactionFile(models.Model):
@@ -45,6 +48,14 @@ class TransactionFile(models.Model):
     )
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
     type = models.CharField(max_length=15, choices=TYPE_CHOICES, default='residential')
+    office = models.ForeignKey(
+        'company.Office', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='files', help_text='Brokerage office responsible for this file.',
+    )
+    workspace_users = models.ManyToManyField(
+        settings.AUTH_USER_MODEL, blank=True, related_name='workspace_files',
+        help_text='Explicit workspace access for people who are not assigned agents.',
+    )
     mls_no = models.CharField('MLS No.', max_length=60, blank=True)
     address = models.CharField(max_length=200)
     city = models.CharField(max_length=100, blank=True)
@@ -57,6 +68,10 @@ class TransactionFile(models.Model):
     possession_date = models.DateField(null=True, blank=True)
     # Seller / Dual dates and cheque record (kept separate from commission earnings)
     list_date = models.DateField(null=True, blank=True)
+    # Deal milestones for the agent volume report. Admin-entered and optional;
+    # never derived from possession or payout dates.
+    pending_date = models.DateField(null=True, blank=True)
+    close_date = models.DateField(null=True, blank=True)
     date_cheque_received = models.DateField(null=True, blank=True)
     cheque_amount_cents = models.BigIntegerField(null=True, blank=True)
     date_cheque_deposited = models.DateField(null=True, blank=True)
@@ -179,3 +194,340 @@ class TransactionFile(models.Model):
                 'Choose two different agents for a Dual file, or use the same agent '
                 'for both sides.'
             )
+
+
+class TrustDeposit(models.Model):
+    """One trust cheque or deposit received for a file.
+
+    A cheque may be recorded before it is deposited. It counts as a trust
+    credit only when it is marked deposited with a positive amount and a
+    deposit date, so an undeposited cheque never increases the trust balance.
+    """
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='trust_deposits',
+    )
+    amount_cents = models.BigIntegerField(null=True, blank=True)
+    date_received = models.DateField(null=True, blank=True)
+    date_deposited = models.DateField(null=True, blank=True)
+    deposited = models.BooleanField(default=False)
+    reference = models.CharField(max_length=100, blank=True)
+    notes = models.TextField(blank=True)
+    # Set only by the data migration that imported the original single record.
+    legacy_imported = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['date_received', 'pk']
+
+    def __str__(self):
+        return f'{self.file.file_number} · trust deposit #{self.pk}'
+
+    @property
+    def counts_as_credit(self):
+        return bool(
+            self.deposited and self.date_deposited
+            and self.amount_cents and self.amount_cents > 0
+        )
+
+
+class TrustBalancePayment(models.Model):
+    """An additional amount received (for example from a lawyer) for a file.
+
+    Separate from the initial trust deposit and never calculated automatically:
+    an administrator records the actual amount. It is a trust credit only when
+    marked deposited with a positive amount and a deposit date.
+    """
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='trust_balance_payments',
+    )
+    amount_cents = models.BigIntegerField(null=True, blank=True)
+    received_from = models.CharField('Received from', max_length=150, blank=True)
+    date_received = models.DateField(null=True, blank=True)
+    date_deposited = models.DateField(null=True, blank=True)
+    deposited = models.BooleanField(default=False)
+    reference = models.CharField(max_length=100, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['date_received', 'pk']
+
+    def __str__(self):
+        return f'{self.file.file_number} · balance payment #{self.pk}'
+
+    @property
+    def counts_as_credit(self):
+        return bool(
+            self.deposited and self.date_deposited
+            and self.amount_cents and self.amount_cents > 0
+        )
+
+
+class OutsideBrokeragePayment(models.Model):
+    """Record of money payable to or from an outside brokerage on one file.
+
+    This is a record only. It never posts a trust debit: the confirmed
+    payment workflow still has to be defined by the brokerage and accountant.
+    """
+
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('sent', 'Cheque sent'),
+        ('cleared', 'Cleared'),
+    ]
+
+    file = models.OneToOneField(
+        TransactionFile, on_delete=models.CASCADE, related_name='outside_brokerage',
+    )
+    brokerage_contact = models.ForeignKey(
+        'contacts.Contact', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='+', verbose_name='Outside brokerage contact',
+    )
+    brokerage_name = models.CharField(
+        'Outside brokerage name', max_length=150, blank=True,
+        help_text='Used when no saved contact is selected.',
+    )
+    amount_cents = models.BigIntegerField(null=True, blank=True)
+    cheque_date_sent = models.DateField(null=True, blank=True)
+    cheque_date_deposited = models.DateField(null=True, blank=True)
+    reference = models.CharField('Cheque / payment reference', max_length=100, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.file.file_number} · outside brokerage'
+
+    @property
+    def amount_state(self):
+        """Distinguish an untouched amount from an explicit zero."""
+        if self.amount_cents is None:
+            return 'not_entered'
+        if self.amount_cents == 0:
+            return 'not_required'
+        return 'amount'
+
+    @property
+    def display_name(self):
+        if self.brokerage_contact is not None:
+            return self.brokerage_contact.display_name
+        return self.brokerage_name or 'Not entered'
+
+    @property
+    def display_status(self):
+        if self.amount_state == 'not_entered':
+            return 'Not entered'
+        if self.amount_state == 'not_required':
+            return 'No payment required'
+        return self.get_status_display()
+
+
+# -- transaction workspace -------------------------------------------------
+def workspace_document_path(instance, filename):
+    return f'workspace/documents/{instance.file_id}/{filename}'
+
+
+class TaskTemplate(models.Model):
+    """Administrator-managed task list template, optionally scoped by office."""
+
+    AVAILABILITY_CHOICES = [
+        ('all', 'All offices'),
+        ('regions', 'Selected regions'),
+        ('offices', 'Selected offices'),
+    ]
+
+    name = models.CharField(max_length=150, unique=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    availability = models.CharField(
+        max_length=10, choices=AVAILABILITY_CHOICES, default='all',
+    )
+    regions = models.ManyToManyField(
+        'company.Region', blank=True, related_name='task_templates',
+    )
+    offices = models.ManyToManyField(
+        'company.Office', blank=True, related_name='task_templates',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    def is_available_for(self, transaction_file) -> bool:
+        if self.availability == 'all':
+            return True
+        office = transaction_file.office
+        if office is None:
+            return False
+        if self.availability == 'regions':
+            return bool(office.region_id) and self.regions.filter(pk=office.region_id).exists()
+        return self.offices.filter(pk=office.pk).exists()
+
+
+class TaskTemplateItem(models.Model):
+    """One task definition inside a template. Copied on apply, never followed."""
+
+    template = models.ForeignKey(
+        TaskTemplate, on_delete=models.CASCADE, related_name='items',
+    )
+    name = models.CharField(max_length=150)
+    description = models.TextField(blank=True)
+    is_required = models.BooleanField(default=True)
+    requires_review = models.BooleanField(default=False)
+    due_offset_days = models.PositiveIntegerField(
+        null=True, blank=True, help_text='Days after applying the template.',
+    )
+    assigned_role = models.ForeignKey(
+        'company.Role', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+    )
+    document_type = models.CharField(max_length=80, blank=True)
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ['position', 'pk']
+
+    def __str__(self):
+        return f'{self.template.name}: {self.name}'
+
+
+class WorkspaceDocument(models.Model):
+    STATUS_CHOICES = [('uploaded', 'Uploaded'), ('reviewed', 'Reviewed')]
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='workspace_documents',
+    )
+    name = models.CharField(max_length=200)
+    document_type = models.CharField(max_length=80, blank=True)
+    uploaded_file = models.FileField(
+        storage=private_document_storage, upload_to=workspace_document_path,
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='uploaded')
+
+    class Meta:
+        ordering = ['-uploaded_at', '-pk']
+
+    def __str__(self):
+        return self.name
+
+
+class WorkspaceTask(models.Model):
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('in_review', 'In review'),
+        ('completed', 'Completed'),
+    ]
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='workspace_tasks',
+    )
+    name = models.CharField(max_length=150)
+    description = models.TextField(blank=True)
+    is_required = models.BooleanField(default=True)
+    requires_review = models.BooleanField(default=False)
+    due_date = models.DateField(null=True, blank=True)
+    assigned_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    assigned_role = models.ForeignKey(
+        'company.Role', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+    )
+    document_type = models.CharField(max_length=80, blank=True)
+    document = models.ForeignKey(
+        WorkspaceDocument, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='tasks',
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    source_template_name = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['due_date', 'pk']
+
+    def __str__(self):
+        return f'{self.file.file_number}: {self.name}'
+
+    @property
+    def is_done(self):
+        return self.status == 'completed'
+
+    @property
+    def assigned_label(self):
+        if self.assigned_user_id:
+            return self.assigned_user.get_full_name() or self.assigned_user.email
+        if self.assigned_role_id:
+            return f'Role: {self.assigned_role.name}'
+        return 'Unassigned'
+
+
+class WorkspaceParticipant(models.Model):
+    """An existing agent, an address-book contact or an external participant."""
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='workspace_participants',
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    contact = models.ForeignKey(
+        'contacts.Contact', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='+',
+    )
+    name = models.CharField(max_length=150)
+    email = models.EmailField(blank=True)
+    role = models.CharField(max_length=80)
+    is_external = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['role', 'name', 'pk']
+
+    def __str__(self):
+        return f'{self.role}: {self.name}'
+
+
+class WorkspaceEvent(models.Model):
+    """Activity history for one transaction workspace."""
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='workspace_events',
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    kind = models.CharField(max_length=40)
+    detail = models.CharField(max_length=255, blank=True)
+    occurred_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-occurred_at', '-pk']
+
+    def __str__(self):
+        return f'{self.kind}: {self.detail}'

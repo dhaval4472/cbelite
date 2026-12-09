@@ -1,0 +1,77 @@
+{% extends 'base.html' %}
+{% block title %}{% if template %}Edit {{ template.name }}{% else %}New Task Template{% endif %} — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="text-ink-2"><a href="{% url 'task_template_list' %}" class="hover:underline">Task Templates</a></span><span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span><span class="font-semibold text-accent">{% if template %}{{ template.name }}{% else %}New Template{% endif %}</span>{% endblock %}
+{% block content %}
+<header class="mb-5">
+  <h1 class="text-2xl font-semibold tracking-tight">{% if template %}Edit task template{% else %}New task template{% endif %}</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Name the template, choose where it is available, then add ordered tasks.</p>
+</header>
+
+<section class="card overflow-hidden">
+  <div class="card-head"><h2 class="section-title">Template details</h2></div>
+  <div class="card-body">
+    <form method="post" class="grid md:grid-cols-2 gap-x-6 gap-y-5">
+      {% csrf_token %}
+      <div>{% include 'components/form_field.html' with field=form.name %}</div>
+      <div>{% include 'components/form_field.html' with field=form.is_active %}</div>
+      <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.description %}</div>
+      <div>{% include 'components/form_field.html' with field=form.availability %}</div>
+      <div></div>
+      <div>{% include 'components/form_field.html' with field=form.regions %}</div>
+      <div>{% include 'components/form_field.html' with field=form.offices %}</div>
+      <p class="md:col-span-2 field-hint">Regions and offices are only used when the matching availability is selected.</p>
+      <div class="md:col-span-2 flex justify-end gap-2 border-t border-line pt-4">
+        <a href="{% url 'task_template_list' %}" class="btn btn-secondary">Cancel</a>
+        <button type="submit" class="btn btn-primary">Save Template</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+{% if template %}
+  <section class="card overflow-hidden mt-5">
+    <div class="card-head"><div><h2 class="section-title">Tasks in this template ({{ items|length }})</h2><p class="section-hint">Order matters. Applying the template copies these values into the transaction.</p></div></div>
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[760px]">
+        <thead><tr><th>#</th><th>Task</th><th>Required</th><th>Review</th><th>Due offset</th><th>Role</th><th>Document type</th><th class="text-right">Action</th></tr></thead>
+        <tbody>
+          {% for item in items %}
+            <tr>
+              <td class="num">{{ forloop.counter }}</td>
+              <td class="font-semibold">{{ item.name }}<span class="block text-[11px] text-ink-3">{{ item.description|truncatechars:90 }}</span></td>
+              <td>{% if item.is_required %}Required{% else %}Optional{% endif %}</td>
+              <td>{% if item.requires_review %}Yes{% else %}No{% endif %}</td>
+              <td class="num">{{ item.due_offset_days|default:'—' }}</td>
+              <td>{{ item.assigned_role.name|default:'—' }}</td>
+              <td>{{ item.document_type|default:'—' }}</td>
+              <td class="text-right whitespace-nowrap">
+                <form method="post" action="{% url 'task_template_item_move' pk=template.pk item_pk=item.pk direction='up' %}" class="inline">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm" aria-label="Move up">↑</button></form>
+                <form method="post" action="{% url 'task_template_item_move' pk=template.pk item_pk=item.pk direction='down' %}" class="inline">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm" aria-label="Move down">↓</button></form>
+                <form method="post" action="{% url 'task_template_item_delete' pk=template.pk item_pk=item.pk %}" class="inline">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this template task?">Remove</button></form>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="8" class="text-center text-ink-3 py-6">No tasks in this template yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card-body border-t border-line">
+      <h3 class="text-sm font-semibold mb-3">Add a task to this template</h3>
+      <form method="post" action="{% url 'task_template_item_add' pk=template.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4">
+        {% csrf_token %}
+        <div>{% include 'components/form_field.html' with field=item_form.name %}</div>
+        <div>{% include 'components/form_field.html' with field=item_form.due_offset_days %}</div>
+        <div>{% include 'components/form_field.html' with field=item_form.assigned_role %}</div>
+        <div>{% include 'components/form_field.html' with field=item_form.document_type %}</div>
+        <div class="flex items-end gap-4">
+          {% include 'components/form_field.html' with field=item_form.is_required %}
+          {% include 'components/form_field.html' with field=item_form.requires_review %}
+        </div>
+        <div class="md:col-span-3">{% include 'components/form_field.html' with field=item_form.description %}</div>
+        <div class="md:col-span-3 flex justify-end"><button type="submit" class="btn btn-secondary">Add Template Task</button></div>
+      </form>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}

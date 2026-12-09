@@ -10,4 +10,36 @@ urlpatterns = [
     path('<int:pk>/finalize/', views.file_finalize, name='file_finalize'),
     path('<int:pk>/details/', views.file_details_update, name='file_details_update'),
     path('<int:pk>/trust-record/', views.trust_record_update, name='trust_record_update'),
+    path('<int:pk>/trust/deposit/', views.trust_deposit_save, name='trust_deposit_save'),
+    path(
+        '<int:pk>/trust/deposit/<int:deposit_pk>/delete/',
+        views.trust_deposit_delete, name='trust_deposit_delete',
+    ),
+    path('<int:pk>/trust/balance/', views.trust_balance_save, name='trust_balance_save'),
+    path(
+        '<int:pk>/trust/balance/<int:payment_pk>/delete/',
+        views.trust_balance_delete, name='trust_balance_delete',
+    ),
+    path(
+        '<int:pk>/trust/outside-brokerage/',
+        views.trust_outside_brokerage_save, name='trust_outside_brokerage_save',
+    ),
+    path('<int:pk>/workspace/template/', views.workspace_apply_template, name='workspace_apply_template'),
+    path('<int:pk>/workspace/tasks/add/', views.workspace_task_add, name='workspace_task_add'),
+    path(
+        '<int:pk>/workspace/tasks/<int:task_pk>/',
+        views.workspace_task_update, name='workspace_task_update',
+    ),
+    path(
+        '<int:pk>/workspace/documents/upload/',
+        views.workspace_document_upload, name='workspace_document_upload',
+    ),
+    path(
+        '<int:pk>/workspace/documents/<int:document_pk>/download/',
+        views.workspace_document_download, name='workspace_document_download',
+    ),
+    path(
+        '<int:pk>/workspace/people/add/',
+        views.workspace_participant_add, name='workspace_participant_add',
+    ),
 ]

@@ -2,7 +2,7 @@ from django.urls import path
 
 from core.views import (
     ReportsHomeView, TrustAccountReportView, TrustTrialBalancePrintView,
-    TrustTrialBalanceView,
+    TrustTrialBalanceView, VolumeReportPdfView, VolumeReportView,
 )
 
 urlpatterns = [
@@ -14,4 +14,6 @@ urlpatterns = [
         TrustTrialBalancePrintView.as_view(),
         name='trust_trial_balance_print',
     ),
+    path('volume/', VolumeReportView.as_view(), name='volume_report'),
+    path('volume/pdf/', VolumeReportPdfView.as_view(), name='volume_report_pdf'),
 ]

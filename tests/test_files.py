@@ -420,7 +420,7 @@ class FileSearchAndDetailsTests(TestCase):
             r'<a class="tab[^"]*"[^>]*href="\?tab=[^"]+"[^>]*>([^<]+)</a>',
             page.content.decode(),
         )
-        self.assertEqual(tabs, ['Details', 'Contacts', 'Billing'])
+        self.assertEqual(tabs, ['Details', 'Trust', 'Tasks', 'Documents', 'People', 'Signing', 'History', 'Contacts', 'Billing'])
 
     def test_active_tab_is_marked_for_assistive_tech(self):
         page = self.client.get(f'/files/{self.file_a.pk}/?tab=contacts')
@@ -541,7 +541,7 @@ class FinalizationGateTests(TestCase):
             r'<a class="tab[^"]*"[^>]*href="\?tab=[^"]+"[^>]*>([^<]+)</a>',
             page.content.decode(),
         )
-        self.assertEqual(tabs, ['Details', 'Contacts'])
+        self.assertEqual(tabs, ['Details', 'Trust', 'Tasks', 'Documents', 'People', 'Signing', 'History', 'Contacts'])
 
         response = self.client.get(f'/files/{file.pk}/billing/edit/')
         self.assertRedirects(response, f'/files/{file.pk}/?tab=details')
@@ -610,8 +610,8 @@ class TrustLedgerTests(TestCase):
         file = TransactionFile.objects.get(address='22 Record Street')
         self.assertEqual(file.trust_balance_cents, to_cents('12500.50'))
 
-        page = self.client.get(f'/files/{file.pk}/?tab=details')
-        self.assertContains(page, 'Trust deposit record')
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertContains(page, 'Preserved original records')
         self.assertContains(page, '$12,500.50 CAD')
 
     def test_general_details_form_no_longer_contains_record_fields(self):
@@ -632,7 +632,7 @@ class TrustLedgerTests(TestCase):
             balance_received_date='2026-11-23',
             balance_deposited_date='2026-11-24',
         ))
-        self.assertRedirects(response, f'/files/{self.file.pk}/?tab=details')
+        self.assertRedirects(response, f'/files/{self.file.pk}/?tab=trust')
         self.file.refresh_from_db()
         self.assertEqual(self.file.trust_balance_cents, to_cents('12500.50'))
         self.assertEqual(str(self.file.date_cheque_received), '2026-11-20')
@@ -642,19 +642,15 @@ class TrustLedgerTests(TestCase):
         self.assertEqual(str(self.file.balance_received_date), '2026-11-23')
         self.assertEqual(str(self.file.balance_deposited_date), '2026-11-24')
 
-        page = self.client.get(f'/files/{self.file.pk}/?tab=details')
-        self.assertContains(page, 'Trust deposit record')
+        page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
+        self.assertContains(page, 'Preserved original records')
         self.assertContains(page, '$12,500.50 CAD')
-        self.assertContains(page, 'Not calculated yet')
         self.assertContains(page, '20 Nov 2026')
         self.assertContains(page, '23 Nov 2026')
-        self.assertEqual(
-            page.content.decode().count('text-sm font-semibold mt-0.5 text-emerald-700'), 2,
-        )
         self.assertContains(page, '22 Nov 2026')
         self.assertContains(page, '24 Nov 2026')
 
-        record_edit_page = self.client.get(f'/files/{self.file.pk}/?tab=details&trust_edit=1')
+        record_edit_page = self.client.get(f'/files/{self.file.pk}/?tab=trust&trust_edit=1')
         for field_name in (
             'trust_balance', 'date_cheque_received', 'date_cheque_deposited',
             'balance_received_date', 'balance_deposited_date',
@@ -677,15 +673,18 @@ class TrustLedgerTests(TestCase):
         })
         self.file.refresh_from_db()
         self.file.trust_balance_cents = to_cents('2000')
-        self.file.save(update_fields=['trust_balance_cents'])
+        self.file.date_cheque_deposited = date(2026, 12, 1)
+        self.file.save(update_fields=['trust_balance_cents', 'date_cheque_deposited'])
 
-        page = self.client.get(f'/files/{self.file.pk}/?tab=details')
-        # $10,000 commission + 5% GST ($500) minus the $2,000 deposit = $8,500.
-        self.assertContains(page, '$8,500.00 CAD')
-        self.assertContains(page, 'Calculated from the billing draft')
+        page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
+        # $10,000 commission + 5% GST ($500) is the expected total; the
+        # $2,000 recorded trust leaves $8,500 expected.
+        self.assertContains(page, '$10,500.00')
+        self.assertContains(page, '$8,500.00')
+        self.assertContains(page, 'not money already received')
 
     def test_trust_record_edit_form_layout(self):
-        page = self.client.get(f'/files/{self.file.pk}/?tab=details&trust_edit=1')
+        page = self.client.get(f'/files/{self.file.pk}/?tab=trust&trust_edit=1')
         body = page.content.decode()
         fields = [
             'name="trust_balance"',

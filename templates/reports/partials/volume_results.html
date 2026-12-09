@@ -1,0 +1,150 @@
+{% load portal_tags %}
+<div id="volume-results" aria-live="polite" aria-busy="false" aria-label="Volume report results">
+  {% if date_error %}
+    <div class="notice notice-error mb-4" role="alert">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+      <span>{{ date_error }}</span>
+    </div>
+  {% endif %}
+  {% if agent_error %}
+    <div class="notice notice-error mb-4" role="alert">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+      <span>{{ agent_error }}</span>
+    </div>
+  {% endif %}
+
+  {% if report %}
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <p class="text-sm text-ink-2">
+        <span class="font-semibold text-ink">{{ report.agent.full_name }}</span>
+        · {{ report.start|date:"M j, Y" }} to {{ report.end|date:"M j, Y" }}
+        <span class="text-ink-3">· generated {{ generated_at|date:"M j, Y, g:i a" }}</span>
+      </p>
+      <a href="{% url 'volume_report_pdf' %}?agent={{ report.agent.pk }}&amp;start={{ report.start|date:'Y-m-d' }}&amp;end={{ report.end|date:'Y-m-d' }}" class="btn btn-primary btn-sm">
+        <span class="material-symbols-outlined text-[18px]">download</span>Download PDF
+      </a>
+    </div>
+
+    {% if report.missing_close_count %}
+      <div class="notice notice-warn mb-4" role="status">
+        <span class="material-symbols-outlined text-[18px] mt-0.5">report</span>
+        <span>{{ report.missing_close_count }} sold file{{ report.missing_close_count|pluralize }} have no Close Date and are not included in Closed Sides.</span>
+      </div>
+    {% endif %}
+
+    <section class="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4 mb-5" aria-label="Volume report summary">
+      <div class="card p-4">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Active listings</p>
+        <p class="text-2xl font-semibold num mt-2">{{ report.active_count }}</p>
+        <p class="text-[11px] text-ink-3 mt-1">Still open at {{ report.end|date:"M j, Y" }}</p>
+      </div>
+      <div class="card p-4">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Pending sides</p>
+        <p class="text-2xl font-semibold num mt-2">{{ report.pending_volume_cents|money }}</p>
+        <p class="text-[11px] text-ink-3 mt-1">Volume · {{ report.pending_commission_cents|money }} commission</p>
+      </div>
+      <div class="card p-4">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Closed sides</p>
+        <p class="text-2xl font-semibold num mt-2">{{ report.closed_volume_cents|money }}</p>
+        <p class="text-[11px] text-ink-3 mt-1">Volume · {{ report.closed_commission_cents|money }} commission</p>
+      </div>
+    </section>
+
+    <section class="space-y-5" aria-label="Volume report sections">
+      <div class="card overflow-hidden">
+        <div class="card-head">
+          <div><h2 class="section-title">Active Listings</h2><p class="section-hint">Seller-side listings still active at the period end.</p></div>
+          <span class="badge badge-neutral">{{ report.active_count }} listing{{ report.active_count|pluralize }}</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data-table min-w-[760px]">
+            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Seller Name</th><th>List Date</th><th class="text-right">List Price</th></tr></thead>
+            <tbody>
+              {% for row in report.active_rows %}
+                <tr>
+                  <td class="num">{{ row.listing_no }}</td>
+                  <td>{{ row.type_label }}</td>
+                  <td class="font-medium">{{ row.address }}</td>
+                  <td>{{ row.seller_name }}</td>
+                  <td>{{ row.list_date|date:"M j, Y" }}</td>
+                  <td class="num text-right">{{ row.list_price_cents|money }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="6" class="text-center text-ink-3 py-6">No active listings for this period.</td></tr>
+              {% endfor %}
+            </tbody>
+            <tfoot><tr><td colspan="5" class="font-semibold">Listing Count</td><td class="num text-right font-semibold">{{ report.active_count }}</td></tr></tfoot>
+          </table>
+        </div>
+      </div>
+
+      <div class="card overflow-hidden">
+        <div class="card-head">
+          <div><h2 class="section-title">Pending Sides</h2><p class="section-hint">Pending Date falls inside the period and the file is not closed.</p></div>
+          <span class="badge badge-pending">{{ report.pending_rows|length }} side{{ report.pending_rows|length|pluralize }}</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data-table min-w-[760px]">
+            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Pending Date</th><th class="text-right">Volume</th><th class="text-right">Commission</th></tr></thead>
+            <tbody>
+              {% for row in report.pending_rows %}
+                <tr>
+                  <td class="num">{{ row.listing_no }}</td>
+                  <td>{{ row.type_label }}</td>
+                  <td class="font-medium">{{ row.address }}</td>
+                  <td>{{ row.date|date:"M j, Y" }}</td>
+                  <td class="num text-right">{{ row.volume_cents|money }}</td>
+                  <td class="num text-right">{{ row.commission_cents|money }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="6" class="text-center text-ink-3 py-6">No pending sides for this period.</td></tr>
+              {% endfor %}
+            </tbody>
+            <tfoot><tr><td colspan="4" class="font-semibold">Total</td><td class="num text-right font-semibold">{{ report.pending_volume_cents|money }}</td><td class="num text-right font-semibold">{{ report.pending_commission_cents|money }}</td></tr></tfoot>
+          </table>
+        </div>
+      </div>
+
+      <div class="card overflow-hidden">
+        <div class="card-head">
+          <div><h2 class="section-title">Closed Sides</h2><p class="section-hint">Sold files with a Close Date inside the period.</p></div>
+          <span class="badge badge-sold">{{ report.closed_rows|length }} side{{ report.closed_rows|length|pluralize }}</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data-table min-w-[760px]">
+            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Close Date</th><th class="text-right">Volume</th><th class="text-right">Commission</th></tr></thead>
+            <tbody>
+              {% for row in report.closed_rows %}
+                <tr>
+                  <td class="num">{{ row.listing_no }}</td>
+                  <td>{{ row.type_label }}</td>
+                  <td class="font-medium">{{ row.address }}</td>
+                  <td>{{ row.date|date:"M j, Y" }}</td>
+                  <td class="num text-right">{{ row.volume_cents|money }}</td>
+                  <td class="num text-right">{{ row.commission_cents|money }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="6" class="text-center text-ink-3 py-6">No closed sides for this period.</td></tr>
+              {% endfor %}
+            </tbody>
+            <tfoot><tr><td colspan="4" class="font-semibold">Total</td><td class="num text-right font-semibold">{{ report.closed_volume_cents|money }}</td><td class="num text-right font-semibold">{{ report.closed_commission_cents|money }}</td></tr></tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <p class="mt-4 text-xs text-ink-3">
+      A dash (—) marks a value that has not been recorded; missing values are excluded from totals.
+      Volume is the recorded sale price and Commission is the agent's saved commission share before office split and monthly-due deductions.
+      {% if report.missing_commission_count %}{{ report.missing_commission_count }} pending/closed side{{ report.missing_commission_count|pluralize }} have no saved commission record.{% endif %}
+    </p>
+  {% else %}
+    {% if not date_error and not agent_error %}
+      <div class="card p-10 text-center">
+        <span class="material-symbols-outlined text-[40px] text-accent">summarize</span>
+        <p class="font-semibold mt-3">Choose an agent to run the report</p>
+        <p class="text-sm text-ink-2 mt-1">Pick an agent and period above. Active listings, pending and closed sides will appear here.</p>
+      </div>
+    {% endif %}
+  {% endif %}
+</div>

@@ -17,6 +17,8 @@ urlpatterns = [
     path('file-suggestions/', core_views.file_suggestions, name='file_suggestions'),
     path('address-suggestions/', core_views.address_suggestions, name='address_suggestions'),
     path('agents/', include('agents.urls')),
+    path('company/', include('company.urls')),
+    path('task-templates/', include('transactions.urls_templates')),
     path('manage-admins/', include('accounts.urls_admins')),
     path('files/<int:pk>/contacts/', include('contacts.urls')),
     path('files/<int:pk>/billing/', include('billing.urls')),

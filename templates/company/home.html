@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% block title %}Company Settings — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Company Settings</span>{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl font-semibold tracking-tight">Company Settings</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Regions, offices, brokerage roles and e-signature permission profiles. Administrator access only.</p>
+</header>
+
+<div class="notice notice-warn mb-5" role="note">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">policy</span>
+  <div>
+    <p class="font-semibold">Most-restrictive defaults</p>
+    <p class="mt-0.5">New members start as <span class="font-semibold">Contributor</span> with no role or e-signature profile. Company access never widens an agent beyond the files already assigned to them.</p>
+  </div>
+</div>
+
+<section class="grid gap-3 md:gap-4 md:grid-cols-2" aria-label="Company settings sections">
+  <a href="{% url 'region_list' %}" class="card p-5 flex flex-col gap-3 hover:border-line-strong transition-colors">
+    <span class="w-10 h-10 rounded-lg bg-accent-soft text-accent grid place-items-center"><span class="material-symbols-outlined text-[22px]">map</span></span>
+    <div><h2 class="text-base font-semibold">Regions</h2><p class="text-sm text-ink-2 mt-1">{{ region_count }} region{{ region_count|pluralize }}{% if inactive_regions %} · {{ inactive_regions }} disabled{% endif %}</p></div>
+    <span class="mt-auto inline-flex items-center gap-1 text-xs font-semibold text-accent">Manage regions<span class="material-symbols-outlined text-[16px]">arrow_forward</span></span>
+  </a>
+  <a href="{% url 'office_list' %}" class="card p-5 flex flex-col gap-3 hover:border-line-strong transition-colors">
+    <span class="w-10 h-10 rounded-lg bg-accent-soft text-accent grid place-items-center"><span class="material-symbols-outlined text-[22px]">apartment</span></span>
+    <div><h2 class="text-base font-semibold">Offices</h2><p class="text-sm text-ink-2 mt-1">{{ office_count }} office{{ office_count|pluralize }}{% if inactive_offices %} · {{ inactive_offices }} disabled{% endif %}</p></div>
+    <span class="mt-auto inline-flex items-center gap-1 text-xs font-semibold text-accent">Manage offices<span class="material-symbols-outlined text-[16px]">arrow_forward</span></span>
+  </a>
+  <a href="{% url 'role_list' %}" class="card p-5 flex flex-col gap-3 hover:border-line-strong transition-colors">
+    <span class="w-10 h-10 rounded-lg bg-accent-soft text-accent grid place-items-center"><span class="material-symbols-outlined text-[22px]">badge</span></span>
+    <div><h2 class="text-base font-semibold">Roles &amp; Permissions</h2><p class="text-sm text-ink-2 mt-1">{{ role_count }} brokerage role{{ role_count|pluralize }} with grouped permissions.</p></div>
+    <span class="mt-auto inline-flex items-center gap-1 text-xs font-semibold text-accent">Manage roles<span class="material-symbols-outlined text-[16px]">arrow_forward</span></span>
+  </a>
+  <a href="{% url 'esign_profile_list' %}" class="card p-5 flex flex-col gap-3 hover:border-line-strong transition-colors">
+    <span class="w-10 h-10 rounded-lg bg-accent-soft text-accent grid place-items-center"><span class="material-symbols-outlined text-[22px]">draw</span></span>
+    <div><h2 class="text-base font-semibold">E-Signature Profiles</h2><p class="text-sm text-ink-2 mt-1">{{ esign_count }} profile{{ esign_count|pluralize }} independent of the brokerage role.</p></div>
+    <span class="mt-auto inline-flex items-center gap-1 text-xs font-semibold text-accent">Manage profiles<span class="material-symbols-outlined text-[16px]">arrow_forward</span></span>
+  </a>
+</section>
+{% endblock %}

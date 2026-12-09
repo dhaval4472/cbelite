@@ -105,6 +105,48 @@ The admin sidebar includes **E-Signatures** for a DocuSign-style workflow demons
 
 Obtain legal/compliance review and a full approved Electronic Record and Signature Disclosure (including paper copies, withdrawal, retention and support wording); add authenticated signer identity verification, token hashing/expiry/revocation, secure email delivery, rate limiting, malware scanning, encryption and monitored private object storage, immutable/tamper-evident audit protection, reliable timestamping, backup/restore of uploaded documents, and operational security review. Complete privacy/retention review for IP addresses, user agents and signature images, and keep upstream access/error logs token-safe. Add concurrency controls and broader PDF compatibility testing (rotation, forms, unusual encodings). Move drawn-image data out of field text rows, add lifecycle/deletion policies, and assess accessibility with assistive technology. The demo has no digital certificate, trusted timestamp, witnessing, identity assertion, non-repudiation guarantee, or DocuSign integration.
 
+## Reports
+
+Administrator-only under **Reports** in the sidebar. Agents are redirected home.
+
+- **Trust Ledger by Trade** and **Trust Ledger Trial Balance** read the trust deposit record on each file. The trial balance also has a print/save-as-PDF view.
+- **Agent Volume Report** (`/reports/volume/`) follows the client's sample: choose an agent and a period to see **Active Listings**, **Pending Sides** and **Closed Sides** with volume and commission totals, or download the same content as a server-generated PDF.
+
+The volume report is built from the file status, the optional **Pending Date** and **Close Date** on the file's Details tab, the sale price and each agent's saved commission share (before office split and monthly-due deductions). Active Listings is a snapshot of seller-side listings still open at the period end; Pending uses a Pending Date inside the period; Closed uses a Sold file with a Close Date inside the period. Void files are excluded. A missing value shows as `—` and is left out of the totals, and sold files without a Close Date are reported rather than silently dropped. The Side and Units columns of the sample are intentionally omitted.
+
+## Trust records
+
+Each file has a **Trust** tab beside Details and Contacts. It is a record-keeping feature for the brokerage's trust activity, not a bank connection and not a guarantee of Manitoba trust-account compliance.
+
+- **Summary:** *Current Trust* is the balance recorded in this system (confirmed credits minus recorded debits), not a verified bank balance. *Expected Total* is the commission including GST from the billing draft, clearly marked as expected, not received.
+- **Deposit:** trust cheques, one row each, with amount, date received, date deposited, a Deposited checkbox, reference and notes. **Balance Received:** additional amounts (for example from a lawyer), with received-from, dates, reference and notes. Either one counts as a trust credit only when it is marked Deposited with a positive amount and a deposit date.
+- **Outside Brokerage:** a record of an amount payable, with an optional saved contact, cheque dates, reference, status and notes. A blank amount shows *Not entered* and is different from an explicit `$0` (*No payment required*). This record never posts a trust debit.
+- **Pay Agent:** shows the agent and the expected payout information for review only. Nothing is paid or marked paid.
+- **Trust History:** the chronological DR/CR rows with a running balance, shared by Current Trust and the Trust Ledger reports.
+
+Posted (deposited) history is locked rather than edited or deleted: a correction workflow is still to be defined with the broker and accountant. The original single-record trust values are preserved and displayed for review, and the Balance amount derived from billing is not turned into a confirmed deposit. The Trust Ledger by Trade and Trial Balance reports read the same transaction rows.
+
+## Company structure, access and workspace
+
+Administrators manage the company structure under **Company Settings** (`/company/`):
+
+- **Regions** and **Offices** can be added, edited, enabled and disabled. Offices may belong to a region and carry contact details. Disabling preserves history; nothing referenced is deleted.
+- **Roles & Permissions** are separate from the existing admin/agent login role. Permissions are grouped and denied by default.
+- **E-Signature Profiles** are assigned independently of the brokerage role (E-Sign Admin, E-Sign Sender, E-Sign Viewer, Manage Company Members by default).
+
+Each existing agent account (never a duplicate account) can be given a brokerage role, an access level (**Company**, **Region**, **Office** or **Contributor**), applicable regions/offices and an e-signature profile from the Add/Edit Agent page. New members start as **Contributor** with no role or profile. Region and office scope narrows access; **Company** access never widens an agent beyond their assigned files, and only explicitly assigned files are reachable. Agents cannot change their own role, scope or profile.
+
+Transactions gain a workspace with **Tasks**, **Documents**, **People**, **Signing** and **History** tabs beside Details, Trust and Contacts:
+
+- **Task templates** (`/task-templates/`, administrator) define ordered tasks, required/review flags, due offsets, roles and document types, and can be limited to regions or offices. Applying a template copies its values into the file; later template edits never change existing tasks.
+- Tasks track required/review state, assignment, due date, a linked document and progress. A review-required task goes to **In review** instead of being treated as approved.
+- Documents are stored in private storage and served only through permission-checked views.
+- People lists the existing assigned agents plus recorded contacts and external participants (external people get no portal access).
+- History is an append-only activity log for the workspace.
+- Signing requests already linked to the file are listed in **Signing**, with the existing Test Mode notice.
+
+Permission checks run on the server (`company/permissions.py`). The existing admin/agent rules for financial, billing and trust pages are unchanged.
+
 ## Tests and checks
 
 ```bash

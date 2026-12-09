@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block title %}Task Templates — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Task Templates</span>{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-5">
+  <div><h1 class="text-2xl font-semibold tracking-tight">Task Templates</h1><p class="text-sm text-ink-2 mt-1.5">Reusable task lists for transaction workspaces. Applying a template copies its tasks; later template edits never change existing tasks.</p></div>
+  <a href="{% url 'task_template_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">add</span>New Template</a>
+</header>
+
+<section class="card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="data-table min-w-[720px]">
+      <thead><tr><th>Template</th><th>Availability</th><th>Tasks</th><th>Status</th><th class="text-right">Action</th></tr></thead>
+      <tbody>
+        {% for template in templates %}
+          <tr>
+            <td class="font-semibold">{{ template.name }}<span class="block text-[11px] text-ink-3">{{ template.description|default:'No description'|truncatechars:80 }}</span></td>
+            <td>{{ template.get_availability_display }}{% if template.availability == 'regions' %}<span class="block text-[11px] text-ink-3">{% for region in template.regions.all %}{{ region.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>{% elif template.availability == 'offices' %}<span class="block text-[11px] text-ink-3">{% for office in template.offices.all %}{{ office.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>{% endif %}</td>
+            <td class="num">{{ template.items.count }}</td>
+            <td>{% if template.is_active %}<span class="badge badge-active">Enabled</span>{% else %}<span class="badge badge-neutral">Disabled</span>{% endif %}</td>
+            <td class="text-right"><a href="{% url 'task_template_edit' pk=template.pk %}" class="btn btn-ghost btn-sm">Edit</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5" class="text-center text-ink-3 py-8">No task templates yet. Create one to get started.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
