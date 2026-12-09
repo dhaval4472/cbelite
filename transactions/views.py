@@ -29,13 +29,14 @@ from transactions.forms import (
     ApplyTemplateForm, FileDetailsForm, OutsideBrokerageForm,
     TaskTemplateForm, TaskTemplateItemForm, TransactionFileForm,
     TrustBalancePaymentForm, TrustBalanceRecordForm, TrustDepositForm,
+    TrustPayoutForm,
     WorkspaceDocumentForm, WorkspaceParticipantForm, WorkspaceTaskActionForm,
     WorkspaceTaskCreateForm,
 )
 from transactions.models import (
     OutsideBrokeragePayment, TaskTemplate, TaskTemplateItem, TransactionFile,
-    TrustBalancePayment, TrustDeposit, WorkspaceDocument, WorkspaceParticipant,
-    WorkspaceTask,
+    TrustBalancePayment, TrustDeposit, TrustPayout, WorkspaceDocument,
+    WorkspaceParticipant, WorkspaceTask,
 )
 from transactions.services import (
     allocate_file_number, apply_task_template, files_for_user,
@@ -501,6 +502,73 @@ def trust_balance_delete(request, pk, payment_pk):
 
 
 @require_POST
+def trust_payout_save(request, pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    payout_raw = (request.POST.get('payout') or '').strip()
+    instance = None
+    if payout_raw.isdigit():
+        instance = get_object_or_404(TrustPayout, pk=int(payout_raw), file=file)
+        if instance.is_posted:
+            messages.error(
+                request,
+                'A paid payout is posted history and cannot be changed. '
+                'Record a correction for review instead.',
+            )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
+    form = TrustPayoutForm(request.POST, instance=instance)
+    if form.is_valid():
+        record = form.save(commit=False)
+        record.file = file
+        record.save()
+        AuditLog.record(
+            request.user, 'Trust payout saved', 'TrustPayout', record.pk,
+            f'{file.file_number}: {record.amount_cents or 0} cents paid to '
+            f'{record.paid_to or "payee"}, '
+            f'{"counted" if record.is_posted else "not counted yet"}',
+        )
+        if record.is_posted:
+            messages.success(
+                request, 'Payout confirmed and recorded as a trust debit.',
+            )
+        else:
+            messages.success(
+                request,
+                'Payout recorded. It is not counted in Current Trust until a '
+                'date paid is entered.',
+            )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    messages.error(request, 'Please correct the payout errors below.')
+    return _render_trust_with_errors(
+        request, file, trust_payout_form=form, trust_payout_editing=payout_raw or 'add',
+    )
+
+
+@require_POST
+def trust_payout_delete(request, pk, payout_pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    payout = get_object_or_404(TrustPayout, pk=payout_pk, file=file)
+    if payout.is_posted:
+        messages.error(
+            request,
+            'A paid payout is posted history and cannot be deleted. '
+            'Record a correction for review instead.',
+        )
+    else:
+        AuditLog.record(
+            request.user, 'Trust payout removed', 'TrustPayout', payout.pk,
+            f'{file.file_number}: removed an unpaid payout of '
+            f'{payout.amount_cents or 0} cents',
+        )
+        payout.delete()
+        messages.success(request, 'Unpaid payout removed.')
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+@require_POST
 def trust_outside_brokerage_save(request, pk):
     file, denied = _trust_admin_file(request, pk)
     if denied:
@@ -567,15 +635,19 @@ def _detail_context(request, file, read_only):
     billing_totals = billing_totals_summary(file, sides)
     deposits = list(file.trust_deposits.all())
     balance_payments = list(file.trust_balance_payments.all())
+    payouts = list(file.trust_payouts.all())
     outside = OutsideBrokeragePayment.objects.filter(file=file).first()
     imported_deposit = next((item for item in deposits if item.legacy_imported), None)
 
     deposit_raw = (request.GET.get('deposit') or '').strip()
     balance_raw = (request.GET.get('balance') or '').strip()
+    payout_raw = (request.GET.get('payout') or '').strip()
     deposit_form = None
     deposit_editing = ''
     balance_form = None
     balance_editing = ''
+    payout_form = None
+    payout_editing = ''
     if not read_only and deposit_raw:
         if deposit_raw == 'add':
             deposit_form = TrustDepositForm()
@@ -594,6 +666,15 @@ def _detail_context(request, file, read_only):
             if existing is not None and not existing.is_posted:
                 balance_form = TrustBalancePaymentForm(instance=existing)
                 balance_editing = str(existing.pk)
+    if not read_only and payout_raw:
+        if payout_raw == 'add':
+            payout_form = TrustPayoutForm()
+            payout_editing = 'add'
+        elif payout_raw.isdigit():
+            existing = next((item for item in payouts if item.pk == int(payout_raw)), None)
+            if existing is not None and not existing.is_posted:
+                payout_form = TrustPayoutForm(instance=existing)
+                payout_editing = str(existing.pk)
 
     outside_editing = (
         not read_only
@@ -658,6 +739,9 @@ def _detail_context(request, file, read_only):
         'trust_deposit_editing': deposit_editing,
         'trust_balance_form': balance_form,
         'trust_balance_editing': balance_editing,
+        'trust_payout_form': payout_form,
+        'trust_payout_editing': payout_editing,
+        'trust_payouts': payouts,
         'outside_brokerage': outside,
         'outside_form': outside_form,
         'outside_editing': outside_editing,

@@ -167,13 +167,13 @@ def _trust_particulars(entry, label, source=None) -> str:
 def trust_transactions(transaction_file, as_of=None) -> list:
     """Running trust rows for one file, in transaction-date order.
 
-    Dated entries are the source of truth: a deposit date and a non-zero
-    amount are both required before an entry counts. The amount may be
-    negative, so an administrator-recorded adjustment reduces the balance and
-    shows as a debit. The original single trust record is used only while a
-    file has no deposit rows, so migrating it cannot double count it. When
-    ``as_of`` is supplied, a transaction dated after it is excluded, so a past
-    report never includes later activity.
+    Dated entries are the source of truth: a date and a non-zero amount are
+    both required before an entry counts. The amount may be negative, so an
+    administrator-recorded adjustment reduces the balance and shows as a debit.
+    A confirmed payout is always a debit. The original single trust record is
+    used only while a file has no deposit rows, so migrating it cannot double
+    count it. When ``as_of`` is supplied, a transaction dated after it is
+    excluded, so a past report never includes later activity.
     """
     deposits = list(transaction_file.trust_deposits.all())
     entries = []
@@ -211,6 +211,24 @@ def trust_transactions(transaction_file, as_of=None) -> list:
             'description': payment.notes,
         })
 
+    for payout in transaction_file.trust_payouts.all():
+        if not payout.is_posted:
+            continue
+        if as_of is not None and payout.date_paid > as_of:
+            continue
+        particulars = 'Payout to ' + (payout.paid_to or 'payee')
+        if payout.reference:
+            particulars += f' ({payout.reference})'
+        entries.append({
+            'date': payout.date_paid,
+            'particulars': particulars,
+            'debit_cents': abs(payout.amount_cents),
+            'credit_cents': None,
+            'entry': payout,
+            'type_label': payout.entry_type,
+            'description': payout.notes,
+        })
+
     if not deposits:
         legacy = _legacy_trust_entry(transaction_file, as_of)
         if legacy is not None:
@@ -227,9 +245,10 @@ def trust_transactions(transaction_file, as_of=None) -> list:
 def trust_history_rows(transaction_file) -> list:
     """Every trust entry for a file, counted or not, with a running balance.
 
-    An entry with a deposit date and a non-zero amount is counted and changes
-    the running balance. An entry without a deposit date stays visible and is
-    listed as not counted yet, so a recorded cheque is never hidden.
+    An entry with a date and a non-zero amount is counted and changes the
+    running balance. An entry without a date stays visible and is listed as not
+    counted yet, so a recorded cheque is never hidden. ``signed_cents`` is the
+    effect on the balance: a payout is always negative.
     """
     rows = []
     for deposit in transaction_file.trust_deposits.all():
@@ -239,9 +258,11 @@ def trust_history_rows(transaction_file) -> list:
             'type_label': deposit.entry_type,
             'date_received': deposit.date_received,
             'date_deposited': deposit.date_deposited,
+            'date_paid': None,
             'description': (deposit.notes or '').strip(),
             'reference': deposit.reference,
             'amount_cents': deposit.amount_cents,
+            'signed_cents': deposit.amount_cents,
             'posted': deposit.is_posted,
             'sort_date': deposit.date_deposited or deposit.date_received,
         })
@@ -252,11 +273,28 @@ def trust_history_rows(transaction_file) -> list:
             'type_label': payment.entry_type,
             'date_received': payment.date_received,
             'date_deposited': payment.date_deposited,
+            'date_paid': None,
             'description': (payment.notes or '').strip(),
             'reference': payment.reference,
             'amount_cents': payment.amount_cents,
+            'signed_cents': payment.amount_cents,
             'posted': payment.is_posted,
             'sort_date': payment.date_deposited or payment.date_received,
+        })
+    for payout in transaction_file.trust_payouts.all():
+        rows.append({
+            'kind': 'payout',
+            'entry': payout,
+            'type_label': payout.entry_type,
+            'date_received': None,
+            'date_deposited': None,
+            'date_paid': payout.date_paid,
+            'description': (payout.notes or '').strip(),
+            'reference': payout.reference,
+            'amount_cents': payout.amount_cents,
+            'signed_cents': -abs(payout.amount_cents) if payout.amount_cents else None,
+            'posted': payout.is_posted,
+            'sort_date': payout.date_paid,
         })
 
     # Entries with no date at all sort last so they never displace a dated one.
@@ -266,7 +304,7 @@ def trust_history_rows(transaction_file) -> list:
     balance_cents = 0
     for row in rows:
         if row['posted']:
-            balance_cents += row['amount_cents']
+            balance_cents += row['signed_cents']
             row['balance_cents'] = balance_cents
         else:
             row['balance_cents'] = None
@@ -414,6 +452,7 @@ def trust_account_report(search='') -> dict:
         Q(trust_balance_cents__gt=0)
         | Q(trust_deposits__isnull=False)
         | Q(trust_balance_payments__isnull=False)
+        | Q(trust_payouts__isnull=False)
     )
     if search:
         files = files.filter(
@@ -422,7 +461,7 @@ def trust_account_report(search='') -> dict:
     files = files.select_related(
         'agent__user', 'buyer_agent__user', 'seller_agent__user'
     ).prefetch_related(
-        'trust_deposits', 'trust_balance_payments',
+        'trust_deposits', 'trust_balance_payments', 'trust_payouts',
     ).distinct().order_by('file_number')
 
     groups = []
@@ -471,9 +510,8 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
     """Per-file trust balances as of a selected date, with a net total.
 
     One row per file that carries trust money. A file's balance is the sum of
-    its trust transactions dated on or before ``as_of`` (opening balance plus
-    credits minus debits); today there are no verified opening balances or
-    recorded debits, so the existing eligible deposit is the only transaction.
+    its trust transactions dated on or before ``as_of``: opening balance plus
+    credits, minus adjustment and payout debits.
 
     A deposit dated after ``as_of`` contributes nothing to that date. Zero
     balances are hidden unless ``include_zero`` is set, and a deposit recorded
@@ -488,10 +526,11 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
         Q(trust_balance_cents__gt=0)
         | Q(trust_deposits__isnull=False)
         | Q(trust_balance_payments__isnull=False)
+        | Q(trust_payouts__isnull=False)
     ).select_related(
         'agent__user', 'buyer_agent__user', 'seller_agent__user'
     ).prefetch_related(
-        'trust_deposits', 'trust_balance_payments',
+        'trust_deposits', 'trust_balance_payments', 'trust_payouts',
     ).distinct().order_by('file_number')
 
     all_rows = []

@@ -293,6 +293,42 @@ class TrustBalancePayment(models.Model):
         return 'Adjustment' if self.is_adjustment else 'Balance'
 
 
+class TrustPayout(models.Model):
+    """A payment made out of the file's trust money, for example to an agent.
+
+    The amount is the actual amount paid and is always entered by an
+    administrator; it is never derived from the commission or payout figures on
+    the file. A payout counts towards the trust balance once it has a paid date
+    and a non-zero amount, and it always reduces the balance (a debit).
+    """
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='trust_payouts',
+    )
+    amount_cents = models.BigIntegerField(null=True, blank=True)
+    paid_to = models.CharField('Paid to', max_length=150, blank=True)
+    date_paid = models.DateField('Date paid', null=True, blank=True)
+    reference = models.CharField(max_length=100, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['date_paid', 'pk']
+
+    def __str__(self):
+        return f'{self.file.file_number} · trust payout #{self.pk}'
+
+    @property
+    def is_posted(self):
+        """True once this payout is part of the confirmed trust history."""
+        return bool(self.date_paid and self.amount_cents)
+
+    @property
+    def entry_type(self):
+        return 'Payout'
+
+
 class OutsideBrokeragePayment(models.Model):
     """Record of money payable to or from an outside brokerage on one file.
 

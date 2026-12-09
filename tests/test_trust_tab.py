@@ -553,3 +553,141 @@ class OpeningTrustDepositTests(TestCase):
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         self.assertEqual(page.context['trust_current_cents'], to_cents('5000'))
         self.assertContains(page, 'Not counted yet')
+
+
+class TrustPayoutTests(TestCase):
+    """A confirmed payout is a trust debit and shares the trust history."""
+
+    def setUp(self):
+        self.admin = create_admin()
+        self.agent = create_agent('payout@cbelite.ca', first='Pay', last='Agent')
+        self.file = create_file(
+            self.agent, '40 Payout Street', representation='seller',
+        )
+        self.client.force_login(self.admin)
+
+    def _payout(self, **data):
+        payload = {
+            'amount': '', 'paid_to': '', 'date_paid': '',
+            'reference': '', 'notes': '',
+        }
+        payload.update(data)
+        return self.client.post(f'/files/{self.file.pk}/trust/payout/', payload)
+
+    def _deposit(self, amount, deposited):
+        return self.client.post(f'/files/{self.file.pk}/trust/deposit/', {
+            'amount': amount, 'date_received': '2026-05-01',
+            'date_deposited': deposited, 'reference': '', 'notes': '',
+        })
+
+    def test_a_dated_payout_is_a_debit_and_reduces_current_trust(self):
+        self._deposit('5000', '2026-05-02')
+        response = self._payout(
+            amount='1500', paid_to='Pay Agent', date_paid='2026-05-05',
+            reference='CHQ-7', notes='Agent commission payout',
+        )
+        self.assertEqual(response.status_code, 302)
+        payout = self.file.trust_payouts.get()
+        self.assertTrue(payout.is_posted)
+        self.assertEqual(payout.entry_type, 'Payout')
+
+        page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('3500'))
+        rows = page.context['trust_rows']
+        debit_row = next(row for row in rows if row['type_label'] == 'Payout')
+        self.assertEqual(debit_row['debit_cents'], to_cents('1500'))
+        self.assertIsNone(debit_row['credit_cents'])
+        self.assertIn('Payout to Pay Agent', debit_row['particulars'])
+        self.assertEqual(page.context['trust_debit_cents'], to_cents('1500'))
+
+    def test_an_undated_payout_is_saved_but_not_counted(self):
+        self._deposit('5000', '2026-05-02')
+        response = self._payout(amount='1500', paid_to='Pay Agent')
+        self.assertEqual(response.status_code, 302)
+        payout = self.file.trust_payouts.get()
+        self.assertFalse(payout.is_posted)
+        page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('5000'))
+        self.assertContains(page, 'Not counted yet')
+
+    def test_a_zero_or_negative_payout_is_rejected(self):
+        for amount in ('0', '-100'):
+            response = self._payout(amount=amount, paid_to='Pay Agent', date_paid='2026-05-05')
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, 'must be greater than zero')
+        self.assertEqual(self.file.trust_payouts.count(), 0)
+
+    def test_a_payout_may_overdraw_and_is_flagged(self):
+        self._deposit('1000', '2026-05-02')
+        self._payout(amount='2500', paid_to='Pay Agent', date_paid='2026-05-05')
+        page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('-1500'))
+        self.assertContains(page, 'DR — needs review')
+
+    def test_a_posted_payout_is_locked_against_edit_and_delete(self):
+        self._payout(amount='1500', paid_to='Pay Agent', date_paid='2026-05-05')
+        payout = self.file.trust_payouts.get()
+
+        edit_page = self.client.get(f'/files/{self.file.pk}/?tab=trust&payout={payout.pk}')
+        self.assertIsNone(edit_page.context['trust_payout_form'])
+
+        self.client.post(f'/files/{self.file.pk}/trust/payout/', {
+            'payout': payout.pk, 'amount': '1', 'paid_to': 'Changed',
+            'date_paid': '2026-05-06', 'reference': '', 'notes': '',
+        })
+        payout.refresh_from_db()
+        self.assertEqual(payout.amount_cents, to_cents('1500'))
+
+        self.client.post(f'/files/{self.file.pk}/trust/payout/{payout.pk}/delete/')
+        self.assertTrue(self.file.trust_payouts.filter(pk=payout.pk).exists())
+
+    def test_an_unposted_payout_can_be_edited_and_removed(self):
+        self._payout(amount='1500', paid_to='Pay Agent')
+        payout = self.file.trust_payouts.get()
+        edit_page = self.client.get(f'/files/{self.file.pk}/?tab=trust&payout={payout.pk}')
+        self.assertIsNotNone(edit_page.context['trust_payout_form'])
+
+        self.client.post(f'/files/{self.file.pk}/trust/payout/', {
+            'payout': payout.pk, 'amount': '1750', 'paid_to': 'Pay Agent',
+            'date_paid': '', 'reference': '', 'notes': '',
+        })
+        payout.refresh_from_db()
+        self.assertEqual(payout.amount_cents, to_cents('1750'))
+        self.assertFalse(payout.is_posted)
+
+        self.client.post(f'/files/{self.file.pk}/trust/payout/{payout.pk}/delete/')
+        self.assertFalse(self.file.trust_payouts.filter(pk=payout.pk).exists())
+
+    def test_the_payout_appears_in_the_ledger_report_as_a_debit(self):
+        self._deposit('5000', '2026-05-02')
+        self._payout(amount='1500', paid_to='Pay Agent', date_paid='2026-05-05')
+        page = self.client.get('/reports/trust-account/')
+        self.assertContains(page, 'Payout to Pay Agent')
+        group = next(g for g in page.context['groups'] if g['file'].pk == self.file.pk)
+        debit_row = next(row for row in group['rows'] if row['type_label'] == 'Payout')
+        self.assertEqual(debit_row['debit_cents'], to_cents('1500'))
+        self.assertEqual(group['balance_cents'], to_cents('3500'))
+
+    def test_agents_cannot_record_or_remove_a_payout(self):
+        self._payout(amount='1500', paid_to='Pay Agent', date_paid='2026-05-05')
+        payout = self.file.trust_payouts.get()
+        client = Client()
+        client.force_login(self.agent.user)
+
+        page = client.get(f'/my-files/{self.file.pk}/?tab=trust')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Pay Agent')
+        self.assertNotContains(page, 'Record Payout')
+        self.assertNotContains(
+            page, f'/files/{self.file.pk}/trust/payout/{payout.pk}/delete/',
+        )
+
+        response = client.post(
+            f'/files/{self.file.pk}/trust/payout/', {'amount': '10'},
+        )
+        self.assertRedirects(response, '/admin-login/', fetch_redirect_response=False)
+        response = client.post(
+            f'/files/{self.file.pk}/trust/payout/{payout.pk}/delete/',
+        )
+        self.assertRedirects(response, '/admin-login/', fetch_redirect_response=False)
+        self.assertEqual(self.file.trust_payouts.count(), 1)

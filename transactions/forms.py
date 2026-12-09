@@ -10,7 +10,7 @@ from contacts.models import Contact, FileContact
 from core.money import from_cents, to_cents
 from transactions.models import (
     OutsideBrokeragePayment, TaskTemplate, TaskTemplateItem, TransactionFile,
-    TrustBalancePayment, TrustDeposit, WorkspaceDocument,
+    TrustBalancePayment, TrustDeposit, TrustPayout, WorkspaceDocument,
 )
 
 INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
@@ -511,6 +511,65 @@ class TrustBalancePaymentForm(forms.ModelForm):
         if amount is not None and amount < 0 and not (cleaned.get('notes') or '').strip():
             self.add_error(
                 'notes', 'Give a reason for the adjustment so the history explains it.',
+            )
+        return cleaned
+
+    def save(self, commit=True):
+        record = super().save(commit=False)
+        amount = self.cleaned_data.get('amount')
+        record.amount_cents = to_cents(amount) if amount is not None else None
+        if commit:
+            record.save()
+        return record
+
+
+class TrustPayoutForm(forms.ModelForm):
+    """A confirmed payment out of the file's trust money.
+
+    The amount is the actual amount paid, entered by an administrator. A paid
+    date and a non-zero amount are what make the payout count, and it always
+    reduces the trust balance (a debit).
+    """
+
+    amount = forms.DecimalField(
+        label='Amount', max_digits=14, decimal_places=2, required=False,
+        help_text='The actual amount paid out of trust.',
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
+    )
+
+    class Meta:
+        model = TrustPayout
+        fields = ['amount', 'paid_to', 'date_paid', 'reference', 'notes']
+        widgets = {
+            'paid_to': forms.TextInput(attrs={'class': INPUT}),
+            'date_paid': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'reference': forms.TextInput(attrs={'class': INPUT}),
+            'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+        }
+        labels = {
+            'date_paid': 'Date paid',
+            'notes': 'Reason / description',
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk and self.instance.amount_cents is not None:
+            self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+        self.fields['notes'].help_text = (
+            'Optional. Record why the money was paid out so the trust history '
+            'explains it.'
+        )
+
+    def clean(self):
+        cleaned = super().clean()
+        amount = cleaned.get('amount')
+        if amount is None:
+            self.add_error('amount', 'Enter the amount.')
+        elif amount <= 0:
+            self.add_error(
+                'amount',
+                'The payout amount must be greater than zero. Record a negative '
+                'amount as an adjustment instead.',
             )
         return cleaned
 

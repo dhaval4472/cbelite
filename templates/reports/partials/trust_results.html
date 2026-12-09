@@ -14,7 +14,7 @@
       </div>
       <div class="card p-4 col-span-2 lg:col-span-1">
         <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Total trust held</p>
-        <p class="text-2xl font-semibold num mt-2 text-accent">{{ total_balance_cents|money }}</p>
+        <p class="text-2xl font-semibold num mt-2 text-accent">{{ total_balance_cents|money_signed }}</p>
         <p class="text-[11px] text-ink-3 mt-1">Sum of the current balances below</p>
       </div>
     </section>
@@ -42,7 +42,7 @@
             </div>
             <div class="text-right shrink-0">
               <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Current trust balance</p>
-              <p class="num text-lg font-semibold text-accent">{{ group.balance_cents|money }}</p>
+              <p class="num text-lg font-semibold text-accent">{{ group.balance_cents|money_signed }}</p>
             </div>
           </header>
 
@@ -62,7 +62,7 @@
                     <td class="font-medium">{{ row.particulars }}</td>
                     <td class="text-right num text-ink-3">{{ row.debit_cents|money }}</td>
                     <td class="text-right num font-semibold text-emerald-700">{{ row.credit_cents|money }}</td>
-                    <td class="text-right num font-semibold">{{ row.balance_cents|money }}</td>
+                    <td class="text-right num font-semibold">{{ row.balance_cents|money_signed }}</td>
                   </tr>
                 {% endfor %}
               </tbody>
@@ -85,7 +85,7 @@
                   </div>
                   <div class="text-right">
                     <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust balance</p>
-                    <p class="num mt-1 font-semibold">{{ row.balance_cents|money }}</p>
+                    <p class="num mt-1 font-semibold">{{ row.balance_cents|money_signed }}</p>
                   </div>
                 </div>
               </li>

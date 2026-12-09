@@ -5,7 +5,7 @@
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
     <h1 class="text-2xl font-semibold tracking-tight">Trust Ledger by Trade</h1>
-    <p class="text-sm text-ink-2 mt-1.5">The detailed trust ledger for each file. Credits come from the trust cheque deposit recorded on the file.</p>
+    <p class="text-sm text-ink-2 mt-1.5">The detailed trust ledger for each file. Dated trust entries are credits, adjustments and confirmed payouts are debits, and the running balance follows the same entries as the Trust tab.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'trust_trial_balance' %}" class="btn btn-secondary">
@@ -18,7 +18,7 @@
   <span class="material-symbols-outlined text-[18px] mt-0.5">edit_note</span>
   <div>
     <p class="font-semibold">Draft — incomplete trust activity</p>
-    <p class="mt-0.5">An administrator-recorded adjustment shows as DR. Withdrawals paid out of the trust account and verified opening balances are still not recorded, so the report is not a complete picture of the account.</p>
+    <p class="mt-0.5">Adjustments and confirmed payouts show as DR. Verified opening balances, and any withdrawal not recorded as a payout or adjustment, are still not captured, so the report is not a complete picture of the account.</p>
   </div>
 </div>
 

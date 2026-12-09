@@ -73,7 +73,7 @@
           <td>
             {{ row.address }}{% if row.city %}, {{ row.city }}{% endif %}
           </td>
-          <td class="text-right num font-semibold whitespace-nowrap {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money }}</td>
+          <td class="text-right num font-semibold whitespace-nowrap {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money_signed }}</td>
           <td class="text-right font-semibold">{{ row.balance_type }}</td>
         </tr>
       {% empty %}

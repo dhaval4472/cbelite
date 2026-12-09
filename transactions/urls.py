@@ -20,6 +20,11 @@ urlpatterns = [
         '<int:pk>/trust/balance/<int:payment_pk>/delete/',
         views.trust_balance_delete, name='trust_balance_delete',
     ),
+    path('<int:pk>/trust/payout/', views.trust_payout_save, name='trust_payout_save'),
+    path(
+        '<int:pk>/trust/payout/<int:payout_pk>/delete/',
+        views.trust_payout_delete, name='trust_payout_delete',
+    ),
     path(
         '<int:pk>/trust/outside-brokerage/',
         views.trust_outside_brokerage_save, name='trust_outside_brokerage_save',
