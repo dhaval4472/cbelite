@@ -6,7 +6,10 @@ from django.apps import apps
 from django.test import Client, TestCase
 
 from core.money import to_cents
-from tests.helpers import create_admin, create_agent, create_file
+from tests.helpers import (
+    create_admin, create_agent, create_file, file_form_payload,
+)
+from transactions.models import TransactionFile
 
 
 class TrustTabTests(TestCase):
@@ -235,3 +238,115 @@ class TrustTabTests(TestCase):
         self.assertEqual(self.client.get(f'/files/{self.file.pk}/?tab=billing').status_code, 200)
         self.assertEqual(self.client.get('/reports/trust-account/').status_code, 200)
         self.assertEqual(self.client.get('/reports/trial-balance/').status_code, 200)
+
+
+class OpeningTrustDepositTests(TestCase):
+    """Current Trust is the deposited value from file creation plus later trust."""
+
+    def setUp(self):
+        self.admin = create_admin()
+        self.agent = create_agent('opening@cbelite.ca', first='Open', last='Agent')
+        self.client.force_login(self.admin)
+
+    def _create_file(self, **extra):
+        payload = file_form_payload(
+            self.agent, address='30 Opening Street', representation='seller',
+            cheque_amount='5000', date_cheque_received='2026-04-01',
+            date_cheque_deposited='2026-04-03', **extra,
+        )
+        response = self.client.post('/files/add/', payload)
+        self.assertEqual(response.status_code, 302)
+        return TransactionFile.objects.get(pk=response.url.split('/files/')[1].split('/')[0])
+
+    def test_creating_a_file_records_the_cheque_as_the_opening_deposit(self):
+        file = self._create_file()
+        deposit = file.trust_deposits.get()
+        self.assertTrue(deposit.is_opening)
+        self.assertEqual(deposit.amount_cents, to_cents('5000'))
+        self.assertEqual(deposit.date_received, date(2026, 4, 1))
+        self.assertEqual(deposit.date_deposited, date(2026, 4, 3))
+        self.assertTrue(deposit.counts_as_credit)
+
+    def test_current_trust_shows_the_deposited_value_from_file_creation(self):
+        file = self._create_file()
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('5000'))
+        self.assertEqual(page.context['trust_breakdown']['opening_cents'], to_cents('5000'))
+        self.assertEqual(page.context['trust_breakdown']['additional_cents'], 0)
+        self.assertContains(page, 'Deposited when the file was created')
+        self.assertContains(page, 'Opening deposit')
+
+    def test_further_trust_received_is_added_on_top_of_the_opening_deposit(self):
+        file = self._create_file()
+        self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'amount': '1250.50', 'date_received': '2026-04-10',
+            'date_deposited': '2026-04-11', 'deposited': 'on',
+            'reference': 'CHQ-8891', 'notes': '',
+        })
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('6250.50'))
+        breakdown = page.context['trust_breakdown']
+        self.assertEqual(breakdown['opening_cents'], to_cents('5000'))
+        self.assertEqual(breakdown['additional_cents'], to_cents('1250.50'))
+        self.assertEqual(breakdown['additional_count'], 1)
+
+    def test_an_entry_records_the_date_received_and_the_date_deposited(self):
+        file = self._create_file()
+        self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'amount': '750', 'date_received': '2026-04-20',
+            'date_deposited': '2026-04-22', 'deposited': 'on',
+            'reference': '', 'notes': '',
+        })
+        entry = file.trust_deposits.exclude(is_opening=True).get()
+        self.assertEqual(entry.date_received, date(2026, 4, 20))
+        self.assertEqual(entry.date_deposited, date(2026, 4, 22))
+        self.assertFalse(entry.is_opening)
+
+    def test_an_undeposited_entry_does_not_raise_current_trust(self):
+        file = self._create_file()
+        self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'amount': '750', 'date_received': '2026-04-20',
+            'date_deposited': '', 'reference': '', 'notes': '',
+        })
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('5000'))
+        self.assertEqual(page.context['trust_breakdown']['additional_cents'], 0)
+
+    def test_the_add_control_is_shown_to_admins_and_hidden_from_agents(self):
+        file = self._create_file()
+        self.assertContains(
+            self.client.get(f'/files/{file.pk}/?tab=trust'), 'Add a trust entry',
+        )
+
+        client = Client()
+        client.force_login(self.agent.user)
+        page = client.get(f'/my-files/{file.pk}/?tab=trust')
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'Add a trust entry')
+
+    def test_posted_opening_deposit_is_not_rewritten_by_a_later_file_edit(self):
+        file = self._create_file()
+        deposit = file.trust_deposits.get()
+        self.client.post(f'/files/{file.pk}/edit/', file_form_payload(
+            self.agent, address='30 Opening Street', representation='seller',
+            cheque_amount='9000', date_cheque_received='2026-04-01',
+            date_cheque_deposited='2026-04-03',
+        ))
+        deposit.refresh_from_db()
+        self.assertEqual(deposit.amount_cents, to_cents('5000'))
+        self.assertTrue(deposit.counts_as_credit)
+
+    def test_the_opening_deposit_is_not_counted_twice_in_the_history(self):
+        file = self._create_file()
+        rows = self.client.get(f'/files/{file.pk}/?tab=trust').context['trust_rows']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['credit_cents'], to_cents('5000'))
+
+    def test_a_file_without_a_cheque_has_no_opening_deposit(self):
+        payload = file_form_payload(self.agent, address='31 No Cheque Street')
+        response = self.client.post('/files/add/', payload)
+        file = TransactionFile.objects.get(pk=response.url.split('/files/')[1].split('/')[0])
+        self.assertEqual(file.trust_deposits.count(), 0)
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], 0)
+        self.assertEqual(page.context['trust_breakdown']['opening_cents'], 0)

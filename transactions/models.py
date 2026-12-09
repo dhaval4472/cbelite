@@ -213,6 +213,10 @@ class TrustDeposit(models.Model):
     deposited = models.BooleanField(default=False)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
+    # The opening deposit: the trust cheque entered when the file was created.
+    # Any further trust received is a separate row, so Current Trust is the
+    # opening deposited value plus the additional deposits.
+    is_opening = models.BooleanField(default=False)
     # Set only by the data migration that imported the original single record.
     legacy_imported = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -223,6 +227,11 @@ class TrustDeposit(models.Model):
 
     def __str__(self):
         return f'{self.file.file_number} · trust deposit #{self.pk}'
+
+    @property
+    def is_posted(self):
+        """True once this entry is part of the confirmed trust history."""
+        return self.counts_as_credit
 
     @property
     def counts_as_credit(self):

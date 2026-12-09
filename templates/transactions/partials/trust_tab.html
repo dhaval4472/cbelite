@@ -5,12 +5,48 @@
     <div class="card p-5">
       <div class="flex items-center justify-between gap-3">
         <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Current Trust</p>
-        {% if trust_current_cents < 0 %}<span class="badge badge-void">DR — needs review</span>{% elif trust_rows %}<span class="badge badge-active">Recorded</span>{% else %}<span class="badge badge-neutral">No transactions</span>{% endif %}
+        <div class="flex items-center gap-2">
+          {% if trust_current_cents < 0 %}<span class="badge badge-void">DR — needs review</span>{% elif trust_rows %}<span class="badge badge-active">Recorded</span>{% else %}<span class="badge badge-neutral">No transactions</span>{% endif %}
+          {% if not read_only %}
+            <a href="?tab=trust&amp;deposit=add#trust-entry" class="w-7 h-7 rounded-full bg-accent text-white grid place-items-center hover:bg-accent-dark transition-colors" title="Add a trust entry" aria-label="Add a trust entry">
+              <span class="material-symbols-outlined text-[18px] leading-none">add</span>
+            </a>
+          {% endif %}
+        </div>
       </div>
       <p class="text-2xl font-semibold num mt-2 {% if trust_current_cents < 0 %}text-rose-700{% endif %}">{{ trust_current_cents|money }}</p>
       <p class="text-xs text-ink-2 mt-1">
         Confirmed credits {{ trust_credit_cents|money }}{% if trust_debit_cents %} minus recorded debits {{ trust_debit_cents|money }}{% endif %}.
       </p>
+
+      <dl class="mt-3 pt-3 border-t border-line space-y-1.5">
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-[11px] text-ink-3">Deposited when the file was created</dt>
+          <dd class="text-xs font-semibold num">{{ trust_breakdown.opening_cents|money }}</dd>
+        </div>
+        {% if trust_breakdown.opening %}
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-[11px] text-ink-3">Received {{ trust_breakdown.opening.date_received|date:'M j, Y'|default:'—' }} · deposited {{ trust_breakdown.opening.date_deposited|date:'M j, Y'|default:'not deposited' }}</dt>
+            <dd></dd>
+          </div>
+        {% endif %}
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-[11px] text-ink-3">Trust received since{% if trust_breakdown.additional_count %} ({{ trust_breakdown.additional_count }} entr{{ trust_breakdown.additional_count|pluralize:"y,ies" }}){% endif %}</dt>
+          <dd class="text-xs font-semibold num">{{ trust_breakdown.additional_cents|money }}</dd>
+        </div>
+        {% if trust_breakdown.balance_payments_cents %}
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-[11px] text-ink-3">Balance received payments</dt>
+            <dd class="text-xs font-semibold num">{{ trust_breakdown.balance_payments_cents|money }}</dd>
+          </div>
+        {% endif %}
+      </dl>
+
+      {% if not read_only %}
+        <p class="text-[11px] text-ink-3 mt-3">
+          Use the <span class="material-symbols-outlined text-[13px] align-middle">add</span> button to record more trust received. Enter the date received and the date deposited for each entry.
+        </p>
+      {% endif %}
       <p class="text-[11px] text-ink-3 mt-2">
         This is the balance recorded in this system from confirmed deposits. It is <span class="font-semibold">not a verified bank balance</span>.
       </p>
@@ -80,9 +116,9 @@
   {% endif %}
 
   {# ---------- 2. Deposit ---------- #}
-  <section class="card overflow-hidden" aria-label="Trust deposits">
+  <section class="card overflow-hidden" aria-label="Trust deposits" id="trust-entry">
     <div class="card-head">
-      <div><h2 class="section-title">Deposit</h2><p class="section-hint">Trust cheques or deposits received for this file. A cheque counts as a credit only once it is marked deposited with an amount and deposit date.</p></div>
+      <div><h2 class="section-title">Deposit</h2><p class="section-hint">Trust cheques or deposits received for this file. The first row is the cheque entered when the file was created; any further trust received is added on top of it. A cheque counts as a credit only once it is marked deposited with an amount and deposit date.</p></div>
       {% if not read_only %}<a href="?tab=trust&amp;deposit=add" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">add</span>Add Deposit</a>{% endif %}
     </div>
 
@@ -116,7 +152,10 @@
           <tbody>
             {% for deposit in trust_deposits %}
               <tr>
-                <td class="num font-semibold">{{ deposit.amount_cents|money }}</td>
+                <td class="num font-semibold">
+                  {{ deposit.amount_cents|money }}
+                  {% if deposit.is_opening %}<span class="block text-[10px] font-bold uppercase tracking-wide text-accent">Opening deposit</span>{% endif %}
+                </td>
                 <td>{{ deposit.date_received|date:'M j, Y'|default:'Not entered' }}</td>
                 <td>{{ deposit.date_deposited|date:'M j, Y'|default:'Not entered' }}</td>
                 <td>

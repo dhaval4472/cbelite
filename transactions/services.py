@@ -225,6 +225,97 @@ def pending_trust_amount_cents(transaction_file) -> int:
     return total
 
 
+def sync_opening_trust_deposit(transaction_file, actor=None):
+    """Keep the opening trust deposit in step with the file's trust record.
+
+    The amount and the received/deposited dates entered when the file was
+    created are the opening trust credit. This keeps one dedicated deposit row
+    in step with them so the Trust tab lists that deposited value and any
+    further trust received can be added on top of it.
+
+    A row that is already posted history is never rewritten: posted entries
+    are locked, and a correction needs the workflow that is still to be agreed
+    with the broker and accountant.
+    """
+    from transactions.models import TrustDeposit
+
+    amount_cents = transaction_file.trust_balance_cents
+    opening = transaction_file.trust_deposits.filter(is_opening=True).first()
+    if opening is not None:
+        if opening.counts_as_credit:
+            return opening
+        opening.amount_cents = amount_cents
+        opening.date_received = transaction_file.date_cheque_received
+        opening.date_deposited = transaction_file.date_cheque_deposited
+        opening.deposited = bool(
+            amount_cents and amount_cents > 0
+            and transaction_file.date_cheque_deposited
+        )
+        opening.save(update_fields=[
+            'amount_cents', 'date_received', 'date_deposited', 'deposited', 'updated_at',
+        ])
+        return opening
+
+    if not amount_cents or amount_cents <= 0:
+        return None
+    return TrustDeposit.objects.create(
+        file=transaction_file,
+        amount_cents=amount_cents,
+        date_received=transaction_file.date_cheque_received,
+        date_deposited=transaction_file.date_cheque_deposited,
+        deposited=bool(transaction_file.date_cheque_deposited),
+        is_opening=True,
+    )
+
+
+def trust_opening_breakdown(transaction_file) -> dict:
+    """Split the recorded trust into the opening deposit and later entries.
+
+    ``opening`` is the cheque entered when the file was created. Everything
+    else counted as credit is trust received afterwards, so the two add up to
+    the same Current Trust figure shown on the tab.
+    """
+    deposits = list(transaction_file.trust_deposits.all())
+    opening = next((item for item in deposits if item.is_opening), None)
+    if opening is None:
+        opening = next((item for item in deposits if item.legacy_imported), None)
+    if opening is None:
+        credited = [item for item in deposits if item.counts_as_credit]
+        if credited:
+            opening = min(credited, key=lambda item: (item.date_deposited, item.pk))
+
+    opening_cents = 0
+    additional_cents = 0
+    additional_count = 0
+    for deposit in deposits:
+        if not deposit.counts_as_credit:
+            continue
+        if opening is not None and deposit.pk == opening.pk:
+            opening_cents += deposit.amount_cents
+        else:
+            additional_cents += deposit.amount_cents
+            additional_count += 1
+
+    # A file whose opening deposit is still only on the file record has no
+    # deposit row yet; show the recorded value so the card never understates it.
+    if opening is None and not deposits:
+        recorded = transaction_file.trust_balance_cents or 0
+        if recorded > 0 and transaction_file.date_cheque_deposited:
+            opening_cents = recorded
+
+    payments_cents = sum(
+        payment.amount_cents for payment in transaction_file.trust_balance_payments.all()
+        if payment.counts_as_credit
+    )
+    return {
+        'opening': opening,
+        'opening_cents': opening_cents,
+        'additional_cents': additional_cents,
+        'additional_count': additional_count,
+        'balance_payments_cents': payments_cents,
+    }
+
+
 def balance_type(balance_cents) -> str:
     """CR for a positive trust balance, DR for an overdrawn one, dash for zero."""
     if balance_cents > 0:

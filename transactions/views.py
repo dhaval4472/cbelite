@@ -39,8 +39,8 @@ from transactions.models import (
 )
 from transactions.services import (
     allocate_file_number, apply_task_template, files_for_user,
-    record_workspace_event, trust_transactions, workspace_participants,
-    workspace_task_progress,
+    record_workspace_event, sync_opening_trust_deposit, trust_opening_breakdown,
+    trust_transactions, workspace_participants, workspace_task_progress,
 )
 
 
@@ -205,6 +205,7 @@ def file_create(request):
                 file.save()
                 ensure_billing_sides(file)
                 sync_agent_contacts(file, actor=request.user)
+                sync_opening_trust_deposit(file, actor=request.user)
                 AuditLog.record(request.user, 'File created', 'TransactionFile', file.pk,
                                 f'{file.file_number} — {file.address}')
         except IntegrityError:
@@ -229,6 +230,7 @@ def file_edit(request, pk):
             file = form.save()
             changed_sides = ensure_billing_sides(file)
             sync_agent_contacts(file, actor=request.user)
+            sync_opening_trust_deposit(file, actor=request.user)
             if changed_sides and billing_accessible(file):
                 refresh_file_commission(file, actor=request.user)
             AuditLog.record(request.user, 'File updated', 'TransactionFile', file.pk,
@@ -626,6 +628,7 @@ def _detail_context(request, file, read_only):
         'trust_editing': request.GET.get('trust_edit') == '1' and not read_only,
         'trust_rows': trust_rows,
         'trust_current_cents': trust_current_cents,
+        'trust_breakdown': trust_opening_breakdown(file),
         'trust_net_cents': billing_totals['total_cents'] - trust_current_cents,
         'trust_credit_cents': sum(row['credit_cents'] or 0 for row in trust_rows),
         'trust_debit_cents': sum(row['debit_cents'] or 0 for row in trust_rows),
