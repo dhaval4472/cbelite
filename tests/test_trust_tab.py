@@ -302,6 +302,48 @@ class OpeningTrustDepositTests(TestCase):
         self.assertEqual(entry.date_deposited, date(2026, 4, 22))
         self.assertFalse(entry.is_opening)
 
+    def test_a_deposit_date_alone_merges_the_entry_into_current_trust(self):
+        """The deposit date is the confirmation; the checkbox must not be a trap."""
+        file = self._create_file()
+        self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'amount': '2000', 'date_received': '2026-04-10',
+            'date_deposited': '2026-04-11', 'reference': '', 'notes': '',
+        })
+        entry = file.trust_deposits.exclude(is_opening=True).get()
+        self.assertTrue(entry.deposited)
+        self.assertTrue(entry.counts_as_credit)
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('7000'))
+        self.assertEqual(page.context['trust_breakdown']['additional_cents'], to_cents('2000'))
+
+    def test_entries_merge_into_current_trust_one_after_another(self):
+        file = self._create_file()
+        for amount, received, deposited in (
+            ('1000', '2026-04-10', '2026-04-11'),
+            ('2500.50', '2026-04-12', '2026-04-13'),
+            ('99.99', '2026-04-14', '2026-04-15'),
+        ):
+            self.client.post(f'/files/{file.pk}/trust/deposit/', {
+                'amount': amount, 'date_received': received,
+                'date_deposited': deposited, 'reference': '', 'notes': '',
+            })
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('8600.49'))
+        breakdown = page.context['trust_breakdown']
+        self.assertEqual(breakdown['opening_cents'], to_cents('5000'))
+        self.assertEqual(breakdown['additional_cents'], to_cents('3600.49'))
+        self.assertEqual(breakdown['additional_count'], 3)
+
+    def test_a_balance_payment_with_a_deposit_date_also_merges(self):
+        file = self._create_file()
+        self.client.post(f'/files/{file.pk}/trust/balance/', {
+            'amount': '500', 'received_from': 'Doe Law',
+            'date_received': '2026-04-20', 'date_deposited': '2026-04-21',
+            'reference': '', 'notes': '',
+        })
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('5500'))
+
     def test_an_undeposited_entry_does_not_raise_current_trust(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
@@ -350,3 +392,15 @@ class OpeningTrustDepositTests(TestCase):
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         self.assertEqual(page.context['trust_current_cents'], 0)
         self.assertEqual(page.context['trust_breakdown']['opening_cents'], 0)
+
+    def test_ticking_deposited_without_a_deposit_date_is_still_rejected(self):
+        file = self._create_file()
+        response = self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'amount': '750', 'date_received': '2026-04-20',
+            'date_deposited': '', 'deposited': 'on', 'reference': '', 'notes': '',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Enter the date deposited')
+        self.assertEqual(
+            file.trust_deposits.exclude(is_opening=True).count(), 0,
+        )

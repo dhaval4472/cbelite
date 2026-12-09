@@ -409,8 +409,12 @@ class TrustDepositForm(forms.ModelForm):
         fields = ['amount', 'date_received', 'date_deposited', 'deposited', 'reference', 'notes']
         widgets = {
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'date_deposited': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'deposited': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'date_deposited': forms.DateInput(
+                attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
+            ),
+            'deposited': forms.CheckboxInput(
+                attrs={'class': 'w-4 h-4 accent-accent', 'data-trust-deposited': 'true'},
+            ),
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
         }
@@ -430,6 +434,12 @@ class TrustDepositForm(forms.ModelForm):
         amount = cleaned.get('amount')
         if amount is not None and amount < 0:
             self.add_error('amount', 'The amount cannot be negative.')
+        # Entering the date deposited is the explicit confirmation that the
+        # cheque is in trust, so the Deposited box follows it. Without this an
+        # entry with an amount and both dates would sit in the list and never
+        # reach Current Trust, which is the merged figure the file shows.
+        if cleaned.get('date_deposited') and amount is not None and amount > 0:
+            cleaned['deposited'] = True
         if cleaned.get('deposited'):
             if amount is None or amount <= 0:
                 self.add_error('amount', 'Enter a positive amount before marking this deposit deposited.')
@@ -463,8 +473,12 @@ class TrustBalancePaymentForm(forms.ModelForm):
         widgets = {
             'received_from': forms.TextInput(attrs={'class': INPUT}),
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'date_deposited': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'deposited': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'date_deposited': forms.DateInput(
+                attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
+            ),
+            'deposited': forms.CheckboxInput(
+                attrs={'class': 'w-4 h-4 accent-accent', 'data-trust-deposited': 'true'},
+            ),
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
         }
@@ -484,6 +498,10 @@ class TrustBalancePaymentForm(forms.ModelForm):
         amount = cleaned.get('amount')
         if amount is not None and amount < 0:
             self.add_error('amount', 'The amount cannot be negative.')
+        # The deposit date confirms the payment, so the Deposited box follows
+        # it. This keeps Balance Received consistent with the Deposit list.
+        if cleaned.get('date_deposited') and amount is not None and amount > 0:
+            cleaned['deposited'] = True
         if cleaned.get('deposited'):
             if amount is None or amount <= 0:
                 self.add_error('amount', 'Enter a positive amount before marking this payment deposited.')

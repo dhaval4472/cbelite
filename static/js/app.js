@@ -552,6 +552,23 @@
       if (ids.length) control.setAttribute('aria-describedby', ids.join(' '));
     });
 
+    // Trust entries: a deposit date confirms the cheque, so the Deposited box
+    // follows it. The server applies the same rule, so the box is only a
+    // visible confirmation of what is saved.
+    document.querySelectorAll('[data-trust-deposit-form]').forEach(function (form) {
+      var dateDeposited = form.querySelector('[data-trust-date-deposited]');
+      var deposited = form.querySelector('[data-trust-deposited]');
+      if (!dateDeposited || !deposited) return;
+      function syncDeposited() {
+        if (dateDeposited.value) {
+          deposited.checked = true;
+        }
+      }
+      dateDeposited.addEventListener('change', syncDeposited);
+      dateDeposited.addEventListener('input', syncDeposited);
+      syncDeposited();
+    });
+
     // Unsaved-change tracking with one warning per page.
     var hasUnsavedChanges = false;
     document.querySelectorAll('[data-dirty-form]').forEach(function (form) {

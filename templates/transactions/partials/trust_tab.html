@@ -40,6 +40,10 @@
             <dd class="text-xs font-semibold num">{{ trust_breakdown.balance_payments_cents|money }}</dd>
           </div>
         {% endif %}
+        <div class="flex items-baseline justify-between gap-3 pt-2 mt-1 border-t border-line">
+          <dt class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Current Trust</dt>
+          <dd class="text-sm font-bold num">{{ trust_current_cents|money }}</dd>
+        </div>
       </dl>
 
       {% if not read_only %}
@@ -125,17 +129,24 @@
     {% if trust_deposit_form %}
       <div class="card-body border-b border-line bg-inset">
         {% for error in trust_deposit_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-        <form method="post" action="{% url 'trust_deposit_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4">
+        <form method="post" action="{% url 'trust_deposit_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4" data-trust-deposit-form>
           {% csrf_token %}
           {% if trust_deposit_editing and trust_deposit_editing != 'add' %}<input type="hidden" name="deposit" value="{{ trust_deposit_editing }}">{% endif %}
           <div>{% include 'components/form_field.html' with field=trust_deposit_form.amount %}</div>
           <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_received %}</div>
-          <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_deposited %}</div>
+          <div class="min-w-0">
+            <label class="field-label" for="{{ trust_deposit_form.date_deposited.id_for_label }}">{{ trust_deposit_form.date_deposited.label }}</label>
+            {{ trust_deposit_form.date_deposited }}
+            {% for error in trust_deposit_form.date_deposited.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+          </div>
           <div>{% include 'components/form_field.html' with field=trust_deposit_form.reference %}</div>
           <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_deposit_form.notes %}</div>
           <div class="md:col-span-3 flex items-center gap-3">
-            {% include 'components/form_field.html' with field=trust_deposit_form.deposited %}
-            <span class="field-hint">Checking this confirms the cheque is in trust. It becomes part of the posted history and can no longer be edited here.</span>
+            <div class="min-w-0">
+              <label class="field-label" for="{{ trust_deposit_form.deposited.id_for_label }}">{{ trust_deposit_form.deposited.label }}</label>
+              {{ trust_deposit_form.deposited }}
+            </div>
+            <span class="field-hint">Entering the date deposited confirms the cheque is in trust and adds it to Current Trust straight away. Ticking this box does the same. Once confirmed it becomes part of the posted history and can no longer be edited here.</span>
           </div>
           <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
             <a href="?tab=trust" class="btn btn-secondary">Cancel</a>
@@ -160,8 +171,9 @@
                 <td>{{ deposit.date_deposited|date:'M j, Y'|default:'Not entered' }}</td>
                 <td>
                   {% if deposit.counts_as_credit %}<span class="badge badge-active">Deposited</span>
-                  {% elif deposit.deposited %}<span class="badge badge-pending">Needs a date or amount</span>
-                  {% else %}<span class="badge badge-neutral">Not deposited</span>{% endif %}
+                  {% elif deposit.date_deposited %}<span class="badge badge-pending">Amount not entered</span>
+                  {% elif deposit.amount_cents %}<span class="badge badge-neutral">Not deposited yet</span>
+                  {% else %}<span class="badge badge-neutral">Nothing entered</span>{% endif %}
                 </td>
                 <td class="text-ink-2">{{ deposit.reference|default:'—' }}</td>
                 <td class="text-right">
@@ -195,7 +207,7 @@
     {% if trust_balance_form %}
       <div class="card-body border-b border-line bg-inset">
         {% for error in trust_balance_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-        <form method="post" action="{% url 'trust_balance_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4">
+        <form method="post" action="{% url 'trust_balance_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4" data-trust-deposit-form>
           {% csrf_token %}
           {% if trust_balance_editing and trust_balance_editing != 'add' %}<input type="hidden" name="payment" value="{{ trust_balance_editing }}">{% endif %}
           <div>{% include 'components/form_field.html' with field=trust_balance_form.amount %}</div>
@@ -226,8 +238,9 @@
                 <td>{{ payment.date_deposited|date:'M j, Y'|default:'Not entered' }}</td>
                 <td>
                   {% if payment.counts_as_credit %}<span class="badge badge-active">Deposited</span>
-                  {% elif payment.deposited %}<span class="badge badge-pending">Needs a date or amount</span>
-                  {% else %}<span class="badge badge-neutral">Not deposited</span>{% endif %}
+                  {% elif payment.date_deposited %}<span class="badge badge-pending">Amount not entered</span>
+                  {% elif payment.amount_cents %}<span class="badge badge-neutral">Not deposited yet</span>
+                  {% else %}<span class="badge badge-neutral">Nothing entered</span>{% endif %}
                 </td>
                 <td class="text-ink-2">{{ payment.reference|default:'—' }}</td>
                 <td class="text-right">
