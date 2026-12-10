@@ -40,7 +40,7 @@
     </div>
     <div class="card-body">
       {% if due_ledger.rows %}
-        <div class="overflow-x-auto">
+        <div class="hidden overflow-x-auto md:block">
           <table class="data-table min-w-[560px]">
             <thead><tr><th>Month</th><th class="text-right">Due</th><th class="text-right">Paid</th><th class="text-right">Remaining</th><th>Status</th></tr></thead>
             <tbody>
@@ -59,6 +59,23 @@
               {% endfor %}
             </tbody>
           </table>
+        </div>
+        <div class="divide-y divide-line md:hidden">
+          {% for row in due_ledger.rows|slice:':6' %}
+            <div class="py-3 first:pt-0 last:pb-0">
+              <div class="flex items-center justify-between gap-3">
+                <p class="text-sm font-semibold">{{ row.due.period|date:'F Y' }}</p>
+                {% if row.status == 'paid' %}<span class="badge badge-active">Paid</span>
+                {% elif row.status == 'part_paid' %}<span class="badge badge-pending">Part paid</span>
+                {% else %}<span class="badge badge-neutral">Unpaid</span>{% endif %}
+              </div>
+              <dl class="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+                <div><dt class="text-ink-3">Due</dt><dd class="num font-semibold">{{ row.amount|cad_amount }}</dd></div>
+                <div><dt class="text-ink-3">Paid</dt><dd class="num font-semibold">{{ row.paid|cad_amount }}</dd></div>
+                <div><dt class="text-ink-3">Remaining</dt><dd class="num font-semibold">{{ row.remaining|cad_amount }}</dd></div>
+              </dl>
+            </div>
+          {% endfor %}
         </div>
       {% else %}
         <div class="text-center py-8">

@@ -8,7 +8,7 @@
 {% endblock %}
 {% block content %}
 <header class="mb-6">
-  <h1 class="text-2xl font-semibold tracking-tight">Billing — {{ file.address }}</h1>
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Billing — {{ file.address }}</h1>
   <p class="text-sm text-ink-2 mt-1.5">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span></p>
   <p class="text-sm text-ink-2 mt-1.5">Enter each side's commission. Totals and the office breakdown update as you type; save to record the draft.</p>
 </header>

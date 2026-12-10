@@ -4,12 +4,16 @@
 
 /* Component layer — transcribed from the preserved Stitch export design system. */
 @layer base {
-  html { -webkit-text-size-adjust: 100%; }
-  body { min-height: 100vh; }
+  html { -webkit-text-size-adjust: 100%; overflow-x: clip; }
+  body { min-height: 100vh; overflow-x: clip; }
   :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
   [hidden] { display: none !important; }
   .num { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
   body.nav-open { overflow: hidden; }
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  details[open] > summary [data-details-chevron] { transform: rotate(180deg); }
+  [data-details-chevron] { transition: transform .16s ease; }
 }
 
 @layer components {
@@ -20,16 +24,55 @@
   .btn-secondary { @apply bg-white text-ink border-line-strong hover:bg-inset; }
   .btn-ghost { @apply bg-transparent text-accent hover:bg-accent-soft; }
   .btn-danger { @apply bg-white text-red-700 border-red-200 hover:bg-red-50; }
+  .btn-danger-solid { @apply bg-red-600 text-white hover:bg-red-700; }
   .btn-sm { @apply min-h-8 px-3 text-xs; }
   .btn-lg { @apply min-h-11 px-5 text-base; }
   .btn-block { @apply w-full; }
   .btn:disabled { @apply opacity-60 cursor-not-allowed; }
+  .btn:not(:disabled):active { transform: translateY(1px); }
 
   .card { @apply bg-white border border-line rounded-lg shadow-card; }
-  .card-head { @apply flex items-center justify-between gap-4 px-5 py-4 border-b border-line; }
+  .card-head { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-5 py-4 border-b border-line; }
   .card-body { @apply p-5; }
   .section-title { @apply text-sm font-bold tracking-wide text-ink; }
   .section-hint { @apply mt-1 text-xs text-ink-2; }
+
+  /* Focused edit surfaces. Native <dialog> keeps focus and Escape handling. */
+  .app-dialog {
+    @apply fixed inset-0 m-auto w-[min(42rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-1.5rem)] p-0 border-0 bg-transparent text-ink;
+  }
+  .app-dialog.is-compact { @apply w-[min(30rem,calc(100vw-1.5rem))]; }
+  .app-dialog::backdrop {
+    background: rgba(15, 23, 42, .58);
+    backdrop-filter: blur(3px);
+  }
+  .app-dialog-panel {
+    @apply flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-xl border border-line bg-white shadow-panel;
+  }
+  .app-dialog-panel.is-wide { @apply w-full; }
+  .app-dialog-head {
+    @apply flex items-start justify-between gap-4 border-b border-line px-5 py-4 bg-inset;
+  }
+  .app-dialog-body { @apply min-h-0 overflow-y-auto p-5; }
+  .app-dialog-foot {
+    @apply flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white px-5 py-3.5;
+  }
+  .app-dialog[open] .app-dialog-panel { animation: dialog-in .16s ease-out; }
+  @keyframes dialog-in {
+    from { opacity: 0; transform: translateY(8px) scale(.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .icon-btn {
+    @apply inline-grid h-9 w-9 shrink-0 place-items-center rounded-md border border-line bg-white text-ink-2 transition-colors hover:bg-inset hover:text-ink;
+  }
+
+  .table-scroll { @apply relative overflow-x-auto; }
+  .table-scroll::after {
+    content: '';
+    @apply pointer-events-none absolute inset-y-0 right-0 w-8;
+    background: linear-gradient(to left, rgba(255,255,255,.92), transparent);
+  }
+  .card > .table-scroll::after { border-radius: 0 0 .375rem 0; }
 
   .badge {
     @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border;
@@ -71,9 +114,15 @@
   .data-table tbody tr:last-child td { @apply border-b-0; }
   .data-table tbody tr:hover { @apply bg-slate-50; }
 
-  .tabs { @apply flex gap-1 border-b border-line mb-5 overflow-x-auto; }
+  .tabs {
+    @apply sticky top-16 z-10 -mx-4 md:-mx-6 mb-5 flex gap-1 overflow-x-auto border-b border-line bg-canvas/95 px-4 backdrop-blur md:px-6;
+    scrollbar-width: thin;
+    scroll-padding-inline: 1rem;
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+  }
   .tab {
-    @apply px-4 py-2.5 text-sm font-semibold text-ink-2 border-b-2 border-transparent whitespace-nowrap hover:text-accent;
+    @apply shrink-0 px-4 py-2.5 text-sm font-semibold text-ink-2 border-b-2 border-transparent whitespace-nowrap transition-colors hover:text-accent;
   }
   .tab-active { @apply text-accent border-accent; }
 
@@ -99,7 +148,9 @@
   .calculation-row {
     @apply flex items-center justify-between gap-4 py-2.5 border-b border-slate-100 text-sm last:border-b-0;
   }
+  .calculation-row > :last-child { @apply shrink-0 text-right; }
   .calculation-output { @apply -mx-5 px-5 bg-inset border-b border-line; }
+  .calculation-output .flex > .num { @apply shrink-0 whitespace-nowrap text-right; }
   .calculation-total { @apply -mx-5 px-5 py-3.5 bg-accent-soft text-blue-900 border-b-0; }
   .settlement-row {
     @apply -mx-5 px-5 py-4 bg-navy-900 text-white border-l-4 border-accent flex items-center justify-between gap-4;
@@ -107,7 +158,11 @@
 
   .htmx-indicator { @apply hidden; }
   .htmx-toast {
-    @apply fixed bottom-4 right-4 z-50 max-w-sm flex items-start gap-2 p-3 rounded-md border bg-white shadow-panel text-xs;
+    @apply fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2 rounded-md border bg-white p-3 text-xs shadow-panel;
+    bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+  @media (max-width: 639px) {
+    .htmx-toast { @apply left-3 right-3 max-w-none; }
   }
 }
 

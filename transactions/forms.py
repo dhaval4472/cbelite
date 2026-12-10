@@ -743,6 +743,7 @@ class ApplyTemplateForm(forms.Form):
     template = forms.ModelChoiceField(
         queryset=TaskTemplate.objects.none(), empty_label='Choose a task template',
         label='Task template',
+        widget=forms.Select(attrs={'class': SELECT}),
     )
 
     def __init__(self, *args, transaction_file=None, **kwargs):

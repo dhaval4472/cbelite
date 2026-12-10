@@ -4,7 +4,7 @@
 {% block breadcrumb %}<span class="font-semibold text-accent">My Profile</span>{% endblock %}
 {% block content %}
 <header class="mb-6">
-  <h1 class="text-2xl font-semibold tracking-tight">My Profile</h1>
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My Profile</h1>
   <p class="text-sm text-ink-2 mt-1.5">Your brokerage profile information. Contact your administrator if any details need to change.</p>
 </header>
 
@@ -116,7 +116,7 @@
     </div>
 
     {% if due_ledger.rows %}
-      <div class="overflow-x-auto">
+      <div class="hidden overflow-x-auto md:block">
         <table class="data-table min-w-[640px]">
           <thead><tr><th>Month</th><th class="text-right">Due</th><th class="text-right">Paid</th><th class="text-right">Remaining</th><th>Status</th><th>Payments received</th></tr></thead>
           <tbody>
@@ -146,6 +146,24 @@
             {% endfor %}
           </tbody>
         </table>
+      </div>
+      <div class="divide-y divide-line md:hidden">
+        {% for row in due_ledger.rows %}
+          <article class="py-3 first:pt-0 last:pb-0">
+            <div class="flex items-center justify-between gap-3">
+              <p class="text-sm font-semibold">{{ row.due.period|date:'F Y' }}</p>
+              {% if row.status == 'paid' %}<span class="badge badge-active">Paid</span>
+              {% elif row.status == 'part_paid' %}<span class="badge badge-pending">Part paid</span>
+              {% else %}<span class="badge badge-neutral">Unpaid</span>{% endif %}
+            </div>
+            <dl class="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+              <div><dt class="text-ink-3">Due</dt><dd class="num font-semibold">{{ row.amount|cad_amount }}</dd></div>
+              <div><dt class="text-ink-3">Paid</dt><dd class="num font-semibold">{{ row.paid|cad_amount }}</dd></div>
+              <div><dt class="text-ink-3">Remaining</dt><dd class="num font-semibold">{{ row.remaining|cad_amount }}</dd></div>
+            </dl>
+            {% if row.payments %}<p class="mt-2 text-[11px] text-ink-3">{% for payment in row.payments %}{{ payment.received_on|date:'d M Y' }} · {{ payment.amount|cad_amount }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>{% endif %}
+          </article>
+        {% endfor %}
       </div>
     {% else %}
       <p class="field-hint">No monthly dues have been recorded for you.</p>

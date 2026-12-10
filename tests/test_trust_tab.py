@@ -396,6 +396,26 @@ class OpeningTrustDepositTests(TestCase):
         self.assertIsNotNone(balance_page.context['trust_balance_form'])
         self.assertContains(balance_page, 'Add a Balance')
 
+    def test_trust_entry_forms_open_in_focused_dialogs(self):
+        file = self._create_file()
+        page = self.client.get(f'/files/{file.pk}/?tab=trust&deposit=add')
+        self.assertContains(page, 'class="app-dialog" data-auto-open')
+        self.assertContains(page, 'form="trust-deposit-form"')
+
+        page = self.client.get(f'/files/{file.pk}/?tab=trust&balance=add')
+        self.assertContains(page, 'class="app-dialog" data-auto-open')
+        self.assertContains(page, 'form="trust-balance-form"')
+
+    def test_outside_brokerage_form_opens_only_when_requested(self):
+        file = self._create_file()
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertContains(page, 'Add record')
+        self.assertNotContains(page, 'id="outside-brokerage-form"')
+
+        page = self.client.get(f'/files/{file.pk}/?tab=trust&outside=1')
+        self.assertContains(page, 'id="outside-brokerage-form"')
+        self.assertContains(page, 'class="app-dialog" data-auto-open')
+
     def test_the_separate_deposit_and_balance_sections_are_gone(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {

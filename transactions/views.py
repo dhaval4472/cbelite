@@ -794,8 +794,7 @@ def _detail_context(request, file, read_only):
                 payout_editing = str(existing.pk)
 
     outside_editing = (
-        not read_only
-        and (request.GET.get('outside') == '1' or outside is None)
+        not read_only and request.GET.get('outside') == '1'
     )
     outside_form = (
         OutsideBrokerageForm(instance=outside, transaction_file=file)

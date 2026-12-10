@@ -20,7 +20,7 @@
       </select>
     {% endif %}
     {% if date_fields %}
-      <details class="relative" {% if has_date_filter or date_error %}open{% endif %}>
+      <details class="relative" data-close-on-outside {% if has_date_filter or date_error %}open{% endif %}>
         <summary class="btn btn-secondary cursor-pointer list-none select-none">
           <span class="material-symbols-outlined text-[18px]">filter_list</span>
           Filters{% if has_date_filter %} <span class="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white text-[10px] font-bold">1</span>{% endif %}

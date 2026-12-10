@@ -73,6 +73,229 @@
     if (mobileQuery && mobileQuery.addEventListener) mobileQuery.addEventListener('change', handleViewportChange);
     else window.addEventListener('resize', handleViewportChange);
 
+    // Focused edit dialogs. Native <dialog> gives Escape handling and focus
+    // containment; the page behind keeps its scroll position instead of
+    // jumping to the top when a query-param form is opened.
+    var scrollKey = 'cb-elite:scroll-y';
+    var confirmDialog = document.getElementById('app-confirm-dialog');
+    var pendingConfirmControl = null;
+    var scrollLock = { count: 0, y: 0, paddingRight: '' };
+
+    function rememberScroll() {
+      var y = scrollLock.count ? scrollLock.y : window.scrollY;
+      try { sessionStorage.setItem(scrollKey, String(y)); } catch (error) { /* private mode */ }
+    }
+
+    function lockBodyScroll() {
+      if (scrollLock.count === 0) {
+        scrollLock.y = window.scrollY;
+        scrollLock.paddingRight = document.body.style.paddingRight;
+        var scrollbar = window.innerWidth - document.documentElement.clientWidth;
+        document.body.style.position = 'fixed';
+        document.body.style.top = '-' + scrollLock.y + 'px';
+        document.body.style.left = '0';
+        document.body.style.right = '0';
+        document.body.style.width = '100%';
+        if (scrollbar > 0) document.body.style.paddingRight = scrollbar + 'px';
+      }
+      scrollLock.count += 1;
+    }
+
+    function unlockBodyScroll() {
+      scrollLock.count = Math.max(0, scrollLock.count - 1);
+      if (scrollLock.count > 0) return;
+      var y = scrollLock.y;
+      document.body.style.position = '';
+      document.body.style.top = '';
+      document.body.style.left = '';
+      document.body.style.right = '';
+      document.body.style.width = '';
+      document.body.style.paddingRight = scrollLock.paddingRight;
+      window.scrollTo(0, y);
+    }
+
+    function openDialog(dialog) {
+      if (!dialog || dialog.open) return;
+      lockBodyScroll();
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+      var errorField = null;
+      var error = dialog.querySelector('.field-error');
+      if (error) {
+        var wrapper = error.closest('.min-w-0') || error.parentElement;
+        if (wrapper) errorField = wrapper.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
+      }
+      var target = errorField
+        || dialog.querySelector('[data-dialog-autofocus]')
+        || dialog.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])')
+        || dialog.querySelector('button:not([disabled])');
+      if (target) window.setTimeout(function () {
+        target.focus();
+        if (errorField && errorField.scrollIntoView) errorField.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }, 30);
+    }
+
+    function closeDialog(dialog) {
+      if (!dialog || !dialog.open) return;
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    }
+
+    document.querySelectorAll('[data-modal-link]').forEach(function (link) {
+      link.addEventListener('click', rememberScroll);
+    });
+
+    var autoOpenDialogs = document.querySelectorAll('dialog[data-auto-open]');
+    autoOpenDialogs.forEach(function (dialog) {
+      var saved = Number(sessionStorage.getItem(scrollKey));
+      if (saved) window.scrollTo(0, saved);
+      openDialog(dialog);
+      try { sessionStorage.removeItem(scrollKey); } catch (error) { /* ignore */ }
+    });
+    if (!autoOpenDialogs.length) {
+      try { sessionStorage.removeItem(scrollKey); } catch (error) { /* ignore */ }
+    }
+
+    document.querySelectorAll('dialog').forEach(function (dialog) {
+      dialog.addEventListener('click', function (event) {
+        if (event.target === dialog) closeDialog(dialog);
+      });
+      dialog.addEventListener('close', function () {
+        unlockBodyScroll();
+        var closeUrl = dialog.getAttribute('data-dialog-close-url');
+        if (closeUrl) {
+          try { window.history.replaceState({}, '', closeUrl); } catch (error) { /* ignore */ }
+        }
+        var hasForm = dialog.querySelector('form');
+        if (hasForm) {
+          dialog.querySelectorAll('form').forEach(function (form) {
+            form.reset();
+            form.querySelectorAll('[data-submit-button]').forEach(function (button) {
+              button.disabled = false;
+              button.removeAttribute('aria-busy');
+            });
+          });
+          if (window.AppUI && window.AppUI.clearUnsaved) window.AppUI.clearUnsaved();
+        }
+      });
+    });
+
+    document.addEventListener('click', function (event) {
+      var closer = event.target.closest('[data-dialog-close]');
+      if (!closer) return;
+      var dialog = closer.closest('dialog');
+      if (!dialog) return;
+      event.preventDefault();
+      closeDialog(dialog);
+    });
+
+    // A dialog form that fails validation re-renders the page. Keep the
+    // position it was opened from so closing the re-opened dialog is not a
+    // second jump to the top.
+    document.querySelectorAll('dialog form').forEach(function (form) {
+      form.addEventListener('submit', rememberScroll);
+    });
+
+    // Destructive actions use an in-app confirmation instead of window.confirm.
+    document.addEventListener('click', function (event) {
+      var control = event.target.closest('[data-confirm]');
+      if (!control || !confirmDialog) return;
+      if (control.dataset.confirmBypass === '1') {
+        delete control.dataset.confirmBypass;
+        return;
+      }
+      event.preventDefault();
+      pendingConfirmControl = control;
+      var title = confirmDialog.querySelector('[data-confirm-title]');
+      var message = confirmDialog.querySelector('[data-confirm-message]');
+      var label = confirmDialog.querySelector('[data-confirm-label]');
+      if (title) title.textContent = control.getAttribute('data-confirm-title') || 'Confirm action';
+      if (message) message.textContent = control.getAttribute('data-confirm') || 'Continue with this action?';
+      if (label) {
+        var actionLabel = control.getAttribute('data-confirm-label');
+        if (!actionLabel) {
+          var textOnly = control.cloneNode(true);
+          textOnly.querySelectorAll('.material-symbols-outlined').forEach(function (icon) {
+            icon.remove();
+          });
+          actionLabel = textOnly.textContent.trim().replace(/\s+/g, ' ');
+        }
+        label.textContent = actionLabel && actionLabel.length <= 28 ? actionLabel : 'Confirm';
+      }
+      openDialog(confirmDialog);
+    });
+
+    if (confirmDialog) {
+      confirmDialog.querySelectorAll('[data-confirm-cancel]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          pendingConfirmControl = null;
+          closeDialog(confirmDialog);
+        });
+      });
+      var acceptConfirm = confirmDialog.querySelector('[data-confirm-accept]');
+      if (acceptConfirm) {
+        acceptConfirm.addEventListener('click', function () {
+          var control = pendingConfirmControl;
+          pendingConfirmControl = null;
+          closeDialog(confirmDialog);
+          if (!control) return;
+          control.dataset.confirmBypass = '1';
+          control.click();
+        });
+      }
+    }
+
+    // Menus built from <details> close when the next click lands elsewhere.
+    var menuDetails = document.querySelectorAll('details[data-close-on-outside]');
+    document.addEventListener('click', function (event) {
+      menuDetails.forEach(function (details) {
+        if (details.open && !details.contains(event.target)) details.open = false;
+      });
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      menuDetails.forEach(function (details) { details.open = false; });
+    });
+
+    // Keep the selected file-detail tab visible in the horizontally scrolling tab bar.
+    var activeTab = document.querySelector('.tabs .tab-active');
+    if (activeTab) {
+      window.setTimeout(function () {
+        activeTab.scrollIntoView({ inline: 'center', block: 'nearest' });
+      }, 40);
+    }
+
+    // A subtle shadow separates the sticky header from scrolling content.
+    var appHeader = document.querySelector('header.sticky');
+    if (appHeader) {
+      var syncHeaderShadow = function () {
+        appHeader.classList.toggle('shadow-card', window.scrollY > 4);
+      };
+      window.addEventListener('scroll', syncHeaderShadow, { passive: true });
+      syncHeaderShadow();
+    }
+
+    // Copy small identifiers, with a clear success message.
+    document.querySelectorAll('[data-copy]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var value = button.getAttribute('data-copy') || '';
+        var done = function () { showToast('Copied ' + value, 'success'); };
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(value).then(done).catch(function () {});
+        } else {
+          var helper = document.createElement('textarea');
+          helper.value = value;
+          helper.setAttribute('readonly', '');
+          helper.style.position = 'fixed';
+          helper.style.opacity = '0';
+          document.body.appendChild(helper);
+          helper.select();
+          try { document.execCommand('copy'); done(); } catch (error) { /* ignore */ }
+          document.body.removeChild(helper);
+        }
+      });
+    });
+
     // Password show/hide
     document.querySelectorAll('[data-password-toggle]').forEach(function (button) {
       var input = button.parentElement.querySelector('input[type="password"], input[type="text"]');
@@ -106,13 +329,6 @@
         if (event.target !== row) return;
         event.preventDefault();
         openRow();
-      });
-    });
-
-    // Simple confirmation for destructive administrator actions.
-    document.querySelectorAll('[data-confirm]').forEach(function (control) {
-      control.addEventListener('click', function (event) {
-        if (!window.confirm(control.getAttribute('data-confirm'))) event.preventDefault();
       });
     });
 
@@ -554,6 +770,11 @@
 
     // Unsaved-change tracking with one warning per page.
     var hasUnsavedChanges = false;
+    function clearUnsavedChanges() {
+      hasUnsavedChanges = false;
+      var bar = document.querySelector('[data-unsaved-bar]');
+      if (bar) bar.classList.remove('is-visible');
+    }
     document.querySelectorAll('[data-dirty-form]').forEach(function (form) {
       var bar = document.querySelector('[data-unsaved-bar]');
       function markDirty() {
@@ -568,7 +789,7 @@
       }
       form.addEventListener('input', markIfOwnControl);
       form.addEventListener('change', markIfOwnControl);
-      form.addEventListener('submit', function () { hasUnsavedChanges = false; });
+      form.addEventListener('submit', clearUnsavedChanges);
     });
     window.addEventListener('beforeunload', function (event) {
       if (!hasUnsavedChanges) return;
@@ -578,7 +799,7 @@
 
     // Submitting state that preserves leading icons and explicit label spans.
     document.querySelectorAll('[data-submit-button]').forEach(function (button) {
-      var form = button.closest('form');
+      var form = button.closest('form') || button.form;
       if (!form) return;
       var label = button.querySelector('[data-submit-label]');
       var originalLabel = label ? label.textContent : null;
@@ -610,13 +831,21 @@
     // HTMX request feedback: busy regions, inline preview errors and a toast.
     var toast = document.getElementById('htmx-toast');
     var toastMessage = toast ? toast.querySelector('[data-toast-message]') : null;
+    var toastIcon = toast ? toast.querySelector('[data-toast-icon]') : null;
     var toastTimer = null;
-    function showToast(message) {
+    function showToast(message, kind) {
       if (!toast) return;
+      var success = kind === 'success';
+      toast.classList.toggle('border-red-200', !success);
+      toast.classList.toggle('text-red-800', !success);
+      toast.classList.toggle('border-emerald-200', success);
+      toast.classList.toggle('text-emerald-800', success);
+      toast.setAttribute('role', success ? 'status' : 'alert');
+      if (toastIcon) toastIcon.textContent = success ? 'check_circle' : 'cloud_off';
       if (toastMessage) toastMessage.textContent = message;
       toast.hidden = false;
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(function () { toast.hidden = true; }, 5000);
+      toastTimer = setTimeout(function () { toast.hidden = true; }, 4000);
     }
     function hideToast() {
       if (!toast) return;
@@ -654,5 +883,12 @@
         if (errorBox) errorBox.hidden = false;
       });
     });
+
+    window.AppUI = {
+      toast: showToast,
+      openDialog: openDialog,
+      closeDialog: closeDialog,
+      clearUnsaved: clearUnsavedChanges,
+    };
   });
 })();

@@ -3,7 +3,7 @@
 {% block breadcrumb %}<span class="text-ink-2"><a href="{% url 'task_template_list' %}" class="hover:underline">Task Templates</a></span><span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span><span class="font-semibold text-accent">{% if template %}{{ template.name }}{% else %}New Template{% endif %}</span>{% endblock %}
 {% block content %}
 <header class="mb-5">
-  <h1 class="text-2xl font-semibold tracking-tight">{% if template %}Edit task template{% else %}New task template{% endif %}</h1>
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{% if template %}Edit task template{% else %}New task template{% endif %}</h1>
   <p class="text-sm text-ink-2 mt-1.5">Name the template, choose where it is available, then add ordered tasks.</p>
 </header>
 

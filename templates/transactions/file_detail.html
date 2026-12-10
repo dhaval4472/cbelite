@@ -15,9 +15,11 @@
 
 <header class="flex flex-wrap items-start justify-between gap-4 mb-5">
   <div>
-    <h1 class="text-2xl font-semibold tracking-tight">{{ file.address }}</h1>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ file.address }}</h1>
     <div class="flex flex-wrap items-center gap-2.5 mt-2">
-      <span class="file-id-chip num text-xs px-2 py-1 rounded border border-line bg-inset text-ink-2">{{ file.file_number }}</span>
+      <button type="button" class="file-id-chip num group inline-flex items-center gap-1.5 rounded border border-line bg-inset px-2 py-1 text-xs text-ink-2 transition-colors hover:border-accent hover:text-accent" data-copy="{{ file.file_number }}" title="Copy file number" aria-label="Copy file number {{ file.file_number }}">
+        {{ file.file_number }}<span class="material-symbols-outlined text-[12px] opacity-60 group-hover:opacity-100">content_copy</span>
+      </button>
       {% include 'components/status_badge.html' with status=file.status %}
       <span class="inline-flex items-center gap-1 text-xs text-ink-2">
         <span class="font-semibold">Sale Price:</span>
@@ -63,29 +65,14 @@
     <div class="card-head">
       <div><h2 class="section-title">File details</h2><p class="section-hint">Recorded information for this transaction.</p></div>
       {% if not read_only and not details_editing %}
-        <a class="btn btn-secondary btn-sm" href="?tab=details&edit=1"><span class="material-symbols-outlined text-[16px]">edit</span>Edit Details</a>
+        <a class="btn btn-secondary btn-sm" href="?tab=details&edit=1" data-modal-link><span class="material-symbols-outlined text-[16px]">edit</span>Edit Details</a>
       {% endif %}
     </div>
     <div class="card-body">
       {% if details_editing %}
-        {% for error in details_form.non_field_errors %}<p class="field-error">{{ error }}</p>{% endfor %}
-        <form method="post" action="{% url 'file_details_update' pk=file.pk %}" data-dirty-form class="grid md:grid-cols-2 gap-x-8 gap-y-5">
-          {% csrf_token %}
-          <div>{% include 'components/form_field.html' with field=details_form.sale_price %}</div>
-          <div>{% include 'components/form_field.html' with field=details_form.list_price %}</div>
-          <div>{% include 'components/form_field.html' with field=details_form.expected_agent_payout %}</div>
-          <div>{% include 'components/form_field.html' with field=details_form.pending_date %}</div>
-          <div>{% include 'components/form_field.html' with field=details_form.close_date %}</div>
-          <div>{% include 'components/form_field.html' with field=details_form.payout_date %}</div>
-          <div class="md:col-span-2">{% include 'components/form_field.html' with field=details_form.comments %}</div>
-          <div class="md:col-span-2 flex justify-end gap-2 border-t border-line pt-4">
-            <a href="?tab=details" class="btn btn-secondary">Cancel</a>
-            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Details</span></button>
-          </div>
-        </form>
-        <p class="field-hint mt-4">Expected Agent Payout is stored as a money amount and is separate from Payout Date.</p>
-      {% else %}
-        <dl class="grid md:grid-cols-2 gap-x-8">
+        <p class="text-xs text-ink-3">Editing the file details in the panel on screen.</p>
+      {% endif %}
+      <dl class="grid md:grid-cols-2 gap-x-8">
           <div class="detail-row"><dt>MLS No.</dt><dd class="detail-value">{{ file.mls_no|display_or_default }}</dd></div>
           <div class="detail-row"><dt>Assigned Agent(s)</dt><dd class="detail-value">{{ file.assigned_agents_label }}{% if file.representation == 'dual' and file.dual_agent_mode == 'different' %}<span class="block text-[11px] text-ink-3">{{ file.get_dual_agent_mode_display }}</span>{% endif %}</dd></div>
           <div class="detail-row"><dt>Listing Type</dt><dd class="detail-value">{{ file.get_representation_display }} <span class="text-[10px] text-ink-3">(provisional mapping)</span></dd></div>
@@ -99,9 +86,42 @@
           <div class="detail-row"><dt>Payout Date</dt><dd class="detail-value">{{ file.payout_date|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>Expected Agent Payout</dt><dd class="detail-value num">{{ file.expected_agent_payout_cents|cad_cents }}</dd></div>
         </dl>
-      {% endif %}
     </div>
   </section>
+
+  {% if details_editing and details_form %}
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=details" aria-labelledby="details-dialog-title">
+      <div class="app-dialog-panel">
+        <div class="app-dialog-head">
+          <div>
+            <h2 id="details-dialog-title" class="section-title">Edit file details</h2>
+            <p class="section-hint">Money fields are saved as CAD cents. Payout Date is a record only, not a payment.</p>
+          </div>
+          <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+        <div class="app-dialog-body">
+          {% for error in details_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}
+          <form id="details-edit-form" method="post" action="{% url 'file_details_update' pk=file.pk %}" data-dirty-form class="grid md:grid-cols-2 gap-x-6 gap-y-5">
+            {% csrf_token %}
+            <div>{% include 'components/form_field.html' with field=details_form.sale_price %}</div>
+            <div>{% include 'components/form_field.html' with field=details_form.list_price %}</div>
+            <div>{% include 'components/form_field.html' with field=details_form.expected_agent_payout %}</div>
+            <div>{% include 'components/form_field.html' with field=details_form.pending_date %}</div>
+            <div>{% include 'components/form_field.html' with field=details_form.close_date %}</div>
+            <div>{% include 'components/form_field.html' with field=details_form.payout_date %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=details_form.comments %}</div>
+            <p class="md:col-span-2 field-hint">Expected Agent Payout is stored as a money amount and is separate from Payout Date.</p>
+          </form>
+        </div>
+        <div class="app-dialog-foot">
+          <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+          <button type="submit" form="details-edit-form" class="btn btn-primary" data-submit-button><span data-submit-label>Save Details</span></button>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}
 
   <section class="mt-6">
     <div class="flex items-center justify-between gap-3 mb-3">

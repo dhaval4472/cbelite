@@ -8,11 +8,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
   <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
   <script src="{% static 'js/app.js' %}" defer></script>
 </head>
 <body class="bg-canvas font-sans text-ink antialiased">
+<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-navy-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a>
 <div id="nav-scrim" class="fixed inset-0 bg-navy-900/50 z-30 hidden md:hidden"></div>
 
 <aside id="portal-sidebar"
@@ -121,7 +123,7 @@
     </div>
   </header>
 
-  <main class="w-full max-w-7xl mx-auto px-4 md:px-6 py-6 md:py-8 flex-1">
+  <main id="main-content" class="w-full max-w-7xl mx-auto px-4 md:px-6 py-6 md:py-8 flex-1">
     {% if messages %}
       <div class="mb-5 space-y-2" aria-live="polite">
         {% for message in messages %}
@@ -137,8 +139,32 @@
 </div>
 
 <div id="htmx-toast" class="htmx-toast border-red-200 text-red-800" role="alert" aria-live="assertive" hidden>
-  <span class="material-symbols-outlined text-[18px] mt-0.5">cloud_off</span>
+  <span class="material-symbols-outlined text-[18px] mt-0.5" data-toast-icon>cloud_off</span>
   <span data-toast-message>That update could not be completed. Please try again.</span>
 </div>
+
+<dialog id="app-confirm-dialog" class="app-dialog is-compact" aria-labelledby="app-confirm-title">
+  <div class="app-dialog-panel">
+    <div class="app-dialog-head">
+      <div class="flex items-start gap-3">
+        <span class="material-symbols-outlined mt-0.5 text-[20px] text-amber-700" aria-hidden="true">warning</span>
+        <div>
+          <h2 id="app-confirm-title" class="section-title" data-confirm-title>Confirm action</h2>
+          <p class="section-hint">Review the action before continuing.</p>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" data-confirm-cancel aria-label="Cancel">
+        <span class="material-symbols-outlined text-[18px]">close</span>
+      </button>
+    </div>
+    <div class="app-dialog-body">
+      <p class="text-sm leading-6 text-ink-2" data-confirm-message></p>
+    </div>
+    <div class="app-dialog-foot">
+      <button type="button" class="btn btn-secondary" data-confirm-cancel>Cancel</button>
+      <button type="button" class="btn btn-danger-solid" data-confirm-accept data-confirm-label>Confirm</button>
+    </div>
+  </div>
+</dialog>
 </body>
 </html>

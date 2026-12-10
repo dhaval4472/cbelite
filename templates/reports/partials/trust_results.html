@@ -3,14 +3,14 @@
   {% if groups %}
     <section class="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4 mb-5" aria-label="Trust account summary">
       <div class="card p-4">
-        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Files with deposits</p>
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Files in this ledger</p>
         <p class="text-2xl font-semibold num mt-2">{{ file_count }}</p>
         <p class="text-[11px] text-ink-3 mt-1">{% if q %}Matching this search{% else %}Across the brokerage{% endif %}</p>
       </div>
       <div class="card p-4">
         <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Entries recorded</p>
         <p class="text-2xl font-semibold num mt-2">{{ entry_count }}</p>
-        <p class="text-[11px] text-ink-3 mt-1">Credits and adjustments</p>
+        <p class="text-[11px] text-ink-3 mt-1">Credits, debits and adjustments</p>
       </div>
       <div class="card p-4 col-span-2 lg:col-span-1">
         <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Total trust held</p>

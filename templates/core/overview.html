@@ -5,7 +5,7 @@
 {% block content %}
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
-    <h1 class="text-2xl font-semibold tracking-tight">Brokerage overview</h1>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Brokerage overview</h1>
     <p class="text-sm text-ink-2 mt-1.5">Transaction files at a glance. Today is {{ today|date:'M j, Y' }}.</p>
   </div>
   <div class="flex flex-wrap gap-2">
@@ -16,10 +16,10 @@
 
 <section class="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-6" aria-label="Files by status">
   {% for value, label in status_labels %}
-    <a href="{% url 'file_list' %}?status={{ value }}" class="card p-4 hover:border-line-strong transition-colors">
+    <a href="{% url 'file_list' %}?status={{ value }}" class="card group p-4 transition duration-150 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-panel">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] font-bold uppercase tracking-wide text-ink-3">{{ label }}</span>
         {% include 'components/status_badge.html' with status=value %}
+        <span class="material-symbols-outlined text-[16px] text-ink-3 transition-colors group-hover:text-accent" aria-hidden="true">arrow_outward</span>
       </div>
       <p class="text-3xl font-semibold num mt-3">{{ status_counts|get_item:value }}</p>
       <p class="text-[11px] text-ink-3 mt-1">Files in this status</p>
@@ -57,7 +57,7 @@
         <thead><tr><th>File Number</th><th>Property Address</th><th>Assigned Agent</th><th>Status</th><th class="text-right">Action</th></tr></thead>
         <tbody>
           {% for file in recent_files %}
-            <tr>
+            <tr data-row-href="{% url 'file_detail' pk=file.pk %}" tabindex="0" role="link" aria-label="Open {{ file.file_number }} — {{ file.address }}" class="cursor-pointer">
               <td class="num font-semibold text-accent">{{ file.file_number }}</td>
               <td class="font-semibold">{{ file.address }}</td>
               <td>{{ file.assigned_agents_label }}</td>
