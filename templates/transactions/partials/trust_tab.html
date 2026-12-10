@@ -60,11 +60,11 @@
 
       {% if not read_only %}
         <p class="text-[11px] text-ink-3 mt-3">
-          Use the <span class="material-symbols-outlined text-[13px] align-middle">add</span> button to record a Deposit or a Balance. Enter the date deposited to count the entry in Current Trust; a negative amount records an adjustment.
+          Use the <span class="material-symbols-outlined text-[13px] align-middle">add</span> button to record a Deposit or a Balance. Enter the deposit date to count the entry in Current Trust; for a negative adjustment, enter the transaction date and a reason.
         </p>
       {% endif %}
       <p class="text-[11px] text-ink-3 mt-2">
-        This is the balance recorded in this system from confirmed deposits. It is <span class="font-semibold">not a verified bank balance</span>.
+        This is the balance recorded in this system from dated trust entries and confirmed payments. It is <span class="font-semibold">not a verified bank balance</span>.
       </p>
       {% if trust_current_cents < 0 %}
         <p class="text-[11px] font-semibold text-rose-700 mt-2">An overdrawn balance is preserved and shown for review; it has not been corrected automatically.</p>
@@ -72,16 +72,66 @@
     </div>
     <div class="card p-5">
       <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Expected Total (commission incl. GST)</p>
-      <p class="text-2xl font-semibold num mt-2">{{ billing_totals.total_cents|money }}</p>
+      <p class="text-2xl font-semibold num mt-2">{{ commission_payout.expected_cents|money }}</p>
       <p class="text-xs text-ink-2 mt-1">
-        Commission {{ billing_totals.commission_cents|money }} + GST {{ billing_totals.gst_cents|money }}{% if not billing_totals.complete %} (calculated sides only){% endif %}.
+        Commission {{ commission_payout.commission_cents|money }} + GST {{ commission_payout.gst_cents|money }}{% if not commission_payout.complete %} (calculated sides only){% endif %}.
       </p>
       <p class="text-[11px] text-ink-3 mt-2">
         This is the expected amount from the billing draft. It is <span class="font-semibold">not money already received</span>.
-        Remaining expected after recorded trust: <span class="font-semibold num">{{ trust_net_cents|money }}</span>.
       </p>
+      {% if not commission_payout.complete %}
+        <p class="text-[11px] font-semibold text-amber-800 mt-2">
+          Billing is incomplete{% if commission_payout.incomplete_sides %} for the {{ commission_payout.incomplete_sides|join:" and " }} side{{ commission_payout.incomplete_sides|length|pluralize }}{% endif %}. {% if commission_payout.applies %}The commission payout stays locked until every side has a saved amount.{% else %}The expected total uses the saved sides only.{% endif %}
+        </p>
+      {% endif %}
     </div>
   </section>
+
+  {# ---------- 2. Comparison status ---------- #}
+  {% if commission_payout.applies %}
+    <section class="card p-5" aria-label="Commission comparison">
+      {% if commission_payout.started %}
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Commission Payout Progress</p>
+            <p class="text-lg font-semibold {% if commission_payout.stale_reason %}text-amber-800{% else %}text-emerald-700{% endif %} mt-1">
+              {% if commission_payout.stale_reason %}Payout started — flagged for review{% else %}Payout started — snapshot recorded{% endif %}
+            </p>
+            <p class="text-xs text-ink-2 mt-1">Current Trust is no longer compared with the original expected total. The expected total and outside-brokerage amount recorded when the payout started drive the remaining steps.</p>
+          </div>
+        </div>
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-3 mt-4 border-t border-line pt-4">
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Expected at start</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.snapshot_expected_cents|money }}</p></div>
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust at start</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.trust_at_start_cents|money }}</p></div>
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Outside brokerage required</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.snapshot_outside_cents|money }}</p></div>
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Started</p><p class="text-sm font-semibold mt-0.5">{{ commission_payout.state.started_at|date:'M j, Y g:i a' }}</p></div>
+        </div>
+      {% else %}
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Commission Payout Comparison</p>
+            {% if not commission_payout.complete %}
+              <p class="text-lg font-semibold text-amber-800 mt-1">Billing incomplete — payout locked</p>
+              <p class="text-xs text-ink-2 mt-1">Enter and save both sides of the Billing commission. The comparison updates from the saved Billing figures and the posted trust entries.</p>
+            {% elif commission_payout.status == 'matched' %}
+              <p class="text-lg font-semibold text-emerald-700 mt-1">Matched — Ready for payout review.</p>
+              <p class="text-xs text-ink-2 mt-1">Current Trust equals the expected total commission including GST.</p>
+            {% elif commission_payout.status == 'shortfall' %}
+              <p class="text-lg font-semibold text-amber-800 mt-1">Shortfall {{ commission_payout.shortfall_cents|money }}</p>
+              <p class="text-xs text-ink-2 mt-1">Record additional trust when it is actually received and deposited, or correct Billing if the expected commission was entered incorrectly. Money is never added automatically.</p>
+            {% elif commission_payout.status == 'excess' %}
+              <p class="text-lg font-semibold text-amber-800 mt-1">Excess {{ commission_payout.excess_cents|money }}</p>
+              <p class="text-xs text-ink-2 mt-1">Current Trust is more than the expected total. Resolve the difference before the ordinary commission payout can begin.</p>
+            {% endif %}
+          </div>
+          <div class="text-right">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Difference (expected − current)</p>
+            <p class="text-xl font-semibold num {% if commission_payout.difference_cents > 0 %}text-amber-800{% elif commission_payout.difference_cents < 0 %}text-rose-700{% else %}text-emerald-700{% endif %}">{{ commission_payout.difference_cents|money_signed }}</p>
+          </div>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
 
   {# ---------- Preserved original records ---------- #}
   {% if has_legacy_trust_record or trust_editing %}
@@ -131,11 +181,11 @@
     </section>
   {% endif %}
 
-  {# ---------- 2. Add a trust entry (from the + beside Current Trust) ---------- #}
+  {# ---------- 3. Add a trust entry (from the + beside Current Trust) ---------- #}
   {% if not read_only and trust_deposit_form %}
     <section class="card overflow-hidden" aria-label="Add a trust deposit" id="trust-entry">
       <div class="card-head">
-        <div><h2 class="section-title">Add a Deposit</h2><p class="section-hint">A trust cheque received for this file. Enter the date deposited to count it in Current Trust. Use a negative amount to record an adjustment, which needs a reason.</p></div>
+        <div><h2 class="section-title">Add a Deposit</h2><p class="section-hint">A trust cheque received for this file. Enter the deposit date to count it in Current Trust. Use a negative amount to record an adjustment, which needs a reason.</p></div>
         <a href="?tab=trust" class="btn btn-ghost btn-sm">Cancel</a>
       </div>
       <div class="card-body">
@@ -159,7 +209,7 @@
   {% if not read_only and trust_balance_form %}
     <section class="card overflow-hidden" aria-label="Add a trust balance" id="trust-entry">
       <div class="card-head">
-        <div><h2 class="section-title">Add a Balance</h2><p class="section-hint">An amount received for this file from somewhere other than the trust cheque, for example from a lawyer. Enter the date deposited to count it in Current Trust. Use a negative amount to record an adjustment, which needs a reason.</p></div>
+        <div><h2 class="section-title">Add a Balance</h2><p class="section-hint">An amount received for this file from somewhere other than the trust cheque, for example from a lawyer. Enter the deposit date to count it in Current Trust. Use a negative amount to record an adjustment, which needs a reason.</p></div>
         <a href="?tab=trust" class="btn btn-ghost btn-sm">Cancel</a>
       </div>
       <div class="card-body">
@@ -181,126 +231,145 @@
     </section>
   {% endif %}
 
-  {# ---------- 4. Outside Brokerage ---------- #}
-  <section class="card overflow-hidden" aria-label="Outside brokerage">
+  {# ---------- 4. Commission payout workflow ---------- #}
+  <section class="card overflow-hidden" aria-label="Commission payout">
     <div class="card-head">
-      <div><h2 class="section-title">Outside Brokerage</h2><p class="section-hint">A record of an amount payable to or from an outside brokerage. It does not post a trust debit.</p></div>
-      {% if not read_only and outside_brokerage and not outside_editing %}<a href="?tab=trust&amp;outside=1" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">edit</span>Edit</a>{% endif %}
-    </div>
-
-    {% if outside_form %}
-      <div class="card-body{% if outside_brokerage %} border-b border-line bg-inset{% endif %}">
-        {% for error in outside_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-        <form method="post" action="{% url 'trust_outside_brokerage_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4">
-          {% csrf_token %}
-          <div>{% include 'components/form_field.html' with field=outside_form.brokerage_contact %}</div>
-          <div class="md:col-span-2">{% include 'components/form_field.html' with field=outside_form.brokerage_name %}</div>
-          <div>{% include 'components/form_field.html' with field=outside_form.amount %}</div>
-          <div>{% include 'components/form_field.html' with field=outside_form.status %}</div>
-          <div>{% include 'components/form_field.html' with field=outside_form.reference %}</div>
-          <div>{% include 'components/form_field.html' with field=outside_form.cheque_date_sent %}</div>
-          <div>{% include 'components/form_field.html' with field=outside_form.cheque_date_deposited %}</div>
-          <div class="md:col-span-3">{% include 'components/form_field.html' with field=outside_form.notes %}</div>
-          <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
-            {% if outside_brokerage %}<a href="?tab=trust" class="btn btn-secondary">Cancel</a>{% endif %}
-            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Outside Brokerage</span></button>
-          </div>
-        </form>
-      </div>
-    {% endif %}
-
-    {% if outside_brokerage %}
-      <div class="card-body">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Outside brokerage</p>
-            <p class="text-sm font-semibold mt-0.5">{{ outside_brokerage.display_name }}</p>
-          </div>
-          <div class="text-right">
-            {% if outside_brokerage.amount_state == 'not_required' %}
-              <p class="text-sm font-semibold text-emerald-700">No payment required</p>
-              <span class="badge badge-active mt-1">$0 entered</span>
-            {% elif outside_brokerage.amount_state == 'not_entered' %}
-              <p class="text-sm font-semibold text-ink-3">Not entered</p>
-              <span class="badge badge-neutral mt-1">Amount not entered</span>
-            {% else %}
-              <p class="text-lg font-semibold num">{{ outside_brokerage.amount_cents|money }}</p>
-              <span class="badge badge-pending mt-1">{{ outside_brokerage.display_status }}</span>
-            {% endif %}
-          </div>
-        </div>
-        {% if outside_brokerage.amount_state == 'amount' %}
-          <div class="grid sm:grid-cols-3 gap-x-6 gap-y-3 mt-4 border-t border-line pt-3">
-            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date sent</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date_sent|default:'Not entered' }}</p></div>
-            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date deposited</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date_deposited|default:'Not entered' }}</p></div>
-            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reference</p><p class="text-sm mt-0.5">{{ outside_brokerage.reference|default:'Not entered' }}</p></div>
-          </div>
+      <div><h2 class="section-title">Commission Payout</h2><p class="section-hint">Start only from a matched position, pay any outside brokerage first, then transfer the remainder to the brokerage account. The site records payments; it never sends money or issues a cheque.</p></div>
+      <div class="flex flex-wrap items-center gap-2">
+        {% if not read_only and commission_payout.applies %}<a href="?tab=trust&amp;payout=add" class="btn btn-ghost btn-sm">Record other payment</a>{% endif %}
+        {% if not read_only and commission_payout.applies and not commission_payout.started and commission_payout.can_start %}
+          <form method="post" action="{% url 'commission_payout_start' pk=file.pk %}" class="inline">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">play_arrow</span>Begin Payout</button>
+          </form>
         {% endif %}
-        {% if outside_brokerage.notes %}<p class="text-xs text-ink-2 mt-3 whitespace-pre-wrap">{{ outside_brokerage.notes }}</p>{% endif %}
-        <p class="text-[11px] text-ink-3 mt-3">An entered amount or cheque date does not mean the payment was made or cleared, and no trust debit is created from this record.</p>
       </div>
-    {% elif not outside_form %}
-      <div class="card-body"><p class="text-sm text-ink-3">No outside brokerage record yet.</p></div>
-    {% endif %}
-  </section>
-
-  {# ---------- 5. Pay Agent ---------- #}
-  <section class="card overflow-hidden" aria-label="Pay agent review">
-    <div class="card-head">
-      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">Expected and saved commission pay for review. A confirmed payout recorded here is a trust debit.</p></div>
-      {% if not read_only %}<a href="?tab=trust&amp;payout=add" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">south_west</span>Record Payout</a>{% endif %}
     </div>
-    <div class="card-body grid sm:grid-cols-3 gap-x-6 gap-y-4">
-      <div>
-        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent</p>
-        <p class="text-sm font-semibold mt-0.5">{{ file.assigned_agents_label }}</p>
+
+    {% if commission_payout_form.non_field_errors %}
+      <div class="card-body pb-0">
+        {% for error in commission_payout_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
       </div>
-      <div>
-        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Expected agent payout</p>
-        <p class="text-sm font-semibold num mt-0.5">{{ file.expected_agent_payout_cents|cad_cents }}</p>
+    {% endif %}
+
+    {% if not commission_payout.applies %}
+      <div class="card-body">
+        <p class="text-sm text-ink-3">The commission payout workflow applies to Seller and Dual files. This file is a {{ file.get_representation_display|lower }} file.</p>
       </div>
-      <div>
-        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Commission final pay (saved)</p>
-        {% for record in payout_records %}
-          <p class="text-sm mt-0.5"><span class="font-semibold">{{ record.agent }}:</span> <span class="num">{{ record.final_pay_cents|money }}</span></p>
-        {% empty %}
-          <p class="text-sm text-ink-3 mt-0.5">Not saved yet</p>
-        {% endfor %}
-      </div>
-      <div class="sm:col-span-3">
+    {% elif not commission_payout.complete %}
+      <div class="card-body">
         <div class="notice notice-warn" role="note">
-          <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
-          <span class="text-xs">No money is sent by this system and no agent is marked paid automatically. The expected and saved figures above are for review only. Recording a payout confirms money actually left trust; the amount is the actual amount paid, not a calculated payout.</span>
+          <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
+          <span class="text-xs">Commission payout is locked while Billing is incomplete. <a href="{% url 'billing_edit' pk=file.pk %}" class="font-semibold underline">Open Billing</a> and save both sides.</span>
         </div>
       </div>
-    </div>
-
-    {% if trust_payout_form %}
-      <div class="card-body border-t border-line bg-inset">
-        {% for error in trust_payout_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-        <form method="post" action="{% url 'trust_payout_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4">
-          {% csrf_token %}
-          {% if trust_payout_editing and trust_payout_editing != 'add' %}<input type="hidden" name="payout" value="{{ trust_payout_editing }}">{% endif %}
-          <div>{% include 'components/form_field.html' with field=trust_payout_form.amount %}</div>
-          <div>{% include 'components/form_field.html' with field=trust_payout_form.paid_to %}</div>
-          <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid %}</div>
-          <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
-          <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.notes %}</div>
-          <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
-            <a href="?tab=trust" class="btn btn-secondary">Cancel</a>
-            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Payout</span></button>
+    {% elif not commission_payout.started %}
+      <div class="card-body">
+        {% if commission_payout.status == 'matched' %}
+          <div class="notice notice-success" role="note">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
+            <span class="text-xs">Matched — Ready for payout review. Use <span class="font-semibold">Begin Payout</span> above to start. Nothing is paid automatically.</span>
           </div>
-        </form>
+        {% elif commission_payout.status == 'shortfall' %}
+          <div class="notice notice-warn" role="note">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
+            <span class="text-xs">Shortfall {{ commission_payout.shortfall_cents|money }}. Record additional trust when it is actually received, or correct Billing. The payout stays locked until Current Trust equals the expected total of {{ commission_payout.expected_cents|money }}.</span>
+          </div>
+        {% elif commission_payout.status == 'excess' %}
+          <div class="notice notice-warn" role="note">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+            <span class="text-xs">Excess {{ commission_payout.excess_cents|money }}. The ordinary payout is locked until the difference is resolved. If a payment to the seller's lawyer is appropriate, record it below when it is actually made. This suggestion is not a legal determination.</span>
+          </div>
+          {% if commission_payout_form %}
+            <form method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4 mt-4 border-t border-line pt-4">
+              {% csrf_token %}
+              <input type="hidden" name="payment_type" value="seller_lawyer">
+              {% for error in commission_payout_form.non_field_errors %}<p class="field-error md:col-span-3" role="alert">{{ error }}</p>{% endfor %}
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.amount %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.paid_to %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.date_paid %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
+              <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
+              <div class="md:col-span-3 flex items-center justify-between gap-2 border-t border-line pt-3">
+                <p class="text-[11px] text-ink-3">Suggested amount is the excess only. Confirm the recipient, amount, date, reference and instructions before saving.</p>
+                <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Record Seller's Lawyer Payment</span></button>
+              </div>
+            </form>
+          {% endif %}
+        {% endif %}
+      </div>
+    {% else %}
+      <div class="card-body">
+        {% if commission_payout.stale_reason %}
+          <div class="notice notice-warn" role="note">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+            <span class="text-xs">
+              <span class="font-semibold">Payout flagged for review:</span> {{ commission_payout.stale_reason }}
+              Billing or trust entries changed after the payout started. Correct the difference in Billing or the trust entries, then recalculate the payout figures before recording another payment.
+            </span>
+          </div>
+          {% if not read_only %}
+            <form method="post" action="{% url 'commission_payout_recalculate' pk=file.pk %}" class="mt-3">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">calculate</span>Recalculate Payout</button>
+            </form>
+          {% endif %}
+        {% else %}
+          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-3">
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Outside brokerage required</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.outside_required_cents|money }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Outside brokerage paid</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.outside_paid_cents|money }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Outside brokerage remaining</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.outside_remaining_cents|money }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Transferred to brokerage account</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.transfer_paid_cents|money }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Current Trust available</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.available_cents|money }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Seller's lawyer payments</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.lawyer_paid_cents|money }}</p></div>
+            <div class="sm:col-span-2"><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Payout status</p><p class="text-sm font-semibold mt-0.5">
+              {% if commission_payout.workflow == 'paying_outside' %}Pay the outside brokerage first
+              {% elif commission_payout.workflow == 'ready_for_transfer' %}Ready to transfer the remainder
+              {% elif commission_payout.workflow == 'completed' %}All trust steps recorded
+              {% else %}In progress{% endif %}
+            </p></div>
+          </div>
+
+          {% if commission_payout.workflow == 'completed' %}
+            <div class="notice notice-success mt-4" role="note">
+              <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
+              <span class="text-xs">All trust steps are recorded. The agent is paid from the appropriate brokerage account under the brokerage's confirmed workflow, not directly from trust by this system.</span>
+            </div>
+          {% endif %}
+
+          {% if commission_payout_form %}
+            <form method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4 mt-4 border-t border-line pt-4">
+              {% csrf_token %}
+              <input type="hidden" name="payment_type" value="{{ commission_payout_form.payment_type }}">
+              {% if commission_payout_side %}<input type="hidden" name="side" value="{{ commission_payout_side }}">{% endif %}
+              {% if commission_payout_form.payment_type == 'outside_brokerage' %}
+                <div class="md:col-span-3"><p class="text-xs text-ink-2">Step 1 — pay the outside brokerage. The maximum available is {{ commission_payout.outside_cap_cents|money }}.</p></div>
+              {% elif commission_payout_form.payment_type == 'brokerage_account' %}
+                <div class="md:col-span-3"><p class="text-xs text-ink-2">Step 2 — transfer the remaining trust to the brokerage's general or designated commission account. The maximum available is {{ commission_payout.transfer_cap_cents|money }}.</p></div>
+              {% endif %}
+              {% for error in commission_payout_form.non_field_errors %}<p class="field-error md:col-span-3" role="alert">{{ error }}</p>{% endfor %}
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.amount %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.paid_to %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.date_paid %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
+              <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
+              <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
+                <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Record Payment</span></button>
+              </div>
+            </form>
+          {% endif %}
+        {% endif %}
       </div>
     {% endif %}
 
     {% if trust_payouts %}
       <div class="overflow-x-auto border-t border-line">
-        <table class="data-table min-w-[640px]">
-          <thead><tr><th>Paid to</th><th>Date paid</th><th class="text-right">Amount</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
+        <table class="data-table min-w-[760px]">
+          <thead><tr><th>Type</th><th>Paid to</th><th>Date paid</th><th class="text-right">Amount</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
           <tbody>
             {% for payout in trust_payouts %}
               <tr>
+                <td class="font-semibold">{{ payout.entry_type }}</td>
                 <td class="font-semibold">{{ payout.paid_to|default:'—' }}</td>
                 <td>{{ payout.date_paid|date:'M j, Y'|default:'Not entered' }}</td>
                 <td class="num text-right font-semibold text-rose-700">{% if payout.amount_cents %}{{ payout.amount_cents|money }}{% else %}—{% endif %}</td>
@@ -327,12 +396,154 @@
         </table>
       </div>
     {% endif %}
+
+    {% if not read_only and trust_payout_form %}
+      <div class="card-body border-t border-line bg-inset">
+        <h3 class="text-sm font-semibold">Record an other payment</h3>
+        <p class="text-[11px] text-ink-3 mb-3">For a payment that is not part of the outside-brokerage or brokerage-transfer steps. It posts a single DR trust entry.</p>
+        {% for error in trust_payout_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+        <form method="post" action="{% url 'trust_payout_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4">
+          {% csrf_token %}
+          {% if trust_payout_editing and trust_payout_editing != 'add' %}<input type="hidden" name="payout" value="{{ trust_payout_editing }}">{% endif %}
+          <div>{% include 'components/form_field.html' with field=trust_payout_form.amount %}</div>
+          <div>{% include 'components/form_field.html' with field=trust_payout_form.paid_to %}</div>
+          <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid %}</div>
+          <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
+          <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.notes %}</div>
+          <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
+            <a href="?tab=trust" class="btn btn-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Payment</span></button>
+          </div>
+        </form>
+      </div>
+    {% endif %}
   </section>
 
-  {# ---------- 6. Trust History ---------- #}
+  {# ---------- 5. Outside Brokerage ---------- #}
+  <section class="card overflow-hidden" aria-label="Outside brokerage">
+    <div class="card-head">
+      <div><h2 class="section-title">Outside Brokerage</h2><p class="section-hint">Amount payable comes from the opposite side of Billing, including GST. The record below is for cheque details only and never posts a trust debit on its own.</p></div>
+      {% if not read_only and outside_brokerage and not outside_editing %}<a href="?tab=trust&amp;outside=1" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">edit</span>Edit</a>{% endif %}
+    </div>
+
+    {% if commission_payout.applies %}
+      <div class="card-body border-b border-line">
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3 mb-2">Amount payable from Billing (incl. GST)</p>
+        <div class="grid sm:grid-cols-2 gap-x-6 gap-y-3">
+          {% for row in commission_payout.outside_rows %}
+            <div class="rounded-md border border-line p-3">
+              <p class="text-[11px] text-ink-3">{{ row.side_label }}{% if row.brokerage_name %} · {{ row.brokerage_name }}{% endif %}</p>
+              {% if row.state == 'not_required' %}
+                <p class="text-sm font-semibold text-emerald-700 mt-0.5">No payment required</p>
+                <p class="text-[11px] text-ink-3">$0.00 confirmed in Billing</p>
+              {% elif row.state == 'not_entered' %}
+                <p class="text-sm font-semibold text-ink-3 mt-0.5">Not entered</p>
+                <p class="text-[11px] text-ink-3">Enter this side's commission in Billing to show the amount payable.</p>
+              {% else %}
+                <p class="text-lg font-semibold num mt-0.5">{{ row.amount_cents|money }}</p>
+                <p class="text-[11px] text-ink-3">Commission plus GST from Billing</p>
+              {% endif %}
+            </div>
+          {% empty %}
+            <p class="text-sm text-ink-3">No outside brokerage side applies to this file.</p>
+          {% endfor %}
+        </div>
+        <p class="text-[11px] text-ink-3 mt-2">An amount payable does not mean it was paid. Record the actual payment in the Commission Payout section; only then is a DR trust entry posted.</p>
+      </div>
+    {% endif %}
+
+    {% if outside_form %}
+      <div class="card-body{% if outside_brokerage %} border-b border-line bg-inset{% endif %}">
+        {% for error in outside_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+        <form method="post" action="{% url 'trust_outside_brokerage_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4">
+          {% csrf_token %}
+          <div>{% include 'components/form_field.html' with field=outside_form.brokerage_contact %}</div>
+          <div class="md:col-span-2">{% include 'components/form_field.html' with field=outside_form.brokerage_name %}</div>
+          <div>{% include 'components/form_field.html' with field=outside_form.amount %}</div>
+          <div>{% include 'components/form_field.html' with field=outside_form.status %}</div>
+          <div>{% include 'components/form_field.html' with field=outside_form.reference %}</div>
+          <div>{% include 'components/form_field.html' with field=outside_form.cheque_date_sent %}</div>
+          <div>{% include 'components/form_field.html' with field=outside_form.cheque_date_deposited %}</div>
+          <div class="md:col-span-3">{% include 'components/form_field.html' with field=outside_form.notes %}</div>
+          <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
+            {% if outside_brokerage %}<a href="?tab=trust" class="btn btn-secondary">Cancel</a>{% endif %}
+            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Outside Brokerage</span></button>
+          </div>
+        </form>
+      </div>
+    {% endif %}
+
+    {% if outside_brokerage %}
+      <div class="card-body">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Recorded cheque details</p>
+            <p class="text-sm font-semibold mt-0.5">{{ outside_brokerage.display_name }}</p>
+          </div>
+          <div class="text-right">
+            {% if outside_brokerage.amount_state == 'not_required' %}
+              <p class="text-sm font-semibold text-emerald-700">No payment required</p>
+              <span class="badge badge-active mt-1">$0 entered</span>
+            {% elif outside_brokerage.amount_state == 'not_entered' %}
+              <p class="text-sm font-semibold text-ink-3">Not entered</p>
+              <span class="badge badge-neutral mt-1">Amount not entered</span>
+            {% else %}
+              <p class="text-lg font-semibold num">{{ outside_brokerage.amount_cents|money }}</p>
+              <span class="badge badge-pending mt-1">{{ outside_brokerage.display_status }}</span>
+            {% endif %}
+          </div>
+        </div>
+        {% if outside_brokerage.amount_state == 'amount' %}
+          <div class="grid sm:grid-cols-3 gap-x-6 gap-y-3 mt-4 border-t border-line pt-3">
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date sent</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date_sent|default:'Not entered' }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date deposited</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date_deposited|default:'Not entered' }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reference</p><p class="text-sm mt-0.5">{{ outside_brokerage.reference|default:'Not entered' }}</p></div>
+          </div>
+        {% endif %}
+        {% if outside_brokerage.notes %}<p class="text-xs text-ink-2 mt-3 whitespace-pre-wrap">{{ outside_brokerage.notes }}</p>{% endif %}
+        <p class="text-[11px] text-ink-3 mt-3">This amount is a record only. It does not mean the payment was made or cleared, and it creates no trust debit. The Billing-derived payable above is the source for the payout amount.</p>
+      </div>
+    {% elif not outside_form %}
+      <div class="card-body"><p class="text-sm text-ink-3">No outside brokerage record yet.</p></div>
+    {% endif %}
+  </section>
+
+  {# ---------- 6. Pay Agent (review only) ---------- #}
+  <section class="card overflow-hidden" aria-label="Pay agent review">
+    <div class="card-head">
+      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">Expected and saved commission pay for review only. Agent pay is made from the brokerage account, not directly from trust by this system.</p></div>
+      {% if not read_only %}<a href="?tab=trust&amp;payout=add" class="btn btn-ghost btn-sm">Record other payment</a>{% endif %}
+    </div>
+    <div class="card-body grid sm:grid-cols-3 gap-x-6 gap-y-4">
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent</p>
+        <p class="text-sm font-semibold mt-0.5">{{ file.assigned_agents_label }}</p>
+      </div>
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Expected agent payout</p>
+        <p class="text-sm font-semibold num mt-0.5">{{ file.expected_agent_payout_cents|cad_cents }}</p>
+      </div>
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Commission final pay (saved)</p>
+        {% for record in payout_records %}
+          <p class="text-sm mt-0.5"><span class="font-semibold">{{ record.agent }}:</span> <span class="num">{{ record.final_pay_cents|money }}</span></p>
+        {% empty %}
+          <p class="text-sm text-ink-3 mt-0.5">Not saved yet</p>
+        {% endfor %}
+      </div>
+      <div class="sm:col-span-3">
+        <div class="notice notice-warn" role="note">
+          <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+          <span class="text-xs">No money is sent by this system and no agent is marked paid automatically. These figures are for review. A recorded payout is a confirmed trust debit, and its amount is the actual amount paid, not a calculated payout.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {# ---------- 7. Trust History ---------- #}
   <section class="card overflow-hidden" aria-label="Trust transaction history">
     <div class="card-head">
-      <div><h2 class="section-title">Trust History</h2><p class="section-hint">Every trust entry for this file, oldest first. An entry is counted in Current Trust once it has a date and an amount; a negative amount is an adjustment and a payout is a debit, so both reduce the balance.</p></div>
+      <div><h2 class="section-title">Trust History</h2><p class="section-hint">Every trust entry for this file, oldest first. An entry is counted in Current Trust once it has a date and an amount; a negative amount is an adjustment and a payout is a debit, so both reduce the balance. This is the same source used by the Trust Ledger reports.</p></div>
       {% if not read_only %}<a href="?tab=trust&amp;deposit=add" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">add</span>Add Entry</a>{% endif %}
     </div>
     {% if trust_history_rows %}

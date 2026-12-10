@@ -65,6 +65,7 @@ class TransactionFileForm(forms.ModelForm):
     )
     cheque_amount = forms.DecimalField(
         label='Trust cheque amount', max_digits=14, decimal_places=2, required=False,
+        min_value=0,
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
     )
     sale_price = forms.DecimalField(
@@ -359,6 +360,7 @@ class TrustBalanceRecordForm(forms.ModelForm):
 
     trust_balance = forms.DecimalField(
         label='Trust deposit', max_digits=14, decimal_places=2, required=False,
+        min_value=0,
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
     )
 
@@ -423,7 +425,7 @@ class TrustDepositForm(forms.ModelForm):
         }
         labels = {
             'date_received': 'Date received',
-            'date_deposited': 'Date deposited',
+            'date_deposited': 'Deposit / transaction date',
             'notes': 'Reason / description',
         }
 
@@ -431,6 +433,10 @@ class TrustDepositForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+        self.fields['date_deposited'].help_text = (
+            'The date it was deposited. For a negative adjustment, enter the '
+            'transaction date here instead.'
+        )
         self.fields['notes'].help_text = (
             'Required when the amount is negative, so the trust history '
             'explains the adjustment.'
@@ -488,7 +494,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
         }
         labels = {
             'date_received': 'Date received',
-            'date_deposited': 'Date deposited',
+            'date_deposited': 'Deposit / transaction date',
             'notes': 'Reason / description',
         }
 
@@ -496,6 +502,10 @@ class TrustBalancePaymentForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+        self.fields['date_deposited'].help_text = (
+            'The date it was deposited. For a negative adjustment, enter the '
+            'transaction date here instead.'
+        )
         self.fields['notes'].help_text = (
             'Required when the amount is negative, so the trust history '
             'explains the adjustment.'
@@ -577,6 +587,27 @@ class TrustPayoutForm(forms.ModelForm):
         record = super().save(commit=False)
         amount = self.cleaned_data.get('amount')
         record.amount_cents = to_cents(amount) if amount is not None else None
+        if commit:
+            record.save()
+        return record
+
+
+class CommissionPayoutPaymentForm(TrustPayoutForm):
+    """One typed outgoing payment in the commission payout workflow.
+
+    The payment type (outside brokerage, seller's lawyer, brokerage transfer)
+    is chosen by the workflow, not the administrator, so it is passed in by the
+    view. The amount, payee and date are always entered by the administrator and
+    the view posts exactly one trust debit through the service layer.
+    """
+
+    def __init__(self, *args, payment_type='other', **kwargs):
+        self.payment_type = payment_type
+        super().__init__(*args, **kwargs)
+
+    def save(self, commit=True):
+        record = super().save(commit=False)
+        record.payment_type = self.payment_type
         if commit:
             record.save()
         return record

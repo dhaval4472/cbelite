@@ -26,6 +26,18 @@ urlpatterns = [
         views.trust_payout_delete, name='trust_payout_delete',
     ),
     path(
+        '<int:pk>/trust/commission-payout/start/',
+        views.commission_payout_start, name='commission_payout_start',
+    ),
+    path(
+        '<int:pk>/trust/commission-payout/recalculate/',
+        views.commission_payout_recalculate, name='commission_payout_recalculate',
+    ),
+    path(
+        '<int:pk>/trust/commission-payout/payment/',
+        views.commission_payout_payment_save, name='commission_payout_payment_save',
+    ),
+    path(
         '<int:pk>/trust/outside-brokerage/',
         views.trust_outside_brokerage_save, name='trust_outside_brokerage_save',
     ),

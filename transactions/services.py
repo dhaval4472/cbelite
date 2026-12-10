@@ -142,6 +142,22 @@ def _legacy_trust_entry(transaction_file, as_of=None):
     }
 
 
+def _payout_particulars(payout) -> str:
+    """Ledger wording for one outgoing trust payment, by workflow stage."""
+    payee = payout.paid_to or 'payee'
+    if payout.payment_type == 'outside_brokerage':
+        particulars = f'Outside brokerage payment to {payee}'
+    elif payout.payment_type == 'seller_lawyer':
+        particulars = f"Seller's lawyer payment to {payee}"
+    elif payout.payment_type == 'brokerage_account':
+        particulars = f'Transfer to brokerage account — {payee}'
+    else:
+        particulars = f'Payout to {payee}'
+    if payout.reference:
+        particulars += f' ({payout.reference})'
+    return particulars
+
+
 def _trust_particulars(entry, label, source=None) -> str:
     """Ledger wording for one trust entry.
 
@@ -216,9 +232,7 @@ def trust_transactions(transaction_file, as_of=None) -> list:
             continue
         if as_of is not None and payout.date_paid > as_of:
             continue
-        particulars = 'Payout to ' + (payout.paid_to or 'payee')
-        if payout.reference:
-            particulars += f' ({payout.reference})'
+        particulars = _payout_particulars(payout)
         entries.append({
             'date': payout.date_paid,
             'particulars': particulars,
@@ -315,6 +329,406 @@ def trust_current_balance_cents(transaction_file) -> int:
     """The recorded trust balance: confirmed credits minus recorded debits."""
     rows = trust_transactions(transaction_file)
     return rows[-1]['balance_cents'] if rows else 0
+
+
+PAYOUT_APPLIES_TO = {'seller', 'dual'}
+
+
+def payout_applies(transaction_file) -> bool:
+    """The commission payout workflow is for Seller and Dual files only."""
+    return transaction_file.representation in PAYOUT_APPLIES_TO
+
+
+def outside_brokerage_summary(transaction_file, sides=None) -> list:
+    """The opposite brokerage's commission total incl. GST, from Billing.
+
+    The amount payable is always the saved Billing side total, never the
+    manually recorded cheque amount. An explicitly entered zero is a confirmed
+    "no payment required"; a side with no calculated amount is "not entered".
+    """
+    from billing.services import billing_sides_summary, represented_sides
+
+    if sides is None:
+        sides = billing_sides_summary(transaction_file)
+    represented = represented_sides(transaction_file)
+    rows = []
+    for side_name in ('buyer', 'seller'):
+        if side_name in represented:
+            continue
+        data = sides.get(side_name, {})
+        values = data.get('values', {})
+        amount_cents = values.get('total_cents')
+        if values.get('state') == 'draft' and amount_cents is not None:
+            state = 'not_required' if amount_cents == 0 else 'amount'
+        else:
+            state = 'not_entered'
+        rows.append({
+            'side': side_name,
+            'side_label': 'Buyer side' if side_name == 'buyer' else 'Seller side',
+            'brokerage_name': data.get('brokerage_name') or 'Not entered',
+            'amount_cents': amount_cents if state == 'amount' else 0,
+            'state': state,
+            'contact': data.get('brokerage_contact'),
+        })
+    return rows
+
+
+def outside_brokerage_required_cents(transaction_file) -> int:
+    return sum(
+        row['amount_cents'] for row in outside_brokerage_summary(transaction_file)
+    )
+
+
+def _posted_payout_cents(transaction_file, payment_type=None) -> int:
+    total = 0
+    for payout in transaction_file.trust_payouts.all():
+        if not payout.is_posted:
+            continue
+        if payment_type is not None and payout.payment_type != payment_type:
+            continue
+        total += payout.amount_cents or 0
+    return total
+
+
+def _posted_payout_cents_since(transaction_file, since) -> int:
+    """Payments recorded or brought into the posted history after ``since``.
+
+    A seller's-lawyer excess payment can be recorded *before* the payout
+    starts. It is already reflected in ``trust_at_start_cents`` and must not be
+    deducted a second time when a later recalculation measures the trust that
+    should remain.
+    """
+    total = 0
+    for payout in transaction_file.trust_payouts.all():
+        if not payout.is_posted:
+            continue
+        if payout.updated_at is None or payout.updated_at < since:
+            continue
+        total += payout.amount_cents or 0
+    return total
+
+
+def _payout_stale_reason(transaction_file, state, expected_cents,
+                         outside_required_cents) -> str:
+    """Why a started payout must be reviewed before it continues."""
+    if state is None:
+        return ''
+    if state.expected_total_cents != expected_cents:
+        return 'The expected commission changed after the payout started.'
+    if state.outside_required_cents != outside_required_cents:
+        return 'The outside brokerage amount changed after the payout started.'
+    since = state.checked_at or state.started_at
+    if transaction_file.trust_deposits.filter(updated_at__gt=since).exists():
+        return 'Trust entries changed after the payout started.'
+    if transaction_file.trust_balance_payments.filter(updated_at__gt=since).exists():
+        return 'Trust entries changed after the payout started.'
+    return ''
+
+
+def commission_payout_summary(transaction_file) -> dict:
+    """Everything the Trust tab needs to show and gate the payout workflow.
+
+    The equality check decides whether the payout may *start*. Once it has
+    started the stored snapshot drives the steps, so paying the outside
+    brokerage does not turn the file back into a shortfall. Billing or trust
+    changes after the snapshot are flagged for review instead of continuing.
+    """
+    from billing.services import billing_sides_summary, billing_totals_summary
+
+    applies = payout_applies(transaction_file)
+    sides = billing_sides_summary(transaction_file)
+    totals = billing_totals_summary(transaction_file, sides)
+    expected_cents = totals['total_cents']
+    current_cents = trust_current_balance_cents(transaction_file)
+    complete = totals['complete'] and expected_cents > 0
+
+    if not complete:
+        status = 'incomplete'
+    elif current_cents == expected_cents:
+        status = 'matched'
+    elif current_cents < expected_cents:
+        status = 'shortfall'
+    else:
+        status = 'excess'
+
+    outside_rows = outside_brokerage_summary(transaction_file, sides) if applies else []
+    outside_required = sum(
+        row['amount_cents'] for row in outside_rows if row['state'] == 'amount'
+    )
+    state = getattr(transaction_file, 'payout_state', None)
+    started = state is not None
+    stale_reason = _payout_stale_reason(
+        transaction_file, state, expected_cents, outside_required,
+    ) if started else ''
+
+    outside_paid = _posted_payout_cents(transaction_file, 'outside_brokerage')
+    lawyer_paid = _posted_payout_cents(transaction_file, 'seller_lawyer')
+    transfer_paid = _posted_payout_cents(transaction_file, 'brokerage_account')
+    other_paid = _posted_payout_cents(transaction_file, 'other')
+    total_paid = outside_paid + lawyer_paid + transfer_paid + other_paid
+    outside_remaining = max(0, outside_required - outside_paid)
+
+    if not applies:
+        workflow = 'not_applicable'
+    elif not complete:
+        workflow = 'incomplete'
+    elif not started:
+        workflow = status
+    elif stale_reason:
+        workflow = 'stale'
+    elif outside_remaining > 0:
+        workflow = 'paying_outside'
+    elif current_cents > 0:
+        workflow = 'ready_for_transfer'
+    else:
+        workflow = 'completed'
+
+    can_start = applies and not started and complete and status == 'matched'
+    can_record_outside = (
+        started and not stale_reason and outside_remaining > 0 and current_cents > 0
+    )
+    can_transfer = (
+        started and not stale_reason and outside_remaining == 0 and current_cents > 0
+    )
+    can_record_lawyer = applies and not started and status == 'excess' and current_cents > 0
+
+    return {
+        'applies': applies,
+        'billing_sides': sides,
+        'complete': complete,
+        'incomplete_sides': totals['incomplete_sides'],
+        'expected_cents': expected_cents,
+        'commission_cents': totals['commission_cents'],
+        'gst_cents': totals['gst_cents'],
+        'current_cents': current_cents,
+        'status': status,
+        'difference_cents': expected_cents - current_cents,
+        'shortfall_cents': max(0, expected_cents - current_cents),
+        'excess_cents': max(0, current_cents - expected_cents),
+        'started': started,
+        'state': state,
+        'stale_reason': stale_reason,
+        'workflow': workflow,
+        'outside_rows': outside_rows,
+        'outside_required_cents': outside_required,
+        'outside_paid_cents': outside_paid,
+        'outside_remaining_cents': outside_remaining,
+        'lawyer_paid_cents': lawyer_paid,
+        'transfer_paid_cents': transfer_paid,
+        'other_paid_cents': other_paid,
+        'total_paid_cents': total_paid,
+        'available_cents': max(0, current_cents),
+        'can_start': can_start,
+        'can_record_outside': can_record_outside,
+        'can_transfer': can_transfer,
+        'can_record_lawyer': can_record_lawyer,
+        'outside_cap_cents': min(outside_remaining, max(0, current_cents)),
+        'transfer_cap_cents': max(0, current_cents),
+        'lawyer_suggested_cents': max(0, current_cents - expected_cents),
+        'snapshot_expected_cents': state.expected_total_cents if state else None,
+        'snapshot_outside_cents': state.outside_required_cents if state else None,
+        'trust_at_start_cents': state.trust_at_start_cents if state else None,
+    }
+
+
+def start_commission_payout(transaction_file, actor=None):
+    """Explicitly start payout from a matched, complete position."""
+    from django.db import IntegrityError, transaction
+    from transactions.models import CommissionPayoutState
+
+    summary = commission_payout_summary(transaction_file)
+    if not summary['applies']:
+        raise ValueError('The commission payout workflow applies to Seller and Dual files only.')
+    if summary['started']:
+        raise ValueError('The commission payout has already started for this file.')
+    if not summary['complete']:
+        raise ValueError(
+            'Enter both sides of the Billing commission before starting the payout.'
+        )
+    if summary['status'] != 'matched':
+        raise ValueError(
+            'Current Trust must equal the expected total commission before the '
+            'payout can start.'
+        )
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            return CommissionPayoutState.objects.create(
+                file=transaction_file,
+                expected_total_cents=summary['expected_cents'],
+                outside_required_cents=summary['outside_required_cents'],
+                trust_at_start_cents=summary['current_cents'],
+                started_at=now,
+                checked_at=now,
+                started_by=actor,
+            )
+    except IntegrityError as exc:
+        raise ValueError('The commission payout has already started for this file.') from exc
+
+
+def recalculate_commission_payout(transaction_file, actor=None):
+    """Safely move the payout snapshot forward after a flagged change.
+
+    The administrator must first resolve any difference between Current Trust
+    and the new expected total, and already-recorded payments are never
+    rewound. Payments that now exceed what is required are refused for manual
+    review rather than silently written off.
+    """
+    from django.utils import timezone as tz
+
+    state = getattr(transaction_file, 'payout_state', None)
+    if state is None:
+        raise ValueError('The commission payout has not started for this file.')
+    summary = commission_payout_summary(transaction_file)
+    if not summary['complete']:
+        raise ValueError('Enter both sides of the Billing commission before recalculating.')
+    # Once the payout has started, Current Trust is no longer compared with the
+    # full expected total: the payments recorded since the start have reduced it.
+    # Payments made before the start (for example a seller's-lawyer excess
+    # payment) are already reflected in ``trust_at_start_cents`` and must not be
+    # deducted a second time.
+    paid_since_start = _posted_payout_cents_since(
+        transaction_file, state.started_at,
+    )
+    remaining_expected = summary['expected_cents'] - paid_since_start
+    if summary['current_cents'] != remaining_expected:
+        raise ValueError(
+            'Current Trust must equal the expected total commission less the '
+            'payments recorded since the payout started. Correct Billing or '
+            'the trust entries first.'
+        )
+    if summary['outside_paid_cents'] > summary['outside_required_cents']:
+        raise ValueError(
+            'More has been paid to the outside brokerage than is now required. '
+            'Review those payments manually.'
+        )
+    if paid_since_start > summary['expected_cents']:
+        raise ValueError(
+            'Recorded payments exceed the expected total commission. Review the '
+            'payments manually.'
+        )
+    now = tz.now()
+    state.expected_total_cents = summary['expected_cents']
+    state.outside_required_cents = summary['outside_required_cents']
+    # ``trust_at_start_cents`` is the original start snapshot and must not be
+    # rewritten by a later recalculation; payments have already reduced the
+    # live balance since then.
+    state.checked_at = now
+    state.recalculated_at = now
+    state.recalculated_by = actor
+    state.save(update_fields=[
+        'expected_total_cents', 'outside_required_cents',
+        'checked_at', 'recalculated_at', 'recalculated_by',
+    ])
+    return state
+
+
+def trust_debit_balance_error(transaction_file, amount_cents) -> str:
+    """A new posted debit may never take a file's trust balance below zero.
+
+    Existing negative balances are preserved and flagged for review; this only
+    stops a new entry from making the position worse.
+    """
+    from core.money import format_cad_cents
+
+    if amount_cents is None or amount_cents >= 0:
+        return ''
+    current = trust_current_balance_cents(transaction_file)
+    if current + amount_cents < 0:
+        return (
+            'This would take Current Trust below zero. The recorded balance is '
+            f'{format_cad_cents(current)}; a historical negative balance stays '
+            'flagged for review and is never corrected automatically.'
+        )
+    return ''
+
+
+def trust_payment_balance_error(transaction_file, amount_cents) -> str:
+    """An outgoing trust payment cannot exceed the recorded balance."""
+    from core.money import format_cad_cents
+
+    current = trust_current_balance_cents(transaction_file)
+    if amount_cents is not None and amount_cents > current:
+        return (
+            'The payment is more than Current Trust '
+            f'({format_cad_cents(current)}). Record only money actually held.'
+        )
+    return ''
+
+
+def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_paid,
+                        paid_to, reference='', notes='', actor=None, side=''):
+    """Record one confirmed outgoing payment and post its single DR entry."""
+    from transactions.models import TrustPayout
+
+    if amount_cents is None or amount_cents <= 0:
+        raise ValueError('The payment amount must be greater than zero.')
+    if not date_paid:
+        raise ValueError('Enter the date the payment was made.')
+    if not (paid_to or '').strip():
+        raise ValueError('Enter who the payment was made to.')
+
+    summary = commission_payout_summary(transaction_file)
+    balance_error = trust_payment_balance_error(transaction_file, amount_cents)
+    if balance_error:
+        raise ValueError(balance_error)
+
+    if payment_type == 'outside_brokerage':
+        if not summary['started']:
+            raise ValueError(
+                'Start the commission payout before recording the outside '
+                'brokerage payment.'
+            )
+        if summary['stale_reason']:
+            raise ValueError(
+                'The payout is flagged for review. Recalculate it before recording '
+                'another payment.'
+            )
+        if amount_cents > summary['outside_remaining_cents']:
+            raise ValueError(
+                'The outside brokerage payment cannot be more than the remaining '
+                'amount payable.'
+            )
+    elif payment_type == 'brokerage_account':
+        if not summary['started']:
+            raise ValueError('Start the commission payout before transferring funds.')
+        if summary['stale_reason']:
+            raise ValueError(
+                'The payout is flagged for review. Recalculate it before recording '
+                'another payment.'
+            )
+        if summary['outside_remaining_cents'] > 0:
+            raise ValueError(
+                'Record the outside brokerage payment in full before transferring '
+                'the remainder to the brokerage account.'
+            )
+    elif payment_type == 'seller_lawyer':
+        if not summary['applies']:
+            raise ValueError(
+                "A seller's lawyer payment is only available on Seller and Dual files."
+            )
+        if summary['started']:
+            raise ValueError(
+                'The commission payout has already started. Record any further '
+                'payment as an other payment for review instead.'
+            )
+        if summary['status'] != 'excess':
+            raise ValueError(
+                "The seller's lawyer payment is only offered while Current Trust is "
+                'more than the expected total.'
+            )
+
+    return TrustPayout.objects.create(
+        file=transaction_file,
+        payment_type=payment_type,
+        side=side or '',
+        amount_cents=amount_cents,
+        paid_to=paid_to.strip(),
+        date_paid=date_paid,
+        reference=(reference or '').strip(),
+        notes=(notes or '').strip(),
+        created_by=actor,
+    )
 
 
 def pending_trust_amount_cents(transaction_file) -> int:

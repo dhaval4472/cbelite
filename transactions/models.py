@@ -222,6 +222,10 @@ class TrustDeposit(models.Model):
     is_opening = models.BooleanField(default=False)
     # Set only by the data migration that imported the original single record.
     legacy_imported = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='Recorded by',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -270,6 +274,10 @@ class TrustBalancePayment(models.Model):
     deposited = models.BooleanField(default=False)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='Recorded by',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -294,22 +302,42 @@ class TrustBalancePayment(models.Model):
 
 
 class TrustPayout(models.Model):
-    """A payment made out of the file's trust money, for example to an agent.
+    """A payment made out of the file's trust money.
 
     The amount is the actual amount paid and is always entered by an
     administrator; it is never derived from the commission or payout figures on
     the file. A payout counts towards the trust balance once it has a paid date
     and a non-zero amount, and it always reduces the balance (a debit).
+
+    ``payment_type`` separates the stages of the commission payout workflow:
+    an outside brokerage payment, a seller's-lawyer payment of an excess, the
+    transfer to the brokerage's own account, and any other recorded payment.
     """
+
+    PAYMENT_TYPE_CHOICES = [
+        ('other', 'Other payment'),
+        ('outside_brokerage', 'Outside brokerage payment'),
+        ('seller_lawyer', "Seller's lawyer payment"),
+        ('brokerage_account', 'Transfer to brokerage account'),
+    ]
+    SIDE_CHOICES = [('buyer', 'Buyer side'), ('seller', 'Seller side')]
 
     file = models.ForeignKey(
         TransactionFile, on_delete=models.CASCADE, related_name='trust_payouts',
     )
+    payment_type = models.CharField(
+        max_length=30, choices=PAYMENT_TYPE_CHOICES, default='other',
+    )
+    side = models.CharField(max_length=10, choices=SIDE_CHOICES, blank=True)
     amount_cents = models.BigIntegerField(null=True, blank=True)
     paid_to = models.CharField('Paid to', max_length=150, blank=True)
     date_paid = models.DateField('Date paid', null=True, blank=True)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='Recorded by',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -326,7 +354,46 @@ class TrustPayout(models.Model):
 
     @property
     def entry_type(self):
-        return 'Payout'
+        return {
+            'outside_brokerage': 'Outside brokerage',
+            'seller_lawyer': 'Seller lawyer',
+            'brokerage_account': 'Brokerage transfer',
+        }.get(self.payment_type, 'Payout')
+
+
+class CommissionPayoutState(models.Model):
+    """The commission payout workflow state for one Seller or Dual file.
+
+    The equality check between Current Trust and the expected commission is a
+    condition for *starting* the payout, not for continuing it. This snapshot
+    records the expected total and outside brokerage amount at the moment the
+    administrator started the payout, so later payouts do not re-open the
+    comparison. If Billing or the trust entries change after ``checked_at``,
+    the workflow is flagged for review instead of silently continuing.
+    """
+
+    file = models.OneToOneField(
+        TransactionFile, on_delete=models.CASCADE, related_name='payout_state',
+    )
+    expected_total_cents = models.BigIntegerField()
+    outside_required_cents = models.BigIntegerField(default=0)
+    trust_at_start_cents = models.BigIntegerField(default=0)
+    started_at = models.DateTimeField(default=timezone.now)
+    started_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    # Baseline for detecting later trust-entry edits; moved forward on recalculate.
+    checked_at = models.DateTimeField(default=timezone.now)
+    recalculated_at = models.DateTimeField(null=True, blank=True)
+    recalculated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    notes = models.TextField(blank=True)
+
+    def __str__(self):
+        return f'{self.file.file_number} · commission payout state'
 
 
 class OutsideBrokeragePayment(models.Model):

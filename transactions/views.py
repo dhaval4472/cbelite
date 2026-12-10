@@ -24,12 +24,12 @@ from company.permissions import can_access_workspace, has_permission
 from contacts.services import sync_agent_contacts
 from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
-from core.money import from_cents
+from core.money import from_cents, to_cents
 from transactions.forms import (
-    ApplyTemplateForm, FileDetailsForm, OutsideBrokerageForm,
-    TaskTemplateForm, TaskTemplateItemForm, TransactionFileForm,
-    TrustBalancePaymentForm, TrustBalanceRecordForm, TrustDepositForm,
-    TrustPayoutForm,
+    ApplyTemplateForm, CommissionPayoutPaymentForm, FileDetailsForm,
+    OutsideBrokerageForm, TaskTemplateForm, TaskTemplateItemForm,
+    TransactionFileForm, TrustBalancePaymentForm, TrustBalanceRecordForm,
+    TrustDepositForm, TrustPayoutForm,
     WorkspaceDocumentForm, WorkspaceParticipantForm, WorkspaceTaskActionForm,
     WorkspaceTaskCreateForm,
 )
@@ -39,9 +39,11 @@ from transactions.models import (
     WorkspaceParticipant, WorkspaceTask,
 )
 from transactions.services import (
-    allocate_file_number, apply_task_template, files_for_user,
-    record_workspace_event, sync_opening_trust_deposit, trust_history_rows,
-    trust_opening_breakdown, trust_transactions, workspace_participants,
+    allocate_file_number, apply_task_template, commission_payout_summary,
+    files_for_user, record_trust_payout, recalculate_commission_payout,
+    record_workspace_event, start_commission_payout, sync_opening_trust_deposit,
+    trust_debit_balance_error, trust_history_rows, trust_opening_breakdown,
+    trust_payment_balance_error, trust_transactions, workspace_participants,
     workspace_task_progress,
 )
 
@@ -383,26 +385,34 @@ def trust_deposit_save(request, pk):
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
-        record.save()
-        AuditLog.record(
-            request.user, 'Trust entry saved', 'TrustDeposit', record.pk,
-            f'{file.file_number}: {record.amount_cents or 0} cents, '
-            f'{"counted" if record.is_posted else "not counted yet"}',
+        record.created_by = request.user
+        balance_error = (
+            trust_debit_balance_error(file, record.amount_cents)
+            if record.is_posted else ''
         )
-        if record.is_posted:
-            messages.success(
-                request,
-                'Trust entry confirmed and added to the trust history.'
-                if record.amount_cents > 0
-                else 'Trust adjustment recorded and added to the trust history.',
-            )
+        if balance_error:
+            form.add_error(None, balance_error)
         else:
-            messages.success(
-                request,
-                'Trust entry recorded. It is not counted in Current Trust until a '
-                'deposit date is entered.',
+            record.save()
+            AuditLog.record(
+                request.user, 'Trust entry saved', 'TrustDeposit', record.pk,
+                f'{file.file_number}: {record.amount_cents or 0} cents, '
+                f'{"counted" if record.is_posted else "not counted yet"}',
             )
-        return redirect(f"{file.get_absolute_url()}?tab=trust")
+            if record.is_posted:
+                messages.success(
+                    request,
+                    'Trust entry confirmed and added to the trust history.'
+                    if record.amount_cents > 0
+                    else 'Trust adjustment recorded and added to the trust history.',
+                )
+            else:
+                messages.success(
+                    request,
+                    'Trust entry recorded. It is not counted in Current Trust until a '
+                    'deposit date is entered.',
+                )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the deposit errors below.')
     return _render_trust_with_errors(
         request, file, trust_deposit_form=form, trust_deposit_editing=deposit_raw or 'add',
@@ -452,26 +462,34 @@ def trust_balance_save(request, pk):
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
-        record.save()
-        AuditLog.record(
-            request.user, 'Balance entry saved', 'TrustBalancePayment', record.pk,
-            f'{file.file_number}: {record.amount_cents or 0} cents, '
-            f'{"counted" if record.is_posted else "not counted yet"}',
+        record.created_by = request.user
+        balance_error = (
+            trust_debit_balance_error(file, record.amount_cents)
+            if record.is_posted else ''
         )
-        if record.is_posted:
-            messages.success(
-                request,
-                'Balance entry confirmed and added to the trust history.'
-                if record.amount_cents > 0
-                else 'Trust adjustment recorded and added to the trust history.',
-            )
+        if balance_error:
+            form.add_error(None, balance_error)
         else:
-            messages.success(
-                request,
-                'Balance entry recorded. It is not counted in Current Trust until a '
-                'deposit date is entered.',
+            record.save()
+            AuditLog.record(
+                request.user, 'Balance entry saved', 'TrustBalancePayment', record.pk,
+                f'{file.file_number}: {record.amount_cents or 0} cents, '
+                f'{"counted" if record.is_posted else "not counted yet"}',
             )
-        return redirect(f"{file.get_absolute_url()}?tab=trust")
+            if record.is_posted:
+                messages.success(
+                    request,
+                    'Balance entry confirmed and added to the trust history.'
+                    if record.amount_cents > 0
+                    else 'Trust adjustment recorded and added to the trust history.',
+                )
+            else:
+                messages.success(
+                    request,
+                    'Balance entry recorded. It is not counted in Current Trust until a '
+                    'deposit date is entered.',
+                )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the balance payment errors below.')
     return _render_trust_with_errors(
         request, file, trust_balance_form=form, trust_balance_editing=payment_raw or 'add',
@@ -521,24 +539,32 @@ def trust_payout_save(request, pk):
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
-        record.save()
-        AuditLog.record(
-            request.user, 'Trust payout saved', 'TrustPayout', record.pk,
-            f'{file.file_number}: {record.amount_cents or 0} cents paid to '
-            f'{record.paid_to or "payee"}, '
-            f'{"counted" if record.is_posted else "not counted yet"}',
+        record.created_by = request.user
+        balance_error = (
+            trust_payment_balance_error(file, record.amount_cents)
+            if record.is_posted else ''
         )
-        if record.is_posted:
-            messages.success(
-                request, 'Payout confirmed and recorded as a trust debit.',
-            )
+        if balance_error:
+            form.add_error(None, balance_error)
         else:
-            messages.success(
-                request,
-                'Payout recorded. It is not counted in Current Trust until a '
-                'date paid is entered.',
+            record.save()
+            AuditLog.record(
+                request.user, 'Trust payout saved', 'TrustPayout', record.pk,
+                f'{file.file_number}: {record.amount_cents or 0} cents paid to '
+                f'{record.paid_to or "payee"}, '
+                f'{"counted" if record.is_posted else "not counted yet"}',
             )
-        return redirect(f"{file.get_absolute_url()}?tab=trust")
+            if record.is_posted:
+                messages.success(
+                    request, 'Payout confirmed and recorded as a trust debit.',
+                )
+            else:
+                messages.success(
+                    request,
+                    'Payout recorded. It is not counted in Current Trust until a '
+                    'date paid is entered.',
+                )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the payout errors below.')
     return _render_trust_with_errors(
         request, file, trust_payout_form=form, trust_payout_editing=payout_raw or 'add',
@@ -593,6 +619,97 @@ def trust_outside_brokerage_save(request, pk):
     return _render_trust_with_errors(
         request, file, outside_form=form, outside_editing=True,
     )
+
+
+@require_POST
+def commission_payout_start(request, pk):
+    """Explicit admin action to begin the commission payout from a match."""
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    try:
+        start_commission_payout(file, actor=request.user)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        AuditLog.record(
+            request.user, 'Commission payout started', 'TransactionFile', file.pk,
+            f'{file.file_number}: payout started from a matched trust balance',
+        )
+        messages.success(
+            request,
+            'Commission payout started. Record the outside brokerage payment '
+            'first, then the transfer to the brokerage account.',
+        )
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+@require_POST
+def commission_payout_recalculate(request, pk):
+    """Safely move the payout snapshot forward after a flagged change."""
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    try:
+        recalculate_commission_payout(file, actor=request.user)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        AuditLog.record(
+            request.user, 'Commission payout recalculated', 'TransactionFile', file.pk,
+            f'{file.file_number}: payout snapshot recalculated',
+        )
+        messages.success(request, 'Commission payout figures recalculated.')
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+@require_POST
+def commission_payout_payment_save(request, pk):
+    """Record one confirmed outgoing commission payout payment."""
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    payment_type = (request.POST.get('payment_type') or '').strip()
+    valid_types = {choice for choice, _ in TrustPayout.PAYMENT_TYPE_CHOICES}
+    if payment_type not in valid_types or payment_type == 'other':
+        messages.error(request, 'Choose a valid payout step before recording a payment.')
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    form = CommissionPayoutPaymentForm(
+        request.POST, payment_type=payment_type,
+    )
+    if form.is_valid():
+        data = form.cleaned_data
+        side = (request.POST.get('side') or '').strip()
+        if side not in {'buyer', 'seller'}:
+            side = ''
+        try:
+            record = record_trust_payout(
+                file,
+                payment_type=payment_type,
+                amount_cents=to_cents(data['amount']),
+                date_paid=data['date_paid'],
+                paid_to=data['paid_to'],
+                reference=data.get('reference', ''),
+                notes=data.get('notes', ''),
+                actor=request.user,
+                side=side,
+            )
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+        else:
+            AuditLog.record(
+                request.user, 'Commission payout payment recorded', 'TrustPayout',
+                record.pk,
+                f'{file.file_number}: {record.entry_type} '
+                f'{record.amount_cents} cents to {record.paid_to}',
+            )
+            messages.success(
+                request,
+                'Payment recorded and posted as a trust debit.',
+            )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
+    messages.error(request, 'Please correct the payout payment errors below.')
+    return _render_trust_with_errors(request, file, commission_payout_form=form)
 
 
 def _detail_context(request, file, read_only):
@@ -692,6 +809,38 @@ def _detail_context(request, file, read_only):
         for record in file.commission_records.select_related('agent').all()
     ]
 
+    payout_summary = commission_payout_summary(file)
+    commission_payout_form = None
+    commission_payout_side = ''
+    commission_payout_payee = ''
+    if not read_only:
+        if payout_summary['can_record_outside']:
+            amount_row = next(
+                (row for row in payout_summary['outside_rows']
+                 if row['state'] == 'amount' and row['amount_cents'] > 0),
+                None,
+            )
+            commission_payout_side = amount_row['side'] if amount_row else ''
+            if amount_row and amount_row['brokerage_name'] not in {'Unknown', 'Not entered'}:
+                commission_payout_payee = amount_row['brokerage_name']
+            commission_payout_form = CommissionPayoutPaymentForm(
+                payment_type='outside_brokerage',
+                initial={
+                    'amount': from_cents(payout_summary['outside_cap_cents']),
+                    'paid_to': commission_payout_payee,
+                },
+            )
+        elif payout_summary['can_transfer']:
+            commission_payout_form = CommissionPayoutPaymentForm(
+                payment_type='brokerage_account',
+                initial={'amount': from_cents(payout_summary['transfer_cap_cents'])},
+            )
+        elif payout_summary['can_record_lawyer']:
+            commission_payout_form = CommissionPayoutPaymentForm(
+                payment_type='seller_lawyer',
+                initial={'amount': from_cents(payout_summary['lawyer_suggested_cents'])},
+            )
+
     workspace_tasks = list(file.workspace_tasks.select_related(
         'assigned_user', 'assigned_role', 'document', 'completed_by', 'reviewed_by',
     ).all())
@@ -746,6 +895,10 @@ def _detail_context(request, file, read_only):
         'outside_form': outside_form,
         'outside_editing': outside_editing,
         'payout_records': payout_records,
+        'commission_payout': payout_summary,
+        'commission_payout_form': commission_payout_form,
+        'commission_payout_side': commission_payout_side,
+        'commission_payout_payee': commission_payout_payee,
         'workspace_tasks': workspace_tasks,
         'workspace_progress': workspace_task_progress(file),
         'workspace_documents': list(

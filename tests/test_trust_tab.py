@@ -94,6 +94,27 @@ class TrustTabTests(TestCase):
         self.assertFalse(deposit.is_posted)
         self.assertEqual(self._tab().context['trust_current_cents'], 0)
 
+    def test_a_negative_trust_cheque_is_rejected_on_a_new_file(self):
+        response = self.client.post('/files/add/', file_form_payload(
+            self.agent, address='11 Negative Cheque Street',
+            representation='seller', cheque_amount='-5000',
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'greater than or equal to 0')
+        self.assertFalse(TransactionFile.objects.filter(
+            address='11 Negative Cheque Street').exists())
+
+    def test_an_original_trust_amount_cannot_be_made_negative(self):
+        response = self.client.post(f'/files/{self.file.pk}/trust-record/', {
+            'trust_balance': '-5000', 'date_cheque_received': '',
+            'date_cheque_deposited': '', 'balance_received_date': '',
+            'balance_deposited_date': '',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'greater than or equal to 0')
+        self.file.refresh_from_db()
+        self.assertIsNone(self.file.trust_balance_cents)
+
     # -- deposits --------------------------------------------------------
     def test_multiple_deposits_are_stored_separately(self):
         self._deposit(amount='5000', date_received='2026-02-01')
@@ -465,16 +486,18 @@ class OpeningTrustDepositTests(TestCase):
         self.assertIsNone(adjustment['credit_cents'])
         self.assertIn('Correction: duplicated amount received', adjustment['particulars'])
 
-    def test_a_negative_entry_may_overdraw_and_is_flagged(self):
+    def test_a_negative_entry_may_not_overdraw_a_positive_balance(self):
         file = self._create_file()
-        self.client.post(f'/files/{file.pk}/trust/deposit/', {
+        response = self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '-9000', 'date_received': '2026-04-10',
             'date_deposited': '2026-04-11', 'reference': '',
             'notes': 'Correction: amount returned to the client',
         })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'take Current Trust below zero')
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
-        self.assertEqual(page.context['trust_current_cents'], to_cents('-4000'))
-        self.assertContains(page, 'DR — needs review')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('5000'))
+        self.assertEqual(file.trust_deposits.exclude(is_opening=True).count(), 0)
 
     def test_the_history_shows_the_type_description_and_running_balance(self):
         file = self._create_file()
@@ -617,14 +640,17 @@ class TrustPayoutTests(TestCase):
             self.assertContains(response, 'must be greater than zero')
         self.assertEqual(self.file.trust_payouts.count(), 0)
 
-    def test_a_payout_may_overdraw_and_is_flagged(self):
+    def test_a_payout_may_not_overdraw_current_trust(self):
         self._deposit('1000', '2026-05-02')
-        self._payout(amount='2500', paid_to='Pay Agent', date_paid='2026-05-05')
+        response = self._payout(amount='2500', paid_to='Pay Agent', date_paid='2026-05-05')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'more than Current Trust')
         page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
-        self.assertEqual(page.context['trust_current_cents'], to_cents('-1500'))
-        self.assertContains(page, 'DR — needs review')
+        self.assertEqual(page.context['trust_current_cents'], to_cents('1000'))
+        self.assertEqual(self.file.trust_payouts.count(), 0)
 
     def test_a_posted_payout_is_locked_against_edit_and_delete(self):
+        self._deposit('5000', '2026-05-02')
         self._payout(amount='1500', paid_to='Pay Agent', date_paid='2026-05-05')
         payout = self.file.trust_payouts.get()
 
@@ -669,6 +695,7 @@ class TrustPayoutTests(TestCase):
         self.assertEqual(group['balance_cents'], to_cents('3500'))
 
     def test_agents_cannot_record_or_remove_a_payout(self):
+        self._deposit('5000', '2026-05-02')
         self._payout(amount='1500', paid_to='Pay Agent', date_paid='2026-05-05')
         payout = self.file.trust_payouts.get()
         client = Client()
