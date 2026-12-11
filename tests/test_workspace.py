@@ -2,7 +2,7 @@
 from datetime import date
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 
 from agents.models import AgentProfile
 from company.models import (
@@ -18,6 +18,7 @@ from tests.helpers import (
 )
 
 
+@override_settings(PORTAL_SHOW_COMPANY_SETTINGS=True)
 class CompanySettingsTests(TestCase):
     def setUp(self):
         self.admin = create_admin()
@@ -259,6 +260,9 @@ class WorkspaceWorkflowTests(TestCase):
             WorkspaceEvent.objects.filter(file=self.file, kind='Participant added').exists()
         )
 
+    @override_settings(
+        PORTAL_SHOW_WORKSPACE_TABS=True, PORTAL_SHOW_ESIGNATURES=True,
+    )
     def test_signing_tab_lists_requests_linked_to_the_file(self):
         from esignatures.models import SigningRequest
         request = SigningRequest.objects.create(

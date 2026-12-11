@@ -22,6 +22,14 @@ def env_bool(name: str, default: bool = False) -> bool:
 
 DEBUG = env_bool('DEBUG', True)
 TECH_ADMIN_ENABLED = env_bool('TECH_ADMIN_ENABLED')
+
+# Temporary pilot visibility switches. These sections are built but held back
+# until the brokerage is ready for them. Set the matching flag to true to show
+# the section again; URLs are blocked while the flag is false.
+PORTAL_SHOW_WORKSPACE_TABS = env_bool('PORTAL_SHOW_WORKSPACE_TABS', False)
+PORTAL_SHOW_COMPANY_SETTINGS = env_bool('PORTAL_SHOW_COMPANY_SETTINGS', False)
+PORTAL_SHOW_TASK_TEMPLATES = env_bool('PORTAL_SHOW_TASK_TEMPLATES', False)
+PORTAL_SHOW_ESIGNATURES = env_bool('PORTAL_SHOW_ESIGNATURES', False)
 SECRET_KEY = os.environ.get(
     'SECRET_KEY', 'dev-only-insecure-key-change-me-before-any-deployment'
 )
@@ -57,6 +65,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'accounts.middleware.AgentAccountAccessMiddleware',
+    'core.middleware.HideUnfinishedSectionsMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'esignatures.middleware.RedactSigningTokenFromRequestLogs',
 ]

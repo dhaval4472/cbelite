@@ -1,5 +1,6 @@
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
@@ -22,6 +23,7 @@ from billing.services import (
 )
 from company.permissions import can_access_workspace, has_permission
 from contacts.services import sync_agent_contacts
+from core.middleware import HIDDEN_WORKSPACE_TABS
 from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
 from core.money import from_cents, to_cents
@@ -716,6 +718,11 @@ def _detail_context(request, file, read_only):
     sides = billing_sides_summary(file)
     billing_open = billing_accessible(file)
     tab = request.GET.get('tab', 'details')
+    if tab in HIDDEN_WORKSPACE_TABS and (
+        not settings.PORTAL_SHOW_WORKSPACE_TABS
+        or (tab == 'signing' and not settings.PORTAL_SHOW_ESIGNATURES)
+    ):
+        tab = 'details'
     if tab == 'billing' and not billing_open:
         tab = 'details'
         messages.info(request, 'Billing opens after this file is finalized.')

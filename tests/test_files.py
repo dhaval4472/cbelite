@@ -414,13 +414,13 @@ class FileSearchAndDetailsTests(TestCase):
     def test_details_endpoint_is_post_only(self):
         self.assertEqual(self.client.get(f'/files/{self.file_a.pk}/details/').status_code, 405)
 
-    def test_open_file_has_exactly_three_tabs(self):
+    def test_open_file_shows_only_visible_tabs(self):
         page = self.client.get(f'/files/{self.file_a.pk}/')
         tabs = re.findall(
             r'<a class="tab[^"]*"[^>]*href="\?tab=[^"]+"[^>]*>([^<]+)</a>',
             page.content.decode(),
         )
-        self.assertEqual(tabs, ['Details', 'Trust', 'Tasks', 'Documents', 'People', 'Signing', 'History', 'Contacts', 'Billing'])
+        self.assertEqual(tabs, ['Details', 'Trust', 'Contacts', 'Billing'])
 
     def test_active_tab_is_marked_for_assistive_tech(self):
         page = self.client.get(f'/files/{self.file_a.pk}/?tab=contacts')
@@ -541,7 +541,7 @@ class FinalizationGateTests(TestCase):
             r'<a class="tab[^"]*"[^>]*href="\?tab=[^"]+"[^>]*>([^<]+)</a>',
             page.content.decode(),
         )
-        self.assertEqual(tabs, ['Details', 'Trust', 'Tasks', 'Documents', 'People', 'Signing', 'History', 'Contacts'])
+        self.assertEqual(tabs, ['Details', 'Trust', 'Contacts'])
 
         response = self.client.get(f'/files/{file.pk}/billing/edit/')
         self.assertRedirects(response, f'/files/{file.pk}/?tab=details')

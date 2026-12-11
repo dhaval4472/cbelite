@@ -96,6 +96,7 @@ class ESignatureTestCase(TestCase):
         return self.client.post(self.sign_url(signer), data, **(metadata or {}))
 
 
+@override_settings(PORTAL_SHOW_ESIGNATURES=True)
 class ESignatureAccessAndDashboardTests(ESignatureTestCase):
     def test_dashboard_is_admin_only_and_sidebar_is_scoped(self):
         signing_request = self.make_request()
@@ -183,6 +184,7 @@ class ESignatureAccessAndDashboardTests(ESignatureTestCase):
         self.assertEqual(response.status_code, 404)
 
 
+@override_settings(PORTAL_SHOW_ESIGNATURES=True)
 class ESignaturePreparationTests(ESignatureTestCase):
     def setUp(self):
         super().setUp()
@@ -247,6 +249,7 @@ class ESignaturePreparationTests(ESignatureTestCase):
         self.assertEqual(response.status_code, 400)
 
 
+@override_settings(PORTAL_SHOW_ESIGNATURES=True)
 class ESignatureWorkflowTests(ESignatureTestCase):
     def setUp(self):
         super().setUp()

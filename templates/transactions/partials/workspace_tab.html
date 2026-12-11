@@ -211,7 +211,7 @@
 {% elif tab == 'signing' %}
   <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
     <div><h2 class="section-title text-base">Signing Requests</h2><p class="section-hint">Demo / Test Mode. Not legally compliant and not a DocuSign replacement.</p></div>
-    <a href="{% url 'esignature_dashboard' %}" class="btn btn-secondary btn-sm">Open E-Signatures</a>
+    {% if show_esignatures %}<a href="{% url 'esignature_dashboard' %}" class="btn btn-secondary btn-sm">Open E-Signatures</a>{% endif %}
   </div>
   <div class="notice notice-warn mb-4" role="note">
     <span class="material-symbols-outlined text-[18px] mt-0.5">science</span>

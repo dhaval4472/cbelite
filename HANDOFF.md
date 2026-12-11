@@ -42,7 +42,7 @@ Nginx + Certbot on `168.138.77.25.sslip.io`). Releases run through `deploy/deplo
 
 | Command | Result |
 | --- | --- |
-| `.venv/bin/python manage.py test -v 1` | `Ran 492 tests in 738.914s` — `OK`; `Found 492 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
+| `.venv/bin/python manage.py test -v 1` | `Ran 498 tests in 666.293s` — `OK`; `Found 498 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
 | `.venv/bin/python manage.py check` | `System check identified no issues (0 silenced).` |
 | `.venv/bin/python manage.py makemigrations --check --dry-run` | `No changes detected`. |
 | `.venv/bin/python manage.py migrate --noinput` | Applied `company.0001`, `company.0002`, `transactions.0009`–`transactions.0015` to the local database. |
@@ -165,6 +165,7 @@ A local `runserver 127.0.0.1:8123 --noreload` was started and exercised with CSR
 
 - **Interaction and responsive pass (2026-12-10):** small edits that used to reload into an inline box at the top of the page now open in a focused native `<dialog>` and restore the previous scroll position when closed: file Details edit, trust Deposit/Balance add or edit, original trust record, other payment, outside brokerage record and the monthly due deduction. Destructive actions use one in-app confirmation dialog instead of `window.confirm`, with the action label carried into the confirm button. The file-detail tab bar is sticky under the header with an edge fade and auto-centres the active tab; long trust, payout, workspace, agent-home and profile tables switch to compact cards below `md`. File numbers can be copied with one click and show a success toast. The shared dialog, confirm, toast and unsaved-change behavior lives in `static/js/app.js`; the surface styling is in `static/src/app.css`. No financial calculation was moved into JavaScript.
 
+- **Held-back sections (2026-12-11):** the file workspace tabs (Tasks, Documents, People, Signing, History), Company Settings, Task Templates and the E-Signatures demo (including `/sign/` links) are hidden from the sidebar and blocked at direct URLs while their `PORTAL_SHOW_*` flags are false. `core.middleware.HideUnfinishedSectionsMiddleware` redirects admins to `/overview/`, agents to `/my-home/` and anonymous users to `/admin-login/`; file-detail hidden tab URLs fall back to `?tab=details`. The flags default off in `config/settings.py` and `.env.example`, so any section can be restored independently. Workspace models, views, permissions and data are retained. Six tests in `tests/test_hidden_sections.py` cover the sidebar, redirects and flag restoration; E-Signatures and company-settings tests override the flags so their feature coverage remains.
 - **Company structure, permissions and transaction workspace:** a new `company` app holds `Region`, `Office`, `Permission`, `Role`, `EsignProfile` and one-to-one `MemberProfile` (brokerage role, access level, regions, offices, e-signature profile). **Company Settings** in the admin sidebar manages regions/offices (enable/disable, never delete), roles and e-sign profiles with grouped permission checkboxes. `MemberProfile` is assigned from the existing Add/Edit Agent page, so no second account exists; new members default to Contributor with no role or profile. `company/permissions.py` checks permissions server-side and applies region/office/contributor scope only as a narrowing of the existing file assignment rules, so Company access cannot show an agent another agent's file. `TransactionFile` gained an optional `office` and explicit `workspace_users` (migration `0012`). The file workspace adds Tasks, Documents, People, Signing and History tabs: `TaskTemplate`/`TaskTemplateItem` (admin pages at `/task-templates/`), `WorkspaceTask` (review-aware completion and progress), `WorkspaceDocument` (private storage, authorised download), `WorkspaceParticipant` and append-only `WorkspaceEvent` (migration `0013`). Applying a template copies values so later template edits never change applied tasks. Existing trust/billing/admin/agent checks are untouched. 17 tests in `tests/test_workspace.py`.
 
 Earlier fixes also preserved `fee_after_cap_cents` on agent edits, made agent Status required,
@@ -186,7 +187,7 @@ comparison and savepoint, and removed deprecated `USE_L10N`.
 
 The only schema change is `transactions/0017_commission_payout_workflow`, which adds `created_by` to `TrustDeposit`, `TrustBalancePayment` and `TrustPayout`, adds `TrustPayout.payment_type` / `side`, and creates `CommissionPayoutState`. Existing rows keep working; `payment_type` defaults to `other` and existing payouts retain their old behaviour in the Trust Ledger and reports.
 
-The full suite after this workflow and the later UI pass: `Ran 492 tests in 738.914s` — `OK`; system check clean; `makemigrations --check --dry-run` reported no changes. The focused `tests.test_commission_payout` + `tests.test_trust_tab` suite runs 72 tests.
+The full suite after this workflow and the later UI and held-back-section passes: `Ran 498 tests in 666.293s` — `OK`; system check clean; `makemigrations --check --dry-run` reported no changes. The focused `tests.test_commission_payout` + `tests.test_trust_tab` suite runs 72 tests.
 
 ### How to exercise each scenario locally
 
@@ -227,7 +228,7 @@ No posted trust entry or payout is edited or deleted in place. The workflow only
 
 ## UI and responsive verification (2026-12-10)
 
-- Full suite after the pass: `Ran 492 tests in 738.914s` — `OK`; system check clean.
+- Full suite after the pass: `Ran 498 tests in 666.293s` — `OK`; system check clean.
 - An automated Chrome pass visited the admin overview, files, every file tab, add/edit forms, agents, admins, reports, company settings, task templates, E-Signatures, and the agent home/files/profile/password pages at 390×844 and 1440×1000. No page produced document-level horizontal overflow and no JavaScript page errors were reported.
 - Native dialogs now cover the file-details edit, trust Deposit/Balance add or edit, original trust record, other payment, outside brokerage record, and monthly due deduction. Chrome checks covered auto-open, focus into the first field, Escape/backdrop close, validation-error re-open, URL cleanup, scroll lock while open and restoration of the previous page position on close.
 - Destructive actions use the in-app confirmation dialog; cancel and accept paths were exercised, including a confirm accept that removed a test-unposted trust entry.
@@ -340,4 +341,4 @@ Confirmed examples implemented and tested: `$10,000 × 13.5% = $1,350`, and
 - `HANDOFF.md` — this report.
 - `.env.example`, `.gitignore`, `deploy/` — configuration and deployment examples.
 - `core/money.py`, `agents/services.py`, `billing/services.py` — authoritative calculations.
-- `tests/` — 492 passing tests.
+- `tests/` — 498 passing tests.

@@ -10,6 +10,10 @@ The original export is preserved in `stitch_cb_elite_brokerage_portal/` as a vis
 - Node.js + npm (only to build Tailwind CSS)
 - SQLite (included with Python)
 
+## Temporarily held back
+
+The file workspace tabs (**Tasks**, **Documents**, **People**, **Signing**, **History**), **Company Settings**, **Task Templates** and the **E-Signatures** demo are built but currently hidden from the sidebar. Their direct URLs redirect to the Overview (agents go to their home). The code, models and data are retained. Each section is controlled independently by a `PORTAL_SHOW_*` flag in `.env`; see `.env.example`.
+
 ## Local setup
 
 ```bash
@@ -73,7 +77,7 @@ Set `TECH_ADMIN_ENABLED=true` in `.env` only if you need the technical `/django-
 
 ## E-Signatures — Demo / Test Mode
 
-The admin sidebar includes **E-Signatures** for a DocuSign-style workflow demonstration using test PDFs and fictional data. It is not presented as legally compliant, equivalent to DocuSign, or suitable for real transactions.
+When enabled, the admin sidebar includes **E-Signatures** for a DocuSign-style workflow demonstration using test PDFs and fictional data. It is not presented as legally compliant, equivalent to DocuSign, or suitable for real transactions.
 
 ### Create and demonstrate
 
@@ -130,7 +134,7 @@ Posted (deposited or paid) history is locked rather than edited or deleted: a co
 
 ## Company structure, access and workspace
 
-Administrators manage the company structure under **Company Settings** (`/company/`):
+When enabled, administrators manage the company structure under **Company Settings** (`/company/`):
 
 - **Regions** and **Offices** can be added, edited, enabled and disabled. Offices may belong to a region and carry contact details. Disabling preserves history; nothing referenced is deleted.
 - **Roles & Permissions** are separate from the existing admin/agent login role. Permissions are grouped and denied by default.
@@ -138,7 +142,7 @@ Administrators manage the company structure under **Company Settings** (`/compan
 
 Each existing agent account (never a duplicate account) can be given a brokerage role, an access level (**Company**, **Region**, **Office** or **Contributor**), applicable regions/offices and an e-signature profile from the Add/Edit Agent page. New members start as **Contributor** with no role or profile. Region and office scope narrows access; **Company** access never widens an agent beyond their assigned files, and only explicitly assigned files are reachable. Agents cannot change their own role, scope or profile.
 
-Transactions gain a workspace with **Tasks**, **Documents**, **People**, **Signing** and **History** tabs beside Details, Trust and Contacts:
+When the workspace tabs are enabled, transactions gain **Tasks**, **Documents**, **People**, **Signing** and **History** tabs beside Details, Trust and Contacts:
 
 - **Task templates** (`/task-templates/`, administrator) define ordered tasks, required/review flags, due offsets, roles and document types, and can be limited to regions or offices. Applying a template copies its values into the file; later template edits never change existing tasks.
 - Tasks track required/review state, assignment, due date, a linked document and progress. A review-required task goes to **In review** instead of being treated as approved.
@@ -200,6 +204,7 @@ Copy `.env.example` to `.env`. Important settings:
 - `PRIVATE_MEDIA_ROOT` — private original, completed and certificate PDF storage; never serve it directly.
 - `DB_PATH` — SQLite path relative to the project root.
 - `TECH_ADMIN_ENABLED` — separate Django admin (default false).
+- `PORTAL_SHOW_WORKSPACE_TABS`, `PORTAL_SHOW_COMPANY_SETTINGS`, `PORTAL_SHOW_TASK_TEMPLATES`, `PORTAL_SHOW_ESIGNATURES` — held-back sections; all default to false, which hides the sidebar links and redirects direct URLs until set true.
 - `AGENT_PASSWORD_MIN_LENGTH`, `AGENT_PASSWORD_MAX_LENGTH` — pilot password rule (4–12 letters or numbers; needs security review). The older `..._DIGITS` names still work if the new ones are absent.
 - `LOGIN_FAILURE_LIMIT`, `LOGIN_LOCKOUT_MINUTES` — throttling.
 - `SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SECURE_HSTS_SECONDS` — production HTTPS hardening.
