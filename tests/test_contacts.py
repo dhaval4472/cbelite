@@ -330,8 +330,8 @@ class AssignedAgentContactTests(TestCase):
 
     def test_buyer_seller_and_dual_map_to_one_auto_contact_each(self):
         cases = [
-            ('10 Auto Buyer Lane', 'buyer', 'buyer', 'Buyer'),
-            ('11 Auto Seller Lane', 'seller', 'seller', 'Seller'),
+            ('10 Auto Buyer Lane', 'buyer', 'office_buyer', 'Office Buyer Side'),
+            ('11 Auto Seller Lane', 'seller', 'office_seller', 'Office Seller Side'),
             ('12 Auto Dual Lane', 'dual', 'dual', 'Dual'),
         ]
         for address, representation, expected_role, expected_display in cases:
@@ -402,7 +402,7 @@ class AssignedAgentContactTests(TestCase):
         link = FileContact.objects.get(file=file, source='assigned_agent')
         self.assertNotEqual(link.contact_id, original.pk)
         self.assertEqual(link.contact.email, 'replacement.agent@cbelite.ca')
-        self.assertEqual(link.role, 'seller')
+        self.assertEqual(link.role, 'office_seller')
         self.assertEqual(link.snapshot_last_name, 'Agent')
         self.assertEqual(link.snapshot_address, '88 New Brokerage Road')
         self.assertEqual(link.snapshot_postal_code, 'R3C 5T3')
@@ -423,12 +423,19 @@ class AssignedAgentContactTests(TestCase):
         self.assertEqual(FileContact.objects.filter(file=file).count(), 1)
         link.refresh_from_db()
         self.assertEqual(link.source, 'assigned_agent')
-        self.assertEqual(link.role, 'buyer')
+        self.assertEqual(link.role, 'office_buyer')
 
-    def test_auto_contact_is_marked_on_the_contact_card(self):
+    def test_auto_contact_is_marked_and_uses_office_side_label(self):
         file = self._create_file('19 Auto Marker Lane', 'buyer')
         page = self.client.get(f'/files/{file.pk}/?tab=contacts')
         self.assertContains(page, 'Assigned agent')
+        self.assertContains(page, 'Office Buyer Side')
+
+    def test_manual_contact_form_does_not_offer_office_roles(self):
+        file = self._create_file('20 Manual Roles Lane', 'buyer')
+        page = self.client.get(f'/files/{file.pk}/contacts/add/')
+        self.assertNotContains(page, 'Office Buyer Side')
+        self.assertNotContains(page, 'Office Seller Side')
 
 
 class DualAgentContactTests(TestCase):
@@ -458,10 +465,10 @@ class DualAgentContactTests(TestCase):
         links = FileContact.objects.filter(file=file, source='assigned_agent').order_by('role')
         self.assertEqual(links.count(), 2)
         buyer_link, seller_link = links
-        self.assertEqual(buyer_link.role, 'buyer')
+        self.assertEqual(buyer_link.role, 'office_buyer')
         self.assertEqual(buyer_link.auto_agent, self.buyer_agent)
         self.assertEqual(buyer_link.snapshot_email, 'dual.contact.buyer@cbelite.ca')
-        self.assertEqual(seller_link.role, 'seller')
+        self.assertEqual(seller_link.role, 'office_seller')
         self.assertEqual(seller_link.auto_agent, self.seller_agent)
         self.assertEqual(seller_link.snapshot_email, 'dual.contact.seller@cbelite.ca')
 
@@ -512,7 +519,7 @@ class DualAgentContactTests(TestCase):
         new_seller_link = FileContact.objects.get(
             file=file, source='assigned_agent', auto_agent=self.other_agent,
         )
-        self.assertEqual(new_seller_link.role, 'seller')
+        self.assertEqual(new_seller_link.role, 'office_seller')
         self.assertEqual(new_seller_link.contact.email, 'dual.contact.other@cbelite.ca')
         self.assertFalse(FileContact.objects.filter(pk=seller_link.pk).exists())
         self.assertEqual(

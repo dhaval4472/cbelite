@@ -1,6 +1,8 @@
 from django.core.exceptions import ValidationError
 from django.db import models
 
+OFFICE_ROLE_CODES = {'office_buyer', 'office_seller'}
+
 
 class Contact(models.Model):
     """Reusable address-book contact. No personal last name is forced for companies."""
@@ -53,12 +55,18 @@ class FileContact(models.Model):
     ROLE_CHOICES = [
         ('seller', 'Seller'),
         ('buyer', 'Buyer'),
+        ('office_buyer', 'Office Buyer Side'),
+        ('office_seller', 'Office Seller Side'),
         ('dual', 'Dual'),
         ('lawyer_buyer', 'Lawyer — Buyer Side'),
         ('lawyer_seller', 'Lawyer — Seller Side'),
         ('lawyer_dual', 'Lawyer — Dual'),
         ('opposite_brokerage', 'Opposite Brokerage'),
         ('builder', 'Builder'),
+    ]
+    MANUAL_ROLE_CHOICES = [
+        choice for choice in ROLE_CHOICES
+        if choice[0] not in OFFICE_ROLE_CODES
     ]
     SOURCE_CHOICES = [
         ('manual', 'Added manually'),

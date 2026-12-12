@@ -7,9 +7,9 @@
         {% if link.source == 'assigned_agent' %}<span class="font-semibold text-ink-3">· Assigned agent</span>{% endif %}
       </p>
     </div>
-    {% if link.role == 'buyer' %}
+    {% if link.role == 'buyer' or link.role == 'office_buyer' %}
       <span class="badge badge-buyer text-[10px] shrink-0">{{ link.role_label }}</span>
-    {% elif link.role == 'seller' %}
+    {% elif link.role == 'seller' or link.role == 'office_seller' %}
       <span class="badge badge-seller text-[10px] shrink-0">{{ link.role_label }}</span>
     {% elif link.role == 'opposite_brokerage' %}
       <span class="badge badge-brokerage text-[10px] shrink-0">{{ link.role_label }}</span>

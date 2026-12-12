@@ -33,7 +33,7 @@ class ContactFieldsForm(forms.ModelForm):
 
 class RoleChoiceForm(forms.Form):
     role = forms.ChoiceField(
-        label='Contact Type', choices=FileContact.ROLE_CHOICES,
+        label='Contact Type', choices=FileContact.MANUAL_ROLE_CHOICES,
         widget=forms.Select(attrs={'class': SELECT, 'data-contact-role-select': 'true'}),
     )
 

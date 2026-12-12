@@ -34,9 +34,10 @@ def _contact_for_agent(agent) -> Contact:
 def _agent_targets(transaction_file) -> list:
     """(agent, role) pairs for the auto-managed contacts on this file.
 
-    Buyer / Seller files get one contact; a Dual file with the same agent gets
-    one Dual contact; a Dual file with different agents gets a Buyer contact
-    for the buyer-side agent and a Seller contact for the seller-side agent.
+    Buyer / Seller files get one office-side contact; a Dual file with the
+    same agent gets one Dual contact; a Dual file with different agents gets
+    an Office Buyer Side contact for the buyer-side agent and an Office Seller
+    Side contact for the seller-side agent.
     """
     from transactions.services import side_agents
 
@@ -49,9 +50,10 @@ def _agent_targets(transaction_file) -> list:
         return [(agent, 'dual')] if agent is not None else []
 
     mapping = side_agents(transaction_file)
+    role_map = {'buyer': 'office_buyer', 'seller': 'office_seller'}
     return [
-        (agent, role) for role, agent in mapping.items()
-        if agent is not None and role in {'buyer', 'seller'}
+        (agent, role_map[role]) for role, agent in mapping.items()
+        if agent is not None and role in role_map
     ]
 
 
