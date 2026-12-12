@@ -12,7 +12,7 @@ The original export is preserved in `stitch_cb_elite_brokerage_portal/` as a vis
 
 ## Temporarily held back
 
-The file workspace tabs (**Tasks**, **Documents**, **People**, **Signing**, **History**), **Company Settings**, **Task Templates** and the **E-Signatures** demo are built but currently hidden from the sidebar. Their direct URLs redirect to the Overview (agents go to their home). The code, models and data are retained. Each section is controlled independently by a `PORTAL_SHOW_*` flag in `.env`; see `.env.example`.
+The file workspace tabs (**Tasks**, **Documents**, **People**, **History**), **Company Settings** and **Task Templates** are built but currently hidden from the sidebar. Their direct URLs redirect to the Overview (agents go to their home). The code, models and data are retained. Each section is controlled independently by a `PORTAL_SHOW_*` flag in `.env`; see `.env.example`.
 
 ## Local setup
 
@@ -75,40 +75,6 @@ Agents land on `/my-home/`, which welcomes them by name and shows outstanding/pa
 
 Set `TECH_ADMIN_ENABLED=true` in `.env` only if you need the technical `/django-admin/` interface; it is separate from the brokerage dashboard.
 
-## E-Signatures — Demo / Test Mode
-
-When enabled, the admin sidebar includes **E-Signatures** for a DocuSign-style workflow demonstration using test PDFs and fictional data. It is not presented as legally compliant, equivalent to DocuSign, or suitable for real transactions.
-
-### Create and demonstrate
-
-1. Install the updated Python and Node dependencies and migrate:
-   ```bash
-   .venv/bin/pip install -r requirements.txt
-   npm install
-   npm run build:css
-   .venv/bin/python manage.py migrate --noinput
-   .venv/bin/python manage.py collectstatic --noinput
-   ```
-2. Sign in as an administrator and open **E-Signatures → New signing request**.
-3. Upload a test PDF (1–100 pages, maximum 15 MB), enter a title, optionally link a transaction file, and add signers. Roles are free text; use separate rows for multiple roles belonging to one person/email.
-4. On **Prepare document**, select a signer and a field type, then click the PDF. Place Signature, Initials, Full name, Date signed, Text, or Checkbox fields on any page. Drag fields to move them, drag the lower-right handle to resize, and use **×** (or the Delete key) to remove them. The layout autosaves; **Save layout** is also available.
-5. Choose **Save & start demo signing**. This locks the layout but sends no email.
-6. On request details, open each role's signing page. Draw with a mouse/touchscreen, choose **Review & apply**, complete the highlighted fields, tick the explicitly placeholder test consent, and finish. A signer can decline instead.
-7. Status moves through Draft, Sent, Partially Signed, and Completed (or Declined). Once every signer role finishes, request details provides the generated completed PDF and separate completion certificate. The original upload is preserved byte-for-byte.
-
-### Demo storage and access
-
-- Original PDFs, completed PDFs and completion certificates are stored under `PRIVATE_MEDIA_ROOT` (default `private_media/`), outside static files. Do not configure Nginx to serve this directory.
-- Every admin preview/download is role-checked. Signer PDF previews use the same random per-role token as the signing page; tokens use `secrets.token_urlsafe(48)`.
-- Signing URLs contain bearer tokens, not login sessions. Each role receives a different token, even when names/emails repeat. Django redacts `/sign/` paths from its request logs; the supplied Nginx/Gunicorn examples disable raw signer access logs. Never add tokens or drawn-image data to application/audit log messages.
-- A successful finish records the exact placeholder notice version and acceptance timestamp. If available, it also records the validated client IP and browser user agent. `TRUST_X_FORWARDED_FOR` must remain false unless the trusted proxy overwrites/sanitises forwarded IP headers.
-- PDF.js is pinned through `pdfjs-dist`; the runtime worker/module files are committed in `static/vendor/` and collected normally.
-- Completed PDFs are server-generated overlays merged onto a copy of the original. Privately stored certificates include document/certificate page counts, actual signature/initial counts, per-signer drawing previews and timestamps, consent version, configured-time-zone display, and only metadata/events actually recorded. The certificate references were used for structure only; their branding and legal disclosure wording were not copied.
-
-### Before any production or real-world use
-
-Obtain legal/compliance review and a full approved Electronic Record and Signature Disclosure (including paper copies, withdrawal, retention and support wording); add authenticated signer identity verification, token hashing/expiry/revocation, secure email delivery, rate limiting, malware scanning, encryption and monitored private object storage, immutable/tamper-evident audit protection, reliable timestamping, backup/restore of uploaded documents, and operational security review. Complete privacy/retention review for IP addresses, user agents and signature images, and keep upstream access/error logs token-safe. Add concurrency controls and broader PDF compatibility testing (rotation, forms, unusual encodings). Move drawn-image data out of field text rows, add lifecycle/deletion policies, and assess accessibility with assistive technology. The demo has no digital certificate, trusted timestamp, witnessing, identity assertion, non-repudiation guarantee, or DocuSign integration.
-
 ## Agent-created files
 
 Agents can create their own transaction files from **My Files → New File**. A new file is saved as a **Draft** assigned to the signed-in agent, with an automatically allocated `CBE-` number. The agent can edit the draft, then **Submit for Review** or delete it while it is still a draft.
@@ -147,18 +113,16 @@ When enabled, administrators manage the company structure under **Company Settin
 
 - **Regions** and **Offices** can be added, edited, enabled and disabled. Offices may belong to a region and carry contact details. Disabling preserves history; nothing referenced is deleted.
 - **Roles & Permissions** are separate from the existing admin/agent login role. Permissions are grouped and denied by default.
-- **E-Signature Profiles** are assigned independently of the brokerage role (E-Sign Admin, E-Sign Sender, E-Sign Viewer, Manage Company Members by default).
 
-Each existing agent account (never a duplicate account) can be given a brokerage role, an access level (**Company**, **Region**, **Office** or **Contributor**), applicable regions/offices and an e-signature profile from the Add/Edit Agent page. New members start as **Contributor** with no role or profile. Region and office scope narrows access; **Company** access never widens an agent beyond their assigned files, and only explicitly assigned files are reachable. Agents cannot change their own role, scope or profile.
+Each existing agent account (never a duplicate account) has a `MemberProfile` with a default **Contributor** access level. The access-scope controls are not shown on the Add/Edit Agent page at this stage; existing role, region and office data is retained for the workspace permission checks. Company access never widens an agent beyond their assigned files.
 
-When the workspace tabs are enabled, transactions gain **Tasks**, **Documents**, **People**, **Signing** and **History** tabs beside Details, Trust and Contacts:
+When the workspace tabs are enabled, transactions gain **Tasks**, **Documents**, **People** and **History** tabs beside Details, Trust and Contacts:
 
 - **Task templates** (`/task-templates/`, administrator) define ordered tasks, required/review flags, due offsets, roles and document types, and can be limited to regions or offices. Applying a template copies its values into the file; later template edits never change existing tasks.
 - Tasks track required/review state, assignment, due date, a linked document and progress. A review-required task goes to **In review** instead of being treated as approved.
 - Documents are stored in private storage and served only through permission-checked views.
 - People lists the existing assigned agents plus recorded contacts and external participants (external people get no portal access).
 - History is an append-only activity log for the workspace.
-- Signing requests already linked to the file are listed in **Signing**, with the existing Test Mode notice.
 
 Permission checks run on the server (`company/permissions.py`). The existing admin/agent rules for financial, billing and trust pages are unchanged.
 
@@ -210,10 +174,10 @@ Copy `.env.example` to `.env`. Important settings:
 - `CSRF_TRUSTED_ORIGINS` — comma-separated `https://host` origins when behind a trusted proxy or tunnel such as ngrok.
 - `TRUST_X_FORWARDED_PROTO` — set `true` only behind a trusted HTTPS proxy/tunnel so Django recognises forwarded HTTPS requests.
 - `TRUST_X_FORWARDED_FOR` — set `true` only when that proxy overwrites/sanitises `X-Forwarded-For`; otherwise the demo records `REMOTE_ADDR` and ignores a spoofable forwarded IP.
-- `PRIVATE_MEDIA_ROOT` — private original, completed and certificate PDF storage; never serve it directly.
+- `PRIVATE_MEDIA_ROOT` — private workspace-document storage; never serve it directly.
 - `DB_PATH` — SQLite path relative to the project root.
 - `TECH_ADMIN_ENABLED` — separate Django admin (default false).
-- `PORTAL_SHOW_WORKSPACE_TABS`, `PORTAL_SHOW_COMPANY_SETTINGS`, `PORTAL_SHOW_TASK_TEMPLATES`, `PORTAL_SHOW_ESIGNATURES` — held-back sections; all default to false, which hides the sidebar links and redirects direct URLs until set true.
+- `PORTAL_SHOW_WORKSPACE_TABS`, `PORTAL_SHOW_COMPANY_SETTINGS`, `PORTAL_SHOW_TASK_TEMPLATES` — held-back sections; all default to false, which hides the sidebar links and redirects direct URLs until set true.
 - `AGENT_PASSWORD_MIN_LENGTH`, `AGENT_PASSWORD_MAX_LENGTH` — pilot password rule (4–12 letters or numbers; needs security review). The older `..._DIGITS` names still work if the new ones are absent.
 - `LOGIN_FAILURE_LIMIT`, `LOGIN_LOCKOUT_MINUTES` — throttling.
 - `SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SECURE_HSTS_SECONDS` — production HTTPS hardening.
@@ -277,5 +241,5 @@ sudo /srv/cbelite/deploy/deploy.sh
 ## Limitations
 
 - Browser-based visual verification (desktop/mobile screenshots) was not available in this environment; responsive behaviour is implemented in templates/CSS but should be reviewed in a real browser before pilot use.
-- No document uploads, payments, SMS or external accounting integrations.
+- No payments, SMS or external accounting integrations.
 - Final/posted financial results are deliberately unavailable until the broker confirms the policies listed above.

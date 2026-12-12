@@ -126,20 +126,6 @@
   </section>
 
   <section class="card overflow-hidden">
-    <div class="card-head bg-inset"><div><h2 class="section-title">Access &amp; permissions</h2><p class="section-hint">Brokerage role, access scope and e-signature profile for this existing account. Everything is optional and defaults to the most restrictive setting.</p></div></div>
-    <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
-      {% if member_form %}
-        {% for field in member_form %}
-          <div>{% include 'components/form_field.html' with field=field %}</div>
-        {% endfor %}
-        <p class="md:col-span-2 field-hint">Regions and offices are only used when the matching access level is selected. Company access never bypasses the existing file assignment rules for agents, and agents cannot change these settings themselves.</p>
-      {% else %}
-        <p class="md:col-span-2 text-sm text-ink-3">Access settings are available when editing an agent.</p>
-      {% endif %}
-    </div>
-  </section>
-
-  <section class="card overflow-hidden">
     <div class="card-head bg-inset"><h2 class="section-title">Contact details</h2></div>
     <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
       <div>{% include 'components/form_field.html' with field=profile_form.cell_phone %}</div>

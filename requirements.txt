@@ -2,7 +2,5 @@
 Django==5.2.19
 # Small, explicit environment loading. No extra web-stack dependencies.
 python-dotenv==1.1.1
-# Demo e-signature PDF overlays, parsing and drawn-image support.
-pypdf==6.3.0
+# Server-generated PDF exports (Agent Volume Report).
 reportlab==4.4.4
-Pillow==12.0.0

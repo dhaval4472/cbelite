@@ -2,7 +2,7 @@
 
 ## Stack and layout
 - Python 3.12, Django 5.2 LTS (pinned `5.2.19`), SQLite, Django Templates, Tailwind CSS 3.4 (local build), HTMX + a small vanilla JS enhancement layer.
-- Django monolith at the workspace root. Apps: `core`, `accounts`, `agents`, `transactions`, `contacts`, `billing`, `esignatures`.
+- Django monolith at the workspace root. Apps: `core`, `accounts`, `agents`, `transactions`, `contacts`, `billing`.
 - Business calculations live only in service modules (`core/money.py`, `agents/services.py`, `billing/services.py`). Never calculate authoritative money in templates or JavaScript.
 - The Stitch export in `stitch_cb_elite_brokerage_portal/` is the visual reference. Keep its navy sidebar, pale canvas, white cards, Inter + JetBrains Mono typography, Material Symbols icons, spacing and responsive behaviour. Its fabricated compliance copy is intentionally not used.
 
@@ -49,5 +49,5 @@ Backups: `.venv/bin/python manage.py backup_db` (uses SQLite's online backup API
 - Preserve form values and show field-level errors plus a readable error summary on validation failure.
 - Use success messages and `redirect` after successful POSTs to avoid duplicate submissions.
 - Keep templates escaped; do not use `|safe` on user input. Structured JSON passed to JavaScript belongs in Django's `json_script` output.
-- E-Signatures is explicitly demo/test-only. Keep its Demo / Test Mode notices, admin-only management, per-role random signing tokens, and private authorised document/certificate downloads. Never expose `private_media/` through Nginx or static/media URLs. Never log signing tokens or signature contents; keep `/sign/` access logs redacted/disabled. Certificate consent, timestamps, IP/device and event details must come only from recorded events. It does not claim identity verification, digital certification, witnessing, legal compliance or DocuSign equivalence.
+- Workspace document uploads use private storage and permission-checked Django downloads only. Never expose `private_media/` through Nginx or static/media URLs. Do not log private document contents. The E-Signatures demo, signer links and certificates have been removed.
 - Keep changes small, scoped and consistent with the surrounding code. Do not overwrite unrelated user files.

@@ -4,10 +4,8 @@ from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from company.forms import (
-    EsignProfileForm, OfficeForm, RegionForm, RoleForm,
-)
-from company.models import EsignProfile, Office, Permission, Region, Role
+from company.forms import OfficeForm, RegionForm, RoleForm
+from company.models import Office, Permission, Region, Role
 from core.models import AuditLog
 
 
@@ -28,7 +26,6 @@ def home(request):
         'region_count': Region.objects.count(),
         'office_count': Office.objects.count(),
         'role_count': Role.objects.count(),
-        'esign_count': EsignProfile.objects.count(),
         'inactive_regions': Region.objects.filter(is_active=False).count(),
         'inactive_offices': Office.objects.filter(is_active=False).count(),
     })
@@ -160,41 +157,3 @@ def role_toggle(request, pk):
     )
     messages.success(request, f'Role {"enabled" if role.is_active else "disabled"}.')
     return redirect('role_list')
-
-
-# -- e-signature profiles --------------------------------------------------
-@admin_required
-def esign_list(request):
-    editing = None
-    if request.GET.get('edit'):
-        editing = get_object_or_404(EsignProfile, pk=request.GET['edit'])
-    form = EsignProfileForm(request.POST or None, instance=editing)
-    if request.method == 'POST' and form.is_valid():
-        profile = form.save()
-        AuditLog.record(
-            request.user, 'E-signature profile saved', 'EsignProfile',
-            profile.pk, profile.name,
-        )
-        messages.success(request, 'E-signature profile saved.')
-        return redirect('esign_profile_list')
-    return render(request, 'company/esign_list.html', {
-        'profiles': EsignProfile.objects.prefetch_related('permissions').all(),
-        'form': form, 'editing': editing,
-        'permission_groups': _permission_groups(_selected_ids(form, editing)),
-    })
-
-
-@admin_required
-@require_POST
-def esign_toggle(request, pk):
-    profile = get_object_or_404(EsignProfile, pk=pk)
-    profile.is_active = not profile.is_active
-    profile.save(update_fields=['is_active', 'updated_at'])
-    AuditLog.record(
-        request.user, 'E-signature profile status changed', 'EsignProfile',
-        profile.pk, f'{profile.name}: {"enabled" if profile.is_active else "disabled"}',
-    )
-    messages.success(
-        request, f'E-signature profile {"enabled" if profile.is_active else "disabled"}.',
-    )
-    return redirect('esign_profile_list')

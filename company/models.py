@@ -82,22 +82,6 @@ class Role(models.Model):
         return self.name
 
 
-class EsignProfile(models.Model):
-    """E-signature permission profile, independent of the brokerage role."""
-
-    name = models.CharField(max_length=80, unique=True)
-    is_active = models.BooleanField(default=True)
-    permissions = models.ManyToManyField(Permission, blank=True, related_name='esign_profiles')
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ['name']
-
-    def __str__(self):
-        return self.name
-
-
 class MemberProfile(models.Model):
     """Access scope and permission assignments for an existing user account.
 
@@ -123,10 +107,6 @@ class MemberProfile(models.Model):
     )
     regions = models.ManyToManyField(Region, blank=True, related_name='members')
     offices = models.ManyToManyField(Office, blank=True, related_name='members')
-    esign_profile = models.ForeignKey(
-        EsignProfile, null=True, blank=True, on_delete=models.PROTECT,
-        related_name='members',
-    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -140,6 +120,4 @@ class MemberProfile(models.Model):
         names = set()
         if self.brokerage_role_id:
             names.update(self.brokerage_role.permissions.values_list('codename', flat=True))
-        if self.esign_profile_id:
-            names.update(self.esign_profile.permissions.values_list('codename', flat=True))
         return names

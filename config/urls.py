@@ -12,8 +12,6 @@ urlpatterns = [
     path('logout/', core_views.logout_view, name='logout'),
     path('overview/', include('core.urls_overview')),
     path('reports/', include('core.urls_reports')),
-    path('e-signatures/', include('esignatures.urls')),
-    path('sign/', include('esignatures.urls_signing')),
     path('file-suggestions/', core_views.file_suggestions, name='file_suggestions'),
     path('address-suggestions/', core_views.address_suggestions, name='address_suggestions'),
     path('agents/', include('agents.urls')),

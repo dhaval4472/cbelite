@@ -13,5 +13,4 @@ def portal(request):
         'show_workspace_tabs': settings.PORTAL_SHOW_WORKSPACE_TABS,
         'show_company_settings': settings.PORTAL_SHOW_COMPANY_SETTINGS,
         'show_task_templates': settings.PORTAL_SHOW_TASK_TEMPLATES,
-        'show_esignatures': settings.PORTAL_SHOW_ESIGNATURES,
     }

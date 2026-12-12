@@ -99,9 +99,6 @@
     <a class="tab {% if tab == 'tasks' %}tab-active{% endif %}" href="?tab=tasks" {% if tab == 'tasks' %}aria-current="page"{% endif %}>Tasks</a>
     <a class="tab {% if tab == 'documents' %}tab-active{% endif %}" href="?tab=documents" {% if tab == 'documents' %}aria-current="page"{% endif %}>Documents</a>
     <a class="tab {% if tab == 'people' %}tab-active{% endif %}" href="?tab=people" {% if tab == 'people' %}aria-current="page"{% endif %}>People</a>
-    {% if show_esignatures %}
-      <a class="tab {% if tab == 'signing' %}tab-active{% endif %}" href="?tab=signing" {% if tab == 'signing' %}aria-current="page"{% endif %}>Signing</a>
-    {% endif %}
     <a class="tab {% if tab == 'history' %}tab-active{% endif %}" href="?tab=history" {% if tab == 'history' %}aria-current="page"{% endif %}>History</a>
   {% endif %}
   <a class="tab {% if tab == 'contacts' %}tab-active{% endif %}" href="?tab=contacts" {% if tab == 'contacts' %}aria-current="page"{% endif %}>Contacts</a>

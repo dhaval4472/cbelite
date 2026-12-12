@@ -977,8 +977,7 @@ def _detail_context(request, file, read_only):
     billing_open = billing_accessible(file)
     tab = request.GET.get('tab', 'details')
     if tab in HIDDEN_WORKSPACE_TABS and (
-        not settings.PORTAL_SHOW_WORKSPACE_TABS
-        or (tab == 'signing' and not settings.PORTAL_SHOW_ESIGNATURES)
+        not settings.PORTAL_SHOW_WORKSPACE_TABS or tab == 'signing'
     ):
         tab = 'details'
     if tab == 'billing' and not billing_open:
@@ -1171,9 +1170,6 @@ def _detail_context(request, file, read_only):
         'workspace_participants': workspace_participants(file),
         'workspace_events': list(
             file.workspace_events.select_related('actor').all()[:50]
-        ),
-        'signing_requests': list(
-            file.signing_requests.select_related('created_by').all()
         ),
         'workspace_template_form': ApplyTemplateForm(transaction_file=file),
         'task_create_form': WorkspaceTaskCreateForm(),

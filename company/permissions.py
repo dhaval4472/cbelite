@@ -11,8 +11,7 @@ def has_permission(user, codename: str) -> bool:
     """True when the user may perform ``codename``.
 
     Administrators keep their existing full access. Everyone else needs the
-    permission on their brokerage role or, for signing permissions, on their
-    e-signature profile. No permission is granted by default.
+    permission on their brokerage role. No permission is granted by default.
     """
     if user is None or not getattr(user, 'is_authenticated', False):
         return False
@@ -24,10 +23,6 @@ def has_permission(user, codename: str) -> bool:
     if profile.brokerage_role_id and profile.brokerage_role.permissions.filter(
         codename=codename,
     ).exists():
-        return True
-    if codename.startswith('signing.') and profile.esign_profile_id and (
-        profile.esign_profile.permissions.filter(codename=codename).exists()
-    ):
         return True
     return False
 

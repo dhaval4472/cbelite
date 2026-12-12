@@ -36,8 +36,6 @@ class HideUnfinishedSectionsMiddleware:
         path = request.path
 
         hidden_prefixes = []
-        if not settings.PORTAL_SHOW_ESIGNATURES:
-            hidden_prefixes.extend(('/e-signatures/', '/sign/'))
         if not settings.PORTAL_SHOW_COMPANY_SETTINGS:
             hidden_prefixes.append('/company/')
         if not settings.PORTAL_SHOW_TASK_TEMPLATES:
@@ -47,10 +45,9 @@ class HideUnfinishedSectionsMiddleware:
 
         tab = request.GET.get('tab')
         if tab in HIDDEN_WORKSPACE_TABS and _FILE_DETAIL_PATH.match(path):
-            hide_tab = (
-                not settings.PORTAL_SHOW_WORKSPACE_TABS
-                or (tab == 'signing' and not settings.PORTAL_SHOW_ESIGNATURES)
-            )
+            # Signing is permanently removed and stays unavailable even if
+            # the other workspace tabs are restored.
+            hide_tab = not settings.PORTAL_SHOW_WORKSPACE_TABS or tab == 'signing'
             if hide_tab:
                 return redirect(f'{path}?tab=details')
 

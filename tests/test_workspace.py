@@ -5,9 +5,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 
 from agents.models import AgentProfile
-from company.models import (
-    EsignProfile, MemberProfile, Office, Permission, Region, Role,
-)
+from company.models import MemberProfile, Office, Permission, Region, Role
 from core.money import to_cents
 from transactions.models import (
     TaskTemplate, TaskTemplateItem, TransactionFile, WorkspaceDocument,
@@ -28,7 +26,7 @@ class CompanySettingsTests(TestCase):
     def test_admin_can_open_every_company_page_and_agent_cannot(self):
         for url in (
             '/company/', '/company/regions/', '/company/offices/',
-            '/company/roles/', '/company/esign-profiles/',
+            '/company/roles/',
         ):
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
@@ -62,15 +60,6 @@ class CompanySettingsTests(TestCase):
         role.refresh_from_db()
         self.assertEqual(list(role.permissions.values_list('codename', flat=True)), ['task.manage'])
 
-    def test_esign_profile_is_separate_from_the_brokerage_role(self):
-        profile = EsignProfile.objects.create(name='Custom Signer')
-        signing = Permission.objects.get(codename='signing.create')
-        self.client.post(f'/company/esign-profiles/?edit={profile.pk}', {
-            'name': profile.name, 'is_active': 'on', 'permissions': [signing.pk],
-        })
-        profile.refresh_from_db()
-        self.assertEqual(list(profile.permissions.values_list('codename', flat=True)), ['signing.create'])
-
     def test_new_agent_gets_a_restrictive_member_profile(self):
         payload = agent_form_payload('new.member@cbelite.ca', first='New', last='Member')
         response = self.client.post('/agents/add/', payload)
@@ -79,7 +68,6 @@ class CompanySettingsTests(TestCase):
         profile = MemberProfile.objects.get(user=user)
         self.assertEqual(profile.access_level, 'contributor')
         self.assertIsNone(profile.brokerage_role)
-        self.assertIsNone(profile.esign_profile)
 
 
 class WorkspaceAccessTests(TestCase):
@@ -157,18 +145,6 @@ class WorkspaceAccessTests(TestCase):
             f'/files/{other_file.pk}/workspace/tasks/add/', {'name': 'Nope'},
         )
         self.assertEqual(response.status_code, 403)
-
-    def test_esign_profile_does_not_grant_trust_or_member_management(self):
-        profile = EsignProfile.objects.create(name='Signer only')
-        profile.permissions.add(Permission.objects.get(codename='signing.create'))
-        self.profile.esign_profile = profile
-        self.profile.save(update_fields=['esign_profile'])
-
-        trust = self.agent_client.post(
-            f'/files/{self.file.pk}/trust/deposit/', {'amount': '1'},
-        )
-        self.assertRedirects(trust, '/admin-login/', fetch_redirect_response=False)
-        self.assertEqual(self._add_task().status_code, 403)
 
     def test_unauthenticated_workspace_post_is_rejected(self):
         response = Client().post(
@@ -259,17 +235,3 @@ class WorkspaceWorkflowTests(TestCase):
         self.assertTrue(
             WorkspaceEvent.objects.filter(file=self.file, kind='Participant added').exists()
         )
-
-    @override_settings(
-        PORTAL_SHOW_WORKSPACE_TABS=True, PORTAL_SHOW_ESIGNATURES=True,
-    )
-    def test_signing_tab_lists_requests_linked_to_the_file(self):
-        from esignatures.models import SigningRequest
-        request = SigningRequest.objects.create(
-            title='Linked request', transaction_file=self.file,
-            original_pdf='esignatures/originals/test.pdf',
-        )
-        page = self.client.get(f'/files/{self.file.pk}/?tab=signing')
-        self.assertContains(page, 'Linked request')
-        self.assertContains(page, 'Test Mode')
-        self.assertEqual(page.context['signing_requests'][0].pk, request.pk)

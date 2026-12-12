@@ -204,34 +204,3 @@
   }
   .htmx-added { animation: none; }
 }
-
-/* E-Signatures demo — PDF placement and touch-friendly signing. */
-@layer components {
-  .esign-prepare-grid { @apply grid lg:grid-cols-[250px_minmax(0,1fr)] gap-5 items-start; }
-  .esign-sign-grid { @apply grid lg:grid-cols-[310px_minmax(0,1fr)] gap-5 items-start; }
-  .esign-toolbar, .esign-sign-sidebar { @apply lg:sticky lg:top-20; }
-  .esign-pdf-pages { @apply space-y-5 min-w-0; }
-  .esign-pdf-page { @apply relative mx-auto bg-white shadow-panel border border-line select-none max-w-full; }
-  .esign-pdf-page canvas { @apply block max-w-full; }
-  .esign-field-layer { @apply absolute inset-0; }
-  .esign-placing .esign-field-layer { cursor: crosshair; }
-  .esign-placed-field {
-    @apply absolute border-2 border-dashed bg-white/70 rounded-sm touch-none;
-    border-color: var(--field-colour); color: var(--field-colour);
-  }
-  .esign-placed-field.is-active { @apply bg-accent-soft/70 shadow-sm z-10; }
-  .esign-field-caption { @apply absolute left-0.5 top-0.5 text-[9px] font-bold leading-tight pointer-events-none whitespace-nowrap; }
-  .esign-remove-field { @apply absolute -right-2 -top-2 w-5 h-5 rounded-full bg-rose-600 text-white text-sm leading-none grid place-items-center shadow-sm; }
-  .esign-resize-field { @apply absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize border-r-4 border-b-4; border-color: var(--field-colour); }
-  .esign-draw-pad { @apply w-full h-[140px] rounded-md border-2 border-dashed border-line-strong bg-white touch-none cursor-crosshair; }
-  .esign-signature-preview { @apply w-full h-20 object-contain border border-line rounded bg-white; }
-  .esign-sign-field { @apply absolute border-2 border-accent bg-accent-soft/60 rounded-sm min-w-5 min-h-5; }
-  .esign-sign-field.is-complete { @apply border-emerald-600 bg-emerald-50/60; }
-  .esign-apply-field { @apply w-full h-full grid place-items-center text-[9px] font-bold text-accent overflow-hidden; }
-  .esign-apply-field img { @apply w-full h-full object-contain; }
-  .esign-text-field { @apply w-full h-full min-h-5 px-1 bg-white/80 text-[10px] text-navy-900 border-0 focus:ring-1 focus:ring-accent focus:outline-none; }
-  .esign-checkbox-field { @apply w-full h-full flex items-center justify-center gap-1 bg-white/70 text-[9px] font-semibold; }
-}
-@media (max-width: 1023px) {
-  .esign-toolbar, .esign-sign-sidebar { position: static; }
-}

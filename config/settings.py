@@ -29,7 +29,6 @@ TECH_ADMIN_ENABLED = env_bool('TECH_ADMIN_ENABLED')
 PORTAL_SHOW_WORKSPACE_TABS = env_bool('PORTAL_SHOW_WORKSPACE_TABS', False)
 PORTAL_SHOW_COMPANY_SETTINGS = env_bool('PORTAL_SHOW_COMPANY_SETTINGS', False)
 PORTAL_SHOW_TASK_TEMPLATES = env_bool('PORTAL_SHOW_TASK_TEMPLATES', False)
-PORTAL_SHOW_ESIGNATURES = env_bool('PORTAL_SHOW_ESIGNATURES', False)
 SECRET_KEY = os.environ.get(
     'SECRET_KEY', 'dev-only-insecure-key-change-me-before-any-deployment'
 )
@@ -54,7 +53,6 @@ INSTALLED_APPS = [
     'transactions',
     'contacts',
     'billing',
-    'esignatures',
 ]
 
 MIDDLEWARE = [
@@ -67,7 +65,6 @@ MIDDLEWARE = [
     'accounts.middleware.AgentAccountAccessMiddleware',
     'core.middleware.HideUnfinishedSectionsMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'esignatures.middleware.RedactSigningTokenFromRequestLogs',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -126,34 +123,11 @@ STATIC_URL = '/static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-# Uploaded and completed signing PDFs stay outside the web root. There is no
-# media route; esignatures views authorise every download.
+# Uploaded workspace documents stay outside the web root. There is no media
+# route; authorised Django views handle every download.
 PRIVATE_MEDIA_ROOT = BASE_DIR / os.environ.get('PRIVATE_MEDIA_ROOT', 'private_media')
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
-LOGGING = {
-    'version': 1,
-    'disable_existing_loggers': False,
-    'filters': {
-        'redact_signing_tokens': {
-            '()': 'esignatures.log_filters.RedactSigningTokenFilter',
-        },
-    },
-    'handlers': {
-        'redacted_django_server': {
-            'class': 'logging.StreamHandler',
-            'filters': ['redact_signing_tokens'],
-        },
-    },
-    'loggers': {
-        'django.server': {
-            'handlers': ['redacted_django_server'],
-            'level': 'INFO',
-            'propagate': False,
-        },
-    },
-}
 LOGIN_URL = '/admin-login/'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/admin-login/'

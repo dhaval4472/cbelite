@@ -2,7 +2,7 @@
 
 import django.db.models.deletion
 import django.utils.timezone
-import esignatures.storage
+import core.storage
 import transactions.models
 from django.conf import settings
 from django.db import migrations, models
@@ -59,7 +59,7 @@ class Migration(migrations.Migration):
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('name', models.CharField(max_length=200)),
                 ('document_type', models.CharField(blank=True, max_length=80)),
-                ('uploaded_file', models.FileField(storage=esignatures.storage.PrivateDocumentStorage(), upload_to=transactions.models.workspace_document_path)),
+                ('uploaded_file', models.FileField(storage=core.storage.PrivateDocumentStorage(), upload_to=transactions.models.workspace_document_path)),
                 ('uploaded_at', models.DateTimeField(auto_now_add=True)),
                 ('status', models.CharField(choices=[('uploaded', 'Uploaded'), ('reviewed', 'Reviewed')], default='uploaded', max_length=20)),
                 ('file', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='workspace_documents', to='transactions.transactionfile')),

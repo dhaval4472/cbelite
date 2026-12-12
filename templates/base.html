@@ -49,11 +49,6 @@
           <a href="{% url 'reports_home' %}" class="nav-link {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}aria-current="page"{% endif %}>
             <span class="material-symbols-outlined text-[20px]">assessment</span><span>Reports</span>
           </a>
-          {% if show_esignatures %}
-            <a href="{% url 'esignature_dashboard' %}" class="nav-link {% if request.resolver_match.url_name in 'esignature_dashboard,esignature_create,esignature_detail,esignature_prepare' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'esignature_dashboard,esignature_create,esignature_detail,esignature_prepare' %}aria-current="page"{% endif %}>
-              <span class="material-symbols-outlined text-[20px]">draw</span><span>E-Signatures</span>
-            </a>
-          {% endif %}
           <a href="{% url 'agent_list' %}" class="nav-link {% if request.resolver_match.url_name in 'agent_list,agent_add,agent_edit' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'agent_list,agent_add,agent_edit' %}aria-current="page"{% endif %}>
             <span class="material-symbols-outlined text-[20px]">badge</span><span>Manage Agents</span>
           </a>
@@ -61,7 +56,7 @@
             <span class="material-symbols-outlined text-[20px]">admin_panel_settings</span><span>Manage Admins</span>
           </a>
           {% if show_company_settings %}
-            <a href="{% url 'company_home' %}" class="nav-link {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list,esign_profile_list' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list,esign_profile_list' %}aria-current="page"{% endif %}>
+            <a href="{% url 'company_home' %}" class="nav-link {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list' %}aria-current="page"{% endif %}>
               <span class="material-symbols-outlined text-[20px]">corporate_fare</span><span>Company Settings</span>
             </a>
           {% endif %}

@@ -4,7 +4,7 @@ from django.db import models
 from django.utils import timezone
 
 from agents.models import AgentProfile
-from esignatures.storage import private_document_storage
+from core.storage import private_document_storage
 
 
 class TransactionFile(models.Model):
