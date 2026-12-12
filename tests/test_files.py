@@ -51,6 +51,13 @@ class FileNumberTests(TestCase):
         self.assertContains(page, 'name="file_number"')
         self.assertContains(page, 'Leave blank to use the next number automatically')
 
+    def test_file_forms_no_longer_show_the_office_selector(self):
+        page = self.client.get('/files/add/')
+        self.assertNotContains(page, 'name="office"')
+        file = create_file(self.agent, '68 No Office Lane')
+        edit_page = self.client.get(f'/files/{file.pk}/edit/')
+        self.assertNotContains(edit_page, 'name="office"')
+
     def test_edit_form_shows_the_number_as_permanent(self):
         file = create_file(self.agent, '66 Permanent Lane')
         page = self.client.get(f'/files/{file.pk}/edit/')

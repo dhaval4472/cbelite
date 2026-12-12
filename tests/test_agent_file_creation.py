@@ -32,6 +32,10 @@ class AgentFileCreationTests(TestCase):
         client.force_login(self.admin)
         return client
 
+    def test_agent_draft_form_has_no_office_selector(self):
+        page = self.client.get('/my-files/add/')
+        self.assertNotContains(page, 'name="office"')
+
     def test_agent_can_create_a_draft_assigned_to_themselves(self):
         file = self._create_draft()
         self.assertEqual(file.created_by, self.agent.user)

@@ -82,7 +82,7 @@ class TransactionFileForm(forms.ModelForm):
         fields = [
             'agent', 'dual_agent_mode', 'buyer_agent', 'seller_agent',
             'status', 'type', 'mls_no', 'address', 'city', 'postal_code',
-            'office', 'representation',
+            'representation',
             'offer_date', 'condition_removal_date', 'possession_date',
             'list_date', 'date_cheque_received', 'date_cheque_deposited',
             'comments',
@@ -98,7 +98,6 @@ class TransactionFileForm(forms.ModelForm):
             'address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
             'city': forms.TextInput(attrs={'class': INPUT}),
             'postal_code': forms.TextInput(attrs={'class': INPUT}),
-            'office': forms.Select(attrs={'class': SELECT}),
             'representation': forms.Select(attrs={'class': SELECT, 'data-representation': 'true'}),
             'offer_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
             'condition_removal_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
@@ -113,8 +112,6 @@ class TransactionFileForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if 'dual_agent_mode' in self.fields:
             self.fields['dual_agent_mode'].required = False
-        self.fields['office'].queryset = Office.objects.filter(is_active=True)
-        self.fields['office'].required = False
         # The number is chosen once on creation and is immutable afterwards.
         # Removing the field on edit also means a posted file_number is ignored.
         if self.instance and self.instance.pk:
@@ -300,7 +297,7 @@ class AgentDraftFileForm(TransactionFileForm):
     class Meta(TransactionFileForm.Meta):
         fields = [
             'agent', 'type', 'mls_no', 'address', 'city', 'postal_code',
-            'office', 'representation', 'offer_date', 'condition_removal_date',
+            'representation', 'offer_date', 'condition_removal_date',
             'possession_date', 'list_date', 'comments',
         ]
 
