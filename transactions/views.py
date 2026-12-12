@@ -28,17 +28,17 @@ from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
 from core.money import from_cents, to_cents
 from transactions.forms import (
-    ApplyTemplateForm, CommissionPayoutPaymentForm, FileDetailsForm,
-    OutsideBrokerageForm, TaskTemplateForm, TaskTemplateItemForm,
-    TransactionFileForm, TrustBalancePaymentForm, TrustBalanceRecordForm,
-    TrustDepositForm, TrustPayoutForm,
+    AgentDraftFileForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
+    FileDetailsForm, OutsideBrokerageForm, TaskTemplateForm,
+    TaskTemplateItemForm, TransactionFileForm, TrustBalancePaymentForm,
+    TrustBalanceRecordForm, TrustDepositForm, TrustPayoutForm,
     WorkspaceDocumentForm, WorkspaceParticipantForm, WorkspaceTaskActionForm,
     WorkspaceTaskCreateForm,
 )
 from transactions.models import (
-    OutsideBrokeragePayment, TaskTemplate, TaskTemplateItem, TransactionFile,
-    TrustBalancePayment, TrustDeposit, TrustPayout, WorkspaceDocument,
-    WorkspaceParticipant, WorkspaceTask,
+    AgentFileAction, OutsideBrokeragePayment, TaskTemplate,
+    TaskTemplateItem, TransactionFile, TrustBalancePayment, TrustDeposit,
+    TrustPayout, WorkspaceDocument, WorkspaceParticipant, WorkspaceTask,
 )
 from transactions.services import (
     allocate_file_number, apply_task_template, commission_payout_summary,
@@ -150,8 +150,9 @@ class FileListView(AdminRequiredMixin, ListView):
 
     def get_queryset(self):
         qs = TransactionFile.objects.select_related(
-            'agent__user', 'buyer_agent__user', 'seller_agent__user'
-        )
+            'agent__user', 'buyer_agent__user', 'seller_agent__user',
+            'created_by',
+        ).filter(review_status='approved')
         qs, self.filters = _filtered_files(self.request, qs, allow_dates=True)
         return qs
 
@@ -163,6 +164,7 @@ class FileListView(AdminRequiredMixin, ListView):
         context['is_admin_view'] = True
         context['add_url'] = reverse('file_add')
         context['add_label'] = 'Add File'
+        context['agent_created_url'] = reverse('agent_created_files')
         return context
 
     def render_to_response(self, context, **response_kwargs):
@@ -179,7 +181,8 @@ class AgentFileListView(AgentRequiredMixin, ListView):
 
     def get_queryset(self):
         qs = files_for_user(self.request.user).select_related(
-            'agent__user', 'buyer_agent__user', 'seller_agent__user'
+            'agent__user', 'buyer_agent__user', 'seller_agent__user',
+            'created_by', 'reviewed_by',
         )
         qs, self.filters = _filtered_files(self.request, qs)
         return qs
@@ -188,12 +191,54 @@ class AgentFileListView(AgentRequiredMixin, ListView):
         context = super().get_context_data(**kwargs)
         context.update(self.filters)
         context['status_choices'] = TransactionFile.STATUS_CHOICES
+        context['show_review_status'] = True
+        context['add_url'] = reverse('agent_file_create')
+        context['add_label'] = 'New File'
         return context
 
     def render_to_response(self, context, **response_kwargs):
         if self.request.headers.get('HX-Request'):
             return render(self.request, 'transactions/partials/file_results.html', context)
         return super().render_to_response(context, **response_kwargs)
+
+
+class AgentCreatedFileListView(AdminRequiredMixin, ListView):
+    """Administrator review queue for files created by agents."""
+
+    model = TransactionFile
+    template_name = 'transactions/agent_created_list.html'
+    context_object_name = 'files'
+    paginate_by = 20
+
+    def get_queryset(self):
+        qs = TransactionFile.objects.select_related(
+            'agent__user', 'buyer_agent__user', 'seller_agent__user',
+            'created_by', 'reviewed_by',
+        ).filter(created_by__role='agent')
+        review = (self.request.GET.get('review') or '').strip()
+        if review in dict(TransactionFile.REVIEW_STATUS_CHOICES):
+            qs = qs.filter(review_status=review)
+        qs, self.filters = _filtered_files(self.request, qs)
+        self.review_filter = review
+        return qs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.filters)
+        context['status_choices'] = TransactionFile.STATUS_CHOICES
+        context['review_filter'] = self.review_filter
+        context['review_choices'] = TransactionFile.REVIEW_STATUS_CHOICES
+        context['recent_actions'] = AgentFileAction.objects.select_related(
+            'agent__user', 'actor',
+        )[:40]
+        base = TransactionFile.objects.filter(created_by__role='agent')
+        context['review_counts'] = {
+            'all': base.count(),
+            'draft': base.filter(review_status='draft').count(),
+            'under_review': base.filter(review_status='under_review').count(),
+            'approved': base.filter(review_status='approved').count(),
+        }
+        return context
 
 
 def file_create(request):
@@ -208,6 +253,8 @@ def file_create(request):
                 file.file_number = (
                     form.cleaned_data.get('file_number') or allocate_file_number()
                 )
+                file.created_by = request.user
+                file.review_status = 'approved'
                 file.save()
                 ensure_billing_sides(file)
                 sync_agent_contacts(file, actor=request.user)
@@ -251,6 +298,170 @@ def file_edit(request, pk):
     })
 
 
+def _agent_draft_file(request, pk):
+    """Return an agent-owned file or stop unauthorised access."""
+    if not request.user.is_authenticated or request.user.role != 'agent':
+        return None, redirect('agent_login')
+    transaction_file = get_object_or_404(TransactionFile, pk=pk)
+    if (
+        transaction_file.created_by_id != request.user.id
+        or not files_for_user(request.user).filter(pk=pk).exists()
+    ):
+        raise Http404
+    return transaction_file, None
+
+
+def agent_file_create(request):
+    """Agent-only creation of an unapproved draft assigned to themselves."""
+    if not request.user.is_authenticated or request.user.role != 'agent':
+        return redirect('agent_login')
+    agent = getattr(request.user, 'agent_profile', None)
+    if agent is None:
+        return redirect('agent_login')
+    form = AgentDraftFileForm(request.POST or None, agent=agent)
+    if request.method == 'POST' and form.is_valid():
+        with transaction.atomic():
+            file = form.save(commit=False)
+            file.file_number = allocate_file_number()
+            file.created_by = request.user
+            file.review_status = 'draft'
+            file.status = 'pending'
+            file.submitted_at = None
+            file.reviewed_by = None
+            file.reviewed_at = None
+            file.save()
+            ensure_billing_sides(file)
+            sync_agent_contacts(file, actor=request.user)
+            AgentFileAction.record(
+                file, 'created', actor=request.user, agent=agent,
+                detail=f'Draft created for {file.address}',
+            )
+            AuditLog.record(
+                request.user, 'Agent draft created', 'TransactionFile', file.pk,
+                f'{file.file_number} — {file.address}',
+            )
+        messages.success(
+            request,
+            f'Draft {file.file_number} created. You can edit it until you submit it for review.',
+        )
+        return redirect('agent_file_detail', pk=file.pk)
+    return render(request, 'transactions/agent_file_form.html', {
+        'form': form,
+        'title': 'New draft' if not form.instance.pk else f'Edit draft {form.instance.file_number}',
+    })
+
+
+def agent_file_edit(request, pk):
+    """Agent-only edit of their own draft."""
+    transaction_file, denied = _agent_draft_file(request, pk)
+    if denied:
+        return denied
+    if transaction_file.review_status != 'draft':
+        messages.error(
+            request,
+            'This file has been submitted for review and can no longer be edited.',
+        )
+        return redirect('agent_file_detail', pk=transaction_file.pk)
+    agent = getattr(request.user, 'agent_profile', None)
+    if agent is None:
+        return redirect('agent_login')
+    form = AgentDraftFileForm(
+        request.POST or None, instance=transaction_file, agent=agent,
+    )
+    if request.method == 'POST' and form.is_valid():
+        with transaction.atomic():
+            file = form.save()
+            ensure_billing_sides(file)
+            sync_agent_contacts(file, actor=request.user)
+            AgentFileAction.record(
+                file, 'edited', actor=request.user, agent=agent,
+                detail=f'Draft edited for {file.address}',
+            )
+            AuditLog.record(
+                request.user, 'Agent draft edited', 'TransactionFile', file.pk,
+                f'{file.file_number} — {file.address}',
+            )
+        messages.success(request, f'Draft {file.file_number} saved.')
+        return redirect('agent_file_detail', pk=file.pk)
+    return render(request, 'transactions/agent_file_form.html', {
+        'form': form,
+        'file': transaction_file,
+        'title': f'Edit draft {transaction_file.file_number}',
+    })
+
+
+@require_POST
+def agent_file_submit(request, pk):
+    """Move an agent's draft into the administrator review queue."""
+    transaction_file, denied = _agent_draft_file(request, pk)
+    if denied:
+        return denied
+    if transaction_file.review_status != 'draft':
+        messages.error(request, 'This file has already been submitted for review.')
+        return redirect('agent_file_detail', pk=transaction_file.pk)
+    agent = getattr(request.user, 'agent_profile', None)
+    with transaction.atomic():
+        transaction_file.review_status = 'under_review'
+        transaction_file.submitted_at = timezone.now()
+        transaction_file.save(update_fields=['review_status', 'submitted_at', 'updated_at'])
+        AgentFileAction.record(
+            transaction_file, 'submitted', actor=request.user, agent=agent,
+            detail=f'Submitted for review: {transaction_file.address}',
+        )
+        AuditLog.record(
+            request.user, 'Agent draft submitted for review', 'TransactionFile',
+            transaction_file.pk,
+            f'{transaction_file.file_number} — {transaction_file.address}',
+        )
+    messages.success(
+        request,
+        f'File {transaction_file.file_number} submitted for review. '
+        'It is now read-only while an administrator reviews it.',
+    )
+    return redirect('agent_file_detail', pk=transaction_file.pk)
+
+
+@require_POST
+def agent_file_delete(request, pk):
+    """Delete an unsubmitted draft, preserving its action history."""
+    transaction_file, denied = _agent_draft_file(request, pk)
+    if denied:
+        return denied
+    agent = getattr(request.user, 'agent_profile', None)
+    if transaction_file.review_status != 'draft':
+        AgentFileAction.record(
+            transaction_file, 'delete_blocked', actor=request.user, agent=agent,
+            detail=(
+                f'Deletion blocked after submission; review status '
+                f'{transaction_file.get_review_status_display()}'
+            ),
+        )
+        AuditLog.record(
+            request.user, 'Agent draft deletion blocked', 'TransactionFile',
+            transaction_file.pk,
+            f'{transaction_file.file_number} — submitted files cannot be deleted by an agent',
+        )
+        messages.error(
+            request,
+            'Submitted files cannot be deleted. Ask an administrator to review the file.',
+        )
+        return redirect('agent_file_detail', pk=transaction_file.pk)
+    file_number = transaction_file.file_number
+    with transaction.atomic():
+        AgentFileAction.record(
+            transaction_file, 'deleted', actor=request.user, agent=agent,
+            detail=f'Draft deleted: {transaction_file.address}',
+        )
+        AuditLog.record(
+            request.user, 'Agent draft deleted', 'TransactionFile',
+            transaction_file.pk,
+            f'{file_number} — {transaction_file.address}',
+        )
+        transaction_file.delete()
+    messages.success(request, f'Draft {file_number} deleted.')
+    return redirect('agent_files')
+
+
 @require_POST
 def file_finalize(request, pk):
     """Admin-only: open billing once all business policies are configured."""
@@ -258,6 +469,12 @@ def file_finalize(request, pk):
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
     detail_url = f'{file.get_absolute_url()}?tab=details'
+    if file.review_status != 'approved':
+        messages.error(
+            request,
+            'Approve this agent-created file before finalizing it for billing.',
+        )
+        return redirect(detail_url)
     if file.status == 'active':
         messages.info(request, 'This file is already finalized; billing is open.')
         return redirect(detail_url)
@@ -291,6 +508,47 @@ def file_finalize(request, pk):
         message += ' Enter the represented billing figures to calculate the agent commission.'
     message += cap_result['message']
     messages.success(request, message)
+    return redirect(detail_url)
+
+
+@require_POST
+def file_approve(request, pk):
+    """Administrator approval of an agent-submitted file.
+
+    Approval changes only the review state. The transaction status remains
+    Pending / Finalized / Sold / Void exactly as the file owner left it.
+    """
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    detail_url = f'{file.get_absolute_url()}?tab=details'
+    if not file.is_agent_created:
+        messages.error(request, 'Only agent-created files use the review workflow.')
+        return redirect(detail_url)
+    if file.review_status != 'under_review':
+        messages.error(request, 'Only files submitted for review can be approved.')
+        return redirect(detail_url)
+    agent = getattr(file.created_by, 'agent_profile', None) or file.agent
+    with transaction.atomic():
+        file.review_status = 'approved'
+        file.reviewed_by = request.user
+        file.reviewed_at = timezone.now()
+        file.save(update_fields=[
+            'review_status', 'reviewed_by', 'reviewed_at', 'updated_at',
+        ])
+        AgentFileAction.record(
+            file, 'approved', actor=request.user, agent=agent,
+            detail=f'Approved; transaction status left as {file.get_status_display()}',
+        )
+        AuditLog.record(
+            request.user, 'Agent-created file approved', 'TransactionFile', file.pk,
+            f'{file.file_number} — {file.address}; transaction status unchanged',
+        )
+    messages.success(
+        request,
+        f'File {file.file_number} approved and added to the main Files list. '
+        'Its transaction status was not changed.',
+    )
     return redirect(detail_url)
 
 
@@ -947,7 +1205,8 @@ def file_detail(request, pk):
         return redirect('admin_login')
     file = get_object_or_404(
         TransactionFile.objects.select_related(
-            'agent__user', 'buyer_agent__user', 'seller_agent__user'
+            'agent__user', 'buyer_agent__user', 'seller_agent__user',
+            'created_by', 'reviewed_by',
         ),
         pk=pk,
     )
@@ -960,7 +1219,8 @@ def agent_file_detail(request, pk):
         return redirect('agent_login')
     file = get_object_or_404(
         files_for_user(request.user).select_related(
-            'agent__user', 'buyer_agent__user', 'seller_agent__user'
+            'agent__user', 'buyer_agent__user', 'seller_agent__user',
+            'created_by', 'reviewed_by',
         ),
         pk=pk,
     )

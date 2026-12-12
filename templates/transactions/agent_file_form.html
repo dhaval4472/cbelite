@@ -1,0 +1,97 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'agent_files' %}">My Files</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">{{ title }}</span>
+{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ title }}</h1>
+  <p class="text-sm text-ink-2 mt-1.5">
+    {% if file %}File {{ file.file_number }} is still a draft. You can edit it until you submit it for review.{% else %}This file will be assigned to you and saved as a draft for brokerage review.{% endif %}
+  </p>
+</header>
+
+{% include 'components/error_summary.html' with form=form %}
+<div class="unsaved-bar" data-unsaved-bar>
+  <span class="material-symbols-outlined text-[18px]">edit_note</span>
+  <span>You have unsaved changes. Save or cancel before leaving this page.</span>
+</div>
+
+<form method="post" data-dirty-form>
+  {% csrf_token %}
+  {{ form.agent }}
+  {% for error in form.agent.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+  <div class="space-y-5">
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><div><h2 class="section-title">File information</h2><p class="section-hint">Property, type and basic deal information. The file number and assigned agent are set when you save.</p></div></div>
+      <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
+        <div>
+          <p class="field-label">File Number</p>
+          <p class="text-sm font-semibold text-ink-2">Assigned automatically on save</p>
+          <p class="field-hint">The number cannot be changed after creation.</p>
+        </div>
+        <div>
+          <p class="field-label">Assigned Agent</p>
+          <p class="text-sm font-semibold text-ink">You</p>
+          <p class="field-hint">Draft files are always assigned to the agent who creates them.</p>
+        </div>
+        <div>{% include 'components/form_field.html' with field=form.type %}</div>
+        <div>{% include 'components/form_field.html' with field=form.mls_no %}</div>
+        <div>
+          <label class="field-label" for="{{ form.address.id_for_label }}">{{ form.address.label }}</label>
+          {% url 'address_suggestions' as address_suggestions_url %}
+          <div class="relative" data-typeahead data-suggest-url="{{ address_suggestions_url }}">
+            {{ form.address }}
+            <div class="typeahead-menu hidden" data-typeahead-menu></div>
+          </div>
+          {% for error in form.address.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+        <div>{% include 'components/form_field.html' with field=form.city %}</div>
+        <div>{% include 'components/form_field.html' with field=form.postal_code %}</div>
+        <div>{% include 'components/form_field.html' with field=form.office %}</div>
+        <div>{% include 'components/form_field.html' with field=form.sale_price %}</div>
+        <div>{% include 'components/form_field.html' with field=form.list_price %}</div>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Representation">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Representation</h2><p class="section-hint">Choose the side you represent. Dual files keep you as the agent for both sides.</p></div></div>
+      <div class="card-body">
+        <div class="grid sm:grid-cols-3 gap-3">
+          {% for value, label in form.fields.representation.choices %}
+            <label class="flex items-center gap-3 border border-line-strong rounded-md px-4 py-3 cursor-pointer has-[:checked]:border-accent has-[:checked]:bg-accent-soft">
+              <input type="radio" name="representation" value="{{ value }}" class="accent-accent"
+                     {% if form.representation.value == value or not form.representation.value and value == 'buyer' %}checked{% endif %}>
+              <span class="text-sm font-semibold">{{ label }}</span>
+            </label>
+          {% endfor %}
+        </div>
+        {% for error in form.representation.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        <p class="field-hint mt-3">A Dual file you create is assigned to you on both the buyer and seller sides.</p>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden" aria-label="Transaction dates">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Transaction dates</h2><p class="section-hint">Offer, condition removal and possession dates. List Date is shown for Seller and Dual files.</p></div></div>
+      <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
+        <div data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>{% include 'components/form_field.html' with field=form.list_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.offer_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.condition_removal_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.possession_date %}</div>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Notes</h2><p class="section-hint">Internal notes visible to the brokerage team.</p></div></div>
+      <div class="card-body">{% include 'components/form_field.html' with field=form.comments %}</div>
+    </section>
+  </div>
+
+  <div class="sticky bottom-0 z-10 mt-6 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-white/95 backdrop-blur border-t border-line flex flex-wrap justify-end gap-2">
+    <a href="{% if file %}{% url 'agent_file_detail' pk=file.pk %}{% else %}{% url 'agent_files' %}{% endif %}" class="btn btn-secondary">Cancel</a>
+    <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Draft</span></button>
+  </div>
+</form>
+{% endblock %}

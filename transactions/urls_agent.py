@@ -4,5 +4,9 @@ from transactions import views
 
 urlpatterns = [
     path('', views.AgentFileListView.as_view(), name='agent_files'),
+    path('add/', views.agent_file_create, name='agent_file_create'),
     path('<int:pk>/', views.agent_file_detail, name='agent_file_detail'),
+    path('<int:pk>/edit/', views.agent_file_edit, name='agent_file_edit'),
+    path('<int:pk>/submit/', views.agent_file_submit, name='agent_file_submit'),
+    path('<int:pk>/delete/', views.agent_file_delete, name='agent_file_delete'),
 ]

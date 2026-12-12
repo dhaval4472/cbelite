@@ -2,9 +2,12 @@
 {% block title %}My Files — CB Elite{% endblock %}
 {% block breadcrumb %}<span class="font-semibold text-accent">My Files</span>{% endblock %}
 {% block content %}
-<header class="mb-6">
-  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My Files</h1>
-  <p class="text-sm text-ink-2 mt-1.5">Transaction files assigned to you. All information is read-only.</p>
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My Files</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Create a draft, continue editing it, then submit it for brokerage review. Submitted and admin-created files stay read-only.</p>
+  </div>
+  <a href="{% url 'agent_file_create' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">add</span>New File</a>
 </header>
 
 <section class="mb-5">

@@ -109,6 +109,15 @@ When enabled, the admin sidebar includes **E-Signatures** for a DocuSign-style w
 
 Obtain legal/compliance review and a full approved Electronic Record and Signature Disclosure (including paper copies, withdrawal, retention and support wording); add authenticated signer identity verification, token hashing/expiry/revocation, secure email delivery, rate limiting, malware scanning, encryption and monitored private object storage, immutable/tamper-evident audit protection, reliable timestamping, backup/restore of uploaded documents, and operational security review. Complete privacy/retention review for IP addresses, user agents and signature images, and keep upstream access/error logs token-safe. Add concurrency controls and broader PDF compatibility testing (rotation, forms, unusual encodings). Move drawn-image data out of field text rows, add lifecycle/deletion policies, and assess accessibility with assistive technology. The demo has no digital certificate, trusted timestamp, witnessing, identity assertion, non-repudiation guarantee, or DocuSign integration.
 
+## Agent-created files
+
+Agents can create their own transaction files from **My Files → New File**. A new file is saved as a **Draft** assigned to the signed-in agent, with an automatically allocated `CBE-` number. The agent can edit the draft, then **Submit for Review** or delete it while it is still a draft.
+
+- Submitted files become **Under Review**, are read-only for the agent, and appear in the admin **Agent-Created Files** section. They cannot be deleted by the agent after submission.
+- An administrator reviews and **Approves** a submitted file. Approval changes only the review status; the transaction status (Pending, Finalized, Sold or Void) is left untouched, and the agent assignment is retained.
+- Only approved files appear in the main admin **Files** list and overview. Admin-created files are approved by default and continue to work as before.
+- Draft creation, edits, submission, deletion, blocked deletion and admin approval are recorded in **Agent File Actions**. The action record keeps the file number and agent name after a draft is deleted.
+
 ## Reports
 
 Administrator-only under **Reports** in the sidebar. Agents are redirected home.

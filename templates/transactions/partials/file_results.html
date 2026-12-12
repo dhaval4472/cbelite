@@ -13,7 +13,7 @@
         <thead>
           <tr>
             <th>File Number</th><th>Property Address</th>{% if has_date_filter %}<th>{{ date_field_label }}</th>{% endif %}<th>Assigned Agent</th>
-            <th>Status</th><th>Type</th><th>Representation</th>
+            <th>Status</th>{% if show_review_status %}<th>Review</th>{% endif %}<th>Type</th><th>Representation</th>
           </tr>
         </thead>
         <tbody>
@@ -27,6 +27,7 @@
               {% if has_date_filter %}<td class="num whitespace-nowrap">{{ file|field_value:date_field|date:"M j, Y"|default:"—" }}</td>{% endif %}
               <td>{{ file.assigned_agents_label }}</td>
               <td>{% include 'components/status_badge.html' with status=file.status %}</td>
+              {% if show_review_status %}<td>{% include 'components/review_status_badge.html' with review_status=file.review_status %}</td>{% endif %}
               <td>{{ file.get_type_display }}</td>
               <td>{{ file.get_representation_display }}</td>
             </tr>
@@ -53,6 +54,9 @@
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent</span><span class="font-medium">{{ file.assigned_agents_label }}</span></div>
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Type</span><span class="font-medium">{{ file.get_type_display }}</span></div>
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Representation</span><span class="font-medium">{{ file.get_representation_display }}</span></div>
+            {% if show_review_status %}
+              <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Review</span>{% include 'components/review_status_badge.html' with review_status=file.review_status %}</div>
+            {% endif %}
             {% if has_date_filter %}
               <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">{{ date_field_label }}</span><span class="font-medium num">{{ file|field_value:date_field|date:"M j, Y"|default:"—" }}</span></div>
             {% endif %}

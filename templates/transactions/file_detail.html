@@ -2,13 +2,19 @@
 {% load portal_tags %}
 {% block title %}{{ file.address }} — CB Elite{% endblock %}
 {% block breadcrumb %}
-  <a href="{% if read_only %}{% url 'agent_files' %}{% else %}{% url 'file_list' %}{% endif %}">{% if read_only %}My Files{% else %}Files{% endif %}</a>
+  {% if read_only %}
+    <a href="{% url 'agent_files' %}">My Files</a>
+  {% elif file.review_status != 'approved' %}
+    <a href="{% url 'agent_created_files' %}">Agent-Created Files</a>
+  {% else %}
+    <a href="{% url 'file_list' %}">Files</a>
+  {% endif %}
   <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
   <span class="num font-semibold text-accent">{{ file.file_number }}</span>
 {% endblock %}
 {% block content %}
-<a href="{% if read_only %}{% url 'agent_files' %}{% else %}{% url 'file_list' %}{% endif %}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2 hover:text-accent mb-4">
-  <span class="material-symbols-outlined text-[16px]">arrow_back</span>Back to {% if read_only %}My Files{% else %}Files{% endif %}
+<a href="{% if read_only %}{% url 'agent_files' %}{% elif file.review_status != 'approved' %}{% url 'agent_created_files' %}{% else %}{% url 'file_list' %}{% endif %}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2 hover:text-accent mb-4">
+  <span class="material-symbols-outlined text-[16px]">arrow_back</span>Back to {% if read_only %}My Files{% elif file.review_status != 'approved' %}Agent-Created Files{% else %}Files{% endif %}
 </a>
 
 <div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved changes. Save or cancel before leaving this page.</span></div>
@@ -21,21 +27,37 @@
         {{ file.file_number }}<span class="material-symbols-outlined text-[12px] opacity-60 group-hover:opacity-100">content_copy</span>
       </button>
       {% include 'components/status_badge.html' with status=file.status %}
+      {% if file.review_status != 'approved' %}
+        {% include 'components/review_status_badge.html' with review_status=file.review_status %}
+      {% endif %}
       <span class="inline-flex items-center gap-1 text-xs text-ink-2">
         <span class="font-semibold">Sale Price:</span>
         <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>
       </span>
-      {% if read_only %}<span class="text-[11px] text-ink-3">Read-only view</span>{% endif %}
+      {% if read_only %}
+        <span class="text-[11px] text-ink-3">
+          {% if file.created_by_id == request.user.id and file.review_status == 'draft' %}Draft — editable
+          {% elif file.review_status == 'under_review' %}Submitted — read-only
+          {% elif file.created_by_id == request.user.id and file.review_status == 'approved' %}Approved — read-only
+          {% else %}Read-only view{% endif %}
+        </span>
+      {% endif %}
     </div>
   </div>
   {% if not read_only %}
     <div class="flex flex-wrap items-center gap-2">
-      {% if not billing_accessible %}
+      {% if not billing_accessible and file.review_status == 'approved' %}
         <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-line bg-inset text-[11px] text-ink-2">
           <span class="material-symbols-outlined text-[14px]">lock</span>Billing locked
         </span>
       {% endif %}
-      {% if file.status == 'pending' %}
+      {% if file.is_agent_created and file.review_status == 'under_review' %}
+        <form method="post" action="{% url 'file_approve' pk=file.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-primary" data-confirm="Approve this agent-created file? It will appear in the main Files list, and its transaction status will not change." data-confirm-label="Approve file"><span class="material-symbols-outlined text-[18px]">task_alt</span>Approve File</button>
+        </form>
+      {% endif %}
+      {% if file.status == 'pending' and file.review_status == 'approved' %}
         <form method="post" action="{% url 'file_finalize' pk=file.pk %}">
           {% csrf_token %}
           <button type="submit" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">task_alt</span>Finalize for Billing</button>
@@ -43,8 +65,32 @@
       {% endif %}
       <a href="{% url 'file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit File</a>
     </div>
+  {% elif file.created_by_id == request.user.id and file.review_status == 'draft' %}
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Draft</a>
+      <form method="post" action="{% url 'agent_file_submit' pk=file.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary" data-confirm="Submit this draft for review? You will not be able to edit or delete it after submission." data-confirm-label="Submit for review"><span class="material-symbols-outlined text-[18px]">send</span>Submit for Review</button>
+      </form>
+      <form method="post" action="{% url 'agent_file_delete' pk=file.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger" data-confirm="Delete this draft? The file will be removed, but its action history will be kept." data-confirm-label="Delete draft"><span class="material-symbols-outlined text-[18px]">delete</span>Delete Draft</button>
+      </form>
+    </div>
   {% endif %}
 </header>
+
+{% if file.review_status == 'under_review' %}
+  <div class="notice notice-info mb-4" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">hourglass_top</span>
+    <span>{% if read_only %}Submitted for review{% if file.submitted_at %} on {{ file.submitted_at|date:'M j, Y g:i a' }}{% endif %}. This file is read-only while an administrator reviews it.{% else %}Submitted for review{% if file.submitted_at %} on {{ file.submitted_at|date:'M j, Y g:i a' }}{% endif %}. Approve it to add it to the main Files list.{% endif %}</span>
+  </div>
+{% elif file.review_status == 'draft' and not read_only %}
+  <div class="notice notice-warn mb-4" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">edit_note</span>
+    <span>This is an agent-created draft. It is not in the main Files list until the agent submits it and an administrator approves it.</span>
+  </div>
+{% endif %}
 
 <nav class="tabs" aria-label="File sections">
   <a class="tab {% if tab == 'details' %}tab-active{% endif %}" href="?tab=details" {% if tab == 'details' %}aria-current="page"{% endif %}>Details</a>

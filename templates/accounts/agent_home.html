@@ -91,7 +91,8 @@
     <section class="card overflow-hidden">
       <div class="card-head"><h2 class="section-title">Quick links</h2></div>
       <div class="card-body grid gap-2">
-        <a href="{% url 'agent_files' %}" class="btn btn-primary justify-start"><span class="material-symbols-outlined text-[18px]">topic</span>Open my files</a>
+        <a href="{% url 'agent_file_create' %}" class="btn btn-primary justify-start"><span class="material-symbols-outlined text-[18px]">note_add</span>Create a file</a>
+        <a href="{% url 'agent_files' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">topic</span>Open my files</a>
         {% if agent_profile_visible %}<a href="{% url 'my_profile' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">account_box</span>View my profile</a>{% endif %}
         <a href="{% url 'my_profile_password' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">password</span>Change my password</a>
       </div>
@@ -103,7 +104,10 @@
         {% for file in recent_files %}
           <a href="{% url 'agent_file_detail' pk=file.pk %}" class="block border border-line rounded-md p-3 hover:border-accent transition-colors">
             <p class="text-sm font-semibold">{{ file.address }}</p>
-            <p class="text-xs text-ink-2 mt-1"><span class="num">{{ file.file_number }}</span> · {{ file.city }}</p>
+            <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
+              <p class="text-xs text-ink-2"><span class="num">{{ file.file_number }}</span>{% if file.city %} · {{ file.city }}{% endif %}</p>
+              {% if file.review_status != 'approved' %}{% include 'components/review_status_badge.html' with review_status=file.review_status %}{% endif %}
+            </div>
           </a>
         {% empty %}
           <p class="text-sm text-ink-2">No files are assigned to you yet.</p>

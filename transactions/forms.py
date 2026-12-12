@@ -111,7 +111,8 @@ class TransactionFileForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['dual_agent_mode'].required = False
+        if 'dual_agent_mode' in self.fields:
+            self.fields['dual_agent_mode'].required = False
         self.fields['office'].queryset = Office.objects.filter(is_active=True)
         self.fields['office'].required = False
         # The number is chosen once on creation and is immutable afterwards.
@@ -120,7 +121,10 @@ class TransactionFileForm(forms.ModelForm):
             self.fields.pop('file_number', None)
         self._restrict_agent_choices()
         if self.instance and self.instance.pk:
-            if self.instance.trust_balance_cents is not None:
+            if (
+                self.instance.trust_balance_cents is not None
+                and 'cheque_amount' in self.fields
+            ):
                 self.fields['cheque_amount'].initial = from_cents(self.instance.trust_balance_cents)
             if self.instance.sale_price_cents is not None:
                 self.fields['sale_price'].initial = from_cents(self.instance.sale_price_cents)
@@ -166,7 +170,8 @@ class TransactionFileForm(forms.ModelForm):
             Q(status='active', user__is_active=True) | Q(pk__in=current_ids)
         ).order_by('last_name', 'first_name', 'pk')
         for name in ('agent', 'buyer_agent', 'seller_agent'):
-            self.fields[name].queryset = queryset
+            if name in self.fields:
+                self.fields[name].queryset = queryset
 
     def clean(self):
         cleaned = super().clean()
@@ -282,6 +287,53 @@ class TransactionFileForm(forms.ModelForm):
                 f'{old_agent.full_name}. Keep that agent on this side; money '
                 f'corrections are still allowed.',
             )
+
+
+class AgentDraftFileForm(TransactionFileForm):
+    """The restricted file form available to an agent's own draft.
+
+    Agent assignment, file number, transaction status and trust cheque fields
+    are not agent-controlled. The assigned agent is fixed to the signed-in
+    agent, and a Dual file always uses that same agent for both sides.
+    """
+
+    class Meta(TransactionFileForm.Meta):
+        fields = [
+            'agent', 'type', 'mls_no', 'address', 'city', 'postal_code',
+            'office', 'representation', 'offer_date', 'condition_removal_date',
+            'possession_date', 'list_date', 'comments',
+        ]
+
+    def __init__(self, *args, agent, **kwargs):
+        self.agent_profile = agent
+        super().__init__(*args, **kwargs)
+        self.fields['agent'].queryset = AgentProfile.objects.filter(pk=agent.pk)
+        self.fields['agent'].initial = agent
+        self.fields['agent'].required = True
+        self.fields['agent'].widget = forms.HiddenInput()
+        for name in (
+            'file_number', 'status', 'dual_agent_mode', 'buyer_agent',
+            'seller_agent', 'cheque_amount', 'date_cheque_received',
+            'date_cheque_deposited',
+        ):
+            self.fields.pop(name, None)
+
+    def clean(self):
+        cleaned = super().clean()
+        # The hidden agent field is restricted to this agent by its queryset.
+        # Force the same-agent Dual mode regardless of any posted value.
+        cleaned['dual_agent_mode'] = 'same'
+        return cleaned
+
+    def save(self, commit=True):
+        file = super().save(commit=False)
+        file.agent = self.agent_profile
+        file.buyer_agent = self.agent_profile
+        file.seller_agent = self.agent_profile
+        file.dual_agent_mode = 'same'
+        if commit:
+            file.save()
+        return file
 
 
 class FileDetailsForm(forms.ModelForm):

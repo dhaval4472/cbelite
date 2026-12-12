@@ -28,6 +28,11 @@ class TransactionFile(models.Model):
         ('same', 'Same agent for both sides'),
         ('different', 'Different buyer and seller agents'),
     ]
+    REVIEW_STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('under_review', 'Under Review'),
+        ('approved', 'Approved'),
+    ]
 
     file_number = models.CharField(max_length=20, unique=True, editable=False)
     agent = models.ForeignKey(
@@ -47,6 +52,21 @@ class TransactionFile(models.Model):
         related_name='seller_files', verbose_name='Seller-side Agent',
     )
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
+    # Agent review workflow is deliberately separate from the transaction
+    # status above. Approval never changes Pending / Finalized / Sold / Void.
+    review_status = models.CharField(
+        max_length=20, choices=REVIEW_STATUS_CHOICES, default='approved',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='created_transaction_files',
+    )
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='reviewed_transaction_files',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
     type = models.CharField(max_length=15, choices=TYPE_CHOICES, default='residential')
     office = models.ForeignKey(
         'company.Office', null=True, blank=True, on_delete=models.PROTECT,
@@ -111,6 +131,25 @@ class TransactionFile(models.Model):
             'active': 'badge-active', 'pending': 'badge-pending',
             'sold': 'badge-sold', 'void': 'badge-void',
         }.get(self.status, 'badge-neutral')
+
+    @property
+    def review_badge_class(self):
+        return {
+            'draft': 'badge-neutral',
+            'under_review': 'badge-pending',
+            'approved': 'badge-active',
+        }.get(self.review_status, 'badge-neutral')
+
+    @property
+    def is_agent_created(self):
+        return bool(
+            self.created_by_id
+            and getattr(self.created_by, 'role', None) == 'agent'
+        )
+
+    @property
+    def is_agent_draft(self):
+        return self.review_status == 'draft'
 
     @property
     def show_buyer_fields(self):
@@ -194,6 +233,63 @@ class TransactionFile(models.Model):
                 'Choose two different agents for a Dual file, or use the same agent '
                 'for both sides.'
             )
+
+
+class AgentFileAction(models.Model):
+    """Append-only history for the agent draft and review workflow.
+
+    The file FK is nullable so a deleted draft keeps its action history. The
+    file number and agent name are snapshots, so those records remain readable
+    after the file or account is removed.
+    """
+
+    ACTION_CHOICES = [
+        ('created', 'Draft created'),
+        ('edited', 'Draft edited'),
+        ('deleted', 'Draft deleted'),
+        ('submitted', 'Submitted for review'),
+        ('delete_blocked', 'Deletion blocked after submission'),
+        ('approved', 'Approved by admin'),
+    ]
+
+    file = models.ForeignKey(
+        TransactionFile, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='agent_actions',
+    )
+    file_number = models.CharField(max_length=20, blank=True)
+    agent = models.ForeignKey(
+        AgentProfile, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='file_actions',
+    )
+    agent_name = models.CharField(max_length=150, blank=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='agent_file_actions',
+    )
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    detail = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.get_action_display()} · {self.file_number or "deleted file"}'
+
+    @classmethod
+    def record(cls, file, action, actor=None, agent=None, detail=''):
+        file_number = file.file_number if file is not None else ''
+        if agent is None and file is not None:
+            agent = file.agent
+        return cls.objects.create(
+            file=file,
+            file_number=file_number,
+            agent=agent,
+            agent_name=agent.full_name if agent is not None else '',
+            actor=actor,
+            action=action,
+            detail=detail,
+        )
 
 
 class TrustDeposit(models.Model):

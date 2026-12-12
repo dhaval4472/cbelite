@@ -1,0 +1,117 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Agent-Created Files — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'file_list' %}">Files</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Agent-Created Files</span>
+{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Agent-Created Files</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Drafts and submissions from agents. Only approved files appear in the main Files list.</p>
+  </div>
+  <a href="{% url 'file_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">folder_open</span>All approved files</a>
+</header>
+
+<section class="card mb-5">
+  <div class="card-body flex flex-wrap items-end justify-between gap-4">
+    <form method="get" class="flex flex-1 flex-wrap items-end gap-3 min-w-[260px]">
+      <div class="relative min-w-[220px] flex-1">
+        <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px] pointer-events-none">search</span>
+        <input type="search" name="q" value="{{ q }}" placeholder="Search file number or address" aria-label="Search agent-created files" class="w-full h-10 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+      </div>
+      {% if review_filter %}<input type="hidden" name="review" value="{{ review_filter }}">{% endif %}
+      <button type="submit" class="btn btn-secondary">Search</button>
+    </form>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <a href="?{% if q %}q={{ q|urlencode }}{% endif %}" class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-semibold {% if not review_filter %}border-accent bg-accent-soft text-accent{% else %}border-line bg-white text-ink-2 hover:bg-inset{% endif %}">All {{ review_counts.all }}</a>
+      <a href="?review=draft{% if q %}&q={{ q|urlencode }}{% endif %}" class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-semibold {% if review_filter == 'draft' %}border-accent bg-accent-soft text-accent{% else %}border-line bg-white text-ink-2 hover:bg-inset{% endif %}">Drafts {{ review_counts.draft }}</a>
+      <a href="?review=under_review{% if q %}&q={{ q|urlencode }}{% endif %}" class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-semibold {% if review_filter == 'under_review' %}border-accent bg-accent-soft text-accent{% else %}border-line bg-white text-ink-2 hover:bg-inset{% endif %}">Under Review {{ review_counts.under_review }}</a>
+      <a href="?review=approved{% if q %}&q={{ q|urlencode }}{% endif %}" class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-semibold {% if review_filter == 'approved' %}border-accent bg-accent-soft text-accent{% else %}border-line bg-white text-ink-2 hover:bg-inset{% endif %}">Approved {{ review_counts.approved }}</a>
+    </div>
+  </div>
+</section>
+
+{% if files %}
+  <section class="card overflow-hidden mb-6">
+    <div class="hidden overflow-x-auto md:block">
+      <table class="data-table min-w-[980px]">
+        <thead><tr><th>File</th><th>Property Address</th><th>Created By</th><th>Transaction Status</th><th>Review</th><th>Submitted</th><th class="text-right">Action</th></tr></thead>
+        <tbody>
+          {% for file in files %}
+            <tr data-row-href="{% url 'file_detail' pk=file.pk %}" tabindex="0" role="link" aria-label="Open {{ file.file_number }}, {{ file.address }}" class="cursor-pointer">
+              <td class="num font-semibold text-accent whitespace-nowrap">{{ file.file_number }}</td>
+              <td><span class="font-semibold">{{ file.address }}</span><span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span></td>
+              <td>{{ file.created_by.get_full_name|default:file.created_by.email }}</td>
+              <td>{% include 'components/status_badge.html' with status=file.status %}</td>
+              <td>{% include 'components/review_status_badge.html' with review_status=file.review_status %}</td>
+              <td>{{ file.submitted_at|date:'M j, Y g:i a'|default:'Not submitted' }}</td>
+              <td class="text-right"><a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary btn-sm">{% if file.review_status == 'under_review' %}Review{% else %}Open{% endif %}</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="divide-y divide-line md:hidden">
+      {% for file in files %}
+        <article class="p-4">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0"><p class="font-semibold">{{ file.address }}</p><p class="num text-[11px] text-ink-3">{{ file.file_number }} · {{ file.created_by.get_full_name|default:file.created_by.email }}</p></div>
+            {% include 'components/review_status_badge.html' with review_status=file.review_status %}
+          </div>
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-3">
+            <span>Transaction: {% include 'components/status_badge.html' with status=file.status %}</span>
+            <span>{% if file.submitted_at %}Submitted {{ file.submitted_at|date:'M j, Y' }}{% else %}Not submitted{% endif %}</span>
+          </div>
+          <div class="mt-3 flex justify-end"><a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary btn-sm">{% if file.review_status == 'under_review' %}Review{% else %}Open{% endif %}</a></div>
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% include 'components/pagination.html' %}
+{% else %}
+  {% if q or review_filter %}
+    {% include 'components/empty_state.html' with title='No matching agent files' description='No agent-created files match this search or review filter.' %}
+  {% else %}
+    {% include 'components/empty_state.html' with title='No agent-created files yet' description='Agent drafts will appear here after an agent creates one.' %}
+  {% endif %}
+{% endif %}
+
+<section class="card overflow-hidden" aria-label="Agent file actions">
+  <div class="card-head"><div><h2 class="section-title">Agent File Actions</h2><p class="section-hint">Draft creation, edits, submission, deletion attempts and approval. Records remain after a draft is deleted.</p></div></div>
+  {% if recent_actions %}
+    <div class="hidden overflow-x-auto md:block">
+      <table class="data-table min-w-[760px]">
+        <thead><tr><th>When</th><th>Agent</th><th>File</th><th>Action</th><th>By</th></tr></thead>
+        <tbody>
+          {% for action in recent_actions %}
+            <tr>
+              <td class="whitespace-nowrap">{{ action.created_at|date:'M j, Y g:i a' }}</td>
+              <td>{{ action.agent_name|default:'—' }}</td>
+              <td>{% if action.file %}<a href="{% url 'file_detail' pk=action.file.pk %}" class="num font-semibold text-accent hover:underline">{{ action.file_number }}</a>{% else %}<span class="num font-semibold">{{ action.file_number|default:'—' }}</span>{% endif %}</td>
+              <td><span class="font-semibold">{{ action.get_action_display }}</span>{% if action.detail %}<span class="block text-[11px] text-ink-3">{{ action.detail }}</span>{% endif %}</td>
+              <td>{% if action.actor %}{{ action.actor.get_full_name|default:action.actor.email }}{% else %}System{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="divide-y divide-line md:hidden">
+      {% for action in recent_actions %}
+        <article class="p-4">
+          <div class="flex items-start justify-between gap-3">
+            <div><p class="text-sm font-semibold">{{ action.get_action_display }}</p><p class="text-[11px] text-ink-3">{{ action.agent_name|default:'—' }} · {% if action.file_number %}{{ action.file_number }}{% else %}deleted file{% endif %}</p></div>
+            <span class="text-[11px] text-ink-3">{{ action.created_at|date:'M j, Y' }}</span>
+          </div>
+          {% if action.detail %}<p class="mt-2 text-xs text-ink-2">{{ action.detail }}</p>{% endif %}
+          <p class="mt-1 text-[11px] text-ink-3">By {{ action.actor.get_full_name|default:action.actor.email|default:'System' }}</p>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="card-body"><p class="text-sm text-ink-3">No agent file actions recorded yet.</p></div>
+  {% endif %}
+</section>
+{% endblock %}

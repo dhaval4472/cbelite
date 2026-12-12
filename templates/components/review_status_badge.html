@@ -1,0 +1,9 @@
+{% if review_status == 'draft' %}
+  <span class="badge badge-neutral">Draft</span>
+{% elif review_status == 'under_review' %}
+  <span class="badge badge-pending">Under Review</span>
+{% elif review_status == 'approved' %}
+  <span class="badge badge-active">Approved</span>
+{% else %}
+  <span class="badge badge-neutral">{{ review_status|default:'Unknown' }}</span>
+{% endif %}

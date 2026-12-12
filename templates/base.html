@@ -43,6 +43,9 @@
           <a href="{% url 'file_list' %}" class="nav-link {% if request.resolver_match.url_name in 'file_list,file_detail,file_add,file_edit' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'file_list,file_detail,file_add,file_edit' %}aria-current="page"{% endif %}>
             <span class="material-symbols-outlined text-[20px]">folder_open</span><span>Files</span>
           </a>
+          <a href="{% url 'agent_created_files' %}" class="nav-link {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}aria-current="page"{% endif %}>
+            <span class="material-symbols-outlined text-[20px]">pending_actions</span><span>Agent-Created Files</span>
+          </a>
           <a href="{% url 'reports_home' %}" class="nav-link {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}aria-current="page"{% endif %}>
             <span class="material-symbols-outlined text-[20px]">assessment</span><span>Reports</span>
           </a>

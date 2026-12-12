@@ -111,7 +111,7 @@ class OverviewView(AdminRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         files = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user'
-        )
+        ).filter(review_status='approved')
         counts = {choice: files.filter(status=choice).count()
                   for choice, _ in TransactionFile.STATUS_CHOICES}
         context['status_counts'] = counts
