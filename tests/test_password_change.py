@@ -13,14 +13,22 @@ class PasswordRuleTests(TestCase):
         self.admin = create_admin()
         self.client.force_login(self.admin)
 
-    def test_admin_creates_an_agent_without_a_usable_password(self):
+    def test_admin_creates_an_agent_with_username_and_password(self):
         response = self.client.post('/agents/add/', agent_form_payload(
-            email='invited@cbelite.ca',
+            email='invited@cbelite.ca', username='invited.agent', password1='ab12',
+            password2='ab12',
         ))
         self.assertEqual(response.status_code, 302)
         user = User.objects.get(email='invited@cbelite.ca')
-        self.assertFalse(user.has_usable_password())
-        self.assertTrue(user.agent_invites.filter(used_at__isnull=True).exists())
+        self.assertEqual(user.username, 'invited.agent')
+        self.assertTrue(user.has_usable_password())
+        self.assertTrue(user.check_password('ab12'))
+        self.assertFalse(user.agent_invites.exists())
+        self.client.logout()
+        login = self.client.post('/agent-login/', {
+            'username': 'invited.agent', 'password': 'ab12',
+        })
+        self.assertRedirects(login, '/my-home/')
 
     def test_admin_password_replace_accepts_a_mixed_value(self):
         agent = create_agent('replace.mixed@cbelite.ca', password='1234')

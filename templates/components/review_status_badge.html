@@ -2,6 +2,8 @@
   <span class="badge badge-neutral">Draft</span>
 {% elif review_status == 'under_review' %}
   <span class="badge badge-pending">Under Review</span>
+{% elif review_status == 'corrections_requested' %}
+  <span class="badge badge-pending">Corrections Requested</span>
 {% elif review_status == 'approved' %}
   <span class="badge badge-active">Approved</span>
 {% else %}

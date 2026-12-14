@@ -24,6 +24,29 @@ class LoginForm(forms.Form):
     )
 
 
+class AgentLoginForm(forms.Form):
+    """Agents sign in with username and password. Email remains an interim option."""
+
+    username = forms.CharField(
+        label='Username or email',
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'autocomplete': 'username',
+            'placeholder': 'username',
+        }),
+    )
+    password = forms.CharField(
+        label='Password',
+        strip=False,
+        widget=forms.PasswordInput(attrs={
+            'class': INPUT, 'autocomplete': 'current-password',
+            'placeholder': 'Enter password',
+        }),
+    )
+
+    def clean_username(self):
+        return self.cleaned_data['username'].strip().lower()
+
+
 class ChangePasswordForm(forms.Form):
     """An agent changes their own password by proving the current one first."""
 
@@ -104,23 +127,49 @@ class NewPasswordForm(forms.Form):
 
 
 class ForgotPasswordForm(forms.Form):
-    email = forms.EmailField(
-        label='Email',
-        widget=forms.EmailInput(attrs={
-            'class': INPUT, 'autocomplete': 'email',
-            'placeholder': 'name@cbelite.ca',
+    identifier = forms.CharField(
+        label='Username or email',
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'autocomplete': 'username',
+            'placeholder': 'username or name@cbelite.ca',
         }),
     )
 
+    def clean_identifier(self):
+        return self.cleaned_data['identifier'].strip().lower()
+
+
+class AgentEmailForm(forms.Form):
+    """An agent may save one contact email for verification."""
+
+    email = forms.EmailField(
+        label='Email address',
+        widget=forms.EmailInput(attrs={
+            'class': FORM_INPUT, 'autocomplete': 'email',
+            'placeholder': 'name@example.com',
+        }),
+        help_text='Used only for account notices and password reset after verification.',
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
     def clean_email(self):
-        return self.cleaned_data['email'].strip().lower()
+        email = self.cleaned_data['email'].strip().lower()
+        duplicates = User.objects.filter(email__iexact=email)
+        if self.user is not None and self.user.pk:
+            duplicates = duplicates.exclude(pk=self.user.pk)
+        if duplicates.exists():
+            raise forms.ValidationError('Another account already uses that email address.')
+        return email
 
 
 class AgentEmailChangeForm(forms.Form):
-    """An administrator requests a new login email for an agent."""
+    """An administrator requests a new saved email for an agent."""
 
     new_email = forms.EmailField(
-        label='New login email',
+        label='New email address',
         widget=forms.EmailInput(attrs={
             'class': FORM_INPUT, 'autocomplete': 'off',
             'placeholder': 'name@cbelite.ca',
@@ -134,7 +183,7 @@ class AgentEmailChangeForm(forms.Form):
     def clean_new_email(self):
         email = self.cleaned_data['new_email'].strip().lower()
         if self.user is not None and email == self.user.email:
-            raise forms.ValidationError('That is already the login email.')
+            raise forms.ValidationError('That is already the saved email.')
         duplicates = User.objects.filter(email__iexact=email)
         if self.user is not None and self.user.pk:
             duplicates = duplicates.exclude(pk=self.user.pk)

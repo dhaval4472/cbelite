@@ -1,0 +1,25 @@
+<li class="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-start justify-between gap-3">
+  <div class="min-w-0 flex-1">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
+      {% if item.overdue %}<span class="text-[11px] font-semibold text-rose-700">Overdue</span>{% endif %}
+      {% if item.postponed %}<span class="text-[11px] text-ink-3">Postponed</span>{% endif %}
+      <span class="num text-[11px] text-ink-3">{{ item.due_date|date:'M j, Y' }}</span>
+    </div>
+    <p class="text-sm font-semibold mt-1">{{ item.title }}</p>
+    {% if item.detail %}<p class="text-xs text-ink-2">{{ item.detail }}</p>{% endif %}
+  </div>
+  <div class="flex flex-wrap items-end gap-2 shrink-0">
+    <a href="{{ item.url }}" class="btn btn-secondary btn-sm">Open</a>
+    <form method="post" action="{% url 'agent_reminder_action' %}" class="flex flex-wrap items-end gap-1.5">
+      {% csrf_token %}
+      <input type="hidden" name="item_key" value="{{ item.key }}">
+      <div>
+        <label class="sr-only" for="postpone-{{ item.key|slugify }}">Postpone to</label>
+        <input type="date" name="postpone_date" id="postpone-{{ item.key|slugify }}" class="h-8 px-2 rounded-md border border-line-strong bg-white text-xs" aria-label="Postpone to date">
+      </div>
+      <button type="submit" name="action" value="complete" class="btn btn-primary btn-sm">Mark Done</button>
+      <button type="submit" name="action" value="postpone" class="btn btn-secondary btn-sm">Postpone</button>
+    </form>
+  </div>
+</li>

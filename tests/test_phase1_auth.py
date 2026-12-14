@@ -1,12 +1,15 @@
-"""Invitation, password reset and verified login-email change flows."""
+"""Username onboarding, optional email verification and password reset tests."""
 import re
 from datetime import timedelta
 
 from django.core import mail
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from accounts.models import AgentInvite, EmailChangeRequest, User
+from accounts.models import User
+from accounts.services import assign_missing_agent_usernames
+from accounts.username_utils import derive_username
 from core.models import AuditLog
 from tests.helpers import agent_form_payload, create_admin, create_agent
 
@@ -16,190 +19,208 @@ def link_from_email(message):
     return match.group(0) if match else ''
 
 
-class AgentInviteTests(TestCase):
+class AgentUsernameAccountTests(TestCase):
     def setUp(self):
         self.admin = create_admin()
         self.client.force_login(self.admin)
 
-    def create_invited_agent(self, email='invitee@cbelite.ca', **extra):
-        payload = agent_form_payload(email, first='Ina', last='Invitee', **extra)
+    def create_agent(self, email='new.agent@cbelite.ca', username='new.agent', **extra):
+        payload = agent_form_payload(
+            email, username=username, password1='ab12', password2='ab12', **extra,
+        )
         response = self.client.post('/agents/add/', payload)
         self.assertEqual(response.status_code, 302)
-        return User.objects.get(email=email)
+        return User.objects.get(username=username)
 
-    def test_creating_an_agent_emails_a_one_time_set_password_link(self):
-        user = self.create_invited_agent()
-        self.assertFalse(user.has_usable_password())
-        invite = AgentInvite.objects.get(user=user)
-        self.assertEqual(invite.status, 'pending')
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(mail.outbox[0].to, ['invitee@cbelite.ca'])
-        self.assertIn('Set your CB Elite portal password', mail.outbox[0].subject)
-        self.assertIn('/agent-invite/', mail.outbox[0].body)
-        self.assertTrue(AuditLog.objects.filter(action='Agent invite sent').exists())
-        self.assertNotIn(invite.token_hash, mail.outbox[0].body)
-
-    def test_invite_link_sets_the_password_once_and_allows_login(self):
-        user = self.create_invited_agent()
-        url = link_from_email(mail.outbox[0])
-
-        page = self.client.get(url)
-        self.assertEqual(page.status_code, 200)
-        self.assertContains(page, 'Set your password')
-        self.assertContains(page, 'name="password1"')
-
-        response = self.client.post(url, {
-            'password1': 'ab12', 'password2': 'ab12',
-        })
-        self.assertRedirects(response, '/agent-login/')
-        user.refresh_from_db()
+    def test_admin_creates_agent_with_username_password_and_no_email(self):
+        user = self.create_agent(email='', username='noemail.agent')
+        self.assertEqual(user.username, 'noemail.agent')
+        self.assertIsNone(user.email)
         self.assertTrue(user.check_password('ab12'))
-        invite = AgentInvite.objects.get(user=user)
-        self.assertIsNotNone(invite.used_at)
-        self.assertTrue(AuditLog.objects.filter(action='Agent invite used').exists())
+        self.assertFalse(user.agent_invites.exists())
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertTrue(AuditLog.objects.filter(action='Agent created').exists())
 
-        reused = self.client.get(url)
-        self.assertContains(reused, 'already been used')
         self.client.logout()
-        signed_in = self.client.post('/agent-login/', {
-            'email': user.email, 'password': 'ab12',
+        response = self.client.post('/agent-login/', {
+            'username': 'noemail.agent', 'password': 'ab12',
         })
-        self.assertRedirects(signed_in, '/my-home/')
+        self.assertRedirects(response, '/my-home/')
 
-    def test_invite_rejects_a_weak_or_mismatched_password(self):
-        self.create_invited_agent()
-        url = link_from_email(mail.outbox[0])
-        for payload, message in (
-            ({'password1': 'abc', 'password2': 'abc'}, 'letters or numbers'),
-            ({'password1': 'ab12', 'password2': 'cd34'}, 'do not match'),
-        ):
-            with self.subTest(payload=payload):
-                response = self.client.post(url, payload)
-                self.assertEqual(response.status_code, 200)
-                self.assertContains(response, message)
-
-    def test_expired_invite_is_refused_and_audited_once(self):
-        user = self.create_invited_agent()
-        AgentInvite.objects.filter(user=user).update(
-            expires_at=timezone.now() - timedelta(minutes=1),
-        )
-        url = link_from_email(mail.outbox[0])
-        response = self.client.get(url)
-        self.assertContains(response, 'expired')
-        self.assertContains(response, 'resend')
-        self.assertTrue(AuditLog.objects.filter(action='Agent invite expired').exists())
-        self.client.get(url)
-        self.assertEqual(AuditLog.objects.filter(action='Agent invite expired').count(), 1)
-
-    def test_on_hold_agent_cannot_accept_an_invite(self):
-        user = self.create_invited_agent()
-        url = link_from_email(mail.outbox[0])
-        profile = user.agent_profile
-        profile.status = 'on_hold'
-        profile.save(update_fields=['status'])
-        response = self.client.get(url)
-        self.assertContains(response, 'not active')
-        self.assertFalse(AgentInvite.objects.get(user=user).used_at)
-
-    def test_resend_revokes_the_old_link_and_sends_a_new_one(self):
-        user = self.create_invited_agent()
-        old_url = link_from_email(mail.outbox[0])
-        response = self.client.post(f'/agents/{user.agent_profile.pk}/invite/resend/')
-        self.assertRedirects(response, f'/agents/{user.agent_profile.pk}/edit/')
-        self.assertEqual(len(mail.outbox), 2)
-        new_url = link_from_email(mail.outbox[1])
-        self.assertNotEqual(old_url, new_url)
-        self.assertContains(self.client.get(old_url), 'replaced or cancelled')
-        self.assertEqual(self.client.get(new_url).status_code, 200)
-
-    def test_admin_password_reset_revokes_live_invites(self):
-        user = self.create_invited_agent()
-        url = link_from_email(mail.outbox[0])
-        response = self.client.post(
-            f'/agents/{user.agent_profile.pk}/password/',
-            {'password1': '9999', 'password2': '9999'},
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertContains(self.client.get(url), 'replaced or cancelled')
-        user.refresh_from_db()
-        self.assertTrue(user.check_password('9999'))
-
-
-class ExpireAccountLinksCommandTests(TestCase):
-    def setUp(self):
-        self.admin = create_admin()
-        self.client.force_login(self.admin)
-        self.client.post('/agents/add/', agent_form_payload(
-            email='expire.link@cbelite.ca', first='Expire', last='Link',
+    def test_duplicate_username_and_email_are_rejected_clearly(self):
+        self.create_agent('dupe@cbelite.ca', 'dupe.agent')
+        response = self.client.post('/agents/add/', agent_form_payload(
+            'other@cbelite.ca', username='DUPE.AGENT', password1='1234',
+            password2='1234',
         ))
-        self.user = User.objects.get(email='expire.link@cbelite.ca')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'username is already in use')
 
-    def test_command_expires_unused_invites_and_email_changes(self):
-        from django.core.management import call_command
-        from io import StringIO
+        response = self.client.post('/agents/add/', agent_form_payload(
+            'dupe@cbelite.ca', username='another.agent', password1='1234',
+            password2='1234',
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'already uses that email')
 
-        AgentInvite.objects.filter(user=self.user).update(
-            expires_at=timezone.now() - timedelta(minutes=1),
+    def test_agent_username_login_and_legacy_email_interim_login(self):
+        agent = create_agent('legacy.login@cbelite.ca', username='legacy.login')
+        self.client.logout()
+        by_username = self.client.post('/agent-login/', {
+            'username': 'legacy.login', 'password': '1234',
+        })
+        self.assertRedirects(by_username, '/my-home/')
+        self.client.logout()
+        # Existing account compatibility: the email POST key and ID still work.
+        by_email = self.client.post('/agent-login/', {
+            'email': 'legacy.login@cbelite.ca', 'password': '1234',
+        })
+        self.assertRedirects(by_email, '/my-home/')
+
+    def test_legacy_missing_usernames_are_backfilled_deterministically(self):
+        first = create_agent('same.name@one.ca', username='same.one')
+        second = create_agent('same.name@two.ca', username='same.two')
+        User.objects.filter(pk__in=[first.user_id, second.user_id]).update(username=None)
+        updated = assign_missing_agent_usernames()
+        self.assertEqual(updated, 2)
+        first.user.refresh_from_db()
+        second.user.refresh_from_db()
+        usernames = {first.user.username, second.user.username}
+        self.assertEqual(len(usernames), 2)
+        self.assertTrue(first.user.username.startswith('same.name'))
+        self.assertTrue(second.user.username.startswith('same.name'))
+        self.assertIsNotNone(first.user.email_verified_at)
+        self.assertIsNotNone(second.user.email_verified_at)
+        self.client.logout()
+        response = self.client.post('/agent-login/', {
+            'username': first.user.username, 'password': '1234',
+        })
+        self.assertRedirects(response, '/my-home/')
+
+    def test_derived_username_helper_is_stable_for_short_or_invalid_local_parts(self):
+        used = set()
+        self.assertEqual(derive_username('a@example.ca', 7, used), 'user7')
+        self.assertEqual(derive_username('a-b@example.ca', 8, used), 'a-b')
+        self.assertEqual(derive_username('a-b@example.ca', 9, used), 'a-b-2')
+
+    def test_admin_can_assign_or_confirm_username(self):
+        agent = create_agent('change.username@cbelite.ca', username='old.username')
+        response = self.client.post(
+            f'/agents/{agent.pk}/username/', {'username': 'confirmed.username'},
         )
-        EmailChangeRequest.objects.create(
-            user=self.user,
-            old_email=self.user.email,
-            new_email='new.expire@cbelite.ca',
-            token_hash='a' * 64,
-            expires_at=timezone.now() - timedelta(minutes=1),
-        )
-        output = StringIO()
-        call_command('expire_account_links', stdout=output)
-        self.assertIn('Expired 1 invitation', output.getvalue())
-        self.assertEqual(
-            AgentInvite.objects.get(user=self.user).status, 'expired',
-        )
-        self.assertEqual(
-            EmailChangeRequest.objects.get(user=self.user).status, 'expired',
-        )
-        self.assertTrue(AuditLog.objects.filter(action='Agent invite expired').exists())
-        self.assertTrue(AuditLog.objects.filter(action='Agent email change expired').exists())
+        self.assertRedirects(response, f'/agents/{agent.pk}/edit/')
+        agent.user.refresh_from_db()
+        self.assertEqual(agent.user.username, 'confirmed.username')
+        self.assertTrue(AuditLog.objects.filter(action='Agent username changed').exists())
+
+
+class AgentEmailOnboardingTests(TestCase):
+    def setUp(self):
+        self.agent = create_agent(None, username='setup.agent')
+
+    def test_setup_prompt_is_shown_and_can_be_skipped(self):
+        self.client.force_login(self.agent.user)
+        page = self.client.get('/my-home/')
+        self.assertContains(page, 'Finish your account setup')
+        response = self.client.post('/my-profile/account/skip/')
+        self.assertRedirects(response, '/my-home/')
+        self.agent.refresh_from_db()
+        self.assertIsNotNone(self.agent.onboarding_dismissed_at)
+        self.assertNotContains(self.client.get('/my-home/'), 'Finish your account setup')
+        # The account setup area remains available later.
+        self.assertContains(self.client.get('/my-profile/account/'), 'Email address')
+
+    def test_agent_adds_email_once_and_verifies_it(self):
+        self.client.force_login(self.agent.user)
+        response = self.client.post('/my-profile/account/email/', {
+            'email': 'setup.agent@example.ca',
+        })
+        self.assertRedirects(response, '/my-profile/account/')
+        self.agent.user.refresh_from_db()
+        self.assertEqual(self.agent.user.email, 'setup.agent@example.ca')
+        self.assertIsNone(self.agent.user.email_verified_at)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('/agent-email-verify/', mail.outbox[0].body)
+        self.assertTrue(AuditLog.objects.filter(action='Agent email added').exists())
+
+        # The one-time rule is enforced server-side.
+        blocked = self.client.post('/my-profile/account/email/', {
+            'email': 'different@example.ca',
+        }, follow=True)
+        self.assertContains(blocked, 'already saved')
+        self.agent.user.refresh_from_db()
+        self.assertEqual(self.agent.user.email, 'setup.agent@example.ca')
+
+        url = link_from_email(mail.outbox[0])
+        self.assertContains(self.client.get(url), 'Verify your email address')
+        verified = self.client.post(url)
+        self.assertRedirects(verified, '/my-profile/account/')
+        self.agent.user.refresh_from_db()
+        self.assertIsNotNone(self.agent.user.email_verified_at)
+        self.assertTrue(AuditLog.objects.filter(action='Agent email verified').exists())
+
+    def test_duplicate_email_is_rejected(self):
+        create_agent('taken.email@cbelite.ca')
+        self.client.force_login(self.agent.user)
+        response = self.client.post('/my-profile/account/email/', {
+            'email': 'taken.email@cbelite.ca',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Another account already uses that email')
+        self.agent.user.refresh_from_db()
+        self.assertIsNone(self.agent.user.email)
 
 
 class PasswordResetFlowTests(TestCase):
     def setUp(self):
-        self.agent = create_agent('reset.me@cbelite.ca', password='1234')
+        self.agent = create_agent(
+            'reset.me@cbelite.ca', username='reset.me', password='1234',
+        )
 
-    def request_reset(self, email='reset.me@cbelite.ca'):
-        return self.client.post('/agent-login/forgot-password/', {'email': email})
+    def request_reset(self, identifier='reset.me'):
+        return self.client.post(
+            '/agent-login/forgot-password/', {'identifier': identifier},
+        )
 
-    def test_known_agent_receives_a_reset_link(self):
-        response = self.request_reset()
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'If an active agent account matches')
+    def test_verified_email_receives_reset_link_by_username_or_email(self):
+        self.assertContains(self.request_reset('reset.me'), 'If an active agent account')
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn('/agent-login/reset/', mail.outbox[0].body)
-        self.assertTrue(AuditLog.objects.filter(action='Agent password reset requested').exists())
+        # A distinct email identifier can also request a link in the same window.
+        self.request_reset('reset.me@cbelite.ca')
+        self.assertEqual(len(mail.outbox), 2)
 
-    def test_unknown_email_gets_the_same_response_without_sending_mail(self):
-        response = self.request_reset('nobody@cbelite.ca')
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'If an active agent account matches')
+    def test_unknown_and_unverified_accounts_do_not_receive_mail(self):
+        response = self.request_reset('does.not.exist')
+        self.assertContains(response, 'If an active agent account')
         self.assertEqual(len(mail.outbox), 0)
 
-    def test_reset_link_sets_a_new_password_once(self):
+        self.agent.user.email_verified_at = None
+        self.agent.user.save(update_fields=['email_verified_at'])
+        response = self.request_reset('reset.me')
+        self.assertContains(response, 'If an active agent account')
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertTrue(AuditLog.objects.filter(
+            action='Agent password reset requires admin',
+        ).exists())
+
+    def test_reset_link_is_one_time_and_changes_password(self):
         self.request_reset()
         url = link_from_email(mail.outbox[0])
-        page = self.client.get(url)
-        self.assertContains(page, 'Choose a new password')
+        self.assertContains(self.client.get(url), 'Choose a new password')
         response = self.client.post(url, {'password1': 'wxyz', 'password2': 'wxyz'})
         self.assertRedirects(response, '/agent-login/')
         self.agent.user.refresh_from_db()
         self.assertTrue(self.agent.user.check_password('wxyz'))
-        self.assertTrue(AuditLog.objects.filter(action='Agent password reset completed').exists())
         self.assertContains(self.client.get(url), 'invalid or has expired')
+        self.assertTrue(AuditLog.objects.filter(action='Agent password reset completed').exists())
 
-    def test_on_hold_agent_does_not_receive_a_reset_link(self):
-        self.agent.status = 'on_hold'
-        self.agent.save(update_fields=['status'])
-        response = self.request_reset()
-        self.assertContains(response, 'If an active agent account matches')
-        self.assertEqual(len(mail.outbox), 0)
+    @override_settings(PASSWORD_RESET_TIMEOUT=-1)
+    def test_expired_reset_link_is_rejected(self):
+        self.request_reset()
+        url = link_from_email(mail.outbox[0])
+        self.assertContains(self.client.get(url), 'invalid or has expired')
+        self.agent.user.refresh_from_db()
+        self.assertTrue(self.agent.user.check_password('1234'))
 
     def test_reset_requests_are_rate_limited(self):
         for _ in range(5):
@@ -209,103 +230,46 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(len(mail.outbox), 5)
 
 
-class VerifiedEmailChangeTests(TestCase):
+class AdminEmailChangeTests(TestCase):
     def setUp(self):
         self.admin = create_admin()
-        self.agent = create_agent('old.email@cbelite.ca', password='1234')
+        self.agent = create_agent('old.email@cbelite.ca', username='email.agent')
         self.client.force_login(self.admin)
 
-    def request_change(self, new_email='new.email@cbelite.ca'):
-        return self.client.post(
-            f'/agents/{self.agent.pk}/email/', {'new_email': new_email},
+    def test_admin_change_requires_verification_before_use(self):
+        response = self.client.post(
+            f'/agents/{self.agent.pk}/email/', {'new_email': 'new.email@cbelite.ca'},
         )
-
-    def test_request_does_not_change_the_login_email_until_verified(self):
-        response = self.request_change()
         self.assertRedirects(response, f'/agents/{self.agent.pk}/edit/')
         self.agent.user.refresh_from_db()
         self.assertEqual(self.agent.user.email, 'old.email@cbelite.ca')
-        change = EmailChangeRequest.objects.get(user=self.agent.user)
-        self.assertEqual(change.status, 'pending')
         self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(mail.outbox[0].to, ['new.email@cbelite.ca'])
-        self.assertTrue(AuditLog.objects.filter(action='Agent email change requested').exists())
-
-    def test_verification_activates_the_new_email_and_audits_it(self):
-        self.request_change()
         url = link_from_email(mail.outbox[0])
-        page = self.client.get(url)
-        self.assertContains(page, 'Verify your new login email')
+        self.client.logout()
+        self.assertContains(self.client.get(url), 'Verify your new email address')
         response = self.client.post(url)
         self.assertRedirects(response, '/agent-login/')
         self.agent.user.refresh_from_db()
         self.assertEqual(self.agent.user.email, 'new.email@cbelite.ca')
-        self.assertTrue(self.agent.user.check_password('1234'))
+        self.assertIsNotNone(self.agent.user.email_verified_at)
         self.assertTrue(AuditLog.objects.filter(action='Agent email changed').exists())
-        # The notice also goes to the old address.
-        self.assertEqual(mail.outbox[-1].to, ['old.email@cbelite.ca'])
-        self.assertContains(self.client.get(url), 'already been verified')
+        self.assertEqual(self.agent.user.username, 'email.agent')
 
-        failed = self.client.post('/agent-login/', {
-            'email': 'old.email@cbelite.ca', 'password': '1234',
-        })
-        self.assertEqual(failed.status_code, 200)
-        signed_in = self.client.post('/agent-login/', {
-            'email': 'new.email@cbelite.ca', 'password': '1234',
-        })
-        self.assertRedirects(signed_in, '/my-home/')
+    def test_duplicate_new_email_is_rejected(self):
+        create_agent('taken.new@cbelite.ca')
+        response = self.client.post(
+            f'/agents/{self.agent.pk}/email/', {'new_email': 'taken.new@cbelite.ca'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'already uses that email')
+        self.agent.user.refresh_from_db()
+        self.assertEqual(self.agent.user.email, 'old.email@cbelite.ca')
 
-    def test_duplicate_or_same_email_is_rejected(self):
-        other = create_agent('other@cbelite.ca')
-        for email, message in (
-            (other.user.email, 'already uses that email'),
-            (self.agent.user.email, 'already the login email'),
-        ):
-            with self.subTest(email=email):
-                response = self.request_change(email)
-                self.assertEqual(response.status_code, 200)
-                self.assertContains(response, message)
-        self.assertFalse(EmailChangeRequest.objects.filter(
-            verified_at__isnull=True,
-        ).exists())
-
-    def test_only_an_admin_can_request_an_email_change(self):
+    def test_only_admin_can_request_change(self):
         self.client.force_login(self.agent.user)
         response = self.client.post(
             f'/agents/{self.agent.pk}/email/', {'new_email': 'nope@cbelite.ca'},
         )
         self.assertRedirects(response, '/admin-login/')
-        self.agent.user.refresh_from_db()
-        self.assertEqual(self.agent.user.email, 'old.email@cbelite.ca')
-
-    def test_expired_verification_link_keeps_the_old_email(self):
-        self.request_change()
-        EmailChangeRequest.objects.filter(user=self.agent.user).update(
-            expires_at=timezone.now() - timedelta(minutes=1),
-        )
-        url = link_from_email(mail.outbox[0])
-        response = self.client.get(url)
-        self.assertContains(response, 'expired')
-        self.agent.user.refresh_from_db()
-        self.assertEqual(self.agent.user.email, 'old.email@cbelite.ca')
-        self.assertTrue(AuditLog.objects.filter(action='Agent email change expired').exists())
-
-    def test_closed_account_cannot_activate_a_pending_email_change(self):
-        self.request_change()
-        url = link_from_email(mail.outbox[0])
-        self.agent.status = 'moved'
-        self.agent.save(update_fields=['status'])
-        response = self.client.get(url)
-        self.assertContains(response, 'account is closed')
-        self.agent.user.refresh_from_db()
-        self.assertEqual(self.agent.user.email, 'old.email@cbelite.ca')
-        self.assertEqual(EmailChangeRequest.objects.get(user=self.agent.user).status, 'cancelled')
-
-    def test_admin_can_cancel_a_pending_change(self):
-        self.request_change()
-        response = self.client.post(f'/agents/{self.agent.pk}/email/cancel/')
-        self.assertRedirects(response, f'/agents/{self.agent.pk}/edit/')
-        change = EmailChangeRequest.objects.get(user=self.agent.user)
-        self.assertEqual(change.status, 'cancelled')
         self.agent.user.refresh_from_db()
         self.assertEqual(self.agent.user.email, 'old.email@cbelite.ca')

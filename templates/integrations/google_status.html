@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Google Calendar &amp; Contacts — CB Elite{% endblock %}
+{% block title %}Google connection — CB Elite{% endblock %}
 {% block breadcrumb %}
   <a href="{% url 'calendar_events' %}">Calendar</a>
   <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
@@ -8,62 +8,61 @@
 {% block content %}
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
-    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Google Calendar &amp; Contacts</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Connect your own Google account to sync contacts and keep your calendar in step with the portal. Only you can see the connection and imported events.</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Google connection</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Optional. Connect your own Google account to display your calendar read-only and import contacts into your private CRM after you review them.</p>
   </div>
   <div class="flex flex-wrap gap-2">
-    <a href="{% url 'calendar_events' %}" class="btn btn-secondary">Calendar</a>
-    {% if connection and connection.is_connected %}
-      <form method="post" action="{% url 'google_sync_now' %}">{% csrf_token %}
-        <button type="submit" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">sync</span>Sync now</button>
-      </form>
-    {% endif %}
+    <a href="{% url 'calendar_events' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">calendar_month</span>Calendar</a>
+    <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary">CRM contacts</a>
   </div>
 </header>
 
 {% if not configured %}
   <div class="notice notice-warn mb-5">
     <span class="material-symbols-outlined text-[18px] mt-0.5">key_off</span>
-    <div><p class="font-semibold">Google OAuth is not configured yet.</p><p class="mt-1">An administrator must add <code>GOOGLE_OAUTH_CLIENT_ID</code> and <code>GOOGLE_OAUTH_CLIENT_SECRET</code> to the environment and register the callback URL. The portal continues to work without Google sync.</p></div>
+    <div><p class="font-semibold">Google OAuth is not configured yet.</p><p class="mt-1">An administrator must add <code>GOOGLE_OAUTH_CLIENT_ID</code> and <code>GOOGLE_OAUTH_CLIENT_SECRET</code> and register the callback URL. Portal sign-in and all other features continue to work.</p></div>
   </div>
 {% endif %}
 
 <div class="grid lg:grid-cols-3 gap-5">
   <section class="card overflow-hidden lg:col-span-2">
     <div class="card-head">
-      <div><h2 class="section-title">Connection</h2><p class="section-hint">Refresh tokens are encrypted at rest and never shown or logged.</p></div>
+      <div><h2 class="section-title">Connection</h2><p class="section-hint">Refresh tokens are encrypted at rest and never shown, logged or audited.</p></div>
       {% if connection %}
-        <span class="badge {% if connection.status == 'connected' %}badge-active{% elif connection.status == 'error' %}badge-pending{% else %}badge-neutral{% endif %}">{{ connection.get_status_display }}</span>
+        <span class="badge {% if connection.is_connected %}badge-active{% elif connection.status == 'error' %}badge-pending{% else %}badge-neutral{% endif %}">{{ connection.get_status_display }}</span>
       {% endif %}
     </div>
     <div class="card-body">
       {% if connection %}
         <dl class="grid md:grid-cols-2 gap-x-8">
           <div class="detail-row"><dt>Google account</dt><dd class="detail-value break-all">{{ connection.google_account_email|default:'Not reported' }}</dd></div>
-          <div class="detail-row"><dt>Calendar ID</dt><dd class="detail-value break-all">{{ connection.calendar_id }}</dd></div>
-          <div class="detail-row"><dt>Contacts last synced</dt><dd class="detail-value">{{ connection.last_contacts_sync_at|date:'M j, Y g:i A'|default:'Never' }}</dd></div>
-          <div class="detail-row"><dt>Calendar last synced</dt><dd class="detail-value">{{ connection.last_calendar_sync_at|date:'M j, Y g:i A'|default:'Never' }}</dd></div>
+          <div class="detail-row"><dt>Calendar</dt><dd class="detail-value break-all">{{ connection.calendar_id }}</dd></div>
           <div class="detail-row"><dt>Connected</dt><dd class="detail-value">{{ connection.connected_at|date:'M j, Y g:i A'|default:'—' }}</dd></div>
+          <div class="detail-row"><dt>Contacts last imported</dt><dd class="detail-value">{{ connection.last_contacts_import_at|date:'M j, Y g:i A'|default:'Never' }}</dd></div>
         </dl>
         {% if connection.last_error %}
           <div class="notice notice-warn mt-4"><span class="material-symbols-outlined text-[18px] mt-0.5">error</span><span>{{ connection.last_error }}</span></div>
         {% endif %}
         <div class="mt-5 border-t border-line pt-4 flex flex-wrap gap-2">
           {% if connection.is_connected %}
-            <form method="post" action="{% url 'google_sync_now' %}">{% csrf_token %}<button type="submit" class="btn btn-primary">Sync now</button></form>
             <a href="{% url 'google_connect' %}" class="btn btn-secondary">Reconnect / change account</a>
+            {% if connection.has_contacts_scope %}
+              <form method="post" action="{% url 'crm_google_import_start' %}">{% csrf_token %}
+                <button type="submit" class="btn btn-primary">Import Google Contacts</button>
+              </form>
+            {% endif %}
+            <form method="post" action="{% url 'google_disconnect' %}" data-confirm="Disconnect Google? Portal files, contacts and reminders are not changed.">{% csrf_token %}
+              <button type="submit" class="btn btn-secondary text-rose-700">Disconnect</button>
+            </form>
           {% else %}
             <a href="{% url 'google_connect' %}" class="btn btn-primary">Connect Google</a>
           {% endif %}
-          <form method="post" action="{% url 'google_disconnect' %}" data-confirm="Disconnect Google and remove local copies of connected events and conflicts? Portal files are not changed.">{% csrf_token %}
-            <button type="submit" class="btn btn-secondary text-rose-700">Disconnect</button>
-          </form>
         </div>
       {% else %}
         <div class="text-center py-6">
           <span class="material-symbols-outlined text-[42px] text-accent">link</span>
           <p class="font-semibold mt-2">No Google account connected</p>
-          <p class="text-sm text-ink-2 mt-1 max-w-lg mx-auto">Connect your own account to import contacts (filling blank fields only) and sync birthdays, home anniversaries, file milestones and CRM activities with your calendar.</p>
+          <p class="text-sm text-ink-2 mt-1 max-w-lg mx-auto">Connecting is optional and separate from portal login. The portal only reads your calendar and stages Google Contacts for you to review before importing.</p>
           {% if configured %}
             <a href="{% url 'google_connect' %}" class="btn btn-primary mt-4">Connect Google</a>
           {% else %}
@@ -76,57 +75,27 @@
 
   <div class="space-y-5">
     <section class="card overflow-hidden">
-      <div class="card-head"><h2 class="section-title">What syncs</h2></div>
+      <div class="card-head"><h2 class="section-title">What the portal does</h2></div>
       <div class="card-body text-sm text-ink-2 space-y-2">
-        <p><span class="font-semibold text-ink">Contacts:</span> names, email, phone, address and birthday fill blank fields only. Your login email is never changed.</p>
-        <p><span class="font-semibold text-ink">Calendar:</span> birthdays, home anniversaries, file milestones and CRM activities. Portal edits win; Google-only edits are imported.</p>
-        <p><span class="font-semibold text-ink">Cancellations:</span> a deleted Google event is not silently recreated.</p>
+        <p><span class="font-semibold text-ink">Calendar:</span> displays your own Google Calendar read-only when you open it. Google manages the calendar and events; the portal does not store event data or create/edit events.</p>
+        <p><span class="font-semibold text-ink">Contacts:</span> imports Google Contacts into your private CRM only after you review possible duplicates. Manual values are never overwritten.</p>
+        <p><span class="font-semibold text-ink">Login:</span> always uses your portal username and password, never Google.</p>
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head"><h2 class="section-title">Scopes requested</h2></div>
+      <div class="card-head"><h2 class="section-title">Read-only scopes</h2></div>
       <div class="card-body">
         <ul class="text-xs text-ink-2 space-y-1 break-all">
           {% for scope in scopes %}<li>{{ scope }}</li>{% endfor %}
         </ul>
-        <p class="field-hint mt-3">The portal never sends email or changes your Google password.</p>
+        <p class="field-hint mt-3">The portal never sends email or changes your Google password or calendar.</p>
       </div>
     </section>
   </div>
 </div>
 
-<section class="card overflow-hidden mt-5">
-  <div class="card-head">
-    <div><h2 class="section-title">Conflict review queue</h2><p class="section-hint">When Google and the portal both changed an event, the portal version was kept and this record was left for you to review.</p></div>
-    <span class="badge badge-neutral">{{ conflicts|length }} open</span>
-  </div>
-  <div class="card-body">
-    {% if conflicts %}
-      <ul class="divide-y divide-line">
-        {% for conflict in conflicts %}
-          <li class="py-3 first:pt-0 last:pb-0">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p class="text-sm font-semibold">{{ conflict.event.title }}</p>
-                <p class="text-xs text-ink-2 mt-1">Detected {{ conflict.detected_at|date:'M j, Y g:i A' }} · resolution: portal wins</p>
-                <div class="grid sm:grid-cols-2 gap-3 mt-2 text-xs">
-                  <div class="border border-line rounded-md p-2 bg-inset"><p class="font-semibold text-ink">Portal version</p><p>{{ conflict.local_summary.title|default:'—' }}</p><p class="text-ink-3">{{ conflict.local_summary.start }}</p></div>
-                  <div class="border border-line rounded-md p-2 bg-inset"><p class="font-semibold text-ink">Google version kept for review</p><p>{{ conflict.google_summary.title|default:'—' }}</p><p class="text-ink-3">{{ conflict.google_summary.start }}</p></div>
-                </div>
-              </div>
-              <form method="post" action="{% url 'google_conflict_review' pk=conflict.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">Mark reviewed</button></form>
-            </div>
-          </li>
-        {% endfor %}
-      </ul>
-    {% else %}
-      <p class="field-hint">No open conflicts.</p>
-    {% endif %}
-  </div>
-</section>
-
 <div class="notice notice-info mt-5">
   <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
-  <span>Google connections and imported events are private to the agent who connected them. Administrators cannot open this page. Tokens are encrypted and never written to the audit log.</span>
+  <span>Google connections are private to the agent who connected them. Administrators cannot open this page. Tokens are encrypted and never written to audit entries.</span>
 </div>
 {% endblock %}

@@ -17,7 +17,8 @@
           <div class="detail-row"><dt>First Name</dt><dd class="detail-value">{{ profile.first_name|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>Last Name</dt><dd class="detail-value">{{ profile.last_name|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>MLS ID</dt><dd class="detail-value num">{{ profile.mls_id|default:'Not entered' }}</dd></div>
-          <div class="detail-row"><dt>Email (username)</dt><dd class="detail-value break-all">{{ profile.user.email }}</dd></div>
+          <div class="detail-row"><dt>Username</dt><dd class="detail-value num">{{ profile.user.username|default:'Not set' }}</dd></div>
+          <div class="detail-row"><dt>Email</dt><dd class="detail-value break-all">{{ profile.user.email|default:'Not added' }}{% if profile.user.email %}{% if profile.user.email_verified %} <span class="badge badge-active text-[10px]">Verified</span>{% else %} <span class="badge badge-pending text-[10px]">Pending</span>{% endif %}{% endif %}</dd></div>
           <div class="detail-row"><dt>Date of Birth</dt><dd class="detail-value">{{ profile.dob|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>Gender</dt><dd class="detail-value">{{ profile.get_gender_display|default:'Not entered' }}</dd></div>
         </dl>
@@ -62,6 +63,20 @@
           <span class="material-symbols-outlined text-[18px]">password</span>Change password
         </a>
         <p class="field-hint">Your password is never displayed or emailed. If you forget it, an administrator can set a new one.</p>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Account setup</h2></div>
+      <div class="card-body">
+        <p class="text-sm font-semibold">
+          {% if not profile.user.email %}Add your email{% elif not profile.user.email_verified %}Verify your email{% else %}Email and Google{% endif %}
+        </p>
+        <p class="text-xs text-ink-2 mt-1">Email is optional. Add and verify one for password-reset links, or connect Google for your calendar and private contact import.</p>
+        <a href="{% url 'my_profile_account' %}" class="btn btn-secondary btn-block mt-4">
+          <span class="material-symbols-outlined text-[18px]">manage_accounts</span>Account setup
+        </a>
+        <p class="field-hint mt-2">Only an administrator can change a saved email.</p>
       </div>
     </section>
 

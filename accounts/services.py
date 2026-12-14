@@ -4,9 +4,13 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
+from django.db.models import Q
+
 from accounts.models import (
-    AgentInvite, EmailChangeRequest, LoginAttempt, PasswordResetRequest, hash_token,
+    AgentInvite, EmailChangeRequest, LoginAttempt, PasswordResetRequest, User,
+    hash_token,
 )
+from accounts.username_utils import derive_username
 from core.models import AuditLog
 
 
@@ -55,6 +59,33 @@ def revoke_outstanding_email_changes(user, actor=None, reason=''):
             + (f' — {reason}' if reason else '') + '.',
         )
     return count
+
+
+def assign_missing_agent_usernames():
+    """Backfill deterministic usernames for legacy email-only agent accounts.
+
+    This is the same strategy used by the data migration and remains available
+    as a safe idempotent command/operations check. Existing agent emails are
+    treated as administrator-verified so password reset keeps working.
+    """
+    used = {
+        value.lower() for value in User.objects.exclude(
+            username__isnull=True,
+        ).exclude(username='').values_list('username', flat=True)
+    }
+    updated = 0
+    queryset = User.objects.filter(role='agent').filter(
+        Q(username__isnull=True) | Q(username=''),
+    ).order_by('pk')
+    for user in queryset:
+        user.username = derive_username(user.email, user.pk, used)
+        fields = ['username']
+        if user.email and user.email_verified_at is None:
+            user.email_verified_at = timezone.now()
+            fields.append('email_verified_at')
+        user.save(update_fields=fields)
+        updated += 1
+    return updated
 
 
 def password_reset_allowed(email: str, ip_address: str = '') -> bool:

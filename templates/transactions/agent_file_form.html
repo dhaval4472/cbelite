@@ -9,7 +9,7 @@
 <header class="mb-6">
   <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ title }}</h1>
   <p class="text-sm text-ink-2 mt-1.5">
-    {% if file %}File {{ file.file_number }} is still a draft. You can edit it until you submit it for review.{% else %}This file will be assigned to you and saved as a draft for brokerage review.{% endif %}
+    {% if file %}{% if file.review_status == 'corrections_requested' %}File {{ file.file_number }} was returned for corrections. Make the requested changes, save, then resubmit it for review.{% else %}File {{ file.file_number }} is still a draft. You can edit it until you submit it for review.{% endif %}{% else %}This file will be assigned to you and saved as a draft for brokerage review.{% endif %}
   </p>
 </header>
 
@@ -52,6 +52,9 @@
         <div>{% include 'components/form_field.html' with field=form.postal_code %}</div>
         <div>{% include 'components/form_field.html' with field=form.sale_price %}</div>
         <div>{% include 'components/form_field.html' with field=form.list_price %}</div>
+        <div>{% include 'components/form_field.html' with field=form.primary_crm_contact %}</div>
+        <div>{% include 'components/form_field.html' with field=form.primary_crm_contact_role %}</div>
+        <p class="field-hint md:col-span-2">Optional. One private CRM contact can be marked as the Buyer or Seller on this deal. Existing multiple file contacts remain managed by the office.</p>
       </div>
     </section>
 

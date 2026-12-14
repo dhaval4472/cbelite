@@ -6,6 +6,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 
 from accounts.passwords import password_rule_error, password_rule_text
+from accounts.username_utils import normalize_username, username_error
 from agents.models import AgentMonthlyDue, AgentProfile
 from agents.services import (
     add_monthly_due, due_paid_cents, due_remaining_cents, record_due_payment,
@@ -31,21 +32,106 @@ class PercentageInput(forms.NumberInput):
 
 
 class AgentAccountForm(forms.Form):
-    """Email is the username. The agent chooses their own password by invite."""
+    """Admin creates an agent with a unique username, password and optional email."""
 
-    email = forms.EmailField(
-        label='Email (used as username)',
-        widget=forms.EmailInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'name@cbelite.ca'}),
-        help_text='The agent receives a one-time link to set a password. Passwords are never set by email.',
+    username = forms.CharField(
+        label='Username (used to sign in)',
+        max_length=30,
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'autocomplete': 'off', 'placeholder': 'jordan.lee',
+        }),
+        help_text='3–30 letters, numbers, dots, underscores or hyphens. Shared with the agent.',
     )
+    email = forms.EmailField(
+        label='Email (optional)',
+        required=False,
+        widget=forms.EmailInput(attrs={
+            'class': INPUT, 'autocomplete': 'off', 'placeholder': 'name@cbelite.ca',
+        }),
+        help_text='Optional. The agent can add and verify one from their profile; no email is sent at creation.',
+    )
+    password1 = forms.CharField(
+        label='Password',
+        strip=False,
+        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+        help_text=(
+            f'Pilot rule set by the brokerage: {password_rule_text()}. '
+            'Share the username and password with the agent directly. Never email passwords.'
+        ),
+    )
+    password2 = forms.CharField(
+        label='Confirm password',
+        strip=False,
+        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+    )
+
+    def clean_username(self):
+        from accounts.models import User
+
+        username = normalize_username(self.cleaned_data.get('username'))
+        error = username_error(username)
+        if error:
+            raise forms.ValidationError(error)
+        if User.objects.filter(username__iexact=username).exists():
+            raise forms.ValidationError('That username is already in use. Choose another.')
+        if User.objects.filter(email__iexact=username).exists():
+            raise forms.ValidationError('That username matches another account email. Choose another.')
+        return username
 
     def clean_email(self):
         from accounts.models import User
 
-        email = self.cleaned_data['email'].strip().lower()
-        if User.objects.filter(email__iexact=email).exists():
+        email = (self.cleaned_data.get('email') or '').strip().lower()
+        if email and User.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError('An account already uses that email address.')
         return email
+
+    def clean(self):
+        cleaned = super().clean()
+        p1, p2 = cleaned.get('password1'), cleaned.get('password2')
+        if p1 and p2 and p1 != p2:
+            self.add_error('password2', 'The passwords do not match.')
+        if p1:
+            error = password_rule_error(p1)
+            if error:
+                self.add_error('password1', error)
+        return cleaned
+
+
+class AgentUsernameForm(forms.Form):
+    """Admin assigns or confirms an agent's unique sign-in username."""
+
+    username = forms.CharField(
+        label='Username',
+        max_length=30,
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'autocomplete': 'off', 'placeholder': 'jordan.lee',
+        }),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.initial.setdefault('username', user.username or '')
+
+    def clean_username(self):
+        from accounts.models import User
+
+        username = normalize_username(self.cleaned_data.get('username'))
+        error = username_error(username)
+        if error:
+            raise forms.ValidationError(error)
+        duplicates = User.objects.filter(username__iexact=username)
+        if self.user is not None and self.user.pk:
+            duplicates = duplicates.exclude(pk=self.user.pk)
+        if duplicates.exists():
+            raise forms.ValidationError('That username is already in use. Choose another.')
+        if User.objects.filter(email__iexact=username).exclude(
+            pk=getattr(self.user, 'pk', None),
+        ).exists():
+            raise forms.ValidationError('That username matches another account email. Choose another.')
+        return username
 
 
 class SetAgentPasswordForm(forms.Form):
@@ -83,23 +169,67 @@ class NotificationPreferencesForm(forms.ModelForm):
         model = AgentProfile
         fields = [
             'email_reminders', 'notify_birthdays',
-            'notify_home_anniversaries', 'notify_msc_renewals',
-            'notify_work_anniversaries',
+            'notify_home_anniversaries', 'notify_home_six_month',
+            'notify_home_one_year', 'notify_msc_renewals',
+            'notify_work_anniversaries', 'notify_condition_reminders',
+            'notify_lead_followups', 'notify_inactivity',
+            'inactivity_reminder_days',
         ]
         labels = {
             'email_reminders': 'Send me daily reminder emails',
             'notify_birthdays': 'Birthdays of contacts on my files',
-            'notify_home_anniversaries': 'Home purchase anniversaries on my files',
+            'notify_home_anniversaries': 'Yearly home purchase anniversaries on my files',
+            'notify_home_six_month': 'Six-month home purchase reminders',
+            'notify_home_one_year': 'One-year home purchase reminders',
             'notify_msc_renewals': 'My MSC renewal date',
             'notify_work_anniversaries': 'My CB Elite work anniversary',
+            'notify_condition_reminders': 'Transaction condition-removal and deadline alerts',
+            'notify_lead_followups': 'Prospect, lead and contact follow-up reminders',
+            'notify_inactivity': 'Inactivity reminders when I have not logged client contact',
         }
         widgets = {
             'email_reminders': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_birthdays': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_home_anniversaries': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_home_six_month': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_home_one_year': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_msc_renewals': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_work_anniversaries': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_condition_reminders': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_lead_followups': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_inactivity': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'inactivity_reminder_days': forms.Select(attrs={'class': SELECT}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['inactivity_reminder_days'].required = False
+
+    def clean_inactivity_reminder_days(self):
+        return (
+            self.cleaned_data.get('inactivity_reminder_days')
+            or self.instance.inactivity_reminder_days
+        )
+
+
+class AgentIncomeGoalForm(forms.Form):
+    yearly_income_goal = forms.DecimalField(
+        label='Yearly income goal',
+        max_digits=14, decimal_places=2, required=False, min_value=Decimal('0'),
+        widget=forms.TextInput(attrs={
+            'class': INPUT, 'inputmode': 'decimal', 'autocomplete': 'off',
+            'placeholder': '0.00',
+        }),
+        help_text='Stored on your agent profile. Progress uses recorded commission on closed sales and is provisional.',
+    )
+
+    def __init__(self, *args, profile=None, **kwargs):
+        self.profile = profile
+        super().__init__(*args, **kwargs)
+        if profile is not None and not self.is_bound:
+            self.initial.setdefault(
+                'yearly_income_goal', from_cents(profile.yearly_income_goal_cents),
+            )
 
 
 class AgentProfileForm(forms.ModelForm):

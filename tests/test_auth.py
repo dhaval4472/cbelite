@@ -41,7 +41,7 @@ class RoleLoginTests(TestCase):
             'email': 'admin@cbelite.ca', 'password': '1234',
         })
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Invalid email or password for this sign-in page.')
+        self.assertContains(response, 'Invalid username or password for this sign-in page.')
         self.assertNotIn('_auth_user_id', self.client.session)
 
         response = self.client.post('/admin-login/', {

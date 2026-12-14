@@ -13,7 +13,7 @@
 
 <section class="mb-5">
   {% url 'agent_list' as agent_list_url %}
-  {% include 'components/search_bar.html' with action=agent_list_url placeholder='Search by name or email' %}
+  {% include 'components/search_bar.html' with action=agent_list_url placeholder='Search by name, username or email' %}
 </section>
 <section id="results" aria-live="polite" aria-busy="false" aria-label="Agent results">
   {% include 'agents/partials/agent_results.html' %}

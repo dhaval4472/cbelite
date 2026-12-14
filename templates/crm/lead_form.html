@@ -34,7 +34,7 @@
     <section class="card overflow-hidden">
       <div class="card-head bg-inset"><div><h2 class="section-title">Links</h2><p class="section-hint">Optional. Contacts and files are limited to records you can already access.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
-        <div>{% include 'components/form_field.html' with field=form.contact %}</div>
+        <div>{% include 'components/form_field.html' with field=form.crm_contact %}</div>
         <div>{% include 'components/form_field.html' with field=form.file %}</div>
         {% if not form.contact.queryset.exists %}
           <p class="field-hint md:col-span-2">No address-book contacts are attached to your files yet. You can still save the lead using the name, email and phone above.</p>

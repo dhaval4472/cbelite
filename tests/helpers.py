@@ -2,7 +2,10 @@
 from datetime import date
 from decimal import Decimal
 
+from django.utils import timezone
+
 from accounts.models import User
+from accounts.username_utils import derive_username
 from agents.models import AgentProfile
 from agents.services import ensure_initial_history
 from core.models import BusinessConfig
@@ -18,8 +21,20 @@ def create_admin(email='admin@cbelite.ca', password='1234', first='', last=''):
     )
 
 
-def create_agent(email, first='Test', last='Agent', password='1234', plan='split', **extra):
-    user = User.objects.create_user(email=email, password=password, role='agent')
+def create_agent(email, first='Test', last='Agent', password='1234', plan='split',
+                 username=None, email_verified=True, **extra):
+    if username is None:
+        base = derive_username(email, None, set())
+        username = base
+        suffix = 2
+        while User.objects.filter(username__iexact=username).exists():
+            tail = f'-{suffix}'
+            username = f'{base[:30 - len(tail)]}{tail}'
+            suffix += 1
+    user = User.objects.create_user(
+        username=username, email=email, password=password, role='agent',
+        email_verified_at=timezone.now() if email and email_verified else None,
+    )
     defaults = {
         'user': user,
         'first_name': first,
@@ -76,7 +91,10 @@ def make_policies(posting_enabled=True):
 def agent_form_payload(email, first='New', last='Agent', plan='split', **extra):
     """Valid POST data for the admin add-agent form."""
     payload = {
+        'username': extra.pop('username', derive_username(email, None, set())),
         'email': email,
+        'password1': extra.pop('password1', '1234'),
+        'password2': extra.pop('password2', '1234'),
         'first_name': first,
         'last_name': last,
         'mls_id': 'MB-1234567',

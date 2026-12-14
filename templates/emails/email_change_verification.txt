@@ -1,6 +1,6 @@
 Hello {{ agent_name }},
 
-An administrator at {{ brokerage_name }} asked to change the login email on
+An administrator at {{ brokerage_name }} asked to change the email on
 your agent account:
 
   From: {{ old_email }}
@@ -10,7 +10,7 @@ Verify the new address to activate the change:
 
 {{ url }}
 
-Your current login email keeps working until you confirm. The link expires
+Your current saved email keeps working until you confirm. The link expires
 {{ expires_at|date:"M j, Y g:i A" }} and can be used only once.
 
 If you did not expect this change, do not open the link and contact your

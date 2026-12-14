@@ -36,7 +36,7 @@ from transactions.forms import (
     WorkspaceTaskCreateForm,
 )
 from transactions.models import (
-    AgentFileAction, OutsideBrokeragePayment, TaskTemplate,
+    AgentFileAction, FileReviewComment, OutsideBrokeragePayment, TaskTemplate,
     TaskTemplateItem, TransactionFile, TrustBalancePayment, TrustDeposit,
     TrustPayout, WorkspaceDocument, WorkspaceParticipant, WorkspaceTask,
 )
@@ -236,6 +236,9 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
             'all': base.count(),
             'draft': base.filter(review_status='draft').count(),
             'under_review': base.filter(review_status='under_review').count(),
+            'corrections_requested': base.filter(
+                review_status='corrections_requested',
+            ).count(),
             'approved': base.filter(review_status='approved').count(),
         }
         return context
@@ -356,7 +359,7 @@ def agent_file_edit(request, pk):
     transaction_file, denied = _agent_draft_file(request, pk)
     if denied:
         return denied
-    if transaction_file.review_status != 'draft':
+    if transaction_file.review_status not in {'draft', 'corrections_requested'}:
         messages.error(
             request,
             'This file has been submitted for review and can no longer be edited.',
@@ -375,7 +378,11 @@ def agent_file_edit(request, pk):
             sync_agent_contacts(file, actor=request.user)
             AgentFileAction.record(
                 file, 'edited', actor=request.user, agent=agent,
-                detail=f'Draft edited for {file.address}',
+                detail=(
+                    f'Edited after correction request for {file.address}'
+                    if file.review_status == 'corrections_requested'
+                    else f'Draft edited for {file.address}'
+                ),
             )
             AuditLog.record(
                 request.user, 'Agent draft edited', 'TransactionFile', file.pk,
@@ -396,21 +403,50 @@ def agent_file_submit(request, pk):
     transaction_file, denied = _agent_draft_file(request, pk)
     if denied:
         return denied
-    if transaction_file.review_status != 'draft':
+    if transaction_file.review_status not in {'draft', 'corrections_requested'}:
         messages.error(request, 'This file has already been submitted for review.')
         return redirect('agent_file_detail', pk=transaction_file.pk)
     agent = getattr(request.user, 'agent_profile', None)
+    resubmission = transaction_file.review_status == 'corrections_requested'
     with transaction.atomic():
         transaction_file.review_status = 'under_review'
         transaction_file.submitted_at = timezone.now()
-        transaction_file.save(update_fields=['review_status', 'submitted_at', 'updated_at'])
+        transaction_file.corrections_requested_at = None
+        transaction_file.reviewed_by = None
+        transaction_file.reviewed_at = None
+        transaction_file.save(update_fields=[
+            'review_status', 'submitted_at', 'corrections_requested_at',
+            'reviewed_by', 'reviewed_at', 'updated_at',
+        ])
         AgentFileAction.record(
-            transaction_file, 'submitted', actor=request.user, agent=agent,
-            detail=f'Submitted for review: {transaction_file.address}',
+            transaction_file, 'resubmitted' if resubmission else 'submitted',
+            actor=request.user, agent=agent,
+            detail=(
+                f'Resubmitted after corrections: {transaction_file.address}'
+                if resubmission
+                else f'Submitted for review: {transaction_file.address}'
+            ),
+            snapshot={
+                'address': transaction_file.address,
+                'city': transaction_file.city,
+                'postal_code': transaction_file.postal_code,
+                'type': transaction_file.type,
+                'mls_no': transaction_file.mls_no,
+                'representation': transaction_file.representation,
+                'offer_date': transaction_file.offer_date.isoformat() if transaction_file.offer_date else '',
+                'condition_removal_date': transaction_file.condition_removal_date.isoformat() if transaction_file.condition_removal_date else '',
+                'possession_date': transaction_file.possession_date.isoformat() if transaction_file.possession_date else '',
+                'list_date': transaction_file.list_date.isoformat() if transaction_file.list_date else '',
+                'comments': transaction_file.comments,
+                'primary_crm_contact': transaction_file.primary_crm_contact.name if transaction_file.primary_crm_contact else '',
+                'primary_crm_contact_role': transaction_file.primary_crm_contact_role,
+            },
         )
         AuditLog.record(
-            request.user, 'Agent draft submitted for review', 'TransactionFile',
-            transaction_file.pk,
+            request.user,
+            'Agent file resubmitted for review' if resubmission
+            else 'Agent draft submitted for review',
+            'TransactionFile', transaction_file.pk,
             f'{transaction_file.file_number} — {transaction_file.address}',
         )
     messages.success(
@@ -533,8 +569,10 @@ def file_approve(request, pk):
         file.review_status = 'approved'
         file.reviewed_by = request.user
         file.reviewed_at = timezone.now()
+        file.corrections_requested_at = None
         file.save(update_fields=[
-            'review_status', 'reviewed_by', 'reviewed_at', 'updated_at',
+            'review_status', 'reviewed_by', 'reviewed_at',
+            'corrections_requested_at', 'updated_at',
         ])
         AgentFileAction.record(
             file, 'approved', actor=request.user, agent=agent,
@@ -550,6 +588,98 @@ def file_approve(request, pk):
         'Its transaction status was not changed.',
     )
     return redirect(detail_url)
+
+
+def _admin_agent_file(request, pk):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return None, redirect('admin_login')
+    file = get_object_or_404(
+        TransactionFile.objects.select_related(
+            'created_by', 'agent', 'primary_crm_contact',
+        ),
+        pk=pk,
+    )
+    if not file.is_agent_created:
+        messages.error(request, 'Only agent-created files use the review workflow.')
+        return None, redirect(f'{file.get_absolute_url()}?tab=details')
+    return file, None
+
+
+def _file_review_redirect(file):
+    return redirect(f'{file.get_absolute_url()}?tab=details')
+
+
+@require_POST
+def file_request_corrections(request, pk):
+    """Admin requests corrections; the agent can edit and resubmit."""
+    file, denied = _admin_agent_file(request, pk)
+    if denied:
+        return denied
+    if file.review_status != 'under_review':
+        messages.error(request, 'Only a file under review can be returned for corrections.')
+        return _file_review_redirect(file)
+    body = (request.POST.get('comment') or '').strip()
+    if not body:
+        messages.error(request, 'Enter the corrections needed before returning the file.')
+        return _file_review_redirect(file)
+    agent = getattr(file.created_by, 'agent_profile', None) or file.agent
+    with transaction.atomic():
+        comment = FileReviewComment.objects.create(
+            file=file, author=request.user, body=body, is_correction_request=True,
+        )
+        file.review_status = 'corrections_requested'
+        file.corrections_requested_at = timezone.now()
+        file.reviewed_by = request.user
+        file.reviewed_at = timezone.now()
+        file.save(update_fields=[
+            'review_status', 'corrections_requested_at', 'reviewed_by',
+            'reviewed_at', 'updated_at',
+        ])
+        AgentFileAction.record(
+            file, 'corrections_requested', actor=request.user, agent=agent,
+            detail='Office requested corrections; file returned to the agent for editing.',
+        )
+        AuditLog.record(
+            request.user, 'Agent-created file corrections requested',
+            'TransactionFile', file.pk,
+            f'{file.file_number} returned to the agent for corrections.',
+        )
+    messages.success(
+        request,
+        f'Corrections requested for {file.file_number}. The agent can edit and resubmit it.',
+    )
+    return _file_review_redirect(file)
+
+
+@require_POST
+def file_review_comment(request, pk):
+    """Admin adds an office comment without changing review status."""
+    file, denied = _admin_agent_file(request, pk)
+    if denied:
+        return denied
+    if file.review_status not in {'under_review', 'corrections_requested'}:
+        messages.error(request, 'Comments can be added while a file is under review.')
+        return _file_review_redirect(file)
+    body = (request.POST.get('comment') or '').strip()
+    if not body:
+        messages.error(request, 'Enter a comment before saving.')
+        return _file_review_redirect(file)
+    agent = getattr(file.created_by, 'agent_profile', None) or file.agent
+    with transaction.atomic():
+        FileReviewComment.objects.create(
+            file=file, author=request.user, body=body, is_correction_request=False,
+        )
+        AgentFileAction.record(
+            file, 'comment_added', actor=request.user, agent=agent,
+            detail='Office comment added.',
+        )
+        AuditLog.record(
+            request.user, 'Agent-created file office comment added',
+            'TransactionFile', file.pk,
+            f'{file.file_number} office review comment added.',
+        )
+    messages.success(request, 'Comment added to the review history.')
+    return _file_review_redirect(file)
 
 
 @require_POST
@@ -983,6 +1113,13 @@ def _detail_context(request, file, read_only):
     if tab == 'billing' and not billing_open:
         tab = 'details'
         messages.info(request, 'Billing opens after this file is finalized.')
+    review_comments = list(
+        file.review_comments.select_related('author').all()
+    )
+    submission_actions = list(
+        file.agent_actions.filter(action__in=['submitted', 'resubmitted'])
+        .select_related('actor').order_by('created_at', 'pk')
+    )
     links = list(file.file_contacts.select_related('contact').all())
     numbered = {}
     counters = {}
@@ -1188,6 +1325,8 @@ def _detail_context(request, file, read_only):
             file.balance_deposited_date,
         ]),
         'file_contacts': links,
+        'review_comments': review_comments,
+        'submission_actions': submission_actions,
         'billing_sides': sides,
         'billing_totals': billing_totals,
         'billing_incomplete_reason': side_completion_reason(),

@@ -52,6 +52,8 @@ class Command(BaseCommand):
         ).order_by('last_name', 'first_name', 'pk')
 
         for agent in agents:
+            if not agent.user.email_verified:
+                continue
             events = today_events_for_agent(agent, send_on)
             if not events:
                 continue

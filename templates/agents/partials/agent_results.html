@@ -31,7 +31,7 @@
           {% for agent in page_obj.object_list %}
             <tr data-row-href="{% url 'agent_edit' pk=agent.pk %}" class="cursor-pointer">
               <td class="font-semibold"><a href="{% url 'agent_edit' pk=agent.pk %}" class="hover:text-accent hover:underline">{{ agent.full_name }}</a></td>
-              <td><a href="{% url 'agent_edit' pk=agent.pk %}" class="text-ink-2 hover:text-accent hover:underline break-all">{{ agent.user.email }}</a></td>
+              <td><a href="{% url 'agent_edit' pk=agent.pk %}" class="text-ink-2 hover:text-accent hover:underline break-all">{{ agent.user.username|default:'—' }}{% if agent.user.email %} · {{ agent.user.email }}{% endif %}</a></td>
               <td class="num">{{ agent.mls_id|display_or_default }}</td>
               <td>{% include 'components/status_badge.html' with status=agent.status domain='agent' %}</td>
               <td>{% if agent.can_access_account %}<span class="badge badge-active">Enabled</span>{% else %}<span class="badge badge-neutral">Blocked</span>{% endif %}</td>
@@ -51,7 +51,7 @@
         <div class="flex justify-between gap-3">
           <div>
             <p class="font-semibold"><a href="{% url 'agent_edit' pk=agent.pk %}" class="hover:text-accent hover:underline">{{ agent.full_name }}</a></p>
-            <p class="text-xs text-ink-2 break-all"><a href="{% url 'agent_edit' pk=agent.pk %}" class="hover:text-accent hover:underline">{{ agent.user.email }}</a></p>
+            <p class="text-xs text-ink-2 break-all"><a href="{% url 'agent_edit' pk=agent.pk %}" class="hover:text-accent hover:underline">{{ agent.user.username|default:'—' }}{% if agent.user.email %} · {{ agent.user.email }}{% endif %}</a></p>
           </div>
           {% include 'components/status_badge.html' with status=agent.status domain='agent' %}
         </div>

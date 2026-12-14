@@ -36,7 +36,7 @@
 
 <section class="card overflow-hidden">
   <div class="card-head">
-    <div><h2 class="section-title">Leads by agent and status</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }}. Created date basis.</p></div>
+    <div><h2 class="section-title">Leads by agent and status</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }}. Current basis: lead creation date. Confirm with the client if status-change date is preferred.</p></div>
     <span class="badge badge-neutral">{{ rows|length }} agent{{ rows|length|pluralize }}</span>
   </div>
   {% if rows %}

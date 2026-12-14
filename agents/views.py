@@ -10,17 +10,16 @@ from django.views.decorators.http import require_POST
 from django.views.generic import ListView
 
 from accounts import throttling
-from accounts.emails import send_agent_invite, send_email_change_verification
+from accounts.emails import send_email_change_verification
 from accounts.forms import AgentEmailChangeForm
-from accounts.models import AgentInvite, EmailChangeRequest, User
+from accounts.models import EmailChangeRequest, User
 from accounts.services import (
-    agent_can_accept_invite, revoke_outstanding_email_changes,
-    revoke_outstanding_invites,
+    revoke_outstanding_email_changes, revoke_outstanding_invites,
 )
 from agents.forms import (
-    AgentAccountForm, AgentProfileForm, MonthlyDueAmountEditForm, MonthlyDueForm,
-    MonthlyDuePaymentForm, MonthlyDueQuickForm, MonthlyDueReceivedForm,
-    SetAgentPasswordForm,
+    AgentAccountForm, AgentProfileForm, AgentUsernameForm,
+    MonthlyDueAmountEditForm, MonthlyDueForm, MonthlyDuePaymentForm,
+    MonthlyDueQuickForm, MonthlyDueReceivedForm, SetAgentPasswordForm,
 )
 from agents.models import AgentMonthlyDue, AgentMonthlyDuePayment, AgentProfile
 from agents.services import (
@@ -60,7 +59,8 @@ class AgentListView(AdminRequiredMixin, ListView):
         if q:
             qs = qs.filter(
                 Q(first_name__icontains=q) | Q(last_name__icontains=q)
-                | Q(user__email__icontains=q) | Q(mls_id__icontains=q)
+                | Q(user__email__icontains=q) | Q(user__username__icontains=q)
+                | Q(mls_id__icontains=q)
             )
         if status in dict(AgentProfile.STATUS_CHOICES):
             qs = qs.filter(status=status)
@@ -145,7 +145,7 @@ class AgentListView(AdminRequiredMixin, ListView):
 def _render_agent_form(request, profile_form, account_form, agent=None, title='Add Agent',
                        due_add_form=None, bound_payment=None, bound_payment_due_pk=None,
                        bound_amount=None, bound_amount_due_pk=None,
-                       email_change_form=None):
+                       email_change_form=None, username_form=None):
     earnings = None
     cap = None
     ledger = None
@@ -181,10 +181,8 @@ def _render_agent_form(request, profile_form, account_form, agent=None, title='A
             prefix='due' if agent is None else None,
             form_id=None if agent is None else 'due-add-form',
         )
-    latest_invite = None
     latest_email_change = None
     if agent:
-        latest_invite = agent.user.agent_invites.order_by('-created_at', '-pk').first()
         latest_email_change = agent.user.email_change_requests.order_by(
             '-created_at', '-pk',
         ).first()
@@ -200,9 +198,12 @@ def _render_agent_form(request, profile_form, account_form, agent=None, title='A
         'earnings': earnings,
         'ledger': ledger,
         'due_add_form': due_add_form,
-        'latest_invite': latest_invite,
         'latest_email_change': latest_email_change,
         'email_change_form': email_change_form,
+        'username_form': (
+            username_form if username_form is not None
+            else (AgentUsernameForm(user=agent.user) if agent else None)
+        ),
     })
 
 
@@ -217,12 +218,10 @@ def agent_create(request):
         and account_form.is_valid() and due_form.is_valid()
     ):
         with transaction.atomic():
-            # No password is chosen by the administrator. The account starts
-            # with an unusable password; the agent sets one from a one-time
-            # emailed invitation.
             user = User.objects.create_user(
-                email=account_form.cleaned_data['email'],
-                password=None,
+                username=account_form.cleaned_data['username'],
+                email=account_form.cleaned_data.get('email') or None,
+                password=account_form.cleaned_data['password1'],
                 role='agent',
             )
             agent = profile_form.save_money_fields(commit=False)
@@ -233,50 +232,30 @@ def agent_create(request):
                 user.is_active = False
                 user.save(update_fields=['is_active'])
             ensure_initial_history(agent, actor=request.user)
-        AuditLog.record(request.user, 'Agent created', 'AgentProfile', agent.pk,
-                        f'{agent.full_name} ({user.email})')
+        AuditLog.record(
+            request.user, 'Agent created', 'AgentProfile', agent.pk,
+            f'{agent.full_name} ({user.username}); no automatic email sent.',
+        )
         if not due_form.is_empty:
             due_form.save(agent=agent, actor=request.user)
 
-        invited = False
-        if agent_can_accept_invite(user):
-            invite, raw_token = AgentInvite.issue(user, actor=request.user)
-            try:
-                send_agent_invite(invite, raw_token, request)
-            except Exception:
-                AuditLog.record(
-                    request.user, 'Agent invite email failed', 'AgentProfile', agent.pk,
-                    f'Invitation email to {user.email} could not be sent; no token was stored.',
-                )
-                messages.warning(
-                    request,
-                    f'{agent.full_name} was added, but the invitation email could not be sent. '
-                    'Use Resend invitation on this page.',
-                )
-            else:
-                invited = True
-                AuditLog.record(
-                    request.user, 'Agent invite sent', 'AgentProfile', agent.pk,
-                    f'Set-password invitation sent to {user.email}; no token was stored.',
-                )
-                messages.success(
-                    request,
-                    f'{agent.full_name} has been added. A one-time set-password link was emailed to {user.email}.',
-                )
-        if agent.status == 'active' and not invited:
-            messages.info(
+        if agent.status == 'active':
+            messages.success(
                 request,
-                f'{agent.full_name} has been added and can now be assigned to files. '
-                'Send or resend the invitation when the account is ready.',
+                f'{agent.full_name} has been added. Username: {user.username}. '
+                'Share the password with the agent directly; no email was sent.',
             )
         elif agent.status == 'on_hold':
             messages.success(
                 request,
                 f'{agent.full_name} has been added On Hold and cannot sign in. '
-                'Set the status to Active before sending an invitation.',
+                f'Username: {user.username}. Share the password once access is enabled.',
             )
-        elif agent.status == 'moved':
-            messages.warning(request, f'{agent.full_name} has been added as Moved with a closed account.')
+        else:
+            messages.warning(
+                request,
+                f'{agent.full_name} has been added as Moved with a closed account.',
+            )
         return redirect('agent_edit', pk=agent.pk)
     return _render_agent_form(
         request, profile_form, account_form, due_add_form=due_form,
@@ -412,6 +391,33 @@ def agent_edit(request, pk):
 
 
 @require_POST
+def change_agent_username(request, pk):
+    """Admin assigns or confirms an agent's unique sign-in username."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    agent = get_object_or_404(AgentProfile.objects.select_related('user'), pk=pk)
+    form = AgentUsernameForm(request.POST, user=agent.user)
+    if not form.is_valid():
+        messages.error(request, 'The username could not be changed. Check the highlighted field.')
+        return _render_agent_form(
+            request, AgentProfileForm(instance=agent), None, agent=agent,
+            title='Edit Agent', username_form=form,
+        )
+    old_username = agent.user.username
+    agent.user.username = form.cleaned_data['username']
+    agent.user.save(update_fields=['username'])
+    AuditLog.record(
+        request.user, 'Agent username changed', 'AgentProfile', agent.pk,
+        f'Username changed from {old_username or "not set"} to {agent.user.username}.',
+    )
+    messages.success(
+        request,
+        f'Username updated to {agent.user.username}. Tell the agent to use it at the agent sign-in page.',
+    )
+    return redirect('agent_edit', pk=agent.pk)
+
+
+@require_POST
 def set_agent_password(request, pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
@@ -425,7 +431,9 @@ def set_agent_password(request, pk):
                 agent.user, actor=request.user,
                 reason='administrator replaced the password',
             )
-        throttling.clear_failures(agent.user.email)
+        throttling.clear_failures(
+            agent.user.username or agent.user.email or str(agent.user.pk),
+        )
         AuditLog.record(request.user, 'Agent password replaced', 'AgentProfile', agent.pk,
                         'Password replaced by administrator; value not stored in audit log.')
         messages.success(
@@ -438,62 +446,19 @@ def set_agent_password(request, pk):
 
 
 @require_POST
-def resend_agent_invite(request, pk):
-    """Issue a fresh invitation link and revoke every older one."""
-    if not request.user.is_authenticated or request.user.role != 'admin':
-        return redirect('admin_login')
-    agent = get_object_or_404(AgentProfile.objects.select_related('user'), pk=pk)
-
-    if not agent_can_accept_invite(agent.user):
-        messages.error(
-            request,
-            'The agent must be Active with login permission enabled before an '
-            'invitation can be sent. Change the status or enable account access first.',
-        )
-        return redirect('agent_edit', pk=agent.pk)
-
-    revoke_outstanding_invites(
-        agent.user, actor=request.user, reason='a new invitation was sent',
-    )
-    invite, raw_token = AgentInvite.issue(agent.user, actor=request.user)
-    try:
-        send_agent_invite(invite, raw_token, request)
-    except Exception:
-        AuditLog.record(
-            request.user, 'Agent invite email failed', 'AgentProfile', agent.pk,
-            f'Invitation email to {agent.user.email} could not be sent; no token was stored.',
-        )
-        messages.error(
-            request,
-            'The invitation email could not be sent. Check the email settings and try again.',
-        )
-    else:
-        AuditLog.record(
-            request.user, 'Agent invite sent', 'AgentProfile', agent.pk,
-            f'Set-password invitation resent to {agent.user.email}; no token was stored.',
-        )
-        messages.success(
-            request,
-            f'A new one-time set-password link was emailed to {agent.user.email}. '
-            'Any earlier invitation link no longer works.',
-        )
-    return redirect('agent_edit', pk=agent.pk)
-
-
-@require_POST
 def agent_email_change_request(request, pk):
-    """Ask for a new login email; it activates only after verification."""
+    """Ask for a new email; it activates only after verification."""
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     agent = get_object_or_404(AgentProfile.objects.select_related('user'), pk=pk)
 
     if agent.status == 'moved':
-        messages.error(request, 'A Moved account cannot change its login email.')
+        messages.error(request, 'A Moved account cannot change its email.')
         return redirect('agent_edit', pk=agent.pk)
 
     form = AgentEmailChangeForm(request.POST, user=agent.user)
     if not form.is_valid():
-        messages.error(request, 'The login email could not be changed. Check the highlighted field.')
+        messages.error(request, 'The email could not be changed. Check the highlighted field.')
         return _render_agent_form(
             request, AgentProfileForm(instance=agent), None, agent=agent,
             title='Edit Agent', email_change_form=form,
@@ -511,21 +476,21 @@ def agent_email_change_request(request, pk):
     except Exception:
         AuditLog.record(
             request.user, 'Agent email change email failed', 'AgentProfile', agent.pk,
-            f'Verification email for {new_email} could not be sent; login email unchanged.',
+            f'Verification email for {new_email} could not be sent; saved email unchanged.',
         )
         messages.error(
             request,
-            'The verification email could not be sent, so the login email was not changed. '
+            'The verification email could not be sent, so the saved email was not changed. '
             'Check the email settings and try again.',
         )
     else:
         AuditLog.record(
             request.user, 'Agent email change requested', 'AgentProfile', agent.pk,
-            f'Verification sent to {new_email}; current login email {agent.user.email} remains active.',
+            f'Verification sent to {new_email}; current saved email {agent.user.email or "none"} remains active.',
         )
         messages.success(
             request,
-            f'A verification link was sent to {new_email}. The login email changes only '
+            f'A verification link was sent to {new_email}. The saved email changes only '
             'after the agent confirms it from that inbox.',
         )
     return redirect('agent_edit', pk=agent.pk)
@@ -545,7 +510,7 @@ def agent_email_change_resend(request, pk):
         messages.error(request, 'There is no pending email change to resend.')
         return redirect('agent_edit', pk=agent.pk)
     if agent.status == 'moved':
-        messages.error(request, 'A Moved account cannot change its login email.')
+        messages.error(request, 'A Moved account cannot change its email.')
         return redirect('agent_edit', pk=agent.pk)
     if User.objects.filter(email__iexact=change.new_email).exclude(
         pk=agent.user.pk,
@@ -553,7 +518,7 @@ def agent_email_change_resend(request, pk):
         change.cancel()
         AuditLog.record(
             request.user, 'Agent email change cancelled', 'AgentProfile', agent.pk,
-            f'{change.new_email} is now used by another account; login email unchanged.',
+            f'{change.new_email} is now used by another account; saved email unchanged.',
         )
         messages.error(
             request,
@@ -573,13 +538,13 @@ def agent_email_change_resend(request, pk):
     except Exception:
         AuditLog.record(
             request.user, 'Agent email change email failed', 'AgentProfile', agent.pk,
-            f'Verification email for {change.new_email} could not be sent; login email unchanged.',
+            f'Verification email for {change.new_email} could not be sent; saved email unchanged.',
         )
         messages.error(request, 'The verification email could not be sent. Try again later.')
     else:
         AuditLog.record(
             request.user, 'Agent email change requested', 'AgentProfile', agent.pk,
-            f'Verification resent to {change.new_email}; current login email unchanged.',
+            f'Verification resent to {change.new_email}; current saved email unchanged.',
         )
         messages.success(request, f'A new verification link was sent to {change.new_email}.')
     return redirect('agent_edit', pk=agent.pk)
@@ -594,9 +559,9 @@ def agent_email_change_cancel(request, pk):
         agent.user, actor=request.user, reason='cancelled by an administrator',
     )
     if count:
-        messages.success(request, 'The pending login email change was cancelled.')
+        messages.success(request, 'The pending email change was cancelled.')
     else:
-        messages.info(request, 'There was no pending login email change.')
+        messages.info(request, 'There was no pending email change.')
     return redirect('agent_edit', pk=agent.pk)
 
 

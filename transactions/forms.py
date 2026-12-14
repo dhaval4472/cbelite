@@ -297,7 +297,8 @@ class AgentDraftFileForm(TransactionFileForm):
     class Meta(TransactionFileForm.Meta):
         fields = [
             'agent', 'type', 'mls_no', 'address', 'city', 'postal_code',
-            'representation', 'offer_date', 'condition_removal_date',
+            'representation', 'primary_crm_contact', 'primary_crm_contact_role',
+            'offer_date', 'condition_removal_date',
             'possession_date', 'list_date', 'comments',
         ]
 
@@ -308,6 +309,17 @@ class AgentDraftFileForm(TransactionFileForm):
         self.fields['agent'].initial = agent
         self.fields['agent'].required = True
         self.fields['agent'].widget = forms.HiddenInput()
+        from crm.models import CrmContact
+
+        self.fields['primary_crm_contact'].queryset = CrmContact.objects.filter(
+            agent=agent,
+        ).order_by('name', 'pk')
+        self.fields['primary_crm_contact'].widget = forms.Select(attrs={'class': SELECT})
+        self.fields['primary_crm_contact_role'].widget = forms.Select(
+            attrs={'class': SELECT},
+        )
+        self.fields['primary_crm_contact'].label = 'Primary CRM contact'
+        self.fields['primary_crm_contact_role'].label = 'Primary contact is the'
         for name in (
             'file_number', 'status', 'dual_agent_mode', 'buyer_agent',
             'seller_agent', 'cheque_amount', 'date_cheque_received',
@@ -320,6 +332,20 @@ class AgentDraftFileForm(TransactionFileForm):
         # The hidden agent field is restricted to this agent by its queryset.
         # Force the same-agent Dual mode regardless of any posted value.
         cleaned['dual_agent_mode'] = 'same'
+        contact = cleaned.get('primary_crm_contact')
+        role = cleaned.get('primary_crm_contact_role')
+        if contact and role not in {'buyer', 'seller'}:
+            self.add_error(
+                'primary_crm_contact_role',
+                'Choose whether this CRM contact is the Buyer or Seller.',
+            )
+        if role and not contact:
+            self.add_error(
+                'primary_crm_contact',
+                'Choose the CRM contact for this Buyer/Seller role.',
+            )
+        if contact and contact.agent_id != self.agent_profile.pk:
+            self.add_error('primary_crm_contact', 'That CRM contact is not yours.')
         return cleaned
 
     def save(self, commit=True):

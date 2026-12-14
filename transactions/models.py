@@ -31,8 +31,10 @@ class TransactionFile(models.Model):
     REVIEW_STATUS_CHOICES = [
         ('draft', 'Draft'),
         ('under_review', 'Under Review'),
+        ('corrections_requested', 'Corrections Requested'),
         ('approved', 'Approved'),
     ]
+    PRIMARY_CRM_ROLE_CHOICES = [('buyer', 'Buyer'), ('seller', 'Seller')]
 
     file_number = models.CharField(max_length=20, unique=True, editable=False)
     agent = models.ForeignKey(
@@ -55,7 +57,7 @@ class TransactionFile(models.Model):
     # Agent review workflow is deliberately separate from the transaction
     # status above. Approval never changes Pending / Finalized / Sold / Void.
     review_status = models.CharField(
-        max_length=20, choices=REVIEW_STATUS_CHOICES, default='approved',
+        max_length=30, choices=REVIEW_STATUS_CHOICES, default='approved',
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -67,6 +69,16 @@ class TransactionFile(models.Model):
         related_name='reviewed_transaction_files',
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    corrections_requested_at = models.DateTimeField(null=True, blank=True)
+    primary_crm_contact = models.ForeignKey(
+        'crm.CrmContact', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='primary_files',
+        help_text='One private CRM contact marked as the primary person on this deal.',
+    )
+    primary_crm_contact_role = models.CharField(
+        max_length=10, choices=PRIMARY_CRM_ROLE_CHOICES, blank=True,
+        verbose_name='Primary CRM contact is the',
+    )
     type = models.CharField(max_length=15, choices=TYPE_CHOICES, default='residential')
     office = models.ForeignKey(
         'company.Office', null=True, blank=True, on_delete=models.PROTECT,
@@ -249,6 +261,9 @@ class AgentFileAction(models.Model):
         ('deleted', 'Draft deleted'),
         ('submitted', 'Submitted for review'),
         ('delete_blocked', 'Deletion blocked after submission'),
+        ('corrections_requested', 'Corrections requested'),
+        ('resubmitted', 'Resubmitted after corrections'),
+        ('comment_added', 'Office comment added'),
         ('approved', 'Approved by admin'),
     ]
 
@@ -266,8 +281,11 @@ class AgentFileAction(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name='agent_file_actions',
     )
-    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    action = models.CharField(max_length=30, choices=ACTION_CHOICES)
     detail = models.TextField(blank=True)
+    # Point-in-time values for submitted/resubmitted actions. This keeps prior
+    # submissions readable without turning the live file into a version history.
+    snapshot = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -277,7 +295,7 @@ class AgentFileAction(models.Model):
         return f'{self.get_action_display()} · {self.file_number or "deleted file"}'
 
     @classmethod
-    def record(cls, file, action, actor=None, agent=None, detail=''):
+    def record(cls, file, action, actor=None, agent=None, detail='', snapshot=None):
         file_number = file.file_number if file is not None else ''
         if agent is None and file is not None:
             agent = file.agent
@@ -289,7 +307,35 @@ class AgentFileAction(models.Model):
             actor=actor,
             action=action,
             detail=detail,
+            snapshot=snapshot or {},
         )
+
+
+class FileReviewComment(models.Model):
+    """Append-only office review comments and correction requests for a file."""
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='review_comments',
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    body = models.TextField()
+    is_correction_request = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'pk']
+
+    def __str__(self):
+        return f'{self.file.file_number} review comment'
+
+    @property
+    def reviewer_name(self):
+        if self.author is None:
+            return 'Brokerage office'
+        return self.author.get_full_name() or self.author.email or 'Brokerage office'
 
 
 class TrustDeposit(models.Model):

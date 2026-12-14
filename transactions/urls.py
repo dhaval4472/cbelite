@@ -10,6 +10,11 @@ urlpatterns = [
     path('<int:pk>/edit/', views.file_edit, name='file_edit'),
     path('<int:pk>/finalize/', views.file_finalize, name='file_finalize'),
     path('<int:pk>/approve/', views.file_approve, name='file_approve'),
+    path(
+        '<int:pk>/request-corrections/', views.file_request_corrections,
+        name='file_request_corrections',
+    ),
+    path('<int:pk>/review-comment/', views.file_review_comment, name='file_review_comment'),
     path('<int:pk>/details/', views.file_details_update, name='file_details_update'),
     path('<int:pk>/trust-record/', views.trust_record_update, name='trust_record_update'),
     path('<int:pk>/trust/deposit/', views.trust_deposit_save, name='trust_deposit_save'),

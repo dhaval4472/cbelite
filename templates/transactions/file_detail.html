@@ -37,6 +37,7 @@
       {% if read_only %}
         <span class="text-[11px] text-ink-3">
           {% if file.created_by_id == request.user.id and file.review_status == 'draft' %}Draft — editable
+          {% elif file.review_status == 'corrections_requested' %}Corrections requested — editable
           {% elif file.review_status == 'under_review' %}Submitted — read-only
           {% elif file.created_by_id == request.user.id and file.review_status == 'approved' %}Approved — read-only
           {% else %}Read-only view{% endif %}
@@ -77,6 +78,14 @@
         <button type="submit" class="btn btn-danger" data-confirm="Delete this draft? The file will be removed, but its action history will be kept." data-confirm-label="Delete draft"><span class="material-symbols-outlined text-[18px]">delete</span>Delete Draft</button>
       </form>
     </div>
+  {% elif file.created_by_id == request.user.id and file.review_status == 'corrections_requested' %}
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit after corrections</a>
+      <form method="post" action="{% url 'agent_file_submit' pk=file.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary" data-confirm="Resubmit this file for review? It will become read-only again." data-confirm-label="Resubmit for review"><span class="material-symbols-outlined text-[18px]">send</span>Resubmit for Review</button>
+      </form>
+    </div>
   {% endif %}
 </header>
 
@@ -90,6 +99,70 @@
     <span class="material-symbols-outlined text-[18px] mt-0.5">edit_note</span>
     <span>This is an agent-created draft. It is not in the main Files list until the agent submits it and an administrator approves it.</span>
   </div>
+{% elif file.review_status == 'corrections_requested' %}
+  <div class="notice notice-warn mb-4" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">assignment_return</span>
+    <div>
+      <p class="font-semibold">Corrections requested{% if file.corrections_requested_at %} {{ file.corrections_requested_at|date:'M j, Y g:i a' }}{% endif %}.</p>
+      <p class="mt-1">The brokerage office returned this file for changes. {% if read_only %}Edit the file and resubmit it when the corrections are addressed.{% else %}The agent can edit and resubmit it.{% endif %}</p>
+    </div>
+  </div>
+{% endif %}
+
+{% if file.primary_crm_contact %}
+  <div class="notice notice-info mb-4">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">person_pin</span>
+    <span>Primary CRM contact: <strong>{{ file.primary_crm_contact.name }}</strong>{% if file.primary_crm_contact_role %} — {{ file.get_primary_crm_contact_role_display }}{% endif %}. <span class="text-xs">Private CRM notes are not shown here.</span></span>
+  </div>
+{% endif %}
+
+{% if file.is_agent_created and review_comments %}
+  <section class="card overflow-hidden mb-4">
+    <div class="card-head"><div><h2 class="section-title">Office review history</h2><p class="section-hint">Comments and correction requests are append-only.</p></div></div>
+    <div class="card-body space-y-3">
+      {% for comment in review_comments %}
+        <div class="border border-line rounded-md p-3 {% if comment.is_correction_request %}bg-amber-50{% endif %}">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm font-semibold">{% if comment.is_correction_request %}Corrections requested{% else %}Office comment{% endif %}</p>
+            <p class="text-[11px] text-ink-3">{{ comment.reviewer_name }} · {{ comment.created_at|date:'M j, Y g:i a' }}</p>
+          </div>
+          <p class="text-sm mt-2 whitespace-pre-line">{{ comment.body }}</p>
+        </div>
+      {% endfor %}
+      {% if submission_actions %}
+        <div class="border-t border-line pt-3 mt-3">
+          <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Submission history</p>
+          <ul class="space-y-1 text-xs text-ink-2">
+            {% for action in submission_actions %}
+              <li>{{ action.get_action_display }} · {{ action.created_at|date:'M j, Y g:i a' }}{% if action.snapshot.address %} · {{ action.snapshot.address }}{% endif %}{% if action.actor %} · {{ action.actor.get_full_name|default:action.actor.email }}{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+{% endif %}
+
+{% if not read_only and file.is_agent_created %}
+  {% if file.review_status == 'under_review' or file.review_status == 'corrections_requested' %}
+  <section class="card overflow-hidden mb-4">
+    <div class="card-head"><div><h2 class="section-title">Office review actions</h2><p class="section-hint">Add a comment{% if file.review_status == 'under_review' %} or return the file to the agent for corrections{% endif %}. Approval remains a separate action.</p></div></div>
+    <div class="card-body grid md:grid-cols-2 gap-4">
+      <form method="post" action="{% url 'file_review_comment' pk=file.pk %}" class="space-y-2">{% csrf_token %}
+        <label class="field-label" for="review_comment">Office comment</label>
+        <textarea id="review_comment" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Add a note visible to the agent."></textarea>
+        <button type="submit" class="btn btn-secondary">Add comment</button>
+      </form>
+      {% if file.review_status == 'under_review' %}
+      <form method="post" action="{% url 'file_request_corrections' pk=file.pk %}" class="space-y-2">{% csrf_token %}
+        <label class="field-label" for="correction_comment">Corrections needed</label>
+        <textarea id="correction_comment" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Explain what the agent needs to correct."></textarea>
+        <button type="submit" class="btn btn-primary" data-confirm="Return this file to the agent for corrections? It becomes editable and leaves the under-review state.">Request corrections</button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
 {% endif %}
 
 <nav class="tabs" aria-label="File sections">

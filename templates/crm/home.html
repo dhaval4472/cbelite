@@ -9,6 +9,7 @@
     <p class="text-sm text-ink-2 mt-1.5">Private leads and activities for {{ agent.full_name }}. Other agents and administrators cannot open this list.</p>
   </div>
   <div class="flex flex-wrap gap-2">
+    <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">contacts</span>Contacts ({{ contact_count }})</a>
     <a href="{% url 'crm_activity_add' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">event_note</span>Add Activity</a>
     <a href="{% url 'crm_lead_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">person_add</span>Add Lead</a>
   </div>

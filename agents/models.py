@@ -55,11 +55,23 @@ class AgentProfile(models.Model):
     google_resource_name = models.CharField(max_length=255, blank=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
 
+    onboarding_dismissed_at = models.DateTimeField(null=True, blank=True)
+    yearly_income_goal_cents = models.BigIntegerField(default=0)
+
     email_reminders = models.BooleanField(default=True)
     notify_birthdays = models.BooleanField(default=True)
     notify_home_anniversaries = models.BooleanField(default=True)
     notify_msc_renewals = models.BooleanField(default=True)
     notify_work_anniversaries = models.BooleanField(default=True)
+    notify_home_six_month = models.BooleanField(default=False)
+    notify_home_one_year = models.BooleanField(default=False)
+    notify_condition_reminders = models.BooleanField(default=True)
+    notify_lead_followups = models.BooleanField(default=True)
+    notify_inactivity = models.BooleanField(default=False)
+    inactivity_reminder_days = models.PositiveSmallIntegerField(
+        choices=[(30, '1 month'), (60, '2 months'), (90, '3 months')],
+        default=30,
+    )
 
     plan = models.CharField(max_length=10, choices=PLAN_CHOICES, default='split')
     fixed_fee_cents = models.BigIntegerField(default=0)
@@ -78,15 +90,21 @@ class AgentProfile(models.Model):
 
     def __str__(self):
         name = f'{self.first_name} {self.last_name}'.strip()
-        return name or self.user.email
+        return name or self.user.username or self.user.email or f'Agent {self.pk}'
 
     @property
     def full_name(self):
-        return f'{self.first_name} {self.last_name}'.strip() or self.user.email
+        return (
+            f'{self.first_name} {self.last_name}'.strip()
+            or self.user.username or self.user.email or f'Agent {self.pk}'
+        )
 
     @property
     def display_label(self):
-        return f'{self.full_name} — {self.user.email}'
+        return (
+            f'{self.full_name} — '
+            f'{self.user.email or self.user.username or "no email"}'
+        )
 
     @property
     def can_access_account(self):
@@ -146,6 +164,37 @@ class ReminderDispatch(models.Model):
 
     def __str__(self):
         return f'{self.email} · {self.sent_on} · {self.scope}'
+
+
+class ReminderAction(models.Model):
+    """Done/postponed state for one dated reminder occurrence.
+
+    The key includes the occurrence period, so completing this year's birthday
+    reminder does not hide next year's.
+    """
+
+    STATUS_CHOICES = [('done', 'Done'), ('postponed', 'Postponed')]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='reminder_actions',
+    )
+    item_key = models.CharField(max_length=240)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES)
+    postponed_until = models.DateField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'item_key'], name='unique_reminder_action',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.item_key} ({self.status})'
 
 
 class AgentMonthlyDue(models.Model):

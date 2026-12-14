@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+{% block title %}Review Google Contacts import — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'crm_contact_list' %}">CRM Contacts</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Google Contacts import</span>
+{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Review Google Contacts import</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Choose an action for each contact. Nothing is written to your private CRM until you submit this review. Existing manual values are never overwritten.</p>
+</header>
+
+<form method="post" class="space-y-5">
+  {% csrf_token %}
+  <section class="card overflow-hidden">
+    <div class="card-head"><div><h2 class="section-title">Contacts found ({{ rows|length }})</h2><p class="section-hint">Possible duplicates are marked; keep existing to fill only blank fields.</p></div></div>
+    {% if rows %}
+      <div class="overflow-x-auto">
+        <table class="data-table min-w-[920px]">
+          <thead><tr><th>Google Contact</th><th>Phone / Birthday</th><th>Possible duplicate</th><th>Action</th></tr></thead>
+          <tbody>
+            {% for row in rows %}
+              <tr>
+                <td>
+                  <p class="font-semibold">{{ row.display_name }}</p>
+                  <p class="text-xs text-ink-2 break-all">{{ row.display_email|default:'No email' }}</p>
+                  {% if row.data.address %}<p class="text-xs text-ink-3">{{ row.data.address }}</p>{% endif %}
+                </td>
+                <td class="text-xs">{{ row.display_phone|default:'—' }}<br>{{ row.display_birthday|default:'—' }}</td>
+                <td class="text-xs">
+                  {% if row.duplicate_of %}
+                    <p class="font-semibold text-ink">{{ row.duplicate_of.name }}</p>
+                    <p class="text-ink-2">{{ row.match_reason }}</p>
+                  {% elif row.match_reason %}
+                    <p class="text-ink-2">{{ row.match_reason }}</p>
+                  {% else %}
+                    <span class="text-ink-3">New contact</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <select name="action_{{ row.pk }}" class="h-10 px-2 rounded-md border border-line-strong bg-white text-sm">
+                    {% for value, label in action_choices %}
+                      {% if value != 'pending' %}
+                        {% if row.duplicate_of and value == 'merge_blank' or not row.duplicate_of and value == 'import_new' or value == 'skip' or row.duplicate_of and value == 'import_new' %}
+                          <option value="{{ value }}" {% if row.action == value %}selected{% endif %}>{{ label }}</option>
+                        {% endif %}
+                      {% endif %}
+                    {% endfor %}
+                  </select>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="card-body"><p class="field-hint">No Google contacts were found for this account.</p></div>
+    {% endif %}
+  </section>
+  <div class="flex flex-wrap justify-end gap-2">
+    <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary">Cancel</a>
+    <button type="submit" class="btn btn-primary">Apply reviewed import</button>
+  </div>
+</form>
+{% endblock %}

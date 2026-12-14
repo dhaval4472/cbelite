@@ -34,7 +34,7 @@
           <div class="detail-row"><dt>Phone</dt><dd class="detail-value">{{ lead.phone|default:'—' }}</dd></div>
           <div class="detail-row"><dt>Estimated value</dt><dd class="detail-value num">{{ lead.value_display }}</dd></div>
           <div class="detail-row"><dt>Next action</dt><dd class="detail-value">{{ lead.next_action|default:'—' }}{% if lead.next_action_date %} · {{ lead.next_action_date|date:'M j, Y' }}{% endif %}</dd></div>
-          <div class="detail-row"><dt>Address-book contact</dt><dd class="detail-value">{% if lead.contact %}{{ lead.contact.display_name }}{% else %}—{% endif %}</dd></div>
+          <div class="detail-row"><dt>CRM contact</dt><dd class="detail-value">{% if lead.crm_contact %}<a href="{% url 'crm_contact_detail' pk=lead.crm_contact.pk %}" class="text-accent hover:underline">{{ lead.crm_contact.name }}</a>{% elif lead.contact %}{{ lead.contact.display_name }}{% else %}—{% endif %}</dd></div>
           <div class="detail-row"><dt>Linked file</dt><dd class="detail-value">{% if lead.file %}<a class="text-accent hover:underline" href="{% url 'agent_file_detail' pk=lead.file.pk %}">{{ lead.file.file_number }} — {{ lead.file.address }}</a>{% else %}—{% endif %}</dd></div>
           <div class="detail-row"><dt>Created</dt><dd class="detail-value">{{ lead.created_at|date:'M j, Y g:i A' }}</dd></div>
           <div class="detail-row"><dt>Status changed</dt><dd class="detail-value">{{ lead.status_changed_at|date:'M j, Y g:i A' }}</dd></div>
@@ -69,7 +69,7 @@
                       </div>
                       <p class="text-xs text-ink-2 mt-1">
                         {% if activity.due_date %}Due {{ activity.due_date|date:'M j, Y' }}{% else %}No due date{% endif %}
-                        {% if activity.contact %} · {{ activity.contact.display_name }}{% endif %}
+                        {% if activity.crm_contact %} · {{ activity.crm_contact.name }}{% elif activity.contact %} · {{ activity.contact.display_name }}{% endif %}
                         {% if activity.file %} · {{ activity.file.file_number }}{% endif %}
                       </p>
                       {% if activity.notes %}<p class="text-xs text-ink-2 mt-2 whitespace-pre-line">{{ activity.notes }}</p>{% endif %}

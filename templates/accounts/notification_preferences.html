@@ -9,7 +9,7 @@
 <div class="max-w-2xl mx-auto">
   <header class="mb-6">
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Reminder preferences</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Choose which daily reminder emails you receive at <span class="font-semibold text-ink">{{ profile.user.email }}</span>. These settings never change your files or account access.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Choose which reminders appear in your portal and daily email{% if profile.user.email %} at <span class="font-semibold text-ink">{{ profile.user.email }}</span>{% endif %}. These settings never change your files, Google connection or account access. Portal reminders work even when Google is disconnected.</p>
   </header>
 
   {% include 'components/error_summary.html' with form=form %}
@@ -17,30 +17,67 @@
   <form method="post" class="space-y-5">
     {% csrf_token %}
     <section class="card overflow-hidden">
-      <div class="card-head bg-inset"><div><h2 class="section-title">Daily email</h2><p class="section-hint">One digest is sent on days when something you selected falls due.</p></div></div>
-      <div class="card-body space-y-4">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Email</h2><p class="section-hint">Email reminders require a verified email and daily job configured by the brokerage. Portal reminders still show without email.</p></div></div>
+      <div class="card-body">
         <label class="flex items-start gap-3 cursor-pointer">
           {{ form.email_reminders }}
-          <span><span class="text-sm font-semibold">{{ form.email_reminders.label }}</span><span class="block field-hint mt-0.5">Turn every reminder category off at once.</span></span>
+          <span><span class="text-sm font-semibold">{{ form.email_reminders.label }}</span><span class="block field-hint mt-0.5">Turn email delivery off without hiding portal reminders.</span></span>
         </label>
-        <div class="border-t border-line pt-4 grid gap-4">
-          <label class="flex items-start gap-3 cursor-pointer">
-            {{ form.notify_birthdays }}
-            <span><span class="text-sm font-semibold">{{ form.notify_birthdays.label }}</span><span class="block field-hint mt-0.5">Birthdays entered on contacts attached to your files.</span></span>
-          </label>
-          <label class="flex items-start gap-3 cursor-pointer">
-            {{ form.notify_home_anniversaries }}
-            <span><span class="text-sm font-semibold">{{ form.notify_home_anniversaries.label }}</span><span class="block field-hint mt-0.5">The month and day of a buyer file's possession date.</span></span>
-          </label>
-          <label class="flex items-start gap-3 cursor-pointer">
-            {{ form.notify_msc_renewals }}
-            <span><span class="text-sm font-semibold">{{ form.notify_msc_renewals.label }}</span><span class="block field-hint mt-0.5">Your MSC renewal month and day from your profile.</span></span>
-          </label>
-          <label class="flex items-start gap-3 cursor-pointer">
-            {{ form.notify_work_anniversaries }}
-            <span><span class="text-sm font-semibold">{{ form.notify_work_anniversaries.label }}</span><span class="block field-hint mt-0.5">The month and day you joined CB Elite.</span></span>
-          </label>
-        </div>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Transaction and condition alerts</h2></div></div>
+      <div class="card-body">
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_condition_reminders }}
+          <span><span class="text-sm font-semibold">{{ form.notify_condition_reminders.label }}</span><span class="block field-hint mt-0.5">Condition-removal deadlines on your assigned files.</span></span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Prospect, lead and contact follow-ups</h2></div></div>
+      <div class="card-body space-y-4">
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_lead_followups }}
+          <span><span class="text-sm font-semibold">{{ form.notify_lead_followups.label }}</span><span class="block field-hint mt-0.5">CRM activities, lead next actions and private contact follow-up dates.</span></span>
+        </label>
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_inactivity }}
+          <span><span class="text-sm font-semibold">{{ form.notify_inactivity.label }}</span><span class="block field-hint mt-0.5">Shown when a private CRM contact has no logged communication for the selected period.</span></span>
+        </label>
+        <div class="max-w-[220px]">{% include 'components/form_field.html' with field=form.inactivity_reminder_days %}</div>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Birthdays and anniversaries</h2></div></div>
+      <div class="card-body grid gap-4">
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_birthdays }}
+          <span><span class="text-sm font-semibold">{{ form.notify_birthdays.label }}</span><span class="block field-hint mt-0.5">Birthdays on file contacts and your private CRM contacts.</span></span>
+        </label>
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_home_anniversaries }}
+          <span><span class="text-sm font-semibold">{{ form.notify_home_anniversaries.label }}</span><span class="block field-hint mt-0.5">Yearly home purchase anniversary using the buyer file possession date.</span></span>
+        </label>
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_home_six_month }}
+          <span><span class="text-sm font-semibold">{{ form.notify_home_six_month.label }}</span><span class="block field-hint mt-0.5">Opt in to a one-time six-month reminder after possession.</span></span>
+        </label>
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_home_one_year }}
+          <span><span class="text-sm font-semibold">{{ form.notify_home_one_year.label }}</span><span class="block field-hint mt-0.5">Opt in to a one-time one-year reminder after possession.</span></span>
+        </label>
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_msc_renewals }}
+          <span><span class="text-sm font-semibold">{{ form.notify_msc_renewals.label }}</span><span class="block field-hint mt-0.5">Your MSC renewal month and day from your profile.</span></span>
+        </label>
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.notify_work_anniversaries }}
+          <span><span class="text-sm font-semibold">{{ form.notify_work_anniversaries.label }}</span><span class="block field-hint mt-0.5">The month and day you joined CB Elite (separate from home purchase anniversaries).</span></span>
+        </label>
       </div>
     </section>
     <div class="flex justify-end gap-2">

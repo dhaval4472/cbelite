@@ -1,6 +1,6 @@
 # CB Elite Brokerage Portal — final handoff
 
-Date: 2026-12-13
+Date: 2026-12-14
 
 ## Status
 
@@ -9,75 +9,93 @@ The Django brokerage portal is implemented and locally verified. The Stitch expo
 Django monolith at the repository root with the apps `core`, `accounts`, `agents`,
 `transactions`, `contacts`, `billing`, `crm` and `integrations`.
 
-## Auth, reminders, private CRM and Google integration (2026-12-13)
+## Auth, reminders, private CRM and Google integration (2026-12-14 review update)
 
-### Phase 1 — invitations and password lifecycle
+### Accounts, usernames and email
 
-- Admins create an agent with an email and profile only. The account starts with an unusable
-  password and a one-time **Set your password** email link (`AgentInvite`, hashed token,
-  configurable expiry). Passwords are never chosen, emailed, logged or audited by the admin.
-- Resend invitation revokes older links and sends a new one. The admin **Set password instead**
-  fallback remains and revokes live invitations, clears login throttling and is audited.
-- **Forgot password** at `/agent-login/forgot-password/` uses Django auth tokens
-  (`default_token_generator`), a database-backed request rate limit and a generic response for
-  unknown emails. Reset completion revokes invitations and is audited.
-- Only admins can change an agent login email (`EmailChangeRequest`). The new address receives a
-  verification link; `User.email` is not touched until confirmation. Requests can be resent or
-  cancelled, expire safely and are audited. A closed (Moved) account cannot complete a change.
-- Email delivery uses console output locally and Google Workspace SMTP (or a relay) in production.
-  Templates live in `templates/emails/`.
-- `manage.py expire_account_links` marks abandoned invitations/email changes expired and audits
-  them.
+- `accounts.User` now has a unique case-insensitive `username` for agents and optional
+  `email`/`email_verified_at`. Admins keep email login and have no username. Existing agent
+  usernames are backfilled deterministically from the email local part with collision suffixes
+  (`accounts.0004`, `accounts/username_utils.py`); legacy email login remains as an interim
+  fallback. Existing agent emails are treated as administrator-verified; new agent emails require
+  verification. `manage.py backfill_agent_usernames` is available as an idempotent safety check.
+- Admins create agents with username, password and optional email. No automatic invitation or
+  set-password email is sent. The old `AgentInvite` model/link remains only as a legacy path for
+  previously issued links; creation/resend UI was removed. Admin can assign/confirm usernames and
+  replace passwords as a fallback.
+- Agent home shows a skippable **Finish your account setup** prompt; **My Profile → Account setup**
+  remains available later. An agent can add one email, resend verification, and cannot change a
+  saved email. Only admins can request a change, which requires verification at the new address.
+  Verification is required before password-reset links are sent. Saving an email before
+  verification is an explicit implementation choice pending client confirmation.
+- Forgot Password accepts username or email, gives a generic response, rate-limits requests, sends
+  only to verified email, uses expiring single-use Django tokens, and directs users without a
+  verified email to an administrator. Audit entries contain no tokens/passwords.
 
-### Phase 2 — birthdays, home anniversaries and reminders
+### Reminders, Today's Actions and dashboard
 
-- `Contact.dob` and `FileContact.snapshot_dob` store client birthdays; `dob_year_known` records
-  Google birthdays that only supplied a month/day. `AgentProfile.dob`, `date_joined_cb` and MSC
-  month/day remain the agent sources.
-- Home purchase anniversaries are derived from the buyer/dual file `possession_date` and its buyer
-  contacts; they are not duplicated into a second date field.
-- Agent home and admin Overview show a **This month** panel. Agents choose reminder categories in
-  **My Profile → Reminder preferences**; preferences never change access.
-- `manage.py send_daily_reminders` sends one digest per address/date (agent categories and an
-  optional `REMINDER_ADMIN_EMAIL` brokerage digest). `ReminderDispatch` prevents rerun spam.
+- `ReminderAction` stores done/postpone state per dated occurrence; `ReminderDispatch` prevents
+  duplicate daily emails. Today's Actions covers condition-removal deadlines, CRM activities,
+  lead/contact follow-ups, birthdays, home anniversaries (yearly plus optional six-month and
+  one-year milestones), inactivity reminders and MSC renewals. Agents can complete/postpone items
+  and open the related record. Preferences separate transaction/condition alerts, lead/prospect
+  follow-ups, inactivity, birthdays and anniversaries.
+- Agent dashboard adds active/pending deals, homes sold, total volume by property, yearly income
+  goal/progress/remaining gap and charts. Closed sales use approved Sold files with Close Date in
+  the year (matching the Volume Report). Income progress uses recorded agent commission on those
+  closed files and is explicitly provisional; final income definition needs client confirmation.
+  Drafts and Under Review files are not counted as closed sales.
+- Existing monthly dues, This month panel, recent files and daily email command remain.
 
-### Phase 3 — private CRM
+### Private CRM and reviewed Google Contacts import
 
-- New `crm` app with `Lead` (Active/Pending/Closed/Cancelled) and `CrmActivity` (call, email,
-  meeting, task, note). Every query is filtered by the signed-in agent; admin access to lead pages
-  is denied on the server.
-- Agent pipeline dashboard, overdue/upcoming activities and a lead timeline.
-- Admin **CRM Summary** reads only aggregate counts by status, agent and date range. It never
-  selects names, contacts, notes, values or activities.
-- Audit entries record changes and status transitions but never private CRM content. Imported
-  Google contacts are private to the importing agent in the CRM (`Contact.imported_by`).
+- `CrmContact` is a private per-agent contact database separate from shared office/file contacts:
+  name, email, phone, home address, birthday, notes, last contacted, next follow-up,
+  classification (Customer/Prospect/Database), Database Level A–D and role tags. Agents have
+  create/list/search/filter/detail/edit and linked activity/lead/deal history; other agents and
+  admins cannot open private contacts.
+- `CrmImportBatch`/`CrmImportRow` stage Google Contacts for review. Duplicates are detected by
+  email then name; agents choose import-new, merge-blank or skip. Manual values/notes are never
+  overwritten and imports never create shared office contacts or change login email. No background
+  contact sync runs. Import source is extensible for CSV/Excel/Google Sheets but those parsers are
+  not implemented until scope is confirmed.
+- Leads and activities now link to private `CrmContact`; legacy shared contact fields remain for
+  existing data. Admin CRM Summary remains aggregate-only and explicitly uses lead creation date
+  as its current basis (needs confirmation if status-change date is preferred).
 
-### Phase 4 — Google Contacts and two-way Calendar
+### Google Calendar display only
 
-- New `integrations` app. Per-agent OAuth connects Google Contacts and Calendar. Refresh/access
-  tokens are Fernet-encrypted at rest; no token is rendered, logged or audited.
-- Contacts match by email, fill blank fields only and never change a login email. Google birthdays
-  without a year keep their month/day; an agent's own DOB is only filled when the year is known.
-- Calendar events are generated from agent birthdays/work anniversaries/MSC, contact birthdays,
-  home anniversaries, file close dates and open CRM activities. Google-created events are imported
-  privately, can be edited in the portal, and are mapped through `CalendarEventLink`.
-- **Portal wins** conflicts: the portal version is pushed to Google and the Google version is kept
-  in `CalendarConflict` for agent review. Google deletions are explicit cancellations and are not
-  silently recreated unless the portal source changes.
-- `manage.py sync_google_calendars` is the scheduled 10–15 minute polling job. Workspace directory
-  sync is optional via `manage.py sync_google_workspace` and a delegated service account.
-- Google Cloud setup, scopes, cron entries and environment variables are documented in
-  `README.md`.
+- Two-way calendar sync, local event mapping/conflict queue, automatic event creation/editing,
+  scheduled calendar sync and Workspace directory sync were removed from runtime and their
+  `CalendarEventLink`/`CalendarConflict` models were dropped by migration `integrations.0003`.
+- Per-agent OAuth still encrypts tokens with Fernet. Scopes are read-only (`calendar.readonly`,
+  `contacts.readonly`, plus OpenID email). The Calendar page fetches and renders the agent's own
+  authorized calendar when opened; nothing is stored locally and no event edits are pushed.
+  Errors show a reconnect message and never expose tokens.
+- Google connection remains optional and separate from portal login. Disconnect clears tokens.
+- Google Cloud setup, scopes and environment variables are documented in `README.md`.
+
+### Deal review corrections and primary CRM contact
+
+- `FileReviewComment` stores append-only office comments/correction requests. Admins can request
+  corrections (required comment) on an Under Review file; it becomes **Corrections Requested**,
+  the agent sees a banner/badge and may edit and resubmit (becoming Under Review again) but cannot
+  delete. Comments and submission/resubmission actions remain in history; approval keeps the
+  transaction status unchanged.
+- `TransactionFile` has one optional `primary_crm_contact` and Buyer/Seller role. Agents select
+  only their own private CRM contacts; private notes are never shown to admins. Existing multiple
+  `FileContact` records remain supported separately.
 
 The portal is deployed at `/srv/cbelite` on the Oracle VM (systemd `cbelite`, Gunicorn,
 Nginx + Certbot on `168.138.77.25.sslip.io`). Releases run through `deploy/deploy.sh`.
 
 ## What works
 
-- **Auth and roles:** custom email-based user model, case-insensitive email uniqueness,
-  separate `/admin-login/` and `/agent-login/`, role checks, login throttling, CSRF,
-  POST-only logout, safe redirects and no public registration. Technical Django admin is
-  disabled unless `TECH_ADMIN_ENABLED=true`.
+- **Auth and roles:** custom user model with unique case-insensitive agent usernames, optional
+  verified email, email login for administrators and an interim email fallback for legacy agents;
+  separate `/admin-login/` and `/agent-login/`, role checks, login throttling, CSRF, POST-only
+  logout, safe redirects and no public registration. Technical Django admin is disabled unless
+  `TECH_ADMIN_ENABLED=true`.
 - **Admins:** manage agents, files, file-scoped contacts and billing drafts. Agent accounts
   and password replacements are admin-only; passwords are hashed and never displayed.
 - **Agents:** land on a personalised `/my-home/` with monthly dues and recent assigned files; they see only their assigned files, attached contacts and billing. Only admins control status, profile visibility and account access. Agents cannot change their own status but can change their password with the current password.
@@ -102,7 +120,7 @@ Nginx + Certbot on `168.138.77.25.sslip.io`). Releases run through `deploy/deplo
 
 | Command | Result |
 | --- | --- |
-| `.venv/bin/python manage.py test -v 1` | `Ran 556 tests in 835.955s` — `OK`; `Found 556 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
+| `.venv/bin/python manage.py test -v 1` | `Ran 560 tests in 879.060s` — `OK`; `Found 560 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
 | `.venv/bin/python manage.py check` | `System check identified no issues (0 silenced).` |
 | `.venv/bin/python manage.py makemigrations --check --dry-run` | `No changes detected`. |
 | `.venv/bin/python manage.py migrate --noinput` | Applied `company.0001`, `company.0002`, `transactions.0009`–`transactions.0015` to the local database. |

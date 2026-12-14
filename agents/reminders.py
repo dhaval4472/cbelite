@@ -5,12 +5,13 @@ money or changes a transaction file; the functions only build read-only event
 lists for dashboards and the daily email command.
 """
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 
 from django.utils import timezone
 
-from agents.models import AgentProfile
+from agents.models import AgentProfile, ReminderAction
 from contacts.models import FileContact
+from crm.models import CrmActivity, CrmContact, Lead
 from transactions.models import TransactionFile
 from transactions.services import files_for_user
 
@@ -18,19 +19,42 @@ EVENT_BIRTHDAY = 'birthday'
 EVENT_WORK_ANNIVERSARY = 'work_anniversary'
 EVENT_HOME_ANNIVERSARY = 'home_anniversary'
 EVENT_MSC = 'msc_renewal'
+EVENT_CONDITION = 'condition_removal'
+EVENT_ACTIVITY = 'activity'
+EVENT_CONTACT_FOLLOWUP = 'contact_followup'
+EVENT_LEAD_FOLLOWUP = 'lead_followup'
+EVENT_INACTIVITY = 'inactivity'
 
 EVENT_LABELS = {
     EVENT_BIRTHDAY: 'Birthday',
     EVENT_WORK_ANNIVERSARY: 'Work anniversary',
     EVENT_HOME_ANNIVERSARY: 'Home purchase anniversary',
     EVENT_MSC: 'MSC renewal',
+    EVENT_CONDITION: 'Condition removal',
+    EVENT_ACTIVITY: 'CRM activity',
+    EVENT_CONTACT_FOLLOWUP: 'Contact follow-up',
+    EVENT_LEAD_FOLLOWUP: 'Lead follow-up',
+    EVENT_INACTIVITY: 'Inactivity follow-up',
 }
 EVENT_ORDER = {
-    EVENT_BIRTHDAY: 0,
-    EVENT_WORK_ANNIVERSARY: 1,
-    EVENT_HOME_ANNIVERSARY: 2,
-    EVENT_MSC: 3,
+    EVENT_CONDITION: 0,
+    EVENT_ACTIVITY: 1,
+    EVENT_CONTACT_FOLLOWUP: 2,
+    EVENT_LEAD_FOLLOWUP: 3,
+    EVENT_INACTIVITY: 4,
+    EVENT_BIRTHDAY: 5,
+    EVENT_HOME_ANNIVERSARY: 6,
+    EVENT_MSC: 7,
+    EVENT_WORK_ANNIVERSARY: 8,
 }
+
+
+def add_months(value, months):
+    month_index = value.year * 12 + (value.month - 1) + months
+    year, month = divmod(month_index, 12)
+    month += 1
+    day = min(value.day, monthrange(year, month)[1])
+    return date(year, month, day)
 
 
 def _date_in_year(value, year, month):
@@ -39,6 +63,17 @@ def _date_in_year(value, year, month):
         return None
     day = min(value.day, monthrange(year, month)[1])
     return date(year, month, day)
+
+
+def _next_occurrence(month, day, today):
+    if not month or not day:
+        return None
+    year = today.year
+    candidate = date(year, month, min(day, monthrange(year, month)[1]))
+    if candidate < today:
+        year += 1
+        candidate = date(year, month, min(day, monthrange(year, month)[1]))
+    return candidate
 
 
 def _scope_files(user):
@@ -125,6 +160,21 @@ def _contact_birthday_events(files, year, month):
     return events
 
 
+def _crm_contact_birthday_events(agent, year, month):
+    events = []
+    for contact in CrmContact.objects.filter(agent=agent, birthday__isnull=False):
+        if contact.birthday.month != month:
+            continue
+        events.append(_event(
+            EVENT_BIRTHDAY,
+            _date_in_year(contact.birthday, year, month),
+            f'{contact.name} — birthday',
+            'Private CRM contact',
+            f'/crm/contacts/{contact.pk}/',
+        ))
+    return events
+
+
 def _agent_date_events(profiles, year, month):
     events = []
     for profile in profiles:
@@ -166,6 +216,20 @@ def month_events(user, on_date=None):
     events = _agent_date_events(profiles, year, month)
     events.extend(_contact_birthday_events(files, year, month))
     events.extend(_home_anniversary_events(files, year, month))
+    if user.role == 'agent':
+        profile = getattr(user, 'agent_profile', None)
+        if profile is not None:
+            events.extend(_crm_contact_birthday_events(profile, year, month))
+            allowed = {
+                EVENT_BIRTHDAY: profile.notify_birthdays,
+                EVENT_WORK_ANNIVERSARY: profile.notify_work_anniversaries,
+                EVENT_HOME_ANNIVERSARY: profile.notify_home_anniversaries,
+                EVENT_MSC: profile.notify_msc_renewals,
+            }
+            events = [
+                event for event in events
+                if allowed.get(event['kind'], True)
+            ]
     events.sort(key=lambda event: (
         event['date'], EVENT_ORDER.get(event['kind'], 99), event['title'],
     ))
@@ -177,6 +241,281 @@ def month_event_counts(events):
     for event in events:
         counts[event['kind']] = counts.get(event['kind'], 0) + 1
     return counts
+
+
+def _action_item(kind, key, title, due, detail='', url='', source_type='',
+                 source_id=None, category='transaction'):
+    return {
+        'kind': kind,
+        'kind_label': EVENT_LABELS.get(kind, kind),
+        'key': key,
+        'title': title,
+        'detail': detail,
+        'due_date': due,
+        'url': url,
+        'source_type': source_type,
+        'source_id': source_id,
+        'category': category,
+        'overdue': False,
+        'postponed': False,
+    }
+
+
+def _buyer_contact_names(transaction_file):
+    names = []
+    for link in transaction_file.file_contacts.all():
+        if link.role == 'buyer' and link.snapshot_display_name:
+            names.append(link.snapshot_display_name)
+    contact = transaction_file.primary_crm_contact
+    if contact is not None and transaction_file.primary_crm_contact_role == 'buyer':
+        names.append(contact.name)
+    return list(dict.fromkeys(names))
+
+
+def _contact_last_touch(contact):
+    latest = contact.activities.filter(completed_on__isnull=False).order_by(
+        '-completed_on',
+    ).values_list('completed_on', flat=True).first()
+    values = [value for value in (contact.last_contacted_at, latest) if value]
+    if values:
+        return max(values)
+    return contact.created_at.date()
+
+
+def agent_action_items(agent, today=None, horizon_days=60):
+    """Build Today's Actions items for one agent.
+
+    Preferences control which categories are generated. Done/postponed state is
+    layered on with :class:`ReminderAction`; activity/follow-up sources also
+    update the underlying CRM record when an action is completed or postponed.
+    """
+    today = today or timezone.localdate()
+    horizon = today + timedelta(days=horizon_days)
+    items = {}
+    files = list(
+        files_for_user(agent.user).filter(review_status='approved')
+        .select_related('primary_crm_contact')
+        .prefetch_related('file_contacts__contact')
+    )
+
+    if agent.notify_condition_reminders:
+        for transaction_file in files:
+            due = transaction_file.condition_removal_date
+            if due is None or transaction_file.status in {'sold', 'void'}:
+                continue
+            if due > horizon:
+                continue
+            key = f'condition:{transaction_file.pk}:{due.isoformat()}'
+            items[key] = _action_item(
+                EVENT_CONDITION, key,
+                f'Condition removal — {transaction_file.address}',
+                due,
+                detail=f'File {transaction_file.file_number}; confirm the condition is removed.',
+                url=f'/my-files/{transaction_file.pk}/',
+                source_type='file_condition',
+                source_id=transaction_file.pk,
+            )
+
+    if agent.notify_lead_followups:
+        for activity in CrmActivity.objects.filter(
+            agent=agent, completed_on__isnull=True, due_date__isnull=False,
+        ).select_related('lead', 'crm_contact', 'file'):
+            if activity.due_date > horizon:
+                continue
+            key = f'activity:{activity.pk}:{activity.due_date.isoformat()}'
+            items[key] = _action_item(
+                EVENT_ACTIVITY, key, activity.subject, activity.due_date,
+                detail=activity.get_kind_display(),
+                url=f'/crm/activities/{activity.pk}/edit/',
+                source_type='activity',
+                source_id=activity.pk,
+                category='transaction' if activity.file_id else 'prospect',
+            )
+        for contact in CrmContact.objects.filter(
+            agent=agent, next_follow_up_date__isnull=False,
+        ):
+            if contact.next_follow_up_date > horizon:
+                continue
+            key = f'contact_followup:{contact.pk}:{contact.next_follow_up_date.isoformat()}'
+            items[key] = _action_item(
+                EVENT_CONTACT_FOLLOWUP, key,
+                f'Follow up with {contact.name}', contact.next_follow_up_date,
+                detail='Private CRM contact follow-up.',
+                url=f'/crm/contacts/{contact.pk}/',
+                source_type='crm_contact',
+                source_id=contact.pk,
+                category='prospect',
+            )
+        for lead in Lead.objects.filter(
+            agent=agent, status__in={'active', 'pending'},
+            next_action_date__isnull=False,
+        ):
+            if lead.next_action_date > horizon:
+                continue
+            key = f'lead_followup:{lead.pk}:{lead.next_action_date.isoformat()}'
+            items[key] = _action_item(
+                EVENT_LEAD_FOLLOWUP, key,
+                f'{lead.name} — {lead.next_action or "Follow up"}',
+                lead.next_action_date,
+                detail='Lead next action.',
+                url=f'/crm/leads/{lead.pk}/',
+                source_type='lead',
+                source_id=lead.pk,
+                category='prospect',
+            )
+
+    if agent.notify_birthdays:
+        for contact in CrmContact.objects.filter(agent=agent, birthday__isnull=False):
+            occurrence = _next_occurrence(
+                contact.birthday.month, contact.birthday.day, today,
+            )
+            if occurrence is None or occurrence > horizon:
+                continue
+            key = f'crm_birthday:{contact.pk}:{occurrence.year}'
+            items[key] = _action_item(
+                EVENT_BIRTHDAY, key, f'{contact.name} — birthday', occurrence,
+                detail='Private CRM contact birthday.',
+                url=f'/crm/contacts/{contact.pk}/',
+                source_type='crm_contact',
+                source_id=contact.pk,
+                category='prospect',
+            )
+        seen_contacts = set()
+        for link in FileContact.objects.filter(
+            file__in=files, contact__dob__isnull=False,
+        ).select_related('contact', 'file'):
+            if link.contact_id in seen_contacts:
+                continue
+            seen_contacts.add(link.contact_id)
+            dob = link.contact.dob
+            occurrence = _next_occurrence(dob.month, dob.day, today)
+            if occurrence is None or occurrence > horizon:
+                continue
+            key = f'file_birthday:{link.contact_id}:{occurrence.year}'
+            items[key] = _action_item(
+                EVENT_BIRTHDAY, key,
+                f'{link.contact.display_name} — birthday', occurrence,
+                detail=f'Contact on {link.file.file_number} · {link.file.address}',
+                url=f'/my-files/{link.file_id}/',
+                source_type='file_contact',
+                source_id=link.contact_id,
+            )
+
+    if agent.notify_home_anniversaries or agent.notify_home_six_month \
+            or agent.notify_home_one_year:
+        for transaction_file in files:
+            possession = transaction_file.possession_date
+            if possession is None or transaction_file.representation not in {'buyer', 'dual'}:
+                continue
+            buyers = _buyer_contact_names(transaction_file)
+            detail = transaction_file.address
+            if buyers:
+                detail = f'{detail} · {", ".join(buyers)}'
+            if agent.notify_home_six_month:
+                six_month = add_months(possession, 6)
+                if today - timedelta(days=30) <= six_month <= horizon:
+                    key = f'home_six_month:{transaction_file.pk}:{six_month.isoformat()}'
+                    items[key] = _action_item(
+                        EVENT_HOME_ANNIVERSARY, key,
+                        f'Six-month home anniversary — {transaction_file.address}',
+                        six_month, detail=detail,
+                        url=f'/my-files/{transaction_file.pk}/',
+                        source_type='home_anniversary',
+                        source_id=transaction_file.pk,
+                    )
+            if agent.notify_home_one_year:
+                one_year = add_months(possession, 12)
+                if today - timedelta(days=30) <= one_year <= horizon:
+                    key = f'home_one_year:{transaction_file.pk}:{one_year.isoformat()}'
+                    items[key] = _action_item(
+                        EVENT_HOME_ANNIVERSARY, key,
+                        f'One-year home anniversary — {transaction_file.address}',
+                        one_year, detail=detail,
+                        url=f'/my-files/{transaction_file.pk}/',
+                        source_type='home_anniversary',
+                        source_id=transaction_file.pk,
+                    )
+            if agent.notify_home_anniversaries:
+                occurrence = _next_occurrence(
+                    possession.month, possession.day, today,
+                )
+                if occurrence is not None and occurrence <= horizon:
+                    if (
+                        occurrence.year - possession.year == 1
+                        and agent.notify_home_one_year
+                    ):
+                        continue
+                    key = f'home_yearly:{transaction_file.pk}:{occurrence.year}'
+                    items[key] = _action_item(
+                        EVENT_HOME_ANNIVERSARY, key,
+                        f'Home purchase anniversary — {transaction_file.address}',
+                        occurrence, detail=detail,
+                        url=f'/my-files/{transaction_file.pk}/',
+                        source_type='home_anniversary',
+                        source_id=transaction_file.pk,
+                    )
+
+    if agent.notify_msc_renewals and agent.msc_renewal_month and agent.msc_renewal_day:
+        occurrence = _next_occurrence(
+            agent.msc_renewal_month, agent.msc_renewal_day, today,
+        )
+        if occurrence is not None and occurrence <= horizon:
+            key = f'msc:{agent.pk}:{occurrence.year}'
+            items[key] = _action_item(
+                EVENT_MSC, key, 'MSC renewal', occurrence,
+                detail='Renewal date from your agent profile.',
+                url='/my-profile/',
+                source_type='agent_date',
+                source_id=agent.pk,
+            )
+
+    if agent.notify_inactivity:
+        for contact in CrmContact.objects.filter(agent=agent):
+            last_touch = _contact_last_touch(contact)
+            days_since = (today - last_touch).days
+            if days_since < agent.inactivity_reminder_days:
+                continue
+            due = last_touch + timedelta(days=agent.inactivity_reminder_days)
+            if due > horizon:
+                continue
+            key = f'inactivity:{contact.pk}:{last_touch.isoformat()}:{agent.inactivity_reminder_days}'
+            items[key] = _action_item(
+                EVENT_INACTIVITY, key,
+                f'No recent contact — {contact.name}', due,
+                detail=f'No logged client communication for {days_since} day(s).',
+                url=f'/crm/contacts/{contact.pk}/',
+                source_type='crm_contact_inactivity',
+                source_id=contact.pk,
+                category='prospect',
+            )
+
+    overrides = {
+        action.item_key: action for action in ReminderAction.objects.filter(
+            user=agent.user,
+        )
+    }
+    result = []
+    for item in items.values():
+        action = overrides.get(item['key'])
+        if action is not None and action.status == 'done':
+            continue
+        if action is not None and action.status == 'postponed' and action.postponed_until:
+            item['due_date'] = action.postponed_until
+            item['postponed'] = True
+        item['overdue'] = item['due_date'] < today
+        result.append(item)
+    result.sort(key=lambda item: (
+        item['due_date'], EVENT_ORDER.get(item['kind'], 99), item['title'],
+    ))
+    return result
+
+
+def split_action_items(items, today):
+    return {
+        'overdue': [item for item in items if item['due_date'] < today],
+        'today': [item for item in items if item['due_date'] == today],
+        'upcoming': [item for item in items if item['due_date'] > today],
+    }
 
 
 def _matches_today(value, today):
@@ -212,21 +551,26 @@ def _home_anniversaries_today(files, today):
 
 
 def today_events_for_agent(agent, on_date=None):
-    """A private daily digest for one agent. Their own birthday is not emailed."""
+    """A private daily digest for one agent.
+
+    Uses the same action items as the portal so condition deadlines, CRM
+    activities and follow-ups are not duplicated or omitted from email.
+    """
     today = on_date or timezone.localdate()
     if not agent.email_reminders:
         return []
-    files = list(files_for_user(agent.user).filter(review_status='approved').prefetch_related('file_contacts'))
     events = []
-    if agent.notify_birthdays:
-        events.extend(_contact_birthdays_today(files, today))
-    if agent.notify_home_anniversaries:
-        events.extend(_home_anniversaries_today(files, today))
-    if agent.notify_msc_renewals and agent.msc_renewal_month == today.month \
-            and agent.msc_renewal_day == today.day:
-        events.append(_event(
-            EVENT_MSC, today, f'{agent.full_name} — MSC renewal', 'MSC renewal date',
-        ))
+    for item in agent_action_items(agent, today=today, horizon_days=0):
+        if item['due_date'] != today:
+            continue
+        events.append({
+            'kind': item['kind'],
+            'kind_label': item['kind_label'],
+            'date': item['due_date'],
+            'title': item['title'],
+            'detail': item['detail'],
+            'url': item['url'],
+        })
     if agent.notify_work_anniversaries and _matches_today(agent.date_joined_cb, today):
         events.append(_event(
             EVENT_WORK_ANNIVERSARY, today,

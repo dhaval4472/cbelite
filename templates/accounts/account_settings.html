@@ -1,0 +1,80 @@
+{% extends 'base.html' %}
+{% block title %}Account setup — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'my_profile' %}">My Profile</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Account setup</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-3xl mx-auto">
+  <header class="mb-6">
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Account setup</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Add one contact email for verification and optionally connect Google. You can skip Google and keep signing in with your username and password.</p>
+  </header>
+
+  <section class="card overflow-hidden mb-5">
+    <div class="card-head"><div><h2 class="section-title">Email address</h2><p class="section-hint">Only an administrator can change a saved email. Verification is required before password-reset links can use it.</p></div>
+      {% if profile.user.email %}
+        {% if profile.user.email_verified %}<span class="badge badge-active">Verified</span>{% else %}<span class="badge badge-pending">Pending verification</span>{% endif %}
+      {% else %}<span class="badge badge-neutral">Not added</span>{% endif %}
+    </div>
+    <div class="card-body">
+      {% if profile.user.email %}
+        <p class="text-sm font-semibold break-all">{{ profile.user.email }}</p>
+        {% if profile.user.email_verified %}
+          <p class="field-hint mt-1">This address can receive password-reset links. Ask your administrator if it needs to change.</p>
+        {% else %}
+          <p class="field-hint mt-1">Check that inbox for the verification link. It can take a moment; check spam too.</p>
+          <form method="post" action="{% url 'my_profile_email_resend' %}" class="mt-3">{% csrf_token %}
+            <button type="submit" class="btn btn-secondary">Resend verification email</button>
+          </form>
+        {% endif %}
+      {% else %}
+        <p class="text-sm text-ink-2">You have not added an email. This is optional; your username and password still work.</p>
+        {% if email_form.errors %}<div class="notice notice-error mt-4" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">error</span><div>{% for field, errors in email_form.errors.items %}{% for error in errors %}<p>{{ error }}</p>{% endfor %}{% endfor %}</div></div>{% endif %}
+        <form method="post" action="{% url 'my_profile_email_add' %}" class="mt-4 space-y-4">
+          {% csrf_token %}
+          <div>
+            <label class="field-label" for="{{ email_form.email.id_for_label }}">Email address</label>
+            {{ email_form.email }}
+            <p class="field-hint">{{ email_form.email.help_text }}</p>
+            {% for error in email_form.email.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+          <div class="notice notice-info"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>You can save an email only once. Choose carefully; after saving, only an administrator can change it.</span></div>
+          <button type="submit" class="btn btn-primary">Save email and send verification</button>
+        </form>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card overflow-hidden mb-5">
+    <div class="card-head"><div><h2 class="section-title">Google</h2><p class="section-hint">Optional. Used only to display your own calendar and import contacts into your private CRM. Portal login remains username and password.</p></div>
+      {% if google_connection %}
+        <span class="badge {% if google_connection.is_connected %}badge-active{% elif google_connection.status == 'error' %}badge-pending{% else %}badge-neutral{% endif %}">{{ google_connection.get_status_display }}</span>
+      {% endif %}
+    </div>
+    <div class="card-body">
+      {% if not google_configured %}
+        <div class="notice notice-warn"><span class="material-symbols-outlined text-[18px] mt-0.5">key_off</span><span>Google connection is not configured by the brokerage yet. You can skip this step.</span></div>
+      {% elif google_connection and google_connection.is_connected %}
+        <p class="text-sm font-semibold">{{ google_connection.google_account_email|default:'Google account connected' }}</p>
+        <p class="field-hint mt-1">Your own calendar and contacts only. You can disconnect at any time.</p>
+        <div class="mt-4 flex flex-wrap gap-2">
+          <a href="{% url 'google_status' %}" class="btn btn-secondary">Manage Google connection</a>
+          <form method="post" action="{% url 'google_disconnect' %}">{% csrf_token %}<button type="submit" class="btn btn-secondary text-rose-700" data-confirm="Disconnect Google? Portal files, contacts and reminders are not changed.">Disconnect</button></form>
+        </div>
+      {% else %}
+        <p class="text-sm text-ink-2">No Google account is connected. This is optional and does not affect sign-in, files, contacts or reminders.</p>
+        <div class="mt-4 flex flex-wrap gap-2">
+          <a href="{% url 'google_connect' %}" class="btn btn-primary">Connect Google</a>
+          <a href="{% url 'my_profile' %}" class="btn btn-secondary">Not now</a>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <div class="flex justify-end">
+    <a href="{% url 'my_profile' %}" class="btn btn-secondary">Back to My Profile</a>
+  </div>
+</div>
+{% endblock %}

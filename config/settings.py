@@ -186,6 +186,9 @@ AGENT_INVITE_TIMEOUT_HOURS = int(os.environ.get('AGENT_INVITE_TIMEOUT_HOURS', '7
 AGENT_EMAIL_CHANGE_TIMEOUT_HOURS = int(
     os.environ.get('AGENT_EMAIL_CHANGE_TIMEOUT_HOURS', '48')
 )
+EMAIL_VERIFICATION_TIMEOUT_HOURS = int(
+    os.environ.get('EMAIL_VERIFICATION_TIMEOUT_HOURS', '48')
+)
 PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT', '7200'))
 PASSWORD_RESET_REQUEST_LIMIT = int(os.environ.get('PASSWORD_RESET_REQUEST_LIMIT', '5'))
 PASSWORD_RESET_REQUEST_WINDOW_MINUTES = int(
@@ -200,20 +203,11 @@ GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')
 GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get('GOOGLE_OAUTH_CLIENT_SECRET', '')
 GOOGLE_OAUTH_REDIRECT_URI = os.environ.get('GOOGLE_OAUTH_REDIRECT_URI', '')
 GOOGLE_CALENDAR_ID = os.environ.get('GOOGLE_CALENDAR_ID', 'primary')
-GOOGLE_SYNC_MIN_INTERVAL_SECONDS = int(
-    os.environ.get('GOOGLE_SYNC_MIN_INTERVAL_SECONDS', '30')
-)
 # Fernet key used to encrypt OAuth refresh tokens. Generate one with:
 #   .venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 # If omitted in development, a key is derived from SECRET_KEY. Set this in
 # production so rotating SECRET_KEY does not make stored tokens unreadable.
 GOOGLE_TOKEN_ENCRYPTION_KEY = os.environ.get('GOOGLE_TOKEN_ENCRYPTION_KEY', '')
-# Optional Workspace directory sync (needs a service account with domain-wide
-# delegation). Leave blank until Workspace admin access is confirmed.
-GOOGLE_WORKSPACE_SERVICE_ACCOUNT_FILE = os.environ.get(
-    'GOOGLE_WORKSPACE_SERVICE_ACCOUNT_FILE', ''
-)
-GOOGLE_WORKSPACE_ADMIN_EMAIL = os.environ.get('GOOGLE_WORKSPACE_ADMIN_EMAIL', '')
 
 if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', False)

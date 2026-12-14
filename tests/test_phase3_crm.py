@@ -4,7 +4,7 @@ from django.utils import timezone
 
 from contacts.models import Contact, FileContact
 from core.models import AuditLog
-from crm.models import CrmActivity, Lead
+from crm.models import CrmActivity, CrmContact, Lead
 from tests.helpers import create_admin, create_agent, create_file
 
 
@@ -15,19 +15,14 @@ class CrmTestBase(TestCase):
         self.other = create_agent('crm.other@cbelite.ca', 'Owen', 'Other')
         self.file = create_file(self.agent, '40 Pipeline Road')
         self.other_file = create_file(self.other, '50 Private Place')
-        self.contact = Contact.objects.create(
-            first_name='Client', last_name='Person',
-            email='client@example.ca', phone='204-555-0100',
+        self.contact = CrmContact.objects.create(
+            agent=self.agent, name='Client Person', email='client@example.ca',
+            phone='204-555-0100', classification='prospect',
         )
-        link = FileContact(file=self.file, contact=self.contact, role='buyer')
-        link.apply_snapshot()
-        link.save()
-        self.other_contact = Contact.objects.create(
-            first_name='Other', last_name='Person', email='other@example.ca',
+        self.other_contact = CrmContact.objects.create(
+            agent=self.other, name='Other Person', email='other@example.ca',
+            classification='prospect',
         )
-        other_link = FileContact(file=self.other_file, contact=self.other_contact, role='buyer')
-        other_link.apply_snapshot()
-        other_link.save()
 
     def lead_payload(self, **extra):
         payload = {
@@ -40,7 +35,7 @@ class CrmTestBase(TestCase):
             'value': '250000.00',
             'next_action': 'Call about listing',
             'next_action_date': timezone.localdate().isoformat(),
-            'contact': self.contact.pk,
+            'crm_contact': self.contact.pk,
             'file': self.file.pk,
             'notes': 'Private note that must not appear in the audit log.',
         }
@@ -49,6 +44,70 @@ class CrmTestBase(TestCase):
 
     def create_lead(self, **extra):
         return self.client.post('/crm/leads/add/', self.lead_payload(**extra))
+
+
+class CrmContactPrivacyTests(CrmTestBase):
+    def contact_payload(self, **extra):
+        payload = {
+            'name': 'Private Person',
+            'email': 'private@example.ca',
+            'phone': '204-555-0188',
+            'address': '10 Private Road',
+            'birthday': '1980-04-09',
+            'classification': 'database',
+            'database_level': 'A',
+            'role_tags': ['customer', 'lawyer'],
+            'last_contacted_at': '',
+            'next_follow_up_date': '',
+            'notes': 'Private note that must not enter the audit log.',
+        }
+        payload.update(extra)
+        return payload
+
+    def test_agent_can_create_search_and_filter_own_contacts(self):
+        self.client.force_login(self.agent.user)
+        response = self.client.post('/crm/contacts/add/', self.contact_payload())
+        contact = CrmContact.objects.get(agent=self.agent, name='Private Person')
+        self.assertRedirects(response, f'/crm/contacts/{contact.pk}/')
+        self.assertEqual(contact.database_level, 'A')
+        self.assertEqual(contact.role_tags, ['customer', 'lawyer'])
+        self.assertContains(self.client.get('/crm/contacts/'), 'Private Person')
+        self.assertContains(
+            self.client.get('/crm/contacts/?q=private&classification=database&level=A&tag=lawyer'),
+            'Private Person',
+        )
+        self.assertNotContains(
+            self.client.get('/crm/contacts/?tag=insurance'), 'Private Person',
+        )
+        self.assertTrue(AuditLog.objects.filter(action='CRM contact created').exists())
+        audit = AuditLog.objects.filter(action='CRM contact created').latest('pk')
+        self.assertNotIn('Private note', audit.summary)
+        self.assertNotIn('private@example.ca', audit.summary)
+
+    def test_database_contact_requires_a_level(self):
+        self.client.force_login(self.agent.user)
+        response = self.client.post('/crm/contacts/add/', self.contact_payload(
+            database_level='',
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Choose a level for a Database contact')
+        self.assertFalse(CrmContact.objects.filter(name='Private Person').exists())
+
+    def test_other_agent_and_admin_cannot_open_private_contact(self):
+        self.client.force_login(self.agent.user)
+        response = self.client.post('/crm/contacts/add/', self.contact_payload())
+        contact = CrmContact.objects.get(agent=self.agent, name='Private Person')
+        self.client.force_login(self.other.user)
+        self.assertEqual(self.client.get(f'/crm/contacts/{contact.pk}/').status_code, 404)
+        self.assertEqual(self.client.get(f'/crm/contacts/{contact.pk}/edit/').status_code, 404)
+        self.client.force_login(self.admin)
+        self.assertRedirects(
+            self.client.get('/crm/contacts/'), '/', fetch_redirect_response=False,
+        )
+        self.assertRedirects(
+            self.client.get(f'/crm/contacts/{contact.pk}/'), '/',
+            fetch_redirect_response=False,
+        )
 
 
 class LeadPrivacyTests(CrmTestBase):
@@ -69,7 +128,7 @@ class LeadPrivacyTests(CrmTestBase):
     def test_lead_cannot_link_another_agents_contact_or_file(self):
         self.client.force_login(self.agent.user)
         response = self.create_lead(
-            contact=self.other_contact.pk, file=self.other_file.pk,
+            crm_contact=self.other_contact.pk, file=self.other_file.pk,
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Select a valid choice')
@@ -180,7 +239,7 @@ class ActivityTimelineTests(CrmTestBase):
             'subject': 'Meeting',
             'due_date': '',
             'completed_on': '',
-            'contact': self.other_contact.pk,
+            'crm_contact': self.other_contact.pk,
             'file': self.other_file.pk,
             'notes': '',
         })

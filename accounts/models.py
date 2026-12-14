@@ -5,7 +5,10 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
+
+from accounts.username_utils import derive_username, normalize_username, username_error
 
 
 def hash_token(raw_token: str) -> str:
@@ -20,13 +23,36 @@ def hash_token(raw_token: str) -> str:
 class UserManager(BaseUserManager):
     use_in_migrations = True
 
-    def create_user(self, email, password=None, role='agent', **extra_fields):
-        if not email:
-            raise ValueError('An email address is required.')
+    def create_user(self, email=None, password=None, role='agent', username=None,
+                    **extra_fields):
         if role not in {'admin', 'agent'}:
             raise ValueError('Role must be admin or agent.')
-        email = self.normalize_email(email).strip().lower()
-        user = self.model(email=email, role=role, **extra_fields)
+        email = self.normalize_email(email).strip().lower() if email else None
+        if email == '':
+            email = None
+
+        username = normalize_username(username) if username else None
+        if role == 'agent':
+            if not username:
+                if not email:
+                    raise ValueError('A username is required for an agent account.')
+                used = set(
+                    self.model.objects.exclude(username__isnull=True).values_list(
+                        'username', flat=True,
+                    )
+                )
+                username = derive_username(email, None, used)
+            error = username_error(username)
+            if error:
+                raise ValueError(error)
+        else:
+            if not email:
+                raise ValueError('An email address is required for an administrator.')
+            username = None
+
+        user = self.model(
+            email=email, role=role, username=username, **extra_fields,
+        )
         user.set_password(password)
         user.save(using=self._db)
         return user
@@ -40,7 +66,17 @@ class UserManager(BaseUserManager):
 class User(AbstractBaseUser, PermissionsMixin):
     ROLE_CHOICES = [('admin', 'Admin'), ('agent', 'Agent')]
 
-    email = models.EmailField('email address', unique=True)
+    # Agents use username + password. Email is optional until the agent adds
+    # and verifies one; administrators keep email as their login identifier.
+    username = models.CharField(
+        max_length=30, null=True, blank=True,
+        help_text='Agent sign-in username. Administrators sign in with email.',
+    )
+    email = models.EmailField('email address', unique=True, null=True, blank=True)
+    email_verified_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text='Set when the agent (or an admin-initiated change) verifies the address.',
+    )
     # Names live on the account so admins (who have no AgentProfile) can show a
     # real name too. Agent accounts are backfilled from their profile.
     first_name = models.CharField(max_length=100, blank=True)
@@ -57,12 +93,31 @@ class User(AbstractBaseUser, PermissionsMixin):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                models.functions.Lower('email'), name='uniq_user_email_case_insensitive'
+                models.functions.Lower('email'),
+                condition=Q(email__isnull=False) & ~Q(email=''),
+                name='uniq_user_email_case_insensitive',
+            ),
+            models.UniqueConstraint(
+                models.functions.Lower('username'),
+                condition=Q(username__isnull=False) & ~Q(username=''),
+                name='uniq_user_username_case_insensitive',
             ),
         ]
 
     def __str__(self):
-        return self.email
+        return self.email or self.username or f'User {self.pk or "new"}'
+
+    @property
+    def email_verified(self):
+        return bool(self.email and self.email_verified_at)
+
+    def can_reset_password_by_email(self):
+        return self.role == 'agent' and self.email_verified
+
+    def login_identifier_label(self):
+        if self.role == 'admin':
+            return self.email
+        return self.username or self.email or f'User {self.pk}'
 
     @property
     def role_label(self):
@@ -84,7 +139,9 @@ class User(AbstractBaseUser, PermissionsMixin):
             return name
         # Never fall back to the email for an admin; the sidebar shows the role
         # underneath, so "Administrator" is a readable name until one is set.
-        return 'Administrator' if self.role == 'admin' else self.email
+        if self.role == 'admin':
+            return 'Administrator'
+        return self.username or self.email or f'Agent {self.pk or ""}'.strip()
 
     def get_short_name(self):
         if self.role == 'agent':
@@ -93,7 +150,9 @@ class User(AbstractBaseUser, PermissionsMixin):
                 return profile.first_name
         if self.first_name:
             return self.first_name
-        return 'Admin' if self.role == 'admin' else self.email.split('@')[0]
+        if self.role == 'admin':
+            return 'Admin'
+        return self.username or (self.email.split('@')[0] if self.email else 'Agent')
 
 
 class LoginAttempt(models.Model):
@@ -217,7 +276,7 @@ class EmailChangeRequest(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
         related_name='email_change_requests',
     )
-    old_email = models.EmailField()
+    old_email = models.EmailField(blank=True)
     new_email = models.EmailField()
     token_hash = models.CharField(max_length=64, unique=True)
     created_by = models.ForeignKey(
@@ -268,7 +327,7 @@ class EmailChangeRequest(models.Model):
         raw_token = secrets.token_urlsafe(32)
         request = cls.objects.create(
             user=user,
-            old_email=user.email,
+            old_email=user.email or '',
             new_email=new_email.strip().lower(),
             token_hash=hash_token(raw_token),
             created_by=actor,

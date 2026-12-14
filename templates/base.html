@@ -81,7 +81,10 @@
           <a href="{% url 'crm_home' %}" class="nav-link {% if request.resolver_match.url_name in 'crm_home,crm_lead_list,crm_lead_add,crm_lead_detail,crm_lead_edit,crm_activity_add,crm_activity_edit' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'crm_home,crm_lead_list,crm_lead_add,crm_lead_detail,crm_lead_edit,crm_activity_add,crm_activity_edit' %}aria-current="page"{% endif %}>
             <span class="material-symbols-outlined text-[20px]">handshake</span><span>CRM</span>
           </a>
-          <a href="{% url 'calendar_events' %}" class="nav-link {% if request.resolver_match.url_name in 'calendar_events,calendar_event_edit,google_status' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'calendar_events,calendar_event_edit,google_status' %}aria-current="page"{% endif %}>
+          <a href="{% url 'crm_contact_list' %}" class="nav-link {% if request.resolver_match.url_name in 'crm_contact_list,crm_contact_add,crm_contact_detail,crm_contact_edit,crm_google_import_start,crm_google_import_review' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'crm_contact_list,crm_contact_add,crm_contact_detail,crm_contact_edit,crm_google_import_start,crm_google_import_review' %}aria-current="page"{% endif %}>
+            <span class="material-symbols-outlined text-[20px]">contacts</span><span>CRM Contacts</span>
+          </a>
+          <a href="{% url 'calendar_events' %}" class="nav-link {% if request.resolver_match.url_name in 'calendar_events,google_status' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'calendar_events,google_status' %}aria-current="page"{% endif %}>
             <span class="material-symbols-outlined text-[20px]">calendar_month</span><span>Calendar</span>
           </a>
           {% if agent_profile_visible %}

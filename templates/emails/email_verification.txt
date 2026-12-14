@@ -1,0 +1,17 @@
+Hello {{ agent_name }},
+
+Verify the email address saved on your CB Elite agent account:
+
+  {{ email }}
+
+Open this one-time link to verify it:
+
+{{ url }}
+
+The link expires in about {{ timeout_hours }} hour(s). After verification, this
+address can receive password-reset links. Until then, ask your administrator if
+you need a password reset.
+
+If you did not add this address, contact your brokerage administrator.
+
+— {{ brokerage_name }}

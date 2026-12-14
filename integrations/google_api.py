@@ -12,17 +12,12 @@ SCOPES = [
     'openid',
     'https://www.googleapis.com/auth/userinfo.email',
     'https://www.googleapis.com/auth/contacts.readonly',
-    'https://www.googleapis.com/auth/contacts.other.readonly',
-    'https://www.googleapis.com/auth/calendar.events',
+    'https://www.googleapis.com/auth/calendar.readonly',
 ]
 
 
 class GoogleNotConfigured(Exception):
     """Raised when OAuth credentials are missing or unusable."""
-
-
-class SyncTokenExpired(Exception):
-    """Google rejected an incremental sync token; a full sync is required."""
 
 
 def google_configured() -> bool:
@@ -130,10 +125,8 @@ def _google_error_status(error):
     return getattr(response, 'status', None)
 
 
-def fetch_google_contacts(credentials, sync_token=''):
-    """Return ``(people, next_sync_token)`` from the People API."""
-    from googleapiclient.errors import HttpError
-
+def fetch_google_contacts(credentials):
+    """Return the agent's saved Google Contacts as People API resources."""
     service = _build('people', 'v1', credentials)
     params = {
         'resourceName': 'people/me',
@@ -141,90 +134,38 @@ def fetch_google_contacts(credentials, sync_token=''):
         'personFields': (
             'names,emailAddresses,phoneNumbers,birthdays,addresses,organizations,metadata'
         ),
-        'requestSyncToken': True,
     }
-    if sync_token:
-        params['syncToken'] = sync_token
     people = []
-    next_token = ''
     while True:
-        try:
-            result = service.people().connections().list(**params).execute()
-        except HttpError as error:
-            if _google_error_status(error) == 410:
-                raise SyncTokenExpired('Google Contacts sync token expired.') from error
-            raise
+        result = service.people().connections().list(**params).execute()
         people.extend(result.get('connections', []) or [])
-        page_token = result.get('nextPageToken')
-        if page_token:
-            params['pageToken'] = page_token
-            continue
-        next_token = result.get('nextSyncToken', '') or ''
-        break
-    return people, next_token
-
-
-def fetch_google_events(credentials, calendar_id='primary', sync_token=''):
-    """Return ``(events, next_sync_token)`` from Google Calendar."""
-    from googleapiclient.errors import HttpError
-
-    service = _build('calendar', 'v3', credentials)
-    params = {
-        'calendarId': calendar_id or 'primary',
-        'maxResults': 2500,
-        'singleEvents': True,
-        'showDeleted': True,
-    }
-    if sync_token:
-        params['syncToken'] = sync_token
-    events = []
-    next_token = ''
-    while True:
-        try:
-            result = service.events().list(**params).execute()
-        except HttpError as error:
-            if _google_error_status(error) == 410:
-                raise SyncTokenExpired('Google Calendar sync token expired.') from error
-            raise
-        events.extend(result.get('items', []) or [])
-        page_token = result.get('nextPageToken')
-        if page_token:
-            params['pageToken'] = page_token
-            continue
-        next_token = result.get('nextSyncToken', '') or ''
-        break
-    return events, next_token
-
-
-def workspace_directory_users():
-    """Optional Workspace directory read via a delegated service account."""
-    if not (
-        settings.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_FILE
-        and settings.GOOGLE_WORKSPACE_ADMIN_EMAIL
-    ):
-        raise GoogleNotConfigured(
-            'Workspace directory sync is not configured. It needs a service '
-            'account with domain-wide delegation and a Workspace administrator email.'
-        )
-    try:
-        from google.oauth2 import service_account
-    except ImportError as error:
-        raise GoogleNotConfigured(
-            'The Google auth library is not installed. Install requirements.txt.'
-        ) from error
-    credentials = service_account.Credentials.from_service_account_file(
-        settings.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_FILE,
-        scopes=['https://www.googleapis.com/auth/admin.directory.user.readonly'],
-        subject=settings.GOOGLE_WORKSPACE_ADMIN_EMAIL,
-    )
-    service = _build('admin', 'directory_v1', credentials)
-    users = []
-    params = {'customer': 'my_customer', 'maxResults': 500, 'projection': 'full'}
-    while True:
-        result = service.users().list(**params).execute()
-        users.extend(result.get('users', []) or [])
         page_token = result.get('nextPageToken')
         if not page_token:
             break
         params['pageToken'] = page_token
-    return users
+    return people
+
+
+def fetch_calendar_events(credentials, calendar_id='primary', time_min=None,
+                          time_max=None):
+    """Read-only calendar events for the connected agent's own calendar."""
+    service = _build('calendar', 'v3', credentials)
+    params = {
+        'calendarId': calendar_id or 'primary',
+        'maxResults': 250,
+        'singleEvents': True,
+        'orderBy': 'startTime',
+    }
+    if time_min is not None:
+        params['timeMin'] = time_min.isoformat()
+    if time_max is not None:
+        params['timeMax'] = time_max.isoformat()
+    events = []
+    while True:
+        result = service.events().list(**params).execute()
+        events.extend(result.get('items', []) or [])
+        page_token = result.get('nextPageToken')
+        if not page_token:
+            break
+        params['pageToken'] = page_token
+    return events

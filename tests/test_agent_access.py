@@ -168,5 +168,5 @@ class AgentAccountAccessTests(TestCase):
         response = self.client.post('/agent-login/', {
             'email': 'agent@cbelite.ca', 'password': 'wrong',
         })
-        self.assertContains(response, 'Invalid email or password for this sign-in page.')
+        self.assertContains(response, 'Invalid username or password for this sign-in page.')
         self.assertNotIn('_auth_user_id', self.client.session)

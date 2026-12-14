@@ -9,7 +9,7 @@
 {% block content %}
 <header class="mb-6">
   <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ title }}</h1>
-  <p class="text-sm text-ink-2 mt-1.5">{% if agent %}{{ agent.full_name }} · {{ agent.user.email }}{% else %}Create an agent account and profile. The email address is the username.{% endif %}</p>
+  <p class="text-sm text-ink-2 mt-1.5">{% if agent %}{{ agent.full_name }} · {{ agent.user.username|default:agent.user.email }}{% else %}Create an agent account with a unique username and password. Email is optional.{% endif %}</p>
 </header>
 
 {% include 'components/error_summary.html' with form=profile_form %}
@@ -67,15 +67,26 @@
   </section>
 
   <section class="card overflow-hidden">
-    <div class="card-head bg-inset"><div><h2 class="section-title">Login</h2><p class="section-hint">Email is the username. The agent chooses their own password from a one-time invitation link.</p></div></div>
+    <div class="card-head bg-inset"><div><h2 class="section-title">Login</h2><p class="section-hint">Agents sign in with a unique username and password. Email is optional and separate from sign-in.</p></div></div>
     <div class="card-body">
       {% if account_form %}
         <div class="grid md:grid-cols-2 gap-x-6 gap-y-5">
-          <div class="md:col-span-2">{% include 'components/form_field.html' with field=account_form.email %}</div>
+          <div>{% include 'components/form_field.html' with field=account_form.username %}</div>
+          <div>{% include 'components/form_field.html' with field=account_form.email %}</div>
+          <div>
+            <label class="field-label" for="{{ account_form.password1.id_for_label }}">Password</label>
+            <div class="relative">
+              {{ account_form.password1 }}
+              <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-ink-2 hover:text-accent px-2 py-1" data-password-toggle aria-label="Show password">Show</button>
+            </div>
+            <p class="field-hint">{{ account_form.password1.help_text }}</p>
+            {% for error in account_form.password1.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+          <div>{% include 'components/form_field.html' with field=account_form.password2 %}</div>
         </div>
         <div class="notice notice-info mt-4">
-          <span class="material-symbols-outlined text-[18px] mt-0.5">outgoing_mail</span>
-          <span>A one-time <strong>Set your password</strong> link is emailed when the agent is saved as Active with login permission enabled. No password is set or emailed by the administrator.</span>
+          <span class="material-symbols-outlined text-[18px] mt-0.5">key</span>
+          <span>No automatic invitation or set-password email is sent. Give the username and password to the agent directly. The agent may add and verify an email later from <strong>My Profile → Account setup</strong>.</span>
         </div>
       {% else %}
         <div class="mb-5 p-4 border border-line rounded-md bg-inset flex flex-wrap items-center justify-between gap-3">
@@ -98,19 +109,45 @@
 
         <div class="grid lg:grid-cols-2 gap-5 border-t border-line pt-5">
           <div>
-            <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Login email</p>
-            <p class="text-sm font-semibold mt-1">{{ agent.user.email }}</p>
-            <p class="field-hint mt-1">Only an administrator can change the login email, and the new address must be verified before it activates.</p>
+            <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Username</p>
+            <p class="text-sm font-semibold mt-1 num">{{ agent.user.username|default:'Not set' }}</p>
+            <p class="field-hint mt-1">The agent uses this username at the agent sign-in page. Email remains an interim login option for existing accounts.</p>
+            <div class="mt-3">
+              <label class="field-label" for="id_username">Assign or confirm username</label>
+              <div class="flex flex-wrap gap-2">
+                <input type="text" name="username" id="id_username" form="agent-username-form" value="{{ username_form.username.value|default:agent.user.username }}"
+                       class="flex-1 min-w-[200px] h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink" autocomplete="off" placeholder="jordan.lee">
+                <button type="submit" form="agent-username-form" class="btn btn-secondary">Save username</button>
+              </div>
+              {% for error in username_form.username.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+            </div>
+          </div>
+
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Account email</p>
+            {% if agent.user.email %}
+              <p class="text-sm font-semibold mt-1 break-all">{{ agent.user.email }}</p>
+              {% if agent.user.email_verified %}
+                <span class="badge badge-active mt-1">Verified</span>
+              {% else %}
+                <span class="badge badge-pending mt-1">Pending verification</span>
+              {% endif %}
+              <p class="field-hint mt-1">Only an administrator can change this address. A new address must be verified before it can receive password-reset links.</p>
+            {% else %}
+              <p class="text-sm font-semibold mt-1">Not provided</p>
+              <span class="badge badge-neutral mt-1">Optional</span>
+              <p class="field-hint mt-1">The agent can add and verify one email from Account setup. No email is required to sign in.</p>
+            {% endif %}
 
             {% if latest_email_change and latest_email_change.status == 'pending' %}
               <div class="notice notice-warn mt-3">
                 <span class="material-symbols-outlined text-[18px] mt-0.5">mark_email_unread</span>
                 <div>
                   <p class="text-sm font-semibold">Awaiting verification: {{ latest_email_change.new_email }}</p>
-                  <p class="text-xs text-ink-2 mt-1">Sent {{ latest_email_change.created_at|date:'M j, Y g:i A' }} · expires {{ latest_email_change.expires_at|date:'M j, Y g:i A' }}. The current email keeps working until then.</p>
+                  <p class="text-xs text-ink-2 mt-1">Sent {{ latest_email_change.created_at|date:'M j, Y g:i A' }} · expires {{ latest_email_change.expires_at|date:'M j, Y g:i A' }}. The current state stays active until then.</p>
                   <div class="mt-2 flex flex-wrap gap-2">
                     <button type="submit" form="agent-email-resend-form" class="btn btn-secondary btn-sm">Resend verification</button>
-                    <button type="submit" form="agent-email-cancel-form" class="btn btn-secondary btn-sm text-rose-700" data-confirm="Cancel the pending login email change? The current email stays active.">Cancel request</button>
+                    <button type="submit" form="agent-email-cancel-form" class="btn btn-secondary btn-sm text-rose-700" data-confirm="Cancel the pending email change? The current email state stays active.">Cancel request</button>
                   </div>
                 </div>
               </div>
@@ -121,7 +158,7 @@
             {% endif %}
 
             <div class="mt-3">
-              <label class="field-label" for="id_new_email">Request a new login email</label>
+              <label class="field-label" for="id_new_email">Request a new email address</label>
               <div class="flex flex-wrap gap-2">
                 <input type="email" name="new_email" id="id_new_email" form="agent-email-change-form" value="{{ email_change_form.new_email.value|default:'' }}"
                        class="flex-1 min-w-[200px] h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none"
@@ -129,55 +166,29 @@
                 <button type="submit" form="agent-email-change-form" class="btn btn-secondary" {% if agent.status == 'moved' %}disabled{% endif %}>Send verification</button>
               </div>
               {% for error in email_change_form.new_email.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
-              <p class="field-hint mt-1">A verification link goes to the new address. Google imports can never change the login email.</p>
+              <p class="field-hint mt-1">Admin-only. A verification link goes to the new address; it cannot change the username or Google connection.</p>
             </div>
           </div>
+        </div>
 
-          <div>
-            <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Password</p>
-            <p class="text-sm font-semibold mt-1">Set by the agent</p>
-            <p class="field-hint mt-1">The stored password cannot be displayed or recovered. The administrator fallback below replaces it and revokes any live invitation.</p>
-
-            {% if latest_invite %}
-              <div class="mt-3 p-3 border border-line rounded-md bg-inset">
-                <p class="text-xs text-ink-2">Last invitation</p>
-                <p class="text-sm font-semibold mt-0.5">
-                  {{ latest_invite.get_status_display|default:latest_invite.status|capfirst }}
-                  <span class="font-normal text-ink-2">· {{ latest_invite.last_sent_at|date:'M j, Y g:i A' }}</span>
-                </p>
-                {% if latest_invite.status == 'pending' %}
-                  <p class="text-xs text-ink-2 mt-1">Expires {{ latest_invite.expires_at|date:'M j, Y g:i A' }}. A newer invitation replaces this link.</p>
-                {% endif %}
+        <div class="border-t border-line pt-5 mt-5">
+          <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Password</p>
+          <p class="text-sm font-semibold mt-1">Set by the administrator</p>
+          <p class="field-hint mt-1">The stored password cannot be displayed or recovered. This fallback replaces it immediately; share the new password with the agent.</p>
+          <details class="w-full sm:w-auto mt-3">
+            <summary class="btn btn-secondary btn-sm cursor-pointer list-none">Set new password<span class="material-symbols-outlined text-[16px]" data-details-chevron aria-hidden="true">expand_more</span></summary>
+            <div class="mt-3 p-4 border border-line rounded-md bg-inset grid sm:grid-cols-2 gap-4">
+              <div>
+                <label class="field-label" for="id_new_password1">New password</label>
+                <input type="password" name="password1" id="id_new_password1" form="password-replace-form" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" autocomplete="new-password">
+                <p class="field-hint">4–12 letters or numbers (pilot rule). Pending security review.</p>
               </div>
-            {% else %}
-              <p class="text-xs text-ink-3 mt-2">No invitation has been sent from this account yet.</p>
-            {% endif %}
-
-            <div class="mt-3 flex flex-wrap gap-2">
-              {% if agent.can_access_account %}
-                <button type="submit" form="agent-invite-resend-form" class="btn btn-primary btn-sm">
-                  <span class="material-symbols-outlined text-[16px]">outgoing_mail</span>
-                  {% if latest_invite and latest_invite.status == 'pending' %}Resend invitation{% else %}Send invitation{% endif %}
-                </button>
-              {% else %}
-                <button type="button" disabled class="btn btn-secondary btn-sm opacity-50 cursor-not-allowed" title="The agent must be Active with login permission enabled">Send invitation</button>
-              {% endif %}
-              <details class="w-full sm:w-auto">
-                <summary class="btn btn-secondary btn-sm cursor-pointer list-none">Set password instead<span class="material-symbols-outlined text-[16px]" data-details-chevron aria-hidden="true">expand_more</span></summary>
-                <div class="mt-3 p-4 border border-line rounded-md bg-inset grid sm:grid-cols-2 gap-4">
-                  <div>
-                    <label class="field-label" for="id_new_password1">New password</label>
-                    <input type="password" name="password1" id="id_new_password1" form="password-replace-form" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" autocomplete="new-password">
-                    <p class="field-hint">4–12 letters or numbers (pilot rule). Pending security review.</p>
-                  </div>
-                  <div><label class="field-label" for="id_new_password2">Confirm new password</label><input type="password" name="password2" id="id_new_password2" form="password-replace-form" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" autocomplete="new-password"></div>
-                  <div class="sm:col-span-2 flex justify-end">
-                    <button form="password-replace-form" type="submit" class="btn btn-primary btn-sm">Replace password</button>
-                  </div>
-                </div>
-              </details>
+              <div><label class="field-label" for="id_new_password2">Confirm new password</label><input type="password" name="password2" id="id_new_password2" form="password-replace-form" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" autocomplete="new-password"></div>
+              <div class="sm:col-span-2 flex justify-end">
+                <button form="password-replace-form" type="submit" class="btn btn-primary btn-sm">Replace password</button>
+              </div>
             </div>
-          </div>
+          </details>
         </div>
       {% endif %}
     </div>
@@ -511,7 +522,7 @@
 <form id="password-replace-form" method="post" action="{% url 'agent_set_password' pk=agent.pk %}" class="hidden">
   {% csrf_token %}
 </form>
-<form id="agent-invite-resend-form" method="post" action="{% url 'agent_invite_resend' pk=agent.pk %}">
+<form id="agent-username-form" method="post" action="{% url 'agent_username_change' pk=agent.pk %}">
   {% csrf_token %}
 </form>
 <form id="agent-email-change-form" method="post" action="{% url 'agent_email_change' pk=agent.pk %}">

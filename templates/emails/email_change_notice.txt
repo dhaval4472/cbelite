@@ -1,11 +1,11 @@
 Hello {{ agent_name }},
 
-The login email on your {{ brokerage_name }} agent account was changed:
+The email on your {{ brokerage_name }} agent account was changed:
 
   Old: {{ old_email }}
   New: {{ new_email }}
 
-Your password has not changed. Sign in with the new email address from now on.
+Your password has not changed. Your username and password are unchanged.
 
 If you did not expect this change, contact your brokerage administrator
 immediately.

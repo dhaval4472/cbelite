@@ -9,7 +9,7 @@ from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 
 from accounts.tokens import (
-    absolute_url, agent_invite_path, email_change_path, password_reset_path,
+    absolute_url, email_change_path, email_verification_path, password_reset_path,
 )
 
 
@@ -17,7 +17,7 @@ def _display_name(user):
     profile = getattr(user, 'agent_profile', None)
     if profile is not None and profile.full_name:
         return profile.full_name
-    return user.get_full_name() or user.email
+    return user.get_full_name() or user.username or user.email or 'Agent'
 
 
 def send_message(subject, template_base, context, to):
@@ -39,23 +39,6 @@ def send_message(subject, template_base, context, to):
     return 1
 
 
-def send_agent_invite(invite, raw_token, request=None):
-    user = invite.user
-    url = absolute_url(request, agent_invite_path(user, raw_token))
-    return send_message(
-        subject='Set your CB Elite portal password',
-        template_base='agent_invite',
-        to=invite.email,
-        context={
-            'agent_name': _display_name(user),
-            'email': invite.email,
-            'url': url,
-            'expires_at': invite.expires_at,
-            'brokerage_name': 'CB Elite Brokerage',
-        },
-    )
-
-
 def send_password_reset(user, token, request=None):
     url = absolute_url(request, password_reset_path(user, token))
     return send_message(
@@ -72,10 +55,26 @@ def send_password_reset(user, token, request=None):
     )
 
 
+def send_email_verification(user, token, request=None):
+    url = absolute_url(request, email_verification_path(user, token))
+    return send_message(
+        subject='Verify your CB Elite email address',
+        template_base='email_verification',
+        to=user.email,
+        context={
+            'agent_name': _display_name(user),
+            'email': user.email,
+            'url': url,
+            'timeout_hours': settings.EMAIL_VERIFICATION_TIMEOUT_HOURS,
+            'brokerage_name': 'CB Elite Brokerage',
+        },
+    )
+
+
 def send_email_change_verification(change_request, raw_token, request=None):
     url = absolute_url(request, email_change_path(change_request, raw_token))
     return send_message(
-        subject='Verify your new CB Elite login email',
+        subject='Verify your new CB Elite email address',
         template_base='email_change_verification',
         to=change_request.new_email,
         context={
@@ -90,13 +89,15 @@ def send_email_change_verification(change_request, raw_token, request=None):
 
 
 def send_email_change_notice(change_request, request=None):
-    """Tell the old address that a change was requested and verified.
+    """Tell the old address that a change was verified.
 
     This is a security notice only; it contains no link that can approve the
-    change.
+    change. An account with no previous email has nobody to notify.
     """
+    if not change_request.old_email:
+        return 0
     return send_message(
-        subject='Your CB Elite login email was changed',
+        subject='Your CB Elite email address was changed',
         template_base='email_change_notice',
         to=change_request.old_email,
         context={

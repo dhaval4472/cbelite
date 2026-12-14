@@ -34,12 +34,13 @@
     <form method="post" class="mt-6 space-y-5" data-login-form>
       {% csrf_token %}
       <div>
-        <label class="field-label" for="{{ form.email.id_for_label }}">Email</label>
+        <label class="field-label" for="{{ form.username.id_for_label }}">Username or email</label>
         <div class="relative">
-          <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px]">alternate_email</span>
-          {{ form.email }}
+          <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px]">badge</span>
+          {{ form.username }}
         </div>
-        {% for error in form.email.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        <p class="field-hint">Use the username your administrator gave you. Existing accounts can still use their email until a username is confirmed.</p>
+        {% for error in form.username.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
       </div>
       <div>
         <label class="field-label" for="{{ form.password.id_for_label }}">Password</label>
@@ -56,7 +57,7 @@
     <p class="mt-4 text-center text-xs">
       <a href="{% url 'agent_forgot_password' %}" class="font-semibold text-accent hover:underline">Forgot password?</a>
     </p>
-    <p class="mt-5 text-xs text-ink-3">Your account is created by your brokerage administrator. New agents receive a one-time email link to set their password.</p>
+    <p class="mt-5 text-xs text-ink-3">Your account is created by your brokerage administrator, who gives you the username and password directly. Email and Google connection are optional and can be added after sign-in.</p>
     <div class="mt-5 pt-5 border-t border-line text-center text-xs">
       <span class="text-ink-2">Brokerage administrator? </span><a href="{% url 'admin_login' %}" class="font-semibold text-accent hover:underline">Admin Sign In</a>
     </div>
