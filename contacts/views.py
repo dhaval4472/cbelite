@@ -55,7 +55,11 @@ def file_contact_add(request, pk):
     saved_contacts = list(Contact.objects.all())
     saved_contact_form.fields['source_contact'].widget.contact_details = {
         str(contact.pk): {
-            field: getattr(contact, field) for field in ContactFieldsForm.Meta.fields
+            field: (
+                getattr(contact, field).isoformat()
+                if field == 'dob' and getattr(contact, field) else getattr(contact, field)
+            )
+            for field in ContactFieldsForm.Meta.fields
         }
         for contact in saved_contacts
     }
@@ -137,8 +141,11 @@ def file_contact_edit(request, pk, fc_pk):
             setattr(link, f'snapshot_{field}', contact_form.cleaned_data[field])
         link.save()
         if scope == 'address_book':
+            old_dob = link.contact.dob
             for field in ContactFieldsForm.Meta.fields:
                 setattr(link.contact, field, contact_form.cleaned_data[field])
+            if link.contact.dob and link.contact.dob != old_dob:
+                link.contact.dob_year_known = True
             link.contact.save()
             explanation = 'Updated this file and the reusable address-book contact. Other file snapshots were left unchanged.'
         else:

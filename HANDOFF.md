@@ -1,13 +1,73 @@
 # CB Elite Brokerage Portal — final handoff
 
-Date: 2026-11-24
+Date: 2026-12-13
 
 ## Status
 
 The Django brokerage portal is implemented and locally verified. The Stitch export in
 `stitch_cb_elite_brokerage_portal/` remains the visual reference only. This workspace is a
 Django monolith at the repository root with the apps `core`, `accounts`, `agents`,
-`transactions`, `contacts` and `billing`.
+`transactions`, `contacts`, `billing`, `crm` and `integrations`.
+
+## Auth, reminders, private CRM and Google integration (2026-12-13)
+
+### Phase 1 — invitations and password lifecycle
+
+- Admins create an agent with an email and profile only. The account starts with an unusable
+  password and a one-time **Set your password** email link (`AgentInvite`, hashed token,
+  configurable expiry). Passwords are never chosen, emailed, logged or audited by the admin.
+- Resend invitation revokes older links and sends a new one. The admin **Set password instead**
+  fallback remains and revokes live invitations, clears login throttling and is audited.
+- **Forgot password** at `/agent-login/forgot-password/` uses Django auth tokens
+  (`default_token_generator`), a database-backed request rate limit and a generic response for
+  unknown emails. Reset completion revokes invitations and is audited.
+- Only admins can change an agent login email (`EmailChangeRequest`). The new address receives a
+  verification link; `User.email` is not touched until confirmation. Requests can be resent or
+  cancelled, expire safely and are audited. A closed (Moved) account cannot complete a change.
+- Email delivery uses console output locally and Google Workspace SMTP (or a relay) in production.
+  Templates live in `templates/emails/`.
+- `manage.py expire_account_links` marks abandoned invitations/email changes expired and audits
+  them.
+
+### Phase 2 — birthdays, home anniversaries and reminders
+
+- `Contact.dob` and `FileContact.snapshot_dob` store client birthdays; `dob_year_known` records
+  Google birthdays that only supplied a month/day. `AgentProfile.dob`, `date_joined_cb` and MSC
+  month/day remain the agent sources.
+- Home purchase anniversaries are derived from the buyer/dual file `possession_date` and its buyer
+  contacts; they are not duplicated into a second date field.
+- Agent home and admin Overview show a **This month** panel. Agents choose reminder categories in
+  **My Profile → Reminder preferences**; preferences never change access.
+- `manage.py send_daily_reminders` sends one digest per address/date (agent categories and an
+  optional `REMINDER_ADMIN_EMAIL` brokerage digest). `ReminderDispatch` prevents rerun spam.
+
+### Phase 3 — private CRM
+
+- New `crm` app with `Lead` (Active/Pending/Closed/Cancelled) and `CrmActivity` (call, email,
+  meeting, task, note). Every query is filtered by the signed-in agent; admin access to lead pages
+  is denied on the server.
+- Agent pipeline dashboard, overdue/upcoming activities and a lead timeline.
+- Admin **CRM Summary** reads only aggregate counts by status, agent and date range. It never
+  selects names, contacts, notes, values or activities.
+- Audit entries record changes and status transitions but never private CRM content. Imported
+  Google contacts are private to the importing agent in the CRM (`Contact.imported_by`).
+
+### Phase 4 — Google Contacts and two-way Calendar
+
+- New `integrations` app. Per-agent OAuth connects Google Contacts and Calendar. Refresh/access
+  tokens are Fernet-encrypted at rest; no token is rendered, logged or audited.
+- Contacts match by email, fill blank fields only and never change a login email. Google birthdays
+  without a year keep their month/day; an agent's own DOB is only filled when the year is known.
+- Calendar events are generated from agent birthdays/work anniversaries/MSC, contact birthdays,
+  home anniversaries, file close dates and open CRM activities. Google-created events are imported
+  privately, can be edited in the portal, and are mapped through `CalendarEventLink`.
+- **Portal wins** conflicts: the portal version is pushed to Google and the Google version is kept
+  in `CalendarConflict` for agent review. Google deletions are explicit cancellations and are not
+  silently recreated unless the portal source changes.
+- `manage.py sync_google_calendars` is the scheduled 10–15 minute polling job. Workspace directory
+  sync is optional via `manage.py sync_google_workspace` and a delegated service account.
+- Google Cloud setup, scopes, cron entries and environment variables are documented in
+  `README.md`.
 
 The portal is deployed at `/srv/cbelite` on the Oracle VM (systemd `cbelite`, Gunicorn,
 Nginx + Certbot on `168.138.77.25.sslip.io`). Releases run through `deploy/deploy.sh`.
@@ -42,7 +102,7 @@ Nginx + Certbot on `168.138.77.25.sslip.io`). Releases run through `deploy/deplo
 
 | Command | Result |
 | --- | --- |
-| `.venv/bin/python manage.py test -v 1` | `Ran 498 tests in 666.293s` — `OK`; `Found 498 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
+| `.venv/bin/python manage.py test -v 1` | `Ran 556 tests in 835.955s` — `OK`; `Found 556 test(s)`; system check clean. Three `UserWarning: Overriding setting DATABASES...` messages come from backup tests and are harmless. |
 | `.venv/bin/python manage.py check` | `System check identified no issues (0 silenced).` |
 | `.venv/bin/python manage.py makemigrations --check --dry-run` | `No changes detected`. |
 | `.venv/bin/python manage.py migrate --noinput` | Applied `company.0001`, `company.0002`, `transactions.0009`–`transactions.0015` to the local database. |

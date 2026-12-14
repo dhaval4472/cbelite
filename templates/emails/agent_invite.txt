@@ -1,0 +1,18 @@
+Hello {{ agent_name }},
+
+An administrator at {{ brokerage_name }} has created an agent account for you.
+
+Sign-in email: {{ email }}
+
+Set your password using this one-time link:
+
+{{ url }}
+
+The link expires {{ expires_at|date:"M j, Y g:i A" }}. If it expires, ask your
+administrator to resend the invitation. For your security, this link can be
+used only once. We never send passwords by email.
+
+If you were not expecting this message, please contact your brokerage
+administrator. No account changes were made by opening this email.
+
+— {{ brokerage_name }}

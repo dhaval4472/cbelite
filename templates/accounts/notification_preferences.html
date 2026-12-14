@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% block title %}Reminder preferences — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'my_profile' %}">My Profile</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Reminder preferences</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <header class="mb-6">
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Reminder preferences</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Choose which daily reminder emails you receive at <span class="font-semibold text-ink">{{ profile.user.email }}</span>. These settings never change your files or account access.</p>
+  </header>
+
+  {% include 'components/error_summary.html' with form=form %}
+
+  <form method="post" class="space-y-5">
+    {% csrf_token %}
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><div><h2 class="section-title">Daily email</h2><p class="section-hint">One digest is sent on days when something you selected falls due.</p></div></div>
+      <div class="card-body space-y-4">
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.email_reminders }}
+          <span><span class="text-sm font-semibold">{{ form.email_reminders.label }}</span><span class="block field-hint mt-0.5">Turn every reminder category off at once.</span></span>
+        </label>
+        <div class="border-t border-line pt-4 grid gap-4">
+          <label class="flex items-start gap-3 cursor-pointer">
+            {{ form.notify_birthdays }}
+            <span><span class="text-sm font-semibold">{{ form.notify_birthdays.label }}</span><span class="block field-hint mt-0.5">Birthdays entered on contacts attached to your files.</span></span>
+          </label>
+          <label class="flex items-start gap-3 cursor-pointer">
+            {{ form.notify_home_anniversaries }}
+            <span><span class="text-sm font-semibold">{{ form.notify_home_anniversaries.label }}</span><span class="block field-hint mt-0.5">The month and day of a buyer file's possession date.</span></span>
+          </label>
+          <label class="flex items-start gap-3 cursor-pointer">
+            {{ form.notify_msc_renewals }}
+            <span><span class="text-sm font-semibold">{{ form.notify_msc_renewals.label }}</span><span class="block field-hint mt-0.5">Your MSC renewal month and day from your profile.</span></span>
+          </label>
+          <label class="flex items-start gap-3 cursor-pointer">
+            {{ form.notify_work_anniversaries }}
+            <span><span class="text-sm font-semibold">{{ form.notify_work_anniversaries.label }}</span><span class="block field-hint mt-0.5">The month and day you joined CB Elite.</span></span>
+          </label>
+        </div>
+      </div>
+    </section>
+    <div class="flex justify-end gap-2">
+      <a href="{% url 'my_profile' %}" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-primary">Save preferences</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

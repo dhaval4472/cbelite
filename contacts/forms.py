@@ -14,6 +14,7 @@ class ContactFieldsForm(forms.ModelForm):
         fields = [
             'first_name', 'last_name', 'company', 'address', 'city',
             'country', 'province', 'postal_code', 'phone', 'mobile', 'email',
+            'dob',
         ]
         widgets = {
             field: forms.TextInput(attrs={'class': INPUT})
@@ -23,12 +24,28 @@ class ContactFieldsForm(forms.ModelForm):
             ]
         }
         widgets['company'] = forms.TextInput(attrs={'class': INPUT, 'data-company-field': 'true'})
+        widgets['dob'] = forms.DateInput(attrs={'class': INPUT, 'type': 'date'})
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['first_name'].label = 'First Name'
         self.fields['last_name'].label = 'Last Name'
         self.fields['email'].widget.input_type = 'email'
+        self.fields['dob'].label = 'Date of Birth'
+        self.fields['dob'].help_text = 'Optional. Used only for birthday reminders.'
+        self._original_dob = self.instance.dob if self.instance.pk else None
+
+    def save(self, commit=True):
+        contact = super().save(commit=False)
+        # A date newly entered by an administrator includes a real year. A
+        # month/day-only Google birthday keeps its placeholder year when an
+        # unrelated field is edited.
+        if contact.dob and contact.dob != self._original_dob:
+            contact.dob_year_known = True
+        if commit:
+            contact.save()
+            self.save_m2m()
+        return contact
 
 
 class RoleChoiceForm(forms.Form):

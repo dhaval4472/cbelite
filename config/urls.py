@@ -2,13 +2,23 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
-from accounts.views import AgentHomeView
+from accounts.views import (
+    AgentHomeView, agent_email_change_confirm, agent_invite_accept,
+)
 from core import views as core_views
 
 urlpatterns = [
     path('', core_views.home, name='home'),
     path('admin-login/', include('accounts.urls_admin_login')),
     path('agent-login/', include('accounts.urls_agent_login')),
+    path(
+        'agent-invite/<uidb64>/<token>/', agent_invite_accept,
+        name='agent_invite_accept',
+    ),
+    path(
+        'agent-email-change/<uidb64>/<token>/', agent_email_change_confirm,
+        name='agent_email_change_confirm',
+    ),
     path('logout/', core_views.logout_view, name='logout'),
     path('overview/', include('core.urls_overview')),
     path('reports/', include('core.urls_reports')),
@@ -24,6 +34,8 @@ urlpatterns = [
     path('my-home/', AgentHomeView.as_view(), name='agent_home'),
     path('my-files/', include('transactions.urls_agent')),
     path('my-profile/', include('accounts.urls_profile')),
+    path('crm/', include('crm.urls')),
+    path('integrations/', include('integrations.urls')),
     path('health/', core_views.health, name='health'),
 ]
 

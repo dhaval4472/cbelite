@@ -1,0 +1,14 @@
+{% extends 'auth_base.html' %}
+{% block title %}{{ title }} — CB Elite{% endblock %}
+{% block content %}
+<section class="card w-full max-w-lg mx-auto p-6 md:p-8 shadow-panel">
+  <span class="material-symbols-outlined text-[36px] text-amber-600" aria-hidden="true">link_off</span>
+  <h1 class="text-2xl font-semibold tracking-tight mt-3">{{ title }}</h1>
+  <p class="text-sm text-ink-2 mt-2 leading-6">{{ problem }}</p>
+  <div class="mt-6 flex flex-wrap gap-2">
+    <a href="{% url 'agent_login' %}" class="btn btn-primary">Agent sign in</a>
+    <a href="{% url 'agent_forgot_password' %}" class="btn btn-secondary">Request a new link</a>
+  </div>
+  <p class="mt-5 text-xs text-ink-3">No public registration. Accounts are created by the brokerage.</p>
+</section>
+{% endblock %}

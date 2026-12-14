@@ -1,6 +1,20 @@
+import hashlib
+import secrets
+from datetime import timedelta
+
+from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
 from django.utils import timezone
+
+
+def hash_token(raw_token: str) -> str:
+    """Return a stable digest for a one-time link token.
+
+    Only the digest is stored. The raw token travels in the emailed URL and is
+    never written to the database, an audit entry or a log line.
+    """
+    return hashlib.sha256(raw_token.encode('utf-8')).hexdigest()
 
 
 class UserManager(BaseUserManager):
@@ -93,6 +107,203 @@ class LoginAttempt(models.Model):
     class Meta:
         ordering = ['-created_at']
         indexes = [models.Index(fields=['email', 'created_at'])]
+
+    @classmethod
+    def prune(cls, cutoff):
+        cls.objects.filter(created_at__lt=cutoff).delete()
+
+
+class AgentInvite(models.Model):
+    """A one-time "set your password" link for an agent account.
+
+    The raw token is only ever sent by email. A SHA-256 digest is stored so a
+    database read cannot be turned into a working link. Invites are explicitly
+    revoked when an administrator resets a password, changes the login email or
+    closes the account.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='agent_invites',
+    )
+    email = models.EmailField(help_text='Login email at the time the invite was sent.')
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_sent_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    expired_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        indexes = [models.Index(fields=['user', 'created_at'])]
+
+    def __str__(self):
+        return f'Invite for {self.email} ({self.status})'
+
+    @property
+    def status(self):
+        if self.used_at:
+            return 'used'
+        if self.revoked_at:
+            return 'revoked'
+        if self.expired_at or self.expires_at <= timezone.now():
+            return 'expired'
+        return 'pending'
+
+    @property
+    def is_usable(self):
+        return (
+            self.used_at is None and self.revoked_at is None
+            and self.expired_at is None and self.expires_at > timezone.now()
+        )
+
+    def matches(self, raw_token: str) -> bool:
+        return bool(raw_token) and secrets.compare_digest(
+            self.token_hash, hash_token(raw_token),
+        )
+
+    @classmethod
+    def issue(cls, user, actor=None, ttl_hours=None):
+        """Create an invite and return ``(invite, raw_token)``.
+
+        The caller emails the raw token. Any existing pending invite is revoked
+        by the shared service helper so two links are never live at once.
+        """
+        from django.conf import settings as django_settings
+
+        hours = ttl_hours or django_settings.AGENT_INVITE_TIMEOUT_HOURS
+        raw_token = secrets.token_urlsafe(32)
+        invite = cls.objects.create(
+            user=user,
+            email=user.email,
+            token_hash=hash_token(raw_token),
+            created_by=actor,
+            last_sent_at=timezone.now(),
+            expires_at=timezone.now() + timedelta(hours=hours),
+        )
+        return invite, raw_token
+
+    def mark_used(self):
+        self.used_at = timezone.now()
+        self.save(update_fields=['used_at'])
+
+    def mark_expired(self):
+        if self.expired_at is not None:
+            return False
+        self.expired_at = timezone.now()
+        self.save(update_fields=['expired_at'])
+        return True
+
+    def revoke(self):
+        if self.revoked_at is None and self.used_at is None:
+            self.revoked_at = timezone.now()
+            self.save(update_fields=['revoked_at'])
+
+
+class EmailChangeRequest(models.Model):
+    """An administrator-initiated login-email change awaiting verification.
+
+    ``User.email`` is not touched until the link sent to the new address is
+    opened and confirmed. The old address stays usable in the meantime.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='email_change_requests',
+    )
+    old_email = models.EmailField()
+    new_email = models.EmailField()
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    verified_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    expired_at = models.DateTimeField(null=True, blank=True)
+    last_sent_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        indexes = [models.Index(fields=['user', 'created_at'])]
+
+    def __str__(self):
+        return f'{self.old_email} → {self.new_email} ({self.status})'
+
+    @property
+    def status(self):
+        if self.verified_at:
+            return 'verified'
+        if self.cancelled_at:
+            return 'cancelled'
+        if self.expired_at or self.expires_at <= timezone.now():
+            return 'expired'
+        return 'pending'
+
+    @property
+    def is_usable(self):
+        return (
+            self.verified_at is None and self.cancelled_at is None
+            and self.expired_at is None and self.expires_at > timezone.now()
+        )
+
+    def matches(self, raw_token: str) -> bool:
+        return bool(raw_token) and secrets.compare_digest(
+            self.token_hash, hash_token(raw_token),
+        )
+
+    @classmethod
+    def issue(cls, user, new_email, actor=None, ttl_hours=None):
+        from django.conf import settings as django_settings
+
+        hours = ttl_hours or django_settings.AGENT_EMAIL_CHANGE_TIMEOUT_HOURS
+        raw_token = secrets.token_urlsafe(32)
+        request = cls.objects.create(
+            user=user,
+            old_email=user.email,
+            new_email=new_email.strip().lower(),
+            token_hash=hash_token(raw_token),
+            created_by=actor,
+            expires_at=timezone.now() + timedelta(hours=hours),
+            last_sent_at=timezone.now(),
+        )
+        return request, raw_token
+
+    def mark_verified(self):
+        self.verified_at = timezone.now()
+        self.save(update_fields=['verified_at'])
+
+    def mark_expired(self):
+        if self.expired_at is not None:
+            return False
+        self.expired_at = timezone.now()
+        self.save(update_fields=['expired_at'])
+        return True
+
+    def cancel(self):
+        if self.cancelled_at is None and self.verified_at is None:
+            self.cancelled_at = timezone.now()
+            self.save(update_fields=['cancelled_at'])
+
+
+class PasswordResetRequest(models.Model):
+    """Rate-limit record for unauthenticated password-reset requests."""
+
+    email_hash = models.CharField(max_length=64)
+    ip_address = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['email_hash', 'created_at'])]
 
     @classmethod
     def prune(cls, cutoff):

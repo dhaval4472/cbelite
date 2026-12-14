@@ -27,6 +27,36 @@
   {% endfor %}
 </section>
 
+<section class="card mb-6" id="this-month">
+  <div class="card-head">
+    <div><h2 class="section-title">This month</h2><p class="section-hint">Agent birthdays, CB Elite anniversaries, MSC renewals and client home purchase anniversaries for {{ today|date:'F Y' }}.</p></div>
+    <span class="badge badge-neutral">{{ this_month_events|length }} event{{ this_month_events|length|pluralize }}</span>
+  </div>
+  <div class="card-body">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">Birthdays</p><p class="num text-xl font-semibold">{{ this_month_counts.birthday }}</p></div>
+      <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">Home anniversaries</p><p class="num text-xl font-semibold">{{ this_month_counts.home_anniversary }}</p></div>
+      <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">Work anniversaries</p><p class="num text-xl font-semibold">{{ this_month_counts.work_anniversary }}</p></div>
+      <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">MSC renewals</p><p class="num text-xl font-semibold">{{ this_month_counts.msc_renewal }}</p></div>
+    </div>
+    {% if this_month_events %}
+      <ul class="mt-4 divide-y divide-line">
+        {% for event in this_month_events|slice:':10' %}
+          <li class="py-2.5 first:pt-0 last:pb-0 flex items-start gap-3">
+            <span class="w-10 shrink-0 text-center"><span class="block text-[10px] uppercase tracking-wide text-ink-3">{{ event.date|date:'M' }}</span><span class="num text-lg font-semibold leading-none">{{ event.date|date:'j' }}</span></span>
+            <span class="min-w-0">
+              <span class="block text-sm font-semibold">{{ event.title }}</span>
+              <span class="block text-xs text-ink-2">{{ event.kind_label }}{% if event.detail %} · {{ event.detail }}{% endif %}</span>
+            </span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="field-hint mt-4">Nothing falls in this month.</p>
+    {% endif %}
+  </div>
+</section>
+
 <section class="card mb-6">
   <div class="card-head">
     <div><h2 class="section-title">Find a file</h2><p class="section-hint">Search by file number or property address.</p></div>

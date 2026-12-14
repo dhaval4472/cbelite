@@ -1,0 +1,85 @@
+{% extends 'base.html' %}
+{% block title %}Calendar — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Calendar</span>{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Calendar</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Portal milestones and your private Google Calendar events. Imported events remain visible only to you.</p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'google_status' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">link</span>Google sync</a>
+    {% if connection and connection.is_connected %}
+      <form method="post" action="{% url 'google_sync_now' %}">{% csrf_token %}<button type="submit" class="btn btn-primary">Sync now</button></form>
+    {% else %}
+      <a href="{% url 'google_connect' %}" class="btn btn-primary">Connect Google</a>
+    {% endif %}
+  </div>
+</header>
+
+{% if not connection or not connection.is_connected %}
+  <div class="notice notice-info mb-5">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">calendar_month</span>
+    <span>Connect Google to copy birthdays, home anniversaries, file milestones and CRM activities to your own calendar and import Google events here.</span>
+  </div>
+{% endif %}
+
+<section class="card overflow-hidden">
+  <div class="card-head">
+    <div><h2 class="section-title">Events</h2><p class="section-hint">Portal-generated milestones are read-only. Google-originated events can be edited or cancelled here.</p></div>
+    <span class="badge badge-neutral">{{ events|length }} shown</span>
+  </div>
+  {% if events %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[760px]">
+        <thead><tr><th>Date</th><th>Event</th><th>Source</th><th>Status</th><th class="text-right">Actions</th></tr></thead>
+        <tbody>
+          {% for event in events %}
+            <tr>
+              <td class="num whitespace-nowrap">
+                {% if event.all_day %}{{ event.start|date:'M j, Y' }}{% else %}{{ event.start|date:'M j, Y g:i A' }}{% endif %}
+              </td>
+              <td>
+                <p class="font-semibold">{{ event.title }}</p>
+                {% if event.location %}<p class="text-xs text-ink-2">{{ event.location }}</p>{% endif %}
+              </td>
+              <td>
+                {% if event.origin == 'google' %}
+                  <span class="badge badge-neutral">Google</span>
+                {% else %}
+                  <span class="badge badge-active">Portal</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if event.status == 'cancelled' %}<span class="badge badge-void">Cancelled</span>
+                {% else %}<span class="badge badge-neutral">{{ event.get_local_kind_display }}</span>{% endif %}
+              </td>
+              <td class="text-right">
+                {% if event.is_editable_in_portal %}
+                  <a href="{% url 'calendar_event_edit' pk=event.pk %}" class="text-xs font-semibold text-accent hover:underline">Edit</a>
+                  <form method="post" action="{% url 'calendar_event_cancel' pk=event.pk %}" class="inline" data-confirm="Cancel this event? The next sync removes it from Google and it is not recreated silently.">{% csrf_token %}
+                    <button type="submit" class="ml-2 text-xs font-semibold text-rose-700 hover:underline">Cancel</button>
+                  </form>
+                {% elif event.origin == 'google' %}
+                  <span class="text-[11px] text-ink-3">Cancelled</span>
+                {% else %}
+                  <span class="text-[11px] text-ink-3">Managed from source</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body">
+      {% include 'components/empty_state.html' with title='No events yet' description='Connect Google and run a sync, or add a CRM activity with a due date.' action_url='/crm/' action_label='Open CRM' %}
+    </div>
+  {% endif %}
+</section>
+
+<div class="notice notice-info mt-5">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
+  <span>Imported Google events are private to the connected agent. Administrators cannot open this calendar. Portal edits win conflicts, and Google deletions are treated as explicit cancellations.</span>
+</div>
+{% endblock %}

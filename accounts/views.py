@@ -2,15 +2,29 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, update_session_auth_hash
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.views.generic import ListView, TemplateView
 
 from accounts import throttling
+from accounts.emails import (
+    send_email_change_notice, send_email_change_verification, send_password_reset,
+)
 from accounts.forms import (
-    AdminAccountForm, AdminDetailsForm, AdminPasswordForm, ChangePasswordForm, LoginForm,
+    AdminAccountForm, AdminDetailsForm, AdminPasswordForm, ChangePasswordForm,
+    ForgotPasswordForm, LoginForm, NewPasswordForm,
 )
 from accounts.mixins import AgentRequiredMixin
-from accounts.models import User
+from accounts.models import AgentInvite, EmailChangeRequest, User, hash_token
+from accounts.services import (
+    agent_can_accept_invite, password_reset_allowed, record_password_reset_request,
+    revoke_outstanding_email_changes, revoke_outstanding_invites,
+)
+from accounts.tokens import (
+    decode_uid, password_reset_token, password_reset_token_valid,
+)
+from agents.forms import NotificationPreferencesForm
+from agents.reminders import month_event_counts, month_events
 from agents.services import ensure_cap_period, monthly_due_ledger
 from billing.services import cap_summary
 from core.mixins import AdminRequiredMixin
@@ -74,6 +88,302 @@ def agent_login(request):
     return _login_view(request, 'agent', 'accounts/login_agent.html')
 
 
+def _agent_from_uid(uidb64):
+    pk = decode_uid(uidb64)
+    if not pk:
+        return None
+    return User.objects.filter(pk=pk, role='agent').select_related(
+        'agent_profile',
+    ).first()
+
+
+def _find_invite(user, token):
+    if user is None or not token:
+        return None
+    return AgentInvite.objects.filter(
+        user=user, token_hash=hash_token(token),
+    ).select_related('user__agent_profile').first()
+
+
+def _invite_problem(user, invite):
+    """Return a short reason when an invite cannot be used, else ``None``."""
+    if user is None or invite is None:
+        return 'This invitation link is not valid.'
+    if invite.used_at:
+        return 'This invitation link has already been used. Sign in or reset your password.'
+    if invite.revoked_at:
+        return 'This invitation link was replaced or cancelled. Ask your administrator to resend it.'
+    if not invite.is_usable:
+        if invite.mark_expired():
+            AuditLog.record(
+                None, 'Agent invite expired', 'AgentProfile',
+                getattr(getattr(user, 'agent_profile', None), 'pk', ''),
+                f'Expired invitation link opened for {invite.email}; no password was set.',
+            )
+        return 'This invitation link has expired. Ask your administrator to resend it.'
+    if not agent_can_accept_invite(user):
+        return (
+            'This agent account is not active. Ask your administrator to enable '
+            'account access, then resend the invitation.'
+        )
+    return None
+
+
+def agent_invite_accept(request, uidb64, token):
+    """One-time invitation link: the agent chooses their first password."""
+    user = _agent_from_uid(uidb64)
+    invite = _find_invite(user, token)
+    problem = _invite_problem(user, invite)
+
+    if problem:
+        return render(request, 'accounts/account_link.html', {
+            'title': 'Set your password',
+            'problem': problem,
+            'link_state': 'invalid',
+        }, status=400 if user is None else 200)
+
+    form = NewPasswordForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        claimed = False
+        with transaction.atomic():
+            claimed = AgentInvite.objects.filter(
+                pk=invite.pk, used_at__isnull=True, revoked_at__isnull=True,
+                expired_at__isnull=True,
+            ).update(used_at=timezone.now()) == 1
+            if claimed:
+                user.set_password(form.cleaned_data['password1'])
+                user.save(update_fields=['password'])
+        if not claimed:
+            return render(request, 'accounts/account_link.html', {
+                'title': 'Set your password',
+                'problem': 'This invitation link has already been used. Sign in instead.',
+                'link_state': 'invalid',
+            })
+        invite.refresh_from_db()
+        revoke_outstanding_invites(user, actor=None, reason='invitation accepted')
+        throttling.clear_failures(user.email)
+        AuditLog.record(
+            None, 'Agent invite used', 'AgentProfile',
+            getattr(getattr(user, 'agent_profile', None), 'pk', ''),
+            f'{user.email} set an initial password from an invitation link; value not stored.',
+        )
+        messages.success(
+            request,
+            'Your password is set. Sign in with your email address and new password.',
+        )
+        return redirect('agent_login')
+
+    return render(request, 'accounts/agent_invite.html', {
+        'form': form,
+        'invite': invite,
+        'agent_name': user.get_full_name(),
+        'email': user.email,
+        'expires_at': invite.expires_at,
+    })
+
+
+def agent_forgot_password(request):
+    """Request a reset link without revealing whether the email exists."""
+    if request.user.is_authenticated and request.user.role == 'agent':
+        return redirect('agent_home')
+
+    form = ForgotPasswordForm(request.POST or None)
+    submitted = False
+    if request.method == 'POST' and form.is_valid():
+        email = form.cleaned_data['email']
+        ip_address = request.META.get('REMOTE_ADDR', '')
+        if not password_reset_allowed(email, ip_address):
+            form.add_error(
+                None,
+                'Too many password reset requests. Please wait before trying again.',
+            )
+        else:
+            record_password_reset_request(email, ip_address)
+            submitted = True
+            user = User.objects.filter(
+                email__iexact=email, role='agent',
+            ).select_related('agent_profile').first()
+            if user is not None and agent_can_accept_invite(user):
+                token = password_reset_token(user)
+                try:
+                    send_password_reset(user, token, request)
+                except Exception:
+                    AuditLog.record(
+                        None, 'Agent password reset email failed', 'AgentProfile',
+                        getattr(user.agent_profile, 'pk', ''),
+                        f'Reset email to {user.email} could not be sent; no token was stored.',
+                    )
+                else:
+                    AuditLog.record(
+                        None, 'Agent password reset requested', 'AgentProfile',
+                        getattr(user.agent_profile, 'pk', ''),
+                        f'Reset link sent to {user.email}; no password value was stored.',
+                    )
+
+    return render(request, 'accounts/password_reset_request.html', {
+        'form': form, 'submitted': submitted,
+    })
+
+
+def _valid_reset_user(uidb64, token):
+    user = _agent_from_uid(uidb64)
+    if user is None or not password_reset_token_valid(user, token):
+        return None
+    return user if agent_can_accept_invite(user) else None
+
+
+def agent_password_reset_confirm(request, uidb64, token):
+    user = _valid_reset_user(uidb64, token)
+    if user is None:
+        return render(request, 'accounts/account_link.html', {
+            'title': 'Reset your password',
+            'problem': (
+                'This password reset link is invalid or has expired. '
+                'Request a new link from the agent sign-in page.'
+            ),
+            'link_state': 'invalid',
+        })
+
+    form = NewPasswordForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        if not _valid_reset_user(uidb64, token):
+            return render(request, 'accounts/account_link.html', {
+                'title': 'Reset your password',
+                'problem': 'This password reset link is no longer valid. Request a new one.',
+                'link_state': 'invalid',
+            })
+        user.set_password(form.cleaned_data['password1'])
+        user.save(update_fields=['password'])
+        revoke_outstanding_invites(user, actor=None, reason='password reset')
+        throttling.clear_failures(user.email)
+        AuditLog.record(
+            None, 'Agent password reset completed', 'AgentProfile',
+            getattr(getattr(user, 'agent_profile', None), 'pk', ''),
+            f'{user.email} set a new password from a reset link; value not stored.',
+        )
+        messages.success(request, 'Your password has been reset. Sign in with the new password.')
+        return redirect('agent_login')
+
+    return render(request, 'accounts/password_reset_confirm.html', {
+        'form': form,
+        'email': user.email,
+    })
+
+
+def _find_email_change(user, token):
+    if user is None or not token:
+        return None
+    return EmailChangeRequest.objects.filter(
+        user=user, token_hash=hash_token(token),
+    ).first()
+
+
+def agent_email_change_confirm(request, uidb64, token):
+    """Public confirmation page reached from the email sent to the new address."""
+    user = _agent_from_uid(uidb64)
+    change = _find_email_change(user, token)
+
+    if user is None or change is None:
+        return render(request, 'accounts/account_link.html', {
+            'title': 'Verify your new login email',
+            'problem': 'This verification link is not valid.',
+            'link_state': 'invalid',
+        })
+    profile = getattr(user, 'agent_profile', None)
+    if profile is not None and profile.status == 'moved':
+        change.cancel()
+        AuditLog.record(
+            None, 'Agent email change cancelled', 'AgentProfile', profile.pk,
+            f'Verification for {change.new_email} refused because the account is closed; '
+            'login email unchanged.',
+        )
+        return render(request, 'accounts/account_link.html', {
+            'title': 'Verify your new login email',
+            'problem': 'This agent account is closed, so the login email cannot be changed.',
+            'link_state': 'invalid',
+        })
+    if change.verified_at:
+        return render(request, 'accounts/account_link.html', {
+            'title': 'Verify your new login email',
+            'problem': 'This email change has already been verified.',
+            'link_state': 'invalid',
+        })
+    if change.cancelled_at:
+        return render(request, 'accounts/account_link.html', {
+            'title': 'Verify your new login email',
+            'problem': 'This email change was cancelled. Ask your administrator to start again.',
+            'link_state': 'invalid',
+        })
+    if not change.is_usable:
+        if change.mark_expired():
+            AuditLog.record(
+                None, 'Agent email change expired', 'AgentProfile',
+                getattr(getattr(user, 'agent_profile', None), 'pk', ''),
+                f'Verification link for {change.new_email} expired; login email unchanged.',
+            )
+        return render(request, 'accounts/account_link.html', {
+            'title': 'Verify your new login email',
+            'problem': 'This verification link has expired. Ask your administrator to resend it.',
+            'link_state': 'invalid',
+        })
+
+    error = ''
+    if request.method == 'POST':
+        if user.email != change.old_email:
+            change.cancel()
+            error = 'The login email has already changed. Ask your administrator to start again.'
+        elif User.objects.filter(
+            email__iexact=change.new_email,
+        ).exclude(pk=user.pk).exists():
+            change.cancel()
+            AuditLog.record(
+                None, 'Agent email change cancelled', 'AgentProfile',
+                getattr(getattr(user, 'agent_profile', None), 'pk', ''),
+                f'{change.new_email} is used by another account; login email unchanged.',
+            )
+            error = 'That email address is now used by another account. Ask your administrator to choose another.'
+        else:
+            with transaction.atomic():
+                claimed = EmailChangeRequest.objects.filter(
+                    pk=change.pk, verified_at__isnull=True,
+                    cancelled_at__isnull=True, expired_at__isnull=True,
+                ).update(verified_at=timezone.now()) == 1
+                if claimed:
+                    user.email = change.new_email
+                    user.save(update_fields=['email'])
+            if not claimed:
+                return render(request, 'accounts/account_link.html', {
+                    'title': 'Verify your new login email',
+                    'problem': 'This verification link has already been used.',
+                    'link_state': 'invalid',
+                })
+            change.refresh_from_db()
+            revoke_outstanding_email_changes(
+                user, actor=None, reason='another request was verified',
+            )
+            revoke_outstanding_invites(user, actor=None, reason='login email changed')
+            AuditLog.record(
+                None, 'Agent email changed', 'AgentProfile',
+                getattr(getattr(user, 'agent_profile', None), 'pk', ''),
+                f'Login email changed from {change.old_email} to {change.new_email} after verification.',
+            )
+            try:
+                send_email_change_notice(change, request)
+            except Exception:
+                pass
+            messages.success(
+                request,
+                f'Your login email is now {change.new_email}. Sign in with the new address.',
+            )
+            return redirect('agent_login')
+
+    return render(request, 'accounts/email_change_confirm.html', {
+        'change': change,
+        'agent_name': user.get_full_name(),
+        'error': error,
+    })
+
+
 class AgentHomeView(AgentRequiredMixin, TemplateView):
     template_name = 'accounts/agent_home.html'
 
@@ -85,6 +395,9 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
         context['due_ledger'] = monthly_due_ledger(profile)
         context['file_count'] = files.count()
         context['recent_files'] = files.order_by('-created_at', '-pk')[:4]
+        events = month_events(self.request.user)
+        context['this_month_events'] = events
+        context['this_month_counts'] = month_event_counts(events)
         return context
 
 
@@ -152,6 +465,28 @@ def change_my_password(request):
     )
     messages.success(request, 'Your password has been changed.')
     return redirect('my_profile')
+
+
+def notification_preferences(request):
+    """An agent controls their own reminder emails. No admin data is exposed."""
+    if not request.user.is_authenticated:
+        return redirect('agent_login')
+    if request.user.role != 'agent':
+        return redirect('home')
+    profile = request.user.agent_profile
+    form = NotificationPreferencesForm(request.POST or None, instance=profile)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        AuditLog.record(
+            request.user, 'Reminder preferences updated', 'AgentProfile', profile.pk,
+            'Agent changed their own reminder email preferences.',
+        )
+        messages.success(request, 'Your reminder preferences have been saved.')
+        return redirect('notification_preferences')
+    return render(request, 'accounts/notification_preferences.html', {
+        'form': form,
+        'profile': profile,
+    })
 
 
 def _admin_login_redirect(request):

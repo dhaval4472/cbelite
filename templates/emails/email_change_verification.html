@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><body style="margin:0;background:#f5f7fb;font-family:Inter,Arial,sans-serif;color:#172033;">
+  <div style="max-width:560px;margin:0 auto;padding:32px 20px;">
+    <div style="background:#0f1d3a;color:#fff;padding:20px 24px;border-radius:10px 10px 0 0;">
+      <p style="margin:0;font-size:16px;font-weight:600;">CB Elite Brokerage</p>
+      <p style="margin:4px 0 0;font-size:12px;color:#cbd5e1;">Brokerage Portal</p>
+    </div>
+    <div style="background:#fff;padding:28px 24px;border-radius:0 0 10px 10px;border:1px solid #e2e8f0;border-top:0;">
+      <h1 style="margin:0 0 12px;font-size:22px;">Verify your new login email</h1>
+      <p style="margin:0 0 16px;line-height:1.6;">Hello {{ agent_name }}, an administrator at {{ brokerage_name }} asked to change the login email on your agent account.</p>
+      <table style="border-collapse:collapse;margin:0 0 20px;font-size:14px;">
+        <tr><td style="padding:4px 12px 4px 0;color:#475569;">From</td><td style="padding:4px 0;font-weight:600;">{{ old_email }}</td></tr>
+        <tr><td style="padding:4px 12px 4px 0;color:#475569;">To</td><td style="padding:4px 0;font-weight:600;">{{ new_email }}</td></tr>
+      </table>
+      <p style="margin:0 0 20px;">
+        <a href="{{ url }}" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px;">Verify new email</a>
+      </p>
+      <p style="margin:0;line-height:1.6;font-size:13px;color:#475569;">Your current login email keeps working until you confirm. This one-time link expires {{ expires_at|date:"M j, Y g:i A" }}. If you did not expect this change, do not open the link and contact your administrator.</p>
+    </div>
+  </div>
+</body></html>

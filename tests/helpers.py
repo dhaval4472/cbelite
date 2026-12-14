@@ -77,8 +77,6 @@ def agent_form_payload(email, first='New', last='Agent', plan='split', **extra):
     """Valid POST data for the admin add-agent form."""
     payload = {
         'email': email,
-        'password1': '1234',
-        'password2': '1234',
         'first_name': first,
         'last_name': last,
         'mls_id': 'MB-1234567',

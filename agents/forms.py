@@ -31,40 +31,21 @@ class PercentageInput(forms.NumberInput):
 
 
 class AgentAccountForm(forms.Form):
-    """Email is the username; the admin creates the initial password."""
+    """Email is the username. The agent chooses their own password by invite."""
 
     email = forms.EmailField(
         label='Email (used as username)',
         widget=forms.EmailInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'name@cbelite.ca'}),
-    )
-    password1 = forms.CharField(
-        label='Password',
-        strip=False,
-        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
-        help_text=(
-            f'Pilot rule set by the brokerage: {password_rule_text()}. '
-            'This rule is pending security review.'
-        ),
-    )
-    password2 = forms.CharField(
-        label='Confirm password',
-        strip=False,
-        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+        help_text='The agent receives a one-time link to set a password. Passwords are never set by email.',
     )
 
     def clean_email(self):
-        return self.cleaned_data['email'].strip().lower()
+        from accounts.models import User
 
-    def clean(self):
-        cleaned = super().clean()
-        p1, p2 = cleaned.get('password1'), cleaned.get('password2')
-        if p1 and p2 and p1 != p2:
-            self.add_error('password2', 'The passwords do not match.')
-        if p1:
-            error = password_rule_error(p1)
-            if error:
-                self.add_error('password1', error)
-        return cleaned
+        email = self.cleaned_data['email'].strip().lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise forms.ValidationError('An account already uses that email address.')
+        return email
 
 
 class SetAgentPasswordForm(forms.Form):
@@ -93,6 +74,32 @@ class SetAgentPasswordForm(forms.Form):
             if error:
                 self.add_error('password1', error)
         return cleaned
+
+
+class NotificationPreferencesForm(forms.ModelForm):
+    """Agent-controlled reminder settings. No brokerage or financial fields."""
+
+    class Meta:
+        model = AgentProfile
+        fields = [
+            'email_reminders', 'notify_birthdays',
+            'notify_home_anniversaries', 'notify_msc_renewals',
+            'notify_work_anniversaries',
+        ]
+        labels = {
+            'email_reminders': 'Send me daily reminder emails',
+            'notify_birthdays': 'Birthdays of contacts on my files',
+            'notify_home_anniversaries': 'Home purchase anniversaries on my files',
+            'notify_msc_renewals': 'My MSC renewal date',
+            'notify_work_anniversaries': 'My CB Elite work anniversary',
+        }
+        widgets = {
+            'email_reminders': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_birthdays': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_home_anniversaries': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_msc_renewals': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'notify_work_anniversaries': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+        }
 
 
 class AgentProfileForm(forms.ModelForm):

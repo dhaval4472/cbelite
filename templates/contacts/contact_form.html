@@ -66,6 +66,9 @@
           {% endif %}
         {% endfor %}
       </div>
+      {% if contact_form.instance.dob and not contact_form.instance.dob_year_known %}
+        <p class="px-5 pb-3 field-hint">Google supplied only the birthday month and day; the stored year (1900) is a placeholder and is not displayed to agents.</p>
+      {% endif %}
       <div class="px-5 pb-5 space-y-1">
         <p class="field-hint" data-brokerage-hint hidden>Enter the brokerage name first, then the contact details below.</p>
         <p class="field-hint">A company-only contact is valid — a personal first and last name is not required.</p>

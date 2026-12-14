@@ -1,0 +1,11 @@
+{% if scope == 'admin' %}CB Elite daily brokerage reminders{% else %}Your CB Elite reminders{% endif %} — {{ today|date:"F j, Y" }}
+
+Hello {{ recipient_name }},
+
+The following reminders fall today.
+
+{% for event in events %}- {{ event.kind_label }}: {{ event.title }}{% if event.detail %} ({{ event.detail }}){% endif %}
+{% endfor %}
+You are receiving this because {% if scope == 'admin' %}a brokerage administrator digest address is configured{% else %}you enabled reminder emails in your agent profile{% endif %}. Change your choices under My Profile → Reminder preferences.
+
+— CB Elite Brokerage

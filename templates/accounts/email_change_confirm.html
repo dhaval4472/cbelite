@@ -1,0 +1,30 @@
+{% extends 'auth_base.html' %}
+{% block title %}Verify your new login email — CB Elite{% endblock %}
+{% block content %}
+<section class="card w-full max-w-lg mx-auto p-6 md:p-8 shadow-panel">
+  <span class="material-symbols-outlined text-[36px] text-accent" aria-hidden="true">mark_email_read</span>
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight mt-3">Verify your new login email</h1>
+  <p class="text-sm text-ink-2 mt-2 leading-6">
+    {% if agent_name %}{{ agent_name }}, an{% else %}An{% endif %} administrator asked to change the CB Elite agent login email from
+    <span class="font-semibold text-ink">{{ change.old_email }}</span> to
+    <span class="font-semibold text-ink">{{ change.new_email }}</span>.
+  </p>
+
+  {% if error %}
+    <div class="notice notice-warn mt-5" role="alert">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+      <span>{{ error }}</span>
+    </div>
+  {% endif %}
+
+  <div class="mt-5 p-4 border border-line rounded-md bg-inset text-sm text-ink-2">
+    Your current login email keeps working until you confirm. This link expires {{ change.expires_at|date:'M j, Y g:i A' }} and works once.
+  </div>
+
+  <form method="post" class="mt-6 flex flex-wrap gap-2">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-primary">Verify and use new email</button>
+    <a href="{% url 'agent_login' %}" class="btn btn-secondary">Cancel</a>
+  </form>
+</section>
+{% endblock %}

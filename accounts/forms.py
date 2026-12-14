@@ -73,6 +73,76 @@ class ChangePasswordForm(forms.Form):
         return value
 
 
+class NewPasswordForm(forms.Form):
+    """Set a password from an emailed one-time link (invite or reset)."""
+
+    password1 = forms.CharField(
+        label='New password',
+        strip=False,
+        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+        help_text=f'{password_rule_text()}. Your password is never displayed or emailed.',
+    )
+    password2 = forms.CharField(
+        label='Confirm new password',
+        strip=False,
+        widget=forms.PasswordInput(attrs={'class': INPUT, 'autocomplete': 'new-password'}),
+    )
+
+    def clean_password1(self):
+        value = self.cleaned_data['password1']
+        error = password_rule_error(value)
+        if error:
+            raise forms.ValidationError(error)
+        return value
+
+    def clean_password2(self):
+        value = self.cleaned_data['password2']
+        first = self.cleaned_data.get('password1')
+        if first and value != first:
+            raise forms.ValidationError('The passwords do not match.')
+        return value
+
+
+class ForgotPasswordForm(forms.Form):
+    email = forms.EmailField(
+        label='Email',
+        widget=forms.EmailInput(attrs={
+            'class': INPUT, 'autocomplete': 'email',
+            'placeholder': 'name@cbelite.ca',
+        }),
+    )
+
+    def clean_email(self):
+        return self.cleaned_data['email'].strip().lower()
+
+
+class AgentEmailChangeForm(forms.Form):
+    """An administrator requests a new login email for an agent."""
+
+    new_email = forms.EmailField(
+        label='New login email',
+        widget=forms.EmailInput(attrs={
+            'class': FORM_INPUT, 'autocomplete': 'off',
+            'placeholder': 'name@cbelite.ca',
+        }),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_new_email(self):
+        email = self.cleaned_data['new_email'].strip().lower()
+        if self.user is not None and email == self.user.email:
+            raise forms.ValidationError('That is already the login email.')
+        duplicates = User.objects.filter(email__iexact=email)
+        if self.user is not None and self.user.pk:
+            duplicates = duplicates.exclude(pk=self.user.pk)
+        if duplicates.exists():
+            raise forms.ValidationError('Another account already uses that email address.')
+        return email
+
+
 class AdminAccountForm(forms.Form):
     """Create another administrator account.
 

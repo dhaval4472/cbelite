@@ -50,6 +50,17 @@ class AgentProfile(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(31)],
     )
 
+    # Reminder preferences. Only the agent can change these; they never grant
+    # access or alter brokerage data.
+    google_resource_name = models.CharField(max_length=255, blank=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+
+    email_reminders = models.BooleanField(default=True)
+    notify_birthdays = models.BooleanField(default=True)
+    notify_home_anniversaries = models.BooleanField(default=True)
+    notify_msc_renewals = models.BooleanField(default=True)
+    notify_work_anniversaries = models.BooleanField(default=True)
+
     plan = models.CharField(max_length=10, choices=PLAN_CHOICES, default='split')
     fixed_fee_cents = models.BigIntegerField(default=0)
     monthly_fee_cents = models.BigIntegerField(default=0)
@@ -103,6 +114,38 @@ class AgentProfile(models.Model):
                 raise ValidationError({
                     'msc_renewal_day': f'Enter a valid day (1–{last_day}) for month {self.msc_renewal_month}.'
                 })
+
+
+class ReminderDispatch(models.Model):
+    """One daily reminder email per address and scope, so reruns do not spam.
+
+    ``scope`` separates an agent's personal digest from the brokerage
+    administrator digest; the address is stored because a login email can change.
+    """
+
+    SCOPE_CHOICES = [('agent', 'Agent'), ('admin', 'Administrator digest')]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='reminder_dispatches',
+    )
+    email = models.EmailField()
+    sent_on = models.DateField()
+    scope = models.CharField(max_length=10, choices=SCOPE_CHOICES)
+    kinds = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-sent_on', '-pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['email', 'sent_on', 'scope'],
+                name='unique_reminder_dispatch_per_day',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.email} · {self.sent_on} · {self.scope}'
 
 
 class AgentMonthlyDue(models.Model):

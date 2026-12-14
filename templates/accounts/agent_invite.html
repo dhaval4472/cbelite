@@ -1,0 +1,42 @@
+{% extends 'auth_base.html' %}
+{% block title %}Set your password — CB Elite{% endblock %}
+{% block content %}
+<section class="card w-full max-w-lg mx-auto p-6 md:p-8 shadow-panel">
+  <div class="flex items-center gap-2 mb-5">
+    <div class="w-8 h-8 rounded-md bg-navy-900 text-white grid place-items-center text-xs font-bold">CB</div>
+    <div><p class="text-sm font-semibold">CB Elite</p><p class="text-[11px] text-ink-2">Brokerage Portal</p></div>
+  </div>
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Set your password</h1>
+  <p class="text-sm text-ink-2 mt-1.5">
+    Welcome{% if agent_name %}, {{ agent_name }}{% endif %}. Choose a password for <span class="font-semibold text-ink">{{ email }}</span>.
+  </p>
+  <p class="text-xs text-ink-3 mt-1">This one-time link expires {{ expires_at|date:'M j, Y g:i A' }}.</p>
+
+  {% if form.non_field_errors %}
+    <div class="notice notice-warn mt-5" role="alert">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+      <div>{% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}</div>
+    </div>
+  {% endif %}
+
+  <form method="post" class="mt-6 space-y-5">
+    {% csrf_token %}
+    <div>
+      <label class="field-label" for="{{ form.password1.id_for_label }}">New password</label>
+      <div class="relative">
+        {{ form.password1 }}
+        <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-ink-2 hover:text-accent px-2 py-1" data-password-toggle aria-label="Show password">Show</button>
+      </div>
+      <p class="field-hint">{{ form.password1.help_text }}</p>
+      {% for error in form.password1.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+    </div>
+    <div>
+      <label class="field-label" for="{{ form.password2.id_for_label }}">Confirm new password</label>
+      {{ form.password2 }}
+      {% for error in form.password2.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+    </div>
+    <button type="submit" class="btn btn-primary btn-block btn-lg">Set password</button>
+  </form>
+  <p class="mt-5 text-xs text-ink-3">Your password is never displayed, emailed or stored in readable form.</p>
+</section>
+{% endblock %}

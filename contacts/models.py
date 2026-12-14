@@ -18,6 +18,19 @@ class Contact(models.Model):
     phone = models.CharField(max_length=40, blank=True)
     mobile = models.CharField(max_length=40, blank=True)
     email = models.EmailField(blank=True)
+    dob = models.DateField('Date of Birth', null=True, blank=True)
+    dob_year_known = models.BooleanField(
+        default=True,
+        help_text='False when Google provided only the birthday month and day.',
+    )
+    google_resource_name = models.CharField(max_length=255, blank=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    # Set only for contacts first created by an agent's Google import. The CRM
+    # uses this to keep those private to that agent until they are attached to a file.
+    imported_by = models.ForeignKey(
+        'accounts.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='imported_contacts',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -37,6 +50,14 @@ class Contact(models.Model):
     @property
     def search_line(self):
         return f'{self.display_name} — {self.email or self.company or "no email"}'
+
+    @property
+    def birthday_display(self):
+        if self.dob is None:
+            return ''
+        if self.dob_year_known:
+            return f'{self.dob:%b} {self.dob.day}, {self.dob.year}'
+        return f'{self.dob:%b} {self.dob.day}'
 
     def clean(self):
         super().clean()
@@ -96,12 +117,13 @@ class FileContact(models.Model):
     snapshot_phone = models.CharField(max_length=40, blank=True)
     snapshot_mobile = models.CharField(max_length=40, blank=True)
     snapshot_email = models.EmailField(blank=True)
+    snapshot_dob = models.DateField('Date of Birth', null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     SNAPSHOT_FIELDS = (
         'first_name', 'last_name', 'company', 'address', 'city',
-        'country', 'province', 'postal_code', 'phone', 'mobile', 'email',
+        'country', 'province', 'postal_code', 'phone', 'mobile', 'email', 'dob',
     )
 
     class Meta:

@@ -1,0 +1,130 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}{{ lead.name }} — CRM{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'crm_home' %}">CRM</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'crm_lead_list' %}">Leads</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">{{ lead.name }}</span>
+{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-start justify-between gap-4 mb-6">
+  <div>
+    <div class="flex flex-wrap items-center gap-2">
+      <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ lead.name }}</h1>
+      <span class="badge {{ lead.status_badge_class }}">{{ lead.get_status_display }}</span>
+    </div>
+    <p class="text-sm text-ink-2 mt-1.5">{% if lead.company %}{{ lead.company }} · {% endif %}{{ lead.get_source_display }} · updated {{ lead.updated_at|date:'M j, Y g:i A' }}</p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'crm_lead_list' %}" class="btn btn-secondary">Back to leads</a>
+    <a href="{% url 'crm_activity_add' %}?lead={{ lead.pk }}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">event_note</span>Add Activity</a>
+    <a href="{% url 'crm_lead_edit' pk=lead.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Lead</a>
+  </div>
+</header>
+
+<div class="grid lg:grid-cols-3 gap-5">
+  <div class="lg:col-span-2 space-y-5">
+    <section class="card overflow-hidden">
+      <div class="card-head"><div><h2 class="section-title">Lead information</h2><p class="section-hint">Private to you; never shown in administrator CRM pages.</p></div></div>
+      <div class="card-body">
+        <dl class="grid md:grid-cols-2 gap-x-8">
+          <div class="detail-row"><dt>Email</dt><dd class="detail-value break-all">{{ lead.email|default:'—' }}</dd></div>
+          <div class="detail-row"><dt>Phone</dt><dd class="detail-value">{{ lead.phone|default:'—' }}</dd></div>
+          <div class="detail-row"><dt>Estimated value</dt><dd class="detail-value num">{{ lead.value_display }}</dd></div>
+          <div class="detail-row"><dt>Next action</dt><dd class="detail-value">{{ lead.next_action|default:'—' }}{% if lead.next_action_date %} · {{ lead.next_action_date|date:'M j, Y' }}{% endif %}</dd></div>
+          <div class="detail-row"><dt>Address-book contact</dt><dd class="detail-value">{% if lead.contact %}{{ lead.contact.display_name }}{% else %}—{% endif %}</dd></div>
+          <div class="detail-row"><dt>Linked file</dt><dd class="detail-value">{% if lead.file %}<a class="text-accent hover:underline" href="{% url 'agent_file_detail' pk=lead.file.pk %}">{{ lead.file.file_number }} — {{ lead.file.address }}</a>{% else %}—{% endif %}</dd></div>
+          <div class="detail-row"><dt>Created</dt><dd class="detail-value">{{ lead.created_at|date:'M j, Y g:i A' }}</dd></div>
+          <div class="detail-row"><dt>Status changed</dt><dd class="detail-value">{{ lead.status_changed_at|date:'M j, Y g:i A' }}</dd></div>
+        </dl>
+        {% if lead.notes %}
+          <div class="mt-5 border-t border-line pt-4">
+            <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Private notes</p>
+            <p class="text-sm mt-2 whitespace-pre-line">{{ lead.notes }}</p>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
+      <div class="card-head">
+        <div><h2 class="section-title">Activity timeline</h2><p class="section-hint">Calls, emails, meetings, tasks and notes in one place.</p></div>
+        <span class="badge badge-neutral">{{ activities|length }} item{{ activities|length|pluralize }}</span>
+      </div>
+      <div class="card-body space-y-5">
+        <div>
+          <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Open ({{ open_activities|length }})</p>
+          {% if open_activities %}
+            <ul class="divide-y divide-line">
+              {% for activity in open_activities %}
+                <li class="py-3 first:pt-0 last:pb-0">
+                  <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <p class="text-sm font-semibold">{{ activity.subject }}</p>
+                        <span class="inline-flex px-2 py-0.5 rounded bg-inset border border-line text-[11px] font-semibold text-ink-2">{{ activity.get_kind_display }}</span>
+                        {% if activity.is_overdue %}<span class="badge badge-pending">Overdue</span>{% endif %}
+                      </div>
+                      <p class="text-xs text-ink-2 mt-1">
+                        {% if activity.due_date %}Due {{ activity.due_date|date:'M j, Y' }}{% else %}No due date{% endif %}
+                        {% if activity.contact %} · {{ activity.contact.display_name }}{% endif %}
+                        {% if activity.file %} · {{ activity.file.file_number }}{% endif %}
+                      </p>
+                      {% if activity.notes %}<p class="text-xs text-ink-2 mt-2 whitespace-pre-line">{{ activity.notes }}</p>{% endif %}
+                    </div>
+                    <div class="flex flex-wrap gap-2 shrink-0">
+                      <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="btn btn-secondary btn-sm">Edit</a>
+                      <button type="submit" form="activity-complete-{{ activity.pk }}" class="btn btn-primary btn-sm">Complete</button>
+                    </div>
+                  </div>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="field-hint">No open activities. Add a call, meeting or follow-up.</p>
+          {% endif %}
+        </div>
+
+        <div class="border-t border-line pt-4">
+          <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Completed ({{ done_activities|length }})</p>
+          {% if done_activities %}
+            <ul class="divide-y divide-line">
+              {% for activity in done_activities %}
+                <li class="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="text-sm font-semibold">{{ activity.subject }}</p>
+                    <p class="text-xs text-ink-2">{{ activity.get_kind_display }} · completed {{ activity.completed_on|date:'M j, Y' }}</p>
+                  </div>
+                  <button type="submit" form="activity-reopen-{{ activity.pk }}" class="btn btn-secondary btn-sm shrink-0">Reopen</button>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="field-hint">Nothing completed yet.</p>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="space-y-5">
+    <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Next step</h2></div>
+      <div class="card-body">
+        <p class="text-sm font-semibold">{{ lead.next_action|default:'No next action set' }}</p>
+        <p class="text-xs text-ink-2 mt-1">{% if lead.next_action_date %}{{ lead.next_action_date|date:'M j, Y' }}{% else %}Add a date so it appears in your upcoming list.{% endif %}</p>
+        <a href="{% url 'crm_lead_edit' pk=lead.pk %}" class="btn btn-secondary btn-block mt-4">Update next action</a>
+      </div>
+    </section>
+    <div class="notice notice-info">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
+      <span>This record is visible only to you. Administrators receive counts, not this page.</span>
+    </div>
+  </div>
+</div>
+
+{% for activity in open_activities %}<form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}</form>{% endfor %}
+{% for activity in done_activities %}<form id="activity-reopen-{{ activity.pk }}" method="post" action="{% url 'crm_activity_reopen' pk=activity.pk %}">{% csrf_token %}</form>{% endfor %}
+{% endblock %}

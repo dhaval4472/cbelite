@@ -7,38 +7,20 @@ from tests.helpers import agent_form_payload, create_admin, create_agent
 
 
 class PasswordRuleTests(TestCase):
-    """The same rule applies when an admin creates or replaces a password."""
+    """Password rules apply when an agent sets or an admin replaces a password."""
 
     def setUp(self):
         self.admin = create_admin()
         self.client.force_login(self.admin)
 
-    def test_admin_can_create_an_agent_with_letters_and_numbers(self):
+    def test_admin_creates_an_agent_without_a_usable_password(self):
         response = self.client.post('/agents/add/', agent_form_payload(
-            email='mixed.rule@cbelite.ca', password1='ab12', password2='ab12',
+            email='invited@cbelite.ca',
         ))
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(User.objects.get(email='mixed.rule@cbelite.ca').check_password('ab12'))
-
-    def test_digits_only_and_letters_only_still_work(self):
-        for email, password in (
-            ('digits.rule@cbelite.ca', '1234'),
-            ('letters.rule@cbelite.ca', 'abcd'),
-        ):
-            with self.subTest(password=password):
-                response = self.client.post('/agents/add/', agent_form_payload(
-                    email=email, password1=password, password2=password,
-                ))
-                self.assertEqual(response.status_code, 302)
-
-    def test_symbols_and_wrong_lengths_are_rejected(self):
-        for password in ('abc', 'abcdefghijklm', 'ab 12', 'ab#12', 'päss'):
-            with self.subTest(password=password):
-                response = self.client.post('/agents/add/', agent_form_payload(
-                    email='bad.rule@cbelite.ca', password1=password, password2=password,
-                ))
-                self.assertEqual(response.status_code, 200)
-                self.assertContains(response, 'letters or numbers')
+        user = User.objects.get(email='invited@cbelite.ca')
+        self.assertFalse(user.has_usable_password())
+        self.assertTrue(user.agent_invites.filter(used_at__isnull=True).exists())
 
     def test_admin_password_replace_accepts_a_mixed_value(self):
         agent = create_agent('replace.mixed@cbelite.ca', password='1234')

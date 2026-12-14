@@ -8,6 +8,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 import os
+import sys
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
@@ -53,6 +54,8 @@ INSTALLED_APPS = [
     'transactions',
     'contacts',
     'billing',
+    'crm',
+    'integrations',
 ]
 
 MIDDLEWARE = [
@@ -151,6 +154,66 @@ AGENT_PASSWORD_MAX_LENGTH = int(os.environ.get(
 ))
 LOGIN_FAILURE_LIMIT = int(os.environ.get('LOGIN_FAILURE_LIMIT', '5'))
 LOGIN_LOCKOUT_MINUTES = int(os.environ.get('LOGIN_LOCKOUT_MINUTES', '15'))
+
+# -- Email delivery ---------------------------------------------------------
+# Local development prints messages to the console. Production should point at
+# the brokerage's Google Workspace mailbox (or an SMTP relay) through the
+# environment; credentials are never committed.
+EMAIL_BACKEND = os.environ.get(
+    'EMAIL_BACKEND',
+    'django.core.mail.backends.console.EmailBackend' if DEBUG
+    else 'django.core.mail.backends.smtp.EmailBackend',
+)
+if 'test' in sys.argv:
+    # Keep the test suite quiet and let tests inspect outbox mail.
+    EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
+EMAIL_HOST = os.environ.get('EMAIL_HOST', 'smtp.gmail.com')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS', True)
+EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', False)
+EMAIL_TIMEOUT = int(os.environ.get('EMAIL_TIMEOUT', '20'))
+DEFAULT_FROM_EMAIL = os.environ.get(
+    'DEFAULT_FROM_EMAIL', 'CB Elite Brokerage <no-reply@cbelite.ca>'
+)
+# Used when a message is generated outside a request (management commands).
+PORTAL_BASE_URL = os.environ.get('PORTAL_BASE_URL', 'http://127.0.0.1:8000').rstrip('/')
+
+# One-time link lifetimes. Password reset uses Django's token generator, whose
+# timeout comes from PASSWORD_RESET_TIMEOUT.
+AGENT_INVITE_TIMEOUT_HOURS = int(os.environ.get('AGENT_INVITE_TIMEOUT_HOURS', '72'))
+AGENT_EMAIL_CHANGE_TIMEOUT_HOURS = int(
+    os.environ.get('AGENT_EMAIL_CHANGE_TIMEOUT_HOURS', '48')
+)
+PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT', '7200'))
+PASSWORD_RESET_REQUEST_LIMIT = int(os.environ.get('PASSWORD_RESET_REQUEST_LIMIT', '5'))
+PASSWORD_RESET_REQUEST_WINDOW_MINUTES = int(
+    os.environ.get('PASSWORD_RESET_REQUEST_WINDOW_MINUTES', '60')
+)
+
+# -- Reminders and Google integration --------------------------------------
+REMINDER_FROM_EMAIL = os.environ.get('REMINDER_FROM_EMAIL', DEFAULT_FROM_EMAIL)
+REMINDER_ADMIN_EMAIL = os.environ.get('REMINDER_ADMIN_EMAIL', '')
+
+GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')
+GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get('GOOGLE_OAUTH_CLIENT_SECRET', '')
+GOOGLE_OAUTH_REDIRECT_URI = os.environ.get('GOOGLE_OAUTH_REDIRECT_URI', '')
+GOOGLE_CALENDAR_ID = os.environ.get('GOOGLE_CALENDAR_ID', 'primary')
+GOOGLE_SYNC_MIN_INTERVAL_SECONDS = int(
+    os.environ.get('GOOGLE_SYNC_MIN_INTERVAL_SECONDS', '30')
+)
+# Fernet key used to encrypt OAuth refresh tokens. Generate one with:
+#   .venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# If omitted in development, a key is derived from SECRET_KEY. Set this in
+# production so rotating SECRET_KEY does not make stored tokens unreadable.
+GOOGLE_TOKEN_ENCRYPTION_KEY = os.environ.get('GOOGLE_TOKEN_ENCRYPTION_KEY', '')
+# Optional Workspace directory sync (needs a service account with domain-wide
+# delegation). Leave blank until Workspace admin access is confirmed.
+GOOGLE_WORKSPACE_SERVICE_ACCOUNT_FILE = os.environ.get(
+    'GOOGLE_WORKSPACE_SERVICE_ACCOUNT_FILE', ''
+)
+GOOGLE_WORKSPACE_ADMIN_EMAIL = os.environ.get('GOOGLE_WORKSPACE_ADMIN_EMAIL', '')
 
 if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', False)

@@ -8,7 +8,8 @@
 
 ## Permissions
 - Two explicit roles: `admin` and `agent`. Separate login pages (`/admin-login/`, `/agent-login/`) with login throttling, CSRF and POST-only logout.
-- No public registration. Admins create agent accounts and set/replace passwords.
+- No public registration. Admins create agent accounts by email; the agent sets their own password from a one-time emailed invitation (`AgentInvite`). Admins may still replace a password as a fallback and revoke the invitation. Agents can request a reset link from the agent login page.
+- Only one-time token digests are stored. Invitation, reset, expiry, password-reset and verified email-change events are audited without tokens or passwords. Only admins can change an agent login email; the new address must verify it before `User.email` changes. Never log raw tokens or email links containing them.
 - Admins manage other administrator accounts from **Manage Admins**: create (first name, last name, email, password), edit name/email, replace the password, and disable/enable. Role is always `admin`. An administrator cannot disable their own account, and the last active administrator cannot be disabled. Administrator accounts are never hard-deleted; disabling blocks the login immediately and keeps the audit history.
 - Admins control each agent's profile visibility, working status and login permission. Only an **Active** agent with login permission enabled can authenticate or keep a session. **On Hold** blocks access while retaining admin visibility and previous files; returning On Hold → Active resets only `cap_accumulated_cents` to zero, never cap contribution history. **Moved** permanently closes that login and excludes the agent from new assignments while retaining all historical records for admins; create a new account if the person returns. Deleting an agent with history marks them Moved rather than erasing records; only a clean account may be hard-deleted.
 - Agents may access only their assigned files, contacts attached to those files, and billing for those files. Their home page shows a personalised welcome, monthly dues and recent assigned files. Admins may hide **My Profile** without disabling account access. Agents cannot change their own status; they may change only their own password (current password required; 4–12 letters or numbers).
@@ -24,6 +25,23 @@
 - Trust records: a trust entry counts towards the balance only when it has a **date and a non-zero amount**; an entry without a date stays visible but is not counted. A deposit or balance entry may hold a negative amount to record an administrator-entered adjustment, which needs a reason and shows as a debit. A **confirmed payout** is recorded on the file as a `TrustPayout` with the actual amount paid, a paid date and a free-text payee; it always posts a debit. Its amount is never derived from the expected or saved commission figures, and the expected payout / payout date fields do not record a payment. Current Trust, the Trust tab history and both trust reports come from the same `trust_transactions` source. Posted trust history — including posted payouts — is never edited or deleted in place; corrections require an auditable workflow (not yet defined). A **new** posted debit must never take a file's trust balance below zero; a balance that is already negative in existing data is preserved, shown and flagged for review and is never corrected automatically. Outside-brokerage records never post a trust debit automatically. The original single-record fields are preserved, not overwritten.
 - Commission payout workflow (Seller and Dual files only): Expected Total Commission is the sum of **both saved Billing sides incl. GST**. Current Trust is compared with it exactly. A shortfall locks the payout and shows the amount still needed; an excess locks the ordinary payout and may offer an administrator-confirmed seller's-lawyer payment (a prompt, not a legal rule); an exact match shows “Matched — Ready for payout review.” and needs an explicit **Begin Payout** action. `CommissionPayoutState` stores the expected total, outside-brokerage amount and trust at start; after starting, do not re-compare the reduced trust with the original expected. Pay the outside brokerage first, then transfer the remainder to the brokerage account; partial payments are allowed within the balance and remaining limits. Billing or posted trust changes after the start flag the payout for review; recalculation is allowed only when Current Trust equals the current expected total less the payments recorded since the start and no payment exceeds its limit. Only admins record trust entries or payouts; the system records money, it never sends it. The outside-brokerage amount comes from the non-represented Billing side incl. GST; an explicit `$0` means “No payment required” and a missing amount means “Not entered”.
 - Keep property cheque/deposit records, commission earnings, GST and payout amounts conceptually separate. A Payout Date does not record payment.
+
+## Reminders
+- Use the existing `AgentProfile.dob`, `date_joined_cb` and MSC renewal fields. Contact birthdays live on `Contact.dob`; file-contact snapshots keep their historical copy.
+- Home purchase anniversaries are derived from a Buyer/Dual file's `possession_date` and buyer contacts. Do not duplicate the date into another authoritative field.
+- Daily reminder emails are sent by `manage.py send_daily_reminders` (agent preferences + optional `REMINDER_ADMIN_EMAIL` digest). `ReminderDispatch` prevents duplicate sends for one address/date. `manage.py expire_account_links` records abandoned invitations and email changes.
+
+## Private CRM
+- The `crm` app is private to each agent. Every lead and activity query is filtered by `request.user.agent_profile`; enforce this on pages, POSTs, forms, exports and APIs. Hiding a link is not authorization.
+- Administrators may see only aggregate counts by status, agent and date range (`crm_admin_summary`). Never expose lead names, contacts, notes, values or activities to admin CRM pages.
+- `AuditLog` entries for CRM changes must not contain private lead/contact/activity content. Record status changes and generic "changed" events only.
+- Do not adopt `django-crm`; it brings separate users and contacts and would conflict with this portal.
+
+## Google integration
+- Per-agent Google OAuth lives in `integrations`. Refresh/access tokens are Fernet-encrypted at rest and must never be rendered, logged, audited or stored in plaintext.
+- Contacts imports fill blank contact/agent-profile fields only. Manual values always win. Google imports must never change a login email. Imported contacts are private to the importing agent in the CRM via `Contact.imported_by`.
+- Calendar sync is two-way: portal wins conflicts, the Google version is retained in the `CalendarConflict` review queue, and Google deletions are explicit cancellations that are not silently recreated. Imported events are private to the connected agent; administrators must not access them.
+- `manage.py sync_google_calendars` is the scheduled job (10–15 minutes). `manage.py sync_google_workspace` is optional and needs a delegated Workspace service account. Configure OAuth credentials in the environment; never commit them.
 
 ## Data and history
 - File numbers may be entered by an admin when a file is created, or allocated from the database-generated sequence (`CBE-000001`), never `max()+1`. They are unique, normalised to uppercase and immutable after creation; the sequence skips any number an admin already used.
@@ -44,6 +62,8 @@ npm install && npm run build:css
 ```
 Fictional demo data (never at startup): `.venv/bin/python manage.py demo_data --confirm`
 Backups: `.venv/bin/python manage.py backup_db` (uses SQLite's online backup API).
+Reminders and link expiry: `.venv/bin/python manage.py send_daily_reminders`, `.venv/bin/python manage.py expire_account_links`.
+Google sync: `.venv/bin/python manage.py sync_google_calendars` (scheduled every 10–15 minutes).
 
 ## Style and safety
 - Preserve form values and show field-level errors plus a readable error summary on validation failure.

@@ -1,0 +1,77 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}CRM leads — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'crm_home' %}">CRM</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Leads</span>
+{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My leads</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Only your own private leads are listed. Filters never widen access.</p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'crm_home' %}" class="btn btn-secondary">Pipeline</a>
+    <a href="{% url 'crm_lead_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">add</span>Add Lead</a>
+  </div>
+</header>
+
+<section class="card mb-5">
+  <div class="card-body">
+    <form method="get" class="flex flex-wrap items-end gap-3">
+      <div class="flex-1 min-w-[220px]">
+        <label class="field-label" for="q">Search leads</label>
+        <input type="search" name="q" id="q" value="{{ q }}" placeholder="Name or company" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+      </div>
+      <div>
+        <label class="field-label" for="status">Status</label>
+        <select name="status" id="status" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+          <option value="">All statuses</option>
+          {% for value, label in status_choices %}<option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-secondary">Filter</button>
+    </form>
+  </div>
+</section>
+
+<section class="card overflow-hidden">
+  <div class="card-head">
+    <div><h2 class="section-title">Leads</h2><p class="section-hint">Active {{ counts.active }} · Pending {{ counts.pending }} · Closed {{ counts.closed }} · Cancelled {{ counts.cancelled }}</p></div>
+    <span class="badge badge-neutral">{{ leads|length }} shown</span>
+  </div>
+  {% if leads %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[760px]">
+        <thead><tr><th>Lead</th><th>Status</th><th>Source</th><th>Next action</th><th class="text-right">Value</th><th>Updated</th><th></th></tr></thead>
+        <tbody>
+          {% for lead in leads %}
+            <tr>
+              <td>
+                <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="font-semibold text-accent hover:underline">{{ lead.name }}</a>
+                {% if lead.company %}<p class="text-xs text-ink-2">{{ lead.company }}</p>{% endif %}
+              </td>
+              <td><span class="badge {{ lead.status_badge_class }}">{{ lead.get_status_display }}</span></td>
+              <td class="text-xs">{{ lead.get_source_display }}</td>
+              <td class="text-xs">
+                {% if lead.next_action_date %}
+                  <span class="font-semibold">{{ lead.next_action|default:'Follow up' }}</span><br>{{ lead.next_action_date|date:'M j, Y' }}
+                {% else %}—{% endif %}
+              </td>
+              <td class="num text-right">{{ lead.value_display }}</td>
+              <td class="text-xs">{{ lead.updated_at|date:'M j, Y' }}</td>
+              <td class="text-right"><a href="{% url 'crm_lead_edit' pk=lead.pk %}" class="text-xs font-semibold text-accent hover:underline">Edit</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body">
+      {% include 'components/empty_state.html' with title='No matching leads' description='Add a lead or clear the filters.' action_url='/crm/leads/add/' action_label='Add Lead' %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

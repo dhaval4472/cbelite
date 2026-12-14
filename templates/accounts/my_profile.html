@@ -66,6 +66,17 @@
     </section>
 
     <section class="card overflow-hidden">
+      <div class="card-head"><h2 class="section-title">Reminders</h2></div>
+      <div class="card-body">
+        <p class="text-sm font-semibold">Birthdays, home anniversaries and MSC</p>
+        <p class="text-xs text-ink-2 mt-1">Choose which daily reminder emails you receive. You can turn all of them off without affecting account access.</p>
+        <a href="{% url 'notification_preferences' %}" class="btn btn-secondary btn-block mt-4">
+          <span class="material-symbols-outlined text-[18px]">notifications</span>Reminder preferences
+        </a>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden">
       <div class="card-head"><h2 class="section-title">Commission plan</h2></div>
       <div class="card-body">
         <p class="text-sm font-semibold">{% if profile.plan == 'fixed' %}Fixed{% else %}Split{% endif %}</p>

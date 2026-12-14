@@ -22,6 +22,7 @@
     {% if link.snapshot_phone %}<p><span class="material-symbols-outlined align-middle text-[14px] mr-1">call</span>{{ link.snapshot_phone }}</p>{% endif %}
     {% if link.snapshot_mobile %}<p><span class="material-symbols-outlined align-middle text-[14px] mr-1">smartphone</span>{{ link.snapshot_mobile }}</p>{% endif %}
     {% if link.snapshot_city %}<p><span class="material-symbols-outlined align-middle text-[14px] mr-1">location_on</span>{{ link.snapshot_city }}{% if link.snapshot_province %}, {{ link.snapshot_province }}{% endif %}</p>{% endif %}
+    {% if link.snapshot_dob %}<p><span class="material-symbols-outlined align-middle text-[14px] mr-1">cake</span>Birthday {{ link.snapshot_dob|date:'M j' }}</p>{% endif %}
     {% if not link.snapshot_email and not link.snapshot_phone and not link.snapshot_mobile and not link.snapshot_city %}
       <p class="text-ink-3 italic">No contact details entered</p>
     {% endif %}

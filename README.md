@@ -61,7 +61,19 @@ User.objects.create_user(email="admin2@example.com", password="<strong-password>
 
 ### Create a real agent
 
-Use **Manage Agents → Add Agent** in the dashboard. Enter the agent's email (username), first/last name and a 4–12 digit pilot password. The email becomes available immediately in file assignment dropdowns. An existing agent's password can be replaced from their edit page; current passwords are never displayed.
+Use **Manage Agents → Add Agent** in the dashboard. Enter the agent's email (username), first/last name and profile details. The administrator does **not** choose a password: an Active agent with login permission receives a one-time **Set your password** link by email. The account starts with an unusable password and becomes usable only after the agent chooses one. The email is available immediately in file assignment dropdowns.
+
+- **Resend invitation** on the Edit Agent page revokes the previous link and sends a fresh one.
+- The administrator fallback **Set password instead** still works; it replaces the password and revokes any live invitation.
+- The agent can use **Forgot password?** on `/agent-login/` to request a reset link.
+
+### Invitations, reset links and login-email changes
+
+- Invitation links expire after `AGENT_INVITE_TIMEOUT_HOURS` (default 72). Password-reset links use Django auth tokens and expire after `PASSWORD_RESET_TIMEOUT` (default 2 hours).
+- Only administrators can change an agent's login email. The new address receives a verification link; the old email keeps working until the agent confirms it. Requests can be resent or cancelled from the Edit Agent page.
+- Failed and successful invitation, expiry, reset and email-change events are written to `AuditLog` without tokens or passwords.
+- No public registration exists. Admins can still create administrator accounts with a directly set password under **Manage Admins**.
+- Local development uses the console email backend. Set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` and the Google Workspace SMTP values in `.env` for real delivery. Google Workspace usually requires an App Password (or an SMTP relay). Set SPF/DKIM before production.
 
 ### Agent access, status and home
 
@@ -74,6 +86,97 @@ An agent can sign in only when their status is **Active** and **Account access**
 Agents land on `/my-home/`, which welcomes them by name and shows outstanding/paid monthly dues, recent assigned files and quick links. Only administrators can change agent status. Agents can still change their own password with their current password.
 
 Set `TECH_ADMIN_ENABLED=true` in `.env` only if you need the technical `/django-admin/` interface; it is separate from the brokerage dashboard.
+
+## Birthdays, home anniversaries and reminders
+
+- Agent **date of birth**, **date joined CB Elite** and **MSC renewal month/day** are stored on `AgentProfile`. Contact birthdays are stored on `Contact` (and snapshotted onto file-contact rows).
+- **Home purchase anniversaries** are derived from a Buyer or Dual file's **Possession Date** and its buyer contacts. They are not a second copy of the date; changing the file updates the anniversary.
+- **This month** appears on the agent home and the administrator Overview with counts and dated events.
+- Each agent chooses reminder categories under **My Profile → Reminder preferences** (or the agent-home quick link). Turning reminders off never changes account access.
+- The daily job sends one digest per address per day:
+
+```bash
+.venv/bin/python manage.py send_daily_reminders
+.venv/bin/python manage.py send_daily_reminders --date 2026-12-13 --dry-run
+```
+
+Add a cron entry such as `10 7 * * * cd /srv/cbelite && .venv/bin/python manage.py send_daily_reminders`. Set `REMINDER_ADMIN_EMAIL` to receive the brokerage-wide digest (agent birthdays, work anniversaries, MSC renewals, client birthdays and home anniversaries). Leave it blank to send only agent digests.
+
+Expire old one-time links daily so the audit log records abandoned invitations and email changes:
+
+```bash
+.venv/bin/python manage.py expire_account_links
+```
+
+## Private CRM
+
+Every agent has a private lead pipeline at **CRM** in the sidebar:
+
+- **Lead:** name, company, email, phone, source, status (**Active**, **Pending**, **Closed**, **Cancelled**), estimated value, optional contact/file link, next action/date and private notes.
+- **Activity:** call, email, meeting, task or note with due and completed dates, linked to a lead, contact or file.
+- **Pipeline dashboard**, overdue/upcoming follow-ups and a lead activity timeline.
+- An agent can see and change only leads and activities assigned to them. Object-level checks run on every page and POST.
+- The admin **CRM Summary** page shows only aggregate counts by status, agent and date range. Administrators cannot open lead pages and the report never selects names, contacts, notes, values or activities.
+- Audit entries record that a lead or activity changed and status transitions, but never private names, notes, contacts or subjects.
+
+This is a focused module built on the existing portal users, contacts and files. The third-party `django-crm` package is deliberately not used because it brings its own users and contact model.
+
+## Google Contacts and Calendar
+
+Each agent connects their own Google account from **Calendar → Google sync**. The integration uses the official Google libraries (`google-api-python-client`, `google-auth`, `google-auth-oauthlib`, `google-auth-httplib2`) and encrypts refresh/access tokens at rest with `cryptography`.
+
+### Google Cloud setup
+
+1. Create a Google Cloud project and enable the **People API** and **Google Calendar API**.
+2. Configure an OAuth consent screen. Add the redirect URI `https://YOUR_DOMAIN/integrations/google/callback/` (and the local `http://127.0.0.1:8000/...` URI if developing).
+3. Create an OAuth client ID of type **Web application** and put its values in `.env`:
+
+```bash
+GOOGLE_OAUTH_CLIENT_ID=...
+GOOGLE_OAUTH_CLIENT_SECRET=...
+GOOGLE_OAUTH_REDIRECT_URI=https://YOUR_DOMAIN/integrations/google/callback/
+GOOGLE_CALENDAR_ID=primary
+# Generate once and keep stable:
+# .venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+GOOGLE_TOKEN_ENCRYPTION_KEY=...
+```
+
+If `GOOGLE_TOKEN_ENCRYPTION_KEY` is omitted in development, a key is derived from `SECRET_KEY`. Set a real key in production so rotating `SECRET_KEY` does not make stored tokens unreadable.
+
+### Contacts
+
+- Matches people by email and imports new contacts into the address book.
+- Fills **blank** contact and agent-profile fields only; manually entered values are never overwritten.
+- A birthday that Google supplies without a year is stored with a placeholder year and `dob_year_known=False`; it displays as month/day and is used for reminders. An agent's own date of birth is only filled when Google supplies a year.
+- Google imports can never change a login email. Only an administrator can do that, with verification.
+- Contacts first created by an agent's Google import are selectable in that agent's CRM but are not exposed to other agents.
+
+### Calendar (two-way)
+
+- Portal birthdays, home anniversaries, file close dates and open CRM activities become events in the connected agent's Google Calendar.
+- Google-created events are imported privately to that agent and can be edited or cancelled in the portal at **Calendar**.
+- **Portal wins** when both sides changed. The Google version is recorded in the **Conflict review queue**; the portal version is pushed back to Google.
+- A Google deletion is an explicit cancellation. It is not silently recreated unless the portal source itself changes.
+- Imported events remain private to the connected user. Administrators cannot open the calendar or conflict queue.
+
+Run the sync on a schedule (every 10–15 minutes is appropriate for this pilot):
+
+```bash
+*/15 * * * * cd /srv/cbelite && .venv/bin/python manage.py sync_google_calendars
+```
+
+Useful checks: `--dry-run`, `--full`, `--contacts-only` or `--calendar-only`. Google push notifications can replace polling later, but need a public HTTPS webhook and channel renewal.
+
+### Optional Workspace directory
+
+If Google Workspace administrator access and a service account with domain-wide delegation become available, set `GOOGLE_WORKSPACE_SERVICE_ACCOUNT_FILE` and `GOOGLE_WORKSPACE_ADMIN_EMAIL`. Then run:
+
+```bash
+.venv/bin/python manage.py sync_google_workspace --dry-run
+.venv/bin/python manage.py sync_google_workspace
+```
+
+This fills blank agent-profile fields from the company directory. It is not required for the per-agent Contacts/Calendar OAuth flow.
 
 ## Agent-created files
 
@@ -180,6 +283,11 @@ Copy `.env.example` to `.env`. Important settings:
 - `PORTAL_SHOW_WORKSPACE_TABS`, `PORTAL_SHOW_COMPANY_SETTINGS`, `PORTAL_SHOW_TASK_TEMPLATES` — held-back sections; all default to false, which hides the sidebar links and redirects direct URLs until set true.
 - `AGENT_PASSWORD_MIN_LENGTH`, `AGENT_PASSWORD_MAX_LENGTH` — pilot password rule (4–12 letters or numbers; needs security review). The older `..._DIGITS` names still work if the new ones are absent.
 - `LOGIN_FAILURE_LIMIT`, `LOGIN_LOCKOUT_MINUTES` — throttling.
+- `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL`, `PORTAL_BASE_URL` — invitation/reset/reminder delivery. Local defaults use the console backend; production should use Google Workspace SMTP or a relay.
+- `AGENT_INVITE_TIMEOUT_HOURS`, `AGENT_EMAIL_CHANGE_TIMEOUT_HOURS`, `PASSWORD_RESET_TIMEOUT`, `PASSWORD_RESET_REQUEST_LIMIT`, `PASSWORD_RESET_REQUEST_WINDOW_MINUTES` — one-time link lifetimes and reset-request throttling.
+- `REMINDER_FROM_EMAIL`, `REMINDER_ADMIN_EMAIL` — daily digest sender and optional brokerage-wide recipient.
+- `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `GOOGLE_CALENDAR_ID`, `GOOGLE_SYNC_MIN_INTERVAL_SECONDS`, `GOOGLE_TOKEN_ENCRYPTION_KEY` — per-agent Google Contacts/Calendar sync.
+- `GOOGLE_WORKSPACE_SERVICE_ACCOUNT_FILE`, `GOOGLE_WORKSPACE_ADMIN_EMAIL` — optional Workspace directory sync.
 - `SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SECURE_HSTS_SECONDS` — production HTTPS hardening.
 
 ## Business decisions still open
@@ -241,5 +349,8 @@ sudo /srv/cbelite/deploy/deploy.sh
 ## Limitations
 
 - Browser-based visual verification (desktop/mobile screenshots) was not available in this environment; responsive behaviour is implemented in templates/CSS but should be reviewed in a real browser before pilot use.
-- No payments, SMS or external accounting integrations.
+- No payments, SMS or accounting-system integrations. Google Contacts/Calendar is the only external data integration.
+- Google OAuth requires a Google Cloud project, consent screen and registered redirect URI. Google may require verification if users are outside the brokerage's Workspace domain.
+- Two-way calendar sync is polling-based. Google push notifications need a public HTTPS webhook and channel renewal and are not implemented yet.
+- Workspace directory sync needs a service account with domain-wide delegation; per-user Contacts OAuth works without it.
 - Final/posted financial results are deliberately unavailable until the broker confirms the policies listed above.

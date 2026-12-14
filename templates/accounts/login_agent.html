@@ -53,7 +53,10 @@
       </div>
       <button type="submit" class="btn btn-primary btn-block btn-lg" data-submit-button><span data-submit-label>Sign In</span></button>
     </form>
-    <p class="mt-5 text-xs text-ink-3">Your account is created by your brokerage administrator.</p>
+    <p class="mt-4 text-center text-xs">
+      <a href="{% url 'agent_forgot_password' %}" class="font-semibold text-accent hover:underline">Forgot password?</a>
+    </p>
+    <p class="mt-5 text-xs text-ink-3">Your account is created by your brokerage administrator. New agents receive a one-time email link to set their password.</p>
     <div class="mt-5 pt-5 border-t border-line text-center text-xs">
       <span class="text-ink-2">Brokerage administrator? </span><a href="{% url 'admin_login' %}" class="font-semibold text-accent hover:underline">Admin Sign In</a>
     </div>

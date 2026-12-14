@@ -222,13 +222,16 @@ class AgentCreationTests(TestCase):
         self.assertEqual(agent.postal_code, 'R3C 9Z9')
         self.assertContains(self.client.get(f'/agents/{agent.pk}/edit/'), 'R3C 9Z9')
 
-    def test_invalid_pilot_password_is_rejected(self):
+    def test_duplicate_login_email_is_rejected(self):
+        create_agent('taken@cbelite.ca', 'Taken', 'Agent')
         response = self.client.post('/agents/add/', agent_form_payload(
-            email='bad@cbelite.ca', password1='abc', password2='abc'
+            email='TAKEN@cbelite.ca', first='Duplicate', last='Agent',
         ))
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(AgentProfile.objects.filter(user__email='bad@cbelite.ca').exists())
-        self.assertContains(response, 'letters or numbers')
+        self.assertContains(response, 'already uses that email')
+        self.assertEqual(
+            AgentProfile.objects.filter(user__email='taken@cbelite.ca').count(), 1,
+        )
 
     def test_plan_change_creates_history_without_erasing_old_terms(self):
         from agents.services import ensure_initial_history

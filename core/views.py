@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.views.generic import TemplateView, View
 
 from agents.models import AgentProfile
+from agents.reminders import month_event_counts, month_events
 from contacts.models import Contact
 from core.mixins import AdminRequiredMixin
 from transactions.models import TransactionFile
@@ -119,6 +120,9 @@ class OverviewView(AdminRequiredMixin, TemplateView):
         context['total_files'] = files.count()
         context['today'] = timezone.localdate()
         context['recent_files'] = files.order_by('-created_at', '-pk')[:8]
+        events = month_events(self.request.user)
+        context['this_month_events'] = events
+        context['this_month_counts'] = month_event_counts(events)
         return context
 
 

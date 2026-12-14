@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}CRM Summary — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">CRM Summary</span>{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">CRM summary</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Aggregate lead counts by status, agent and period. Individual leads, contacts, notes and activities are not available to administrators.</p>
+  </div>
+</header>
+
+<section class="card mb-5">
+  <div class="card-body">
+    <form method="get" class="flex flex-wrap items-end gap-3">
+      <div>
+        <label class="field-label" for="start">From</label>
+        <input type="date" name="start" id="start" value="{{ start_value }}" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+      </div>
+      <div>
+        <label class="field-label" for="end">To</label>
+        <input type="date" name="end" id="end" value="{{ end_value }}" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+      </div>
+      <button type="submit" class="btn btn-secondary">Update report</button>
+    </form>
+    {% if date_error %}<p class="field-error mt-2" role="alert">{{ date_error }}</p>{% endif %}
+  </div>
+</section>
+
+<section class="grid grid-cols-2 xl:grid-cols-5 gap-3 mb-5" aria-label="CRM aggregate totals">
+  <div class="card p-4"><p class="text-xs text-ink-2">Leads created</p><p class="num text-3xl font-semibold mt-2">{{ grand_total }}</p></div>
+  {% for value, label in statuses %}
+    <div class="card p-4"><p class="text-xs text-ink-2">{{ label }}</p><p class="num text-3xl font-semibold mt-2">{{ totals|get_item:value }}</p></div>
+  {% endfor %}
+</section>
+
+<section class="card overflow-hidden">
+  <div class="card-head">
+    <div><h2 class="section-title">Leads by agent and status</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }}. Created date basis.</p></div>
+    <span class="badge badge-neutral">{{ rows|length }} agent{{ rows|length|pluralize }}</span>
+  </div>
+  {% if rows %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[640px]">
+        <thead>
+          <tr><th>Agent</th>{% for value, label in statuses %}<th class="text-right">{{ label }}</th>{% endfor %}<th class="text-right">Total</th></tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr>
+              <td class="font-semibold">{{ row.agent_name }}</td>
+              {% for value, label in statuses %}<td class="num text-right">{{ row.statuses|get_item:value }}</td>{% endfor %}
+              <td class="num text-right font-semibold">{{ row.total }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr class="bg-inset font-semibold">
+            <td>All agents</td>
+            {% for value, label in statuses %}<td class="num text-right">{{ totals|get_item:value }}</td>{% endfor %}
+            <td class="num text-right">{{ grand_total }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body"><p class="field-hint">No leads were created in this period.</p></div>
+  {% endif %}
+</section>
+
+<div class="notice notice-info mt-5">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">visibility_off</span>
+  <span>Privacy by design: this report reads only aggregate counts. It has no links to lead pages and never selects lead names, contacts, notes, values or activities.</span>
+</div>
+{% endblock %}
