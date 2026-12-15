@@ -145,14 +145,14 @@
     {% if due_ledger.rows %}
       <div class="hidden overflow-x-auto md:block">
         <table class="data-table min-w-[640px]">
-          <thead><tr><th>Month</th><th class="text-right">Due</th><th class="text-right">Paid</th><th class="text-right">Remaining</th><th>Status</th><th>Payments received</th></tr></thead>
+          <thead><tr><th>Month</th><th class="cell-amount">Due</th><th class="cell-amount">Paid</th><th class="cell-amount">Remaining</th><th>Status</th><th>Payments received</th></tr></thead>
           <tbody>
             {% for row in due_ledger.rows %}
               <tr>
                 <td class="font-semibold">{{ row.due.period|date:'F Y' }}</td>
-                <td class="num text-right">{{ row.amount|cad_amount }}</td>
-                <td class="num text-right">{{ row.paid|cad_amount }}</td>
-                <td class="num text-right font-semibold">{{ row.remaining|cad_amount }}</td>
+                <td class="cell-amount num">{{ row.amount|cad_amount }}</td>
+                <td class="cell-amount num">{{ row.paid|cad_amount }}</td>
+                <td class="cell-amount num font-semibold">{{ row.remaining|cad_amount }}</td>
                 <td>
                   {% if row.status == 'paid' %}
                     <span class="badge badge-active">Paid</span>

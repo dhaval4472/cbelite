@@ -437,7 +437,7 @@
     {% if trust_payouts %}
       <div class="hidden overflow-x-auto border-t border-line md:block">
         <table class="data-table min-w-[760px]">
-          <thead><tr><th>Type</th><th>Paid to</th><th>Date paid</th><th>Cheque date</th><th class="text-right">Amount</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
+          <thead><tr><th>Type</th><th>Paid to</th><th>Date paid</th><th>Cheque date</th><th class="cell-amount">Amount</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
           <tbody>
             {% for payout in trust_payouts %}
               <tr>
@@ -445,7 +445,7 @@
                 <td class="font-semibold">{{ payout.paid_to|default:'—' }}</td>
                 <td>{{ payout.date_paid|date:'M j, Y'|default:'Not entered' }}</td>
                 <td>{{ payout.cheque_date|date:'M j, Y'|default:'Not entered' }}</td>
-                <td class="num text-right font-semibold text-rose-700">{% if payout.amount_cents %}{{ payout.amount_cents|money }}{% else %}—{% endif %}</td>
+                <td class="cell-amount num font-semibold text-rose-700">{% if payout.amount_cents %}{{ payout.amount_cents|money }}{% else %}—{% endif %}</td>
                 <td>
                   {% if payout.is_posted %}<span class="badge badge-active">Counted — DR</span>
                   {% elif payout.amount_cents %}<span class="badge badge-neutral">Not counted yet</span>
@@ -762,7 +762,7 @@
     {% if trust_history_rows %}
       <div class="hidden overflow-x-auto md:block">
         <table class="data-table min-w-[980px]">
-          <thead><tr><th>Type</th><th>Received</th><th>Deposited / paid</th><th>Description</th><th class="text-right">Amount</th><th>Status</th><th class="text-right">Trust Balance</th><th class="text-right">Action</th></tr></thead>
+          <thead><tr><th>Type</th><th>Received</th><th>Deposited / paid</th><th>Description</th><th class="cell-amount">Amount</th><th>Status</th><th class="cell-amount">Trust Balance</th><th class="text-right">Action</th></tr></thead>
           <tbody>
             {% for row in trust_history_rows %}
               <tr>
@@ -780,12 +780,12 @@
                   {{ row.description|default:'—' }}
                   {% if row.reference %}<span class="block text-[11px] text-ink-3">{{ row.reference }}</span>{% endif %}
                 </td>
-                <td class="num text-right font-semibold {% if row.signed_cents < 0 %}text-rose-700{% endif %}">{{ row.signed_cents|money_signed }}</td>
+                <td class="cell-amount num font-semibold {% if row.signed_cents < 0 %}text-rose-700{% endif %}">{{ row.signed_cents|money_signed }}</td>
                 <td>
                   {% if row.posted %}<span class="badge badge-active">Counted</span>
                   {% else %}<span class="badge badge-neutral">Not counted yet</span>{% endif %}
                 </td>
-                <td class="num text-right font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">
+                <td class="cell-amount num font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">
                   {% if row.balance_cents is not None %}{{ row.balance_cents|money_signed }}{% else %}—{% endif %}
                 </td>
                 <td class="text-right whitespace-nowrap">
@@ -807,9 +807,9 @@
           <tfoot>
             <tr>
               <td colspan="4" class="font-semibold">Current Trust</td>
-              <td class="num text-right font-semibold"></td>
+              <td class="cell-amount num font-semibold"></td>
               <td></td>
-              <td class="num text-right font-bold {% if trust_current_cents < 0 %}text-rose-700{% endif %}">{{ trust_current_cents|money_signed }}</td>
+              <td class="cell-amount num font-bold {% if trust_current_cents < 0 %}text-rose-700{% endif %}">{{ trust_current_cents|money_signed }}</td>
               <td></td>
             </tr>
           </tfoot>

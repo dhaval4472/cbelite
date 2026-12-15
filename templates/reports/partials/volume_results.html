@@ -58,7 +58,7 @@
         </div>
         <div class="overflow-x-auto">
           <table class="data-table min-w-[760px]">
-            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Seller Name</th><th>List Date</th><th class="text-right">List Price</th></tr></thead>
+            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Seller Name</th><th>List Date</th><th class="cell-amount">List Price</th></tr></thead>
             <tbody>
               {% for row in report.active_rows %}
                 <tr>
@@ -67,13 +67,13 @@
                   <td class="font-medium">{{ row.address }}</td>
                   <td>{{ row.seller_name }}</td>
                   <td>{{ row.list_date|date:"M j, Y" }}</td>
-                  <td class="num text-right">{{ row.list_price_cents|money }}</td>
+                  <td class="cell-amount num">{{ row.list_price_cents|money }}</td>
                 </tr>
               {% empty %}
                 <tr><td colspan="6" class="text-center text-ink-3 py-6">No active listings for this period.</td></tr>
               {% endfor %}
             </tbody>
-            <tfoot><tr><td colspan="5" class="font-semibold">Listing Count</td><td class="num text-right font-semibold">{{ report.active_count }}</td></tr></tfoot>
+            <tfoot><tr><td colspan="5" class="font-semibold">Listing Count</td><td class="cell-amount num font-semibold">{{ report.active_count }}</td></tr></tfoot>
           </table>
         </div>
       </div>
@@ -85,7 +85,7 @@
         </div>
         <div class="overflow-x-auto">
           <table class="data-table min-w-[760px]">
-            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Pending Date</th><th class="text-right">Volume</th><th class="text-right">Commission</th></tr></thead>
+            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Pending Date</th><th class="cell-amount">Volume</th><th class="cell-amount">Commission</th></tr></thead>
             <tbody>
               {% for row in report.pending_rows %}
                 <tr>
@@ -93,14 +93,14 @@
                   <td>{{ row.type_label }}</td>
                   <td class="font-medium">{{ row.address }}</td>
                   <td>{{ row.date|date:"M j, Y" }}</td>
-                  <td class="num text-right">{{ row.volume_cents|money }}</td>
-                  <td class="num text-right">{{ row.commission_cents|money }}</td>
+                  <td class="cell-amount num">{{ row.volume_cents|money }}</td>
+                  <td class="cell-amount num">{{ row.commission_cents|money }}</td>
                 </tr>
               {% empty %}
                 <tr><td colspan="6" class="text-center text-ink-3 py-6">No pending sides for this period.</td></tr>
               {% endfor %}
             </tbody>
-            <tfoot><tr><td colspan="4" class="font-semibold">Total</td><td class="num text-right font-semibold">{{ report.pending_volume_cents|money }}</td><td class="num text-right font-semibold">{{ report.pending_commission_cents|money }}</td></tr></tfoot>
+            <tfoot><tr><td colspan="4" class="font-semibold">Total</td><td class="cell-amount num font-semibold">{{ report.pending_volume_cents|money }}</td><td class="cell-amount num font-semibold">{{ report.pending_commission_cents|money }}</td></tr></tfoot>
           </table>
         </div>
       </div>
@@ -112,7 +112,7 @@
         </div>
         <div class="overflow-x-auto">
           <table class="data-table min-w-[760px]">
-            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Close Date</th><th class="text-right">Volume</th><th class="text-right">Commission</th></tr></thead>
+            <thead><tr><th>Listing #</th><th>Type</th><th>Address</th><th>Close Date</th><th class="cell-amount">Volume</th><th class="cell-amount">Commission</th></tr></thead>
             <tbody>
               {% for row in report.closed_rows %}
                 <tr>
@@ -120,14 +120,14 @@
                   <td>{{ row.type_label }}</td>
                   <td class="font-medium">{{ row.address }}</td>
                   <td>{{ row.date|date:"M j, Y" }}</td>
-                  <td class="num text-right">{{ row.volume_cents|money }}</td>
-                  <td class="num text-right">{{ row.commission_cents|money }}</td>
+                  <td class="cell-amount num">{{ row.volume_cents|money }}</td>
+                  <td class="cell-amount num">{{ row.commission_cents|money }}</td>
                 </tr>
               {% empty %}
                 <tr><td colspan="6" class="text-center text-ink-3 py-6">No closed sides for this period.</td></tr>
               {% endfor %}
             </tbody>
-            <tfoot><tr><td colspan="4" class="font-semibold">Total</td><td class="num text-right font-semibold">{{ report.closed_volume_cents|money }}</td><td class="num text-right font-semibold">{{ report.closed_commission_cents|money }}</td></tr></tfoot>
+            <tfoot><tr><td colspan="4" class="font-semibold">Total</td><td class="cell-amount num font-semibold">{{ report.closed_volume_cents|money }}</td><td class="cell-amount num font-semibold">{{ report.closed_commission_cents|money }}</td></tr></tfoot>
           </table>
         </div>
       </div>

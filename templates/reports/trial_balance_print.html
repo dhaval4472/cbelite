@@ -62,7 +62,7 @@
       <tr>
         <th>Trade / File No.</th>
         <th>Property Address</th>
-        <th class="text-right">Trust Balance</th>
+        <th class="cell-amount">Trust Balance</th>
         <th class="text-right">Type</th>
       </tr>
     </thead>
@@ -73,7 +73,7 @@
           <td>
             {{ row.address }}{% if row.city %}, {{ row.city }}{% endif %}
           </td>
-          <td class="text-right num font-semibold whitespace-nowrap {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money_signed }}</td>
+          <td class="cell-amount num font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money_signed }}</td>
           <td class="text-right font-semibold">{{ row.balance_type }}</td>
         </tr>
       {% empty %}
@@ -85,7 +85,7 @@
     <tfoot>
       <tr class="bg-inset">
         <td colspan="2" class="font-semibold">Total{% if totals_differ %} (filtered){% endif %}</td>
-        <td class="text-right num font-bold whitespace-nowrap {% if displayed_total_cents < 0 %}text-rose-700{% endif %}">{{ displayed_total_cents|money }}</td>
+        <td class="cell-amount num font-bold {% if displayed_total_cents < 0 %}text-rose-700{% endif %}">{{ displayed_total_cents|money }}</td>
         <td class="text-right font-bold">{{ displayed_total_type }}</td>
       </tr>
     </tfoot>

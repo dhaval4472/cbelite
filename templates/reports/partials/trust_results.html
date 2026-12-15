@@ -54,12 +54,19 @@
           </header>
 
           <div class="hidden md:block overflow-x-auto">
-            <table class="data-table min-w-[640px]">
+            <table class="data-table min-w-[680px]">
+              <colgroup>
+                <col class="w-[21%]">
+                <col>
+                <col class="w-[14%]">
+                <col class="w-[14%]">
+                <col class="w-[18%]">
+              </colgroup>
               <thead>
                 <tr>
                   <th>Date</th><th>Particulars</th>
-                  <th class="text-right">DR</th><th class="text-right">CR</th>
-                  <th class="text-right">Trust Balance</th>
+                  <th class="cell-amount">DR</th><th class="cell-amount">CR</th>
+                  <th class="cell-amount">Trust Balance</th>
                 </tr>
               </thead>
               <tbody>
@@ -67,9 +74,9 @@
                   <tr>
                     <td class="num whitespace-nowrap">{{ row.date|date:"F j, Y" }}</td>
                     <td class="font-medium">{{ row.particulars }}</td>
-                    <td class="text-right num text-ink-3">{{ row.debit_cents|money }}</td>
-                    <td class="text-right num font-semibold text-emerald-700">{{ row.credit_cents|money }}</td>
-                    <td class="text-right num font-semibold">{{ row.balance_cents|money_signed }}</td>
+                    <td class="cell-amount num text-ink-3">{{ row.debit_cents|money }}</td>
+                    <td class="cell-amount num font-semibold text-emerald-700">{{ row.credit_cents|money }}</td>
+                    <td class="cell-amount num font-semibold">{{ row.balance_cents|money_signed }}</td>
                   </tr>
                 {% endfor %}
               </tbody>

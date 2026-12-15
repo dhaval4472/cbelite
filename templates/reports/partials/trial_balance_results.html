@@ -69,12 +69,19 @@
   {% if rows %}
     <div class="card overflow-hidden">
       <div class="hidden md:block overflow-x-auto">
-        <table class="data-table min-w-[720px]">
+        <table class="data-table min-w-[760px]">
+          <colgroup>
+            <col class="w-[18%]">
+            <col>
+            <col class="w-[19%]">
+            <col class="w-[10%]">
+            <col class="w-[13%]">
+          </colgroup>
           <thead>
             <tr>
               <th>Trade / File No.</th>
               <th>Property Address</th>
-              <th class="text-right">Trust Balance</th>
+              <th class="cell-amount">Trust Balance</th>
               <th class="text-right">Type</th>
               <th class="text-right">Action</th>
             </tr>
@@ -89,7 +96,7 @@
                     <span class="block text-[11px] text-ink-3">{{ row.city }}{% if row.city and row.postal_code %} · {% endif %}{{ row.postal_code }}</span>
                   {% endif %}
                 </td>
-                <td class="text-right num font-semibold whitespace-nowrap {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money_signed }}</td>
+                <td class="cell-amount num font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{{ row.balance_cents|money_signed }}</td>
                 <td class="text-right">
                   {% if row.balance_type == 'CR' %}<span class="badge badge-active">CR</span>
                   {% elif row.balance_type == 'DR' %}<span class="badge badge-void">DR</span>
@@ -106,7 +113,7 @@
               <td colspan="2" class="font-semibold">
                 Total{% if totals_differ %} (filtered){% endif %}
               </td>
-              <td class="text-right num font-bold whitespace-nowrap {% if displayed_total_cents < 0 %}text-rose-700{% endif %}">{{ displayed_total_cents|money }}</td>
+              <td class="cell-amount num font-bold {% if displayed_total_cents < 0 %}text-rose-700{% endif %}">{{ displayed_total_cents|money }}</td>
               <td class="text-right">
                 {% if displayed_total_type == 'CR' %}<span class="badge badge-active">CR</span>
                 {% elif displayed_total_type == 'DR' %}<span class="badge badge-void">DR</span>
