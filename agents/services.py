@@ -217,7 +217,10 @@ def agent_earnings_summary(agent: AgentProfile, today: date = None) -> dict:
     are complete, and refreshed whenever a billing draft is saved. Finalized
     files without figures are listed separately instead of inventing money.
     """
-    totals = agent.commission_records.aggregate(
+    valid_records = agent.commission_records.exclude(
+        transaction__status__in=['void', 'cancelled'],
+    )
+    totals = valid_records.aggregate(
         commission=Sum('commission_cents'),
         office_split=Sum('office_split_cents'),
         final_pay=Sum('final_pay_cents'),
@@ -229,7 +232,7 @@ def agent_earnings_summary(agent: AgentProfile, today: date = None) -> dict:
     deduction = totals['deduction'] or 0
     net_final_pay = final_pay - deduction
     side_labels = {'buyer': 'Buyer', 'seller': 'Seller'}
-    saved = list(agent.commission_records.select_related('transaction').all())
+    saved = list(valid_records.select_related('transaction').all())
     posted_file_ids = set(
         FileCapPosting.objects.filter(agent=agent).values_list('file_id', flat=True)
     )

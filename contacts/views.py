@@ -24,7 +24,11 @@ def _file_for_contact_management(request, pk):
         return None, redirect('admin_login')
     role = getattr(request.user, 'role', None)
     if role == 'admin':
-        return get_object_or_404(TransactionFile, pk=pk), None
+        file = get_object_or_404(TransactionFile, pk=pk)
+        if file.status == 'void':
+            messages.error(request, 'Voided files cannot be changed.')
+            return None, redirect('file_list')
+        return file, None
     if role == 'agent':
         file = get_object_or_404(files_for_user(request.user), pk=pk)
         return file, None
@@ -167,6 +171,9 @@ def file_contact_edit(request, pk, fc_pk):
     if not _require_admin(request):
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
+    if file.status == 'void':
+        messages.error(request, 'Voided files cannot be changed.')
+        return redirect('file_list')
     link = get_object_or_404(FileContact, pk=fc_pk, file=file)
 
     edit_form = FileContactEditForm(request.POST or None, initial={

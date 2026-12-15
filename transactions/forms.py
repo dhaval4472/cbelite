@@ -19,6 +19,26 @@ DATE = INPUT.replace('px-3', 'px-3') + ' date-input'
 TEXTAREA = 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
 
 
+class FileStatusReasonForm(forms.Form):
+    """Reason required when an administrator voids or cancels a file."""
+
+    reason = forms.CharField(
+        label='Reason',
+        max_length=1000,
+        required=False,
+        widget=forms.Textarea(attrs={
+            'class': TEXTAREA, 'rows': 3, 'autocomplete': 'off',
+            'placeholder': 'Explain why this file is being changed.',
+        }),
+    )
+
+    def clean_reason(self):
+        reason = (self.cleaned_data.get('reason') or '').strip()
+        if not reason:
+            raise forms.ValidationError('Enter a reason before continuing.')
+        return reason
+
+
 class AgentChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, obj):
         return obj.display_label  # "Full Name — Email"
@@ -112,6 +132,13 @@ class TransactionFileForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if 'dual_agent_mode' in self.fields:
             self.fields['dual_agent_mode'].required = False
+        if 'status' in self.fields:
+            # Void and Cancel are dedicated, reason-required actions, never
+            # silent choices in the general file form.
+            self.fields['status'].choices = [
+                choice for choice in TransactionFile.STATUS_CHOICES
+                if choice[0] not in {'void', 'cancelled'}
+            ]
         # The number is chosen once on creation and is immutable afterwards.
         # Removing the field on edit also means a posted file_number is ignored.
         if self.instance and self.instance.pk:

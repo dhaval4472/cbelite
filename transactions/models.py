@@ -12,6 +12,7 @@ class TransactionFile(models.Model):
         ('active', 'Finalized'),
         ('pending', 'Pending'),
         ('sold', 'Sold'),
+        ('cancelled', 'Cancelled'),
         ('void', 'Void'),
     ]
     TYPE_CHOICES = [
@@ -54,6 +55,13 @@ class TransactionFile(models.Model):
         related_name='seller_files', verbose_name='Seller-side Agent',
     )
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
+    status_reason = models.TextField(blank=True)
+    status_changed_at = models.DateTimeField(null=True, blank=True)
+    status_changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+',
+        verbose_name='Status changed by',
+    )
     # Agent review workflow is deliberately separate from the transaction
     # status above. Approval never changes Pending / Finalized / Sold / Void.
     review_status = models.CharField(
@@ -141,8 +149,17 @@ class TransactionFile(models.Model):
     def badge_class(self):
         return {
             'active': 'badge-active', 'pending': 'badge-pending',
-            'sold': 'badge-sold', 'void': 'badge-void',
+            'sold': 'badge-sold', 'cancelled': 'badge-cancelled',
+            'void': 'badge-void',
         }.get(self.status, 'badge-neutral')
+
+    @property
+    def is_void(self):
+        return self.status == 'void'
+
+    @property
+    def is_cancelled(self):
+        return self.status == 'cancelled'
 
     @property
     def review_badge_class(self):
@@ -469,6 +486,7 @@ class TrustPayout(models.Model):
         ('seller_lawyer', "Seller's lawyer payment"),
         ('brokerage_account', 'Transfer to brokerage account'),
         ('agent_payout', 'Agent payout'),
+        ('trust_return', 'Return of trust funds'),
     ]
     SIDE_CHOICES = [('buyer', 'Buyer side'), ('seller', 'Seller side')]
 
@@ -510,6 +528,7 @@ class TrustPayout(models.Model):
             'seller_lawyer': 'Seller lawyer',
             'brokerage_account': 'Brokerage transfer',
             'agent_payout': 'Agent payout',
+            'trust_return': 'Trust return',
         }.get(self.payment_type, 'Payout')
 
 

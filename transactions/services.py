@@ -49,7 +49,7 @@ def duplicate_address_matches(address, city='', postal_code='', exclude_pk=None)
     matches = []
     queryset = TransactionFile.objects.select_related(
         'agent__user', 'buyer_agent__user', 'seller_agent__user',
-    ).order_by('file_number')
+    ).exclude(status='void').order_by('file_number')
     if exclude_pk is not None:
         queryset = queryset.exclude(pk=exclude_pk)
     for transaction_file in queryset:
@@ -130,7 +130,7 @@ def files_for_user(user):
 
     return TransactionFile.objects.filter(
         Q(agent__user=user) | Q(buyer_agent__user=user) | Q(seller_agent__user=user)
-    ).distinct()
+    ).exclude(status='void').distinct()
 
 
 def last_day_of_previous_month(today=None) -> date:
@@ -196,6 +196,8 @@ def _payout_particulars(payout) -> str:
         particulars = f'Transfer to brokerage account — {payee}'
     elif payout.payment_type == 'agent_payout':
         particulars = f'Agent payout to {payee}'
+    elif payout.payment_type == 'trust_return':
+        particulars = f'Trust return to {payee}'
     else:
         particulars = f'Payout to {payee}'
     if payout.reference:
@@ -379,6 +381,45 @@ def trust_current_balance_cents(transaction_file) -> int:
     return rows[-1]['balance_cents'] if rows else 0
 
 
+def void_file_blocker(transaction_file) -> str:
+    """Explain why a file cannot be voided, or return '' when it is safe.
+
+    Posted trust/commission/cap history cannot disappear into a void because
+    reports and audit totals must stay honest. Cancelled files keep their
+    trust records available for return instead.
+    """
+    from agents.models import AgentCommissionRecord, CapContribution, FileCapPosting
+
+    if trust_transactions(transaction_file) or trust_current_balance_cents(transaction_file):
+        return (
+            'This file has posted trust activity and cannot be voided. '
+            'Cancel the file instead so its trust can be returned and reported.'
+        )
+    if (
+        transaction_file.trust_balance_cents not in (None, 0)
+        or transaction_file.balance_cents not in (None, 0)
+        or transaction_file.date_cheque_received
+        or transaction_file.date_cheque_deposited
+        or transaction_file.balance_received_date
+        or transaction_file.balance_deposited_date
+    ):
+        return (
+            'This file has a recorded trust deposit or balance and cannot be voided. '
+            'Cancel the file instead so its trust can be managed.'
+        )
+    if (
+        AgentCommissionRecord.objects.filter(transaction=transaction_file).exists()
+        or FileCapPosting.objects.filter(file=transaction_file).exists()
+        or CapContribution.objects.filter(transaction=transaction_file).exists()
+        or transaction_file.cap_posting_done
+    ):
+        return (
+            'This file has saved commission or posted cap history and cannot be '
+            'voided. Review the financial records before using another status.'
+        )
+    return ''
+
+
 PAYOUT_APPLIES_TO = {'seller', 'dual'}
 
 
@@ -483,7 +524,8 @@ def commission_payout_summary(transaction_file) -> dict:
     """
     from billing.services import billing_sides_summary, billing_totals_summary
 
-    applies = payout_applies(transaction_file)
+    cancelled = transaction_file.status == 'cancelled'
+    applies = payout_applies(transaction_file) and not cancelled
     sides = billing_sides_summary(transaction_file)
     totals = billing_totals_summary(transaction_file, sides)
     expected_cents = totals['total_cents']
@@ -534,16 +576,19 @@ def commission_payout_summary(transaction_file) -> dict:
 
     can_start = applies and not started and complete and status == 'matched'
     can_record_outside = (
-        started and not stale_reason and outside_remaining > 0 and current_cents > 0
+        applies and started and not stale_reason
+        and outside_remaining > 0 and current_cents > 0
     )
     can_transfer = (
-        started and not stale_reason and outside_remaining == 0 and current_cents > 0
+        applies and started and not stale_reason
+        and outside_remaining == 0 and current_cents > 0
     )
     can_record_agent_payout = bool(can_transfer)
     can_record_lawyer = applies and not started and status == 'excess' and current_cents > 0
 
     return {
         'applies': applies,
+        'cancelled': cancelled,
         'billing_sides': sides,
         'complete': complete,
         'incomplete_sides': totals['incomplete_sides'],
@@ -938,7 +983,7 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
         | Q(trust_deposits__isnull=False)
         | Q(trust_balance_payments__isnull=False)
         | Q(trust_payouts__isnull=False)
-    )
+    ).exclude(status='void')
     if search:
         files = files.filter(
             Q(file_number__icontains=search) | Q(address__icontains=search)
@@ -1040,7 +1085,7 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
         | Q(trust_deposits__isnull=False)
         | Q(trust_balance_payments__isnull=False)
         | Q(trust_payouts__isnull=False)
-    ).select_related(
+    ).exclude(status='void').select_related(
         'agent__user', 'buyer_agent__user', 'seller_agent__user'
     ).prefetch_related(
         'trust_deposits', 'trust_balance_payments', 'trust_payouts',
@@ -1144,7 +1189,7 @@ def agent_volume_report(agent, start: date, end: date) -> dict:
     - Pending: a Pending Date inside the period and not closed by the end.
     - Closed: a Sold file with a Close Date inside the period.
 
-    Void files are excluded. Volume is the recorded sale price and commission
+    Void and cancelled files are excluded. Volume is the recorded sale price and commission
     is this agent's own saved commission share; missing values stay ``None`` so
     they can show as ``—`` and are excluded from totals.
     """
@@ -1167,7 +1212,7 @@ def agent_volume_report(agent, start: date, end: date) -> dict:
     missing_close_count = 0
 
     for transaction_file in files:
-        if transaction_file.status == 'void':
+        if transaction_file.status in {'void', 'cancelled'}:
             continue
         commission_cents = commissions.get(transaction_file.pk)
         common = {

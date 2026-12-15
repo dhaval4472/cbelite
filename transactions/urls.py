@@ -8,6 +8,8 @@ urlpatterns = [
     path('add/', views.file_create, name='file_add'),
     path('<int:pk>/', views.file_detail, name='file_detail'),
     path('<int:pk>/edit/', views.file_edit, name='file_edit'),
+    path('<int:pk>/void/', views.file_void, name='file_void'),
+    path('<int:pk>/cancel/', views.file_cancel, name='file_cancel'),
     path('<int:pk>/finalize/', views.file_finalize, name='file_finalize'),
     path('<int:pk>/approve/', views.file_approve, name='file_approve'),
     path(

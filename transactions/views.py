@@ -29,7 +29,7 @@ from core.models import AuditLog
 from core.money import from_cents, to_cents
 from transactions.forms import (
     AgentDraftFileForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
-    FileDetailsForm, OutsideBrokerageForm, TaskTemplateForm,
+    FileDetailsForm, FileStatusReasonForm, OutsideBrokerageForm, TaskTemplateForm,
     TaskTemplateItemForm, TransactionFileForm, TrustBalancePaymentForm,
     TrustBalanceRecordForm, TrustDepositForm, TrustPayoutForm,
     WorkspaceDocumentForm, WorkspaceParticipantForm, WorkspaceTaskActionForm,
@@ -46,8 +46,8 @@ from transactions.services import (
     recalculate_commission_payout,
     record_workspace_event, start_commission_payout, sync_opening_trust_deposit,
     trust_debit_balance_error, trust_history_rows, trust_opening_breakdown,
-    trust_payment_balance_error, trust_transactions, workspace_participants,
-    workspace_task_progress,
+    trust_payment_balance_error, trust_transactions, void_file_blocker,
+    workspace_participants, workspace_task_progress,
 )
 
 
@@ -150,17 +150,27 @@ class FileListView(AdminRequiredMixin, ListView):
     paginate_by = 12
 
     def get_queryset(self):
+        self.show_voided = self.request.GET.get('show_voided') == '1'
         qs = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by',
         ).filter(review_status='approved')
+        if self.show_voided:
+            qs = qs.filter(status='void')
+        else:
+            qs = qs.exclude(status='void')
         qs, self.filters = _filtered_files(self.request, qs, allow_dates=True)
         return qs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(self.filters)
-        context['status_choices'] = TransactionFile.STATUS_CHOICES
+        show_voided = getattr(self, 'show_voided', False)
+        context['show_voided'] = show_voided
+        context['status_choices'] = [] if show_voided else [
+            choice for choice in TransactionFile.STATUS_CHOICES
+            if choice[0] != 'void'
+        ]
         context['date_fields'] = FILE_DATE_FIELDS
         context['is_admin_view'] = True
         context['add_url'] = reverse('file_add')
@@ -191,7 +201,10 @@ class AgentFileListView(AgentRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(self.filters)
-        context['status_choices'] = TransactionFile.STATUS_CHOICES
+        context['status_choices'] = [
+            choice for choice in TransactionFile.STATUS_CHOICES
+            if choice[0] != 'void'
+        ]
         context['show_review_status'] = True
         context['add_url'] = reverse('agent_file_create')
         context['add_label'] = 'New File'
@@ -215,7 +228,7 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
         qs = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by',
-        ).filter(created_by__role='agent')
+        ).filter(created_by__role='agent').exclude(status='void')
         review = (self.request.GET.get('review') or '').strip()
         if review in dict(TransactionFile.REVIEW_STATUS_CHOICES):
             qs = qs.filter(review_status=review)
@@ -226,13 +239,18 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(self.filters)
-        context['status_choices'] = TransactionFile.STATUS_CHOICES
+        context['status_choices'] = [
+            choice for choice in TransactionFile.STATUS_CHOICES
+            if choice[0] != 'void'
+        ]
         context['review_filter'] = self.review_filter
         context['review_choices'] = TransactionFile.REVIEW_STATUS_CHOICES
         context['recent_actions'] = AgentFileAction.objects.select_related(
             'agent__user', 'actor',
         )[:40]
-        base = TransactionFile.objects.filter(created_by__role='agent')
+        base = TransactionFile.objects.filter(
+            created_by__role='agent',
+        ).exclude(status='void')
         context['review_counts'] = {
             'all': base.count(),
             'draft': base.filter(review_status='draft').count(),
@@ -304,6 +322,13 @@ def file_edit(request, pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
+    if file.status in {'void', 'cancelled'}:
+        messages.error(
+            request,
+            'Voided or cancelled files cannot be edited here. '
+            + ('Manage trust from the Trust tab.' if file.status == 'cancelled' else ''),
+        )
+        return redirect(f'{file.get_absolute_url()}?tab=details')
     form = TransactionFileForm(request.POST or None, instance=file)
     if request.method == 'POST' and form.is_valid():
         with transaction.atomic():
@@ -323,6 +348,96 @@ def file_edit(request, pk):
     return render(request, 'transactions/file_form.html', {
         'form': form, 'file': file, 'title': 'Edit File', 'submit_label': 'Save Changes',
     })
+
+
+def _status_change_file(request, pk):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return None, redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    if file.review_status != 'approved' or file.status not in {'pending', 'active', 'sold'}:
+        messages.error(
+            request,
+            'Only approved files in Pending, Finalized or Sold status can be voided or cancelled.',
+        )
+        return None, redirect(f'{file.get_absolute_url()}?tab=details')
+    return file, None
+
+
+@require_POST
+def file_void(request, pk):
+    """Admin-only: mark a file void with a required reason, hiding it everywhere."""
+    file, denied = _status_change_file(request, pk)
+    if denied:
+        return denied
+    detail_url = f'{file.get_absolute_url()}?tab=details'
+    form = FileStatusReasonForm(request.POST)
+    blocker = void_file_blocker(file)
+    if blocker:
+        form.add_error(None, blocker)
+    if form.is_valid():
+        reason = form.cleaned_data['reason']
+        with transaction.atomic():
+            file.status = 'void'
+            file.status_reason = reason
+            file.status_changed_at = timezone.now()
+            file.status_changed_by = request.user
+            file.save(update_fields=[
+                'status', 'status_reason', 'status_changed_at',
+                'status_changed_by', 'updated_at',
+            ])
+            AuditLog.record(
+                request.user, 'File voided', 'TransactionFile', file.pk,
+                f'{file.file_number} — {file.address}. Reason: {reason}',
+            )
+        messages.success(
+            request,
+            f'File {file.file_number} is now Void. It is hidden from normal '
+            'lists, reports and agents.',
+        )
+        return redirect('file_list')
+    messages.error(request, 'Please correct the void errors below.')
+    context = _detail_context(request, file, False)
+    context['tab'] = 'details'
+    context['void_form'] = form
+    context['void_editing'] = True
+    return render(request, 'transactions/file_detail.html', context)
+
+
+@require_POST
+def file_cancel(request, pk):
+    """Admin-only: cancel a file, keeping trust/report data available for return."""
+    file, denied = _status_change_file(request, pk)
+    if denied:
+        return denied
+    detail_url = f'{file.get_absolute_url()}?tab=details'
+    form = FileStatusReasonForm(request.POST)
+    if form.is_valid():
+        reason = form.cleaned_data['reason']
+        with transaction.atomic():
+            file.status = 'cancelled'
+            file.status_reason = reason
+            file.status_changed_at = timezone.now()
+            file.status_changed_by = request.user
+            file.save(update_fields=[
+                'status', 'status_reason', 'status_changed_at',
+                'status_changed_by', 'updated_at',
+            ])
+            AuditLog.record(
+                request.user, 'File cancelled', 'TransactionFile', file.pk,
+                f'{file.file_number} — {file.address}. Reason: {reason}',
+            )
+        messages.success(
+            request,
+            f'File {file.file_number} is now Cancelled. Its trust records remain '
+            'available so any cheque or payment can be returned.',
+        )
+        return redirect(detail_url)
+    messages.error(request, 'Please correct the cancellation errors below.')
+    context = _detail_context(request, file, False)
+    context['tab'] = 'details'
+    context['cancel_form'] = form
+    context['cancel_editing'] = True
+    return render(request, 'transactions/file_detail.html', context)
 
 
 def _agent_draft_file(request, pk):
@@ -725,6 +840,13 @@ def file_details_update(request, pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
+    if file.status in {'void', 'cancelled'}:
+        messages.error(
+            request,
+            'Voided or cancelled files cannot be edited here.'
+            + (' Manage trust from the Trust tab.' if file.status == 'cancelled' else ''),
+        )
+        return redirect(f'{file.get_absolute_url()}?tab=details')
     form = FileDetailsForm(request.POST, instance=file)
     if form.is_valid():
         form.save()
@@ -746,6 +868,9 @@ def trust_record_update(request, pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
+    if file.status == 'void':
+        messages.error(request, 'Trust changes are not available for voided files.')
+        return redirect(f'{file.get_absolute_url()}?tab=details')
     imported = file.trust_deposits.filter(legacy_imported=True).first()
     if imported is not None and imported.is_posted:
         messages.error(
@@ -782,7 +907,11 @@ def _trust_admin_file(request, pk):
     """Shared admin-only guard for the Trust tab mutations."""
     if not request.user.is_authenticated or request.user.role != 'admin':
         return None, redirect('admin_login')
-    return get_object_or_404(TransactionFile, pk=pk), None
+    file = get_object_or_404(TransactionFile, pk=pk)
+    if file.status == 'void':
+        messages.error(request, 'Trust changes are not available for voided files.')
+        return None, redirect(f'{file.get_absolute_url()}?tab=details')
+    return file, None
 
 
 def _render_trust_with_errors(request, file, **extra):
@@ -963,10 +1092,17 @@ def trust_payout_save(request, pk):
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = TrustPayoutForm(request.POST, instance=instance)
+    payment_type = (request.POST.get('payment_type') or 'other').strip()
+    if payment_type not in {'other', 'trust_return'}:
+        payment_type = 'other'
+    if payment_type == 'trust_return' and file.status != 'cancelled':
+        form.add_error(None, 'Trust returns are only available on cancelled files.')
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
         record.created_by = request.user
+        if instance is None:
+            record.payment_type = payment_type
         balance_error = (
             trust_payment_balance_error(file, record.amount_cents)
             if record.is_posted else ''
@@ -976,14 +1112,20 @@ def trust_payout_save(request, pk):
         else:
             record.save()
             AuditLog.record(
-                request.user, 'Trust payout saved', 'TrustPayout', record.pk,
+                request.user,
+                'Trust return saved' if record.payment_type == 'trust_return'
+                else 'Trust payout saved',
+                'TrustPayout', record.pk,
                 f'{file.file_number}: {record.amount_cents or 0} cents paid to '
                 f'{record.paid_to or "payee"}, '
                 f'{"counted" if record.is_posted else "not counted yet"}',
             )
             if record.is_posted:
                 messages.success(
-                    request, 'Payout confirmed and recorded as a trust debit.',
+                    request,
+                    'Trust return confirmed and recorded as a trust debit.'
+                    if record.payment_type == 'trust_return'
+                    else 'Payout confirmed and recorded as a trust debit.',
                 )
             else:
                 messages.success(
@@ -993,6 +1135,10 @@ def trust_payout_save(request, pk):
                 )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the payout errors below.')
+    if payment_type == 'trust_return':
+        return _render_trust_with_errors(
+            request, file, return_trust_form=form, return_trust_editing=True,
+        )
     return _render_trust_with_errors(
         request, file, trust_payout_form=form, trust_payout_editing=payout_raw or 'add',
     )
@@ -1096,6 +1242,13 @@ def commission_payout_payment_save(request, pk):
     file, denied = _trust_admin_file(request, pk)
     if denied:
         return denied
+    if file.status == 'cancelled':
+        messages.error(
+            request,
+            'Commission payout steps are not available on a cancelled file. '
+            'Use Return Trust in the Trust tab instead.',
+        )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
     payment_type = (request.POST.get('payment_type') or '').strip()
     valid_types = {choice for choice, _ in TrustPayout.PAYMENT_TYPE_CHOICES}
     if payment_type not in valid_types or payment_type == 'other':
@@ -1147,15 +1300,22 @@ def commission_payout_payment_save(request, pk):
 def _detail_context(request, file, read_only):
     sides = billing_sides_summary(file)
     billing_open = billing_accessible(file)
+    is_void = file.status == 'void'
+    is_cancelled = file.status == 'cancelled'
+    billing_visible = billing_open or (
+        is_cancelled and file.review_status == 'approved'
+    )
     tab = request.GET.get('tab', 'details')
-    trust_visible = (not read_only) or file.is_finalized
+    trust_visible = ((not read_only) or file.is_finalized) and not is_void
+    if is_void:
+        tab = 'details'
     if tab in HIDDEN_WORKSPACE_TABS and (
         not settings.PORTAL_SHOW_WORKSPACE_TABS or tab == 'signing'
     ):
         tab = 'details'
     if tab == 'trust' and not trust_visible:
         tab = 'details'
-    if tab == 'billing' and not billing_open:
+    if tab == 'billing' and not billing_visible:
         tab = 'details'
         messages.info(request, 'Billing opens after this file is finalized.')
     review_comments = list(
@@ -1192,6 +1352,21 @@ def _detail_context(request, file, read_only):
                 'comment': existing.comment,
             }
         deduction_form = MonthlyDueDeductionForm(initial=initial)
+
+    void_form = None
+    void_editing = False
+    cancel_form = None
+    cancel_editing = False
+    if (
+        not read_only and file.review_status == 'approved'
+        and file.status in {'pending', 'active', 'sold'}
+    ):
+        if request.GET.get('void') == '1':
+            void_form = FileStatusReasonForm()
+            void_editing = True
+        if request.GET.get('cancel') == '1':
+            cancel_form = FileStatusReasonForm()
+            cancel_editing = True
 
     trust_rows = trust_transactions(file)
     trust_current_cents = trust_rows[-1]['balance_cents'] if trust_rows else 0
@@ -1238,6 +1413,18 @@ def _detail_context(request, file, read_only):
             if existing is not None and not existing.is_posted:
                 payout_form = TrustPayoutForm(instance=existing)
                 payout_editing = str(existing.pk)
+
+    return_trust_form = None
+    return_trust_editing = False
+    if (
+        not read_only and is_cancelled
+        and request.GET.get('return_trust') == '1'
+    ):
+        initial = {}
+        if trust_current_cents > 0:
+            initial['amount'] = from_cents(trust_current_cents)
+        return_trust_form = TrustPayoutForm(initial=initial)
+        return_trust_editing = True
 
     outside_editing = (
         not read_only and request.GET.get('outside') == '1'
@@ -1335,7 +1522,10 @@ def _detail_context(request, file, read_only):
     return {
         'file': file,
         'read_only': read_only,
+        'is_void': is_void,
+        'is_cancelled': is_cancelled,
         'trust_visible': trust_visible,
+        'billing_visible': billing_visible,
         'can_add_contacts': True,
         'deduction_form': deduction_form,
         'deduction_editing_agent_id': deduction_editing_agent_id,
@@ -1344,7 +1534,10 @@ def _detail_context(request, file, read_only):
         'billing_accessible': billing_open,
         'cap_posted': cap_posted(file),
         'details_form': None if read_only else FileDetailsForm(instance=file),
-        'details_editing': request.GET.get('edit') == '1' and not read_only,
+        'details_editing': (
+            request.GET.get('edit') == '1' and not read_only
+            and not is_void and not is_cancelled
+        ),
         'trust_form': None if read_only else TrustBalanceRecordForm(instance=file),
         'trust_editing': request.GET.get('trust_edit') == '1' and not read_only,
         'trust_rows': trust_rows,
@@ -1365,7 +1558,13 @@ def _detail_context(request, file, read_only):
         'trust_balance_editing': balance_editing,
         'trust_payout_form': payout_form,
         'trust_payout_editing': payout_editing,
+        'return_trust_form': return_trust_form,
+        'return_trust_editing': return_trust_editing,
         'trust_payouts': payouts,
+        'void_form': void_form,
+        'void_editing': void_editing,
+        'cancel_form': cancel_form,
+        'cancel_editing': cancel_editing,
         'outside_brokerage': outside,
         'outside_form': outside_form,
         'outside_editing': outside_editing,

@@ -1,5 +1,23 @@
 {% load portal_tags %}
 <div class="space-y-5" aria-label="Trust tab">
+  {% if is_cancelled %}
+    <section class="card border-amber-200 bg-amber-50 p-4" aria-label="Cancelled file trust return">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p class="text-sm font-semibold text-amber-900">Cancelled file — manage trust return</p>
+          <p class="text-xs text-amber-900 mt-1">
+            This file is cancelled. Its trust records are kept for reporting and any cheque or payment to be returned to the client or lawyer.
+            Remaining trust: <span class="num font-semibold">{{ trust_current_cents|money_signed }}</span>.
+          </p>
+        </div>
+        {% if not read_only and trust_current_cents > 0 %}
+          <a href="?tab=trust&amp;return_trust=1" data-modal-link class="btn btn-primary btn-sm">
+            <span class="material-symbols-outlined text-[16px]">undo</span>Return Trust
+          </a>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
   {# ---------- 1. Trust summary ---------- #}
   <section class="grid items-start gap-4 md:grid-cols-2" aria-label="Trust summary">
     <div class="card p-5">
@@ -296,7 +314,14 @@
       </div>
     {% endif %}
 
-    {% if not commission_payout.applies %}
+    {% if commission_payout.cancelled %}
+      <div class="card-body">
+        <div class="notice notice-warn" role="note">
+          <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
+          <span class="text-xs">This file is cancelled. The ordinary commission payout workflow is closed; use <span class="font-semibold">Return Trust</span> above to record the return of remaining trust funds.</span>
+        </div>
+      </div>
+    {% elif not commission_payout.applies %}
       <div class="card-body">
         <p class="text-sm text-ink-3">The commission payout workflow applies to Seller and Dual files. This file is a {{ file.get_representation_display|lower }} file.</p>
       </div>
@@ -685,6 +710,39 @@
         <div class="app-dialog-foot">
           <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
           <button type="submit" form="agent-payout-form" class="btn btn-primary" data-submit-button><span data-submit-label>Record Agent Payout</span></button>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}
+
+  {% if not read_only and return_trust_form %}
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=trust" aria-labelledby="return-trust-dialog-title">
+      <div class="app-dialog-panel">
+        <div class="app-dialog-head">
+          <div>
+            <h2 id="return-trust-dialog-title" class="section-title">Return Trust</h2>
+            <p class="section-hint">Record the cheque or payment returned to the client or lawyer from this cancelled file. Saving posts one trust debit; it never sends money.</p>
+          </div>
+          <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+        <div class="app-dialog-body">
+          {% for error in return_trust_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}
+          <form id="return-trust-form" method="post" action="{% url 'trust_payout_save' pk=file.pk %}" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="payment_type" value="trust_return">
+            <div>{% include 'components/form_field.html' with field=return_trust_form.amount %}</div>
+            <div>{% include 'components/form_field.html' with field=return_trust_form.paid_to %}</div>
+            <div>{% include 'components/form_field.html' with field=return_trust_form.date_paid %}</div>
+            <div>{% include 'components/form_field.html' with field=return_trust_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=return_trust_form.reference %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=return_trust_form.notes %}</div>
+          </form>
+        </div>
+        <div class="app-dialog-foot">
+          <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+          <button type="submit" form="return-trust-form" class="btn btn-primary" data-submit-button><span data-submit-label>Record Trust Return</span></button>
         </div>
       </div>
     </dialog>

@@ -54,7 +54,7 @@ def file_suggestions(request):
         return JsonResponse({'results': []})
     files = TransactionFile.objects.filter(
         Q(file_number__icontains=q) | Q(address__icontains=q) | Q(city__icontains=q)
-    ).order_by('file_number')[:8]
+    ).exclude(status='void').order_by('file_number')[:8]
     return JsonResponse({'results': [{
         'pk': file.pk,
         'file_number': file.file_number,
@@ -74,7 +74,7 @@ def address_suggestions(request):
 
     file_rows = TransactionFile.objects.filter(
         Q(address__icontains=q) | Q(postal_code__icontains=q)
-    ).exclude(address='').values('address', 'city', 'postal_code')[:10]
+    ).exclude(status='void').exclude(address='').values('address', 'city', 'postal_code')[:10]
     contact_rows = Contact.objects.filter(
         Q(address__icontains=q) | Q(postal_code__icontains=q)
     ).exclude(address='').values(
@@ -113,11 +113,15 @@ class OverviewView(AdminRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         files = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user'
-        ).filter(review_status='approved')
+        ).filter(review_status='approved').exclude(status='void')
+        status_labels = [
+            choice for choice in TransactionFile.STATUS_CHOICES
+            if choice[0] != 'void'
+        ]
         counts = {choice: files.filter(status=choice).count()
-                  for choice, _ in TransactionFile.STATUS_CHOICES}
+                  for choice, _ in status_labels}
         context['status_counts'] = counts
-        context['status_labels'] = TransactionFile.STATUS_CHOICES
+        context['status_labels'] = status_labels
         context['total_files'] = files.count()
         context['today'] = timezone.localdate()
         context['recent_files'] = files.order_by('-created_at', '-pk')[:8]

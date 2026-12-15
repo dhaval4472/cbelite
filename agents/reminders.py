@@ -78,8 +78,12 @@ def _next_occurrence(month, day, today):
 
 def _scope_files(user):
     if user.role == 'admin':
-        return TransactionFile.objects.filter(review_status='approved')
-    return files_for_user(user).filter(review_status='approved')
+        return TransactionFile.objects.filter(review_status='approved').exclude(
+            status__in=['void', 'cancelled'],
+        )
+    return files_for_user(user).filter(review_status='approved').exclude(
+        status__in=['void', 'cancelled'],
+    )
 
 
 def _profiles_in_scope(user):
@@ -294,6 +298,7 @@ def agent_action_items(agent, today=None, horizon_days=60):
     items = {}
     files = list(
         files_for_user(agent.user).filter(review_status='approved')
+        .exclude(status__in=['void', 'cancelled'])
         .select_related('primary_crm_contact')
         .prefetch_related('file_contacts__contact')
     )
@@ -534,7 +539,7 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
 
     files = list(
         files_for_user(agent.user).filter(review_status='approved')
-        .exclude(status__in=['sold', 'void'])
+        .exclude(status__in=['sold', 'void', 'cancelled'])
     )
     for transaction_file in files:
         for field, label, kind_key in (
@@ -666,9 +671,11 @@ def today_events_for_admin(on_date=None):
     profiles = AgentProfile.objects.select_related('user').filter(
         status='active', user__is_active=True,
     )
-    files = list(TransactionFile.objects.filter(
-        review_status='approved',
-    ).prefetch_related('file_contacts'))
+    files = list(
+        TransactionFile.objects.filter(review_status='approved')
+        .exclude(status__in=['void', 'cancelled'])
+        .prefetch_related('file_contacts')
+    )
     events = []
     for profile in profiles:
         if _matches_today(profile.dob, today):

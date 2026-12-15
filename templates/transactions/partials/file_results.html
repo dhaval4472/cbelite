@@ -23,7 +23,7 @@
                 aria-label="Open file {{ file.file_number }}, {{ file.address }}"
                 class="cursor-pointer">
               <td class="num font-semibold text-accent whitespace-nowrap">{{ file.file_number }}</td>
-              <td><span class="font-semibold">{{ file.address }}</span><span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span></td>
+              <td><span class="font-semibold">{{ file.address }}</span><span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span>{% if show_voided and file.status_reason %}<span class="block text-xs text-rose-700 mt-1">Reason: {{ file.status_reason }}</span>{% endif %}</td>
               {% if has_date_filter %}<td class="num whitespace-nowrap">{{ file|field_value:date_field|date:"M j, Y"|default:"—" }}</td>{% endif %}
               <td>{{ file.assigned_agents_label }}</td>
               <td>{% include 'components/status_badge.html' with status=file.status %}</td>
@@ -47,6 +47,7 @@
             <div class="min-w-0">
               <p class="font-semibold text-[15px] leading-snug">{{ file.address }}</p>
               <p class="num text-[11px] text-ink-3 mt-0.5">{{ file.file_number }}</p>
+              {% if show_voided and file.status_reason %}<p class="text-xs text-rose-700 mt-1">Reason: {{ file.status_reason }}</p>{% endif %}
             </div>
             {% include 'components/status_badge.html' with status=file.status %}
           </div>
@@ -66,7 +67,9 @@
     </div>
     {% include 'components/pagination.html' %}
   {% else %}
-    {% if q or status or has_date_filter %}
+    {% if show_voided %}
+      {% include 'components/empty_state.html' with title='No voided files' description='No voided files match the current search or filters.' %}
+    {% elif q or status or has_date_filter %}
       {% include 'components/empty_state.html' with title='No matching files' description='No files match the current search or filters. Try a different file number, address, status or date range.' %}
     {% else %}
       {% include 'components/empty_state.html' with title='No files yet' description='Create your first transaction file to get started.' action_url=add_url action_label=add_label %}

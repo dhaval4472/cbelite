@@ -47,7 +47,7 @@
   </div>
   {% if not read_only %}
     <div class="flex flex-wrap items-center gap-2">
-      {% if not billing_accessible and file.review_status == 'approved' %}
+      {% if not billing_accessible and not billing_visible and not is_void and file.review_status == 'approved' %}
         <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-line bg-inset text-[11px] text-ink-2">
           <span class="material-symbols-outlined text-[14px]">lock</span>Billing locked
         </span>
@@ -64,7 +64,13 @@
           <button type="submit" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">task_alt</span>Finalize for Billing</button>
         </form>
       {% endif %}
-      <a href="{% url 'file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit File</a>
+      {% if not is_void and not is_cancelled %}
+        <a href="{% url 'file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit File</a>
+      {% endif %}
+      {% if file.review_status == 'approved' and not is_void and not is_cancelled %}
+        <a href="?tab=details&amp;void=1" data-modal-link class="btn btn-secondary text-rose-700"><span class="material-symbols-outlined text-[18px]">block</span>Void File</a>
+        <a href="?tab=details&amp;cancel=1" data-modal-link class="btn btn-secondary text-amber-700"><span class="material-symbols-outlined text-[18px]">cancel</span>Cancel File</a>
+      {% endif %}
     </div>
   {% elif file.created_by_id == request.user.id and file.review_status == 'draft' %}
     <div class="flex flex-wrap items-center gap-2">
@@ -88,6 +94,81 @@
     </div>
   {% endif %}
 </header>
+
+{% if file.status == 'void' %}
+  <div class="notice notice-error mb-4" role="status" data-void-banner>
+    <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
+    <div>
+      <p class="font-semibold">This file is Void and hidden from normal lists, reports and agents.</p>
+      {% if file.status_reason %}<p class="mt-1"><span class="font-semibold">Reason:</span> {{ file.status_reason }}</p>{% endif %}
+      {% if file.status_changed_at %}<p class="mt-1 text-[11px]">{{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} · {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</p>{% endif %}
+    </div>
+  </div>
+{% elif file.status == 'cancelled' %}
+  <div class="notice notice-warn mb-4" role="status" data-cancelled-banner>
+    <span class="material-symbols-outlined text-[18px] mt-0.5">cancel</span>
+    <div>
+      <p class="font-semibold">This file is Cancelled.</p>
+      {% if file.status_reason %}<p class="mt-1"><span class="font-semibold">Reason:</span> {{ file.status_reason }}</p>{% endif %}
+      {% if file.status_changed_at %}<p class="mt-1 text-[11px]">{{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} · {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</p>{% endif %}
+      <p class="mt-1">Saved data and trust records remain available for reporting. {% if not read_only %}Use the Trust tab to return any remaining trust funds.{% endif %}</p>
+    </div>
+  </div>
+{% endif %}
+
+{% if not read_only and void_form %}
+  <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=details" aria-labelledby="void-dialog-title">
+    <div class="app-dialog-panel">
+      <div class="app-dialog-head">
+        <div>
+          <h2 id="void-dialog-title" class="section-title">Void File</h2>
+          <p class="section-hint">Void is for duplicate files, wrong data or other mistakes. Voiding hides this file from normal lists, reports, agents and totals. It cannot be undone.</p>
+        </div>
+        <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="app-dialog-body">
+        {% for error in void_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}
+        <form id="void-file-form" method="post" action="{% url 'file_void' pk=file.pk %}">
+          {% csrf_token %}
+          {% include 'components/form_field.html' with field=void_form.reason %}
+        </form>
+      </div>
+      <div class="app-dialog-foot">
+        <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+        <button type="submit" form="void-file-form" class="btn btn-danger-solid" data-submit-button><span data-submit-label>Void File</span></button>
+      </div>
+    </div>
+  </dialog>
+{% endif %}
+
+{% if not read_only and cancel_form %}
+  <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=details" aria-labelledby="cancel-dialog-title">
+    <div class="app-dialog-panel">
+      <div class="app-dialog-head">
+        <div>
+          <h2 id="cancel-dialog-title" class="section-title">Cancel File</h2>
+          <p class="section-hint">Cancelling keeps the file and its trust records available for reporting and returning any cheque or payment. The normal commission payout workflow closes.</p>
+        </div>
+        <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="app-dialog-body">
+        {% for error in cancel_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}
+        <form id="cancel-file-form" method="post" action="{% url 'file_cancel' pk=file.pk %}">
+          {% csrf_token %}
+          {% include 'components/form_field.html' with field=cancel_form.reason %}
+        </form>
+      </div>
+      <div class="app-dialog-foot">
+        <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+        <button type="submit" form="cancel-file-form" class="btn btn-primary" data-submit-button><span data-submit-label>Cancel File</span></button>
+      </div>
+    </div>
+  </dialog>
+{% endif %}
 
 {% if file.review_status == 'under_review' %}
   <div class="notice notice-info mb-4" role="status">
@@ -167,18 +248,20 @@
 
 <nav class="tabs" aria-label="File sections">
   <a class="tab {% if tab == 'details' %}tab-active{% endif %}" href="?tab=details" {% if tab == 'details' %}aria-current="page"{% endif %}>Details</a>
-  {% if trust_visible %}
-    <a class="tab {% if tab == 'trust' %}tab-active{% endif %}" href="?tab=trust" {% if tab == 'trust' %}aria-current="page"{% endif %}>Trust</a>
-  {% endif %}
-  {% if show_workspace_tabs %}
-    <a class="tab {% if tab == 'tasks' %}tab-active{% endif %}" href="?tab=tasks" {% if tab == 'tasks' %}aria-current="page"{% endif %}>Tasks</a>
-    <a class="tab {% if tab == 'documents' %}tab-active{% endif %}" href="?tab=documents" {% if tab == 'documents' %}aria-current="page"{% endif %}>Documents</a>
-    <a class="tab {% if tab == 'people' %}tab-active{% endif %}" href="?tab=people" {% if tab == 'people' %}aria-current="page"{% endif %}>People</a>
-    <a class="tab {% if tab == 'history' %}tab-active{% endif %}" href="?tab=history" {% if tab == 'history' %}aria-current="page"{% endif %}>History</a>
-  {% endif %}
-  <a class="tab {% if tab == 'contacts' %}tab-active{% endif %}" href="?tab=contacts" {% if tab == 'contacts' %}aria-current="page"{% endif %}>Contacts</a>
-  {% if billing_accessible %}
-    <a class="tab {% if tab == 'billing' %}tab-active{% endif %}" href="?tab=billing" {% if tab == 'billing' %}aria-current="page"{% endif %}>Billing</a>
+  {% if not is_void %}
+    {% if trust_visible %}
+      <a class="tab {% if tab == 'trust' %}tab-active{% endif %}" href="?tab=trust" {% if tab == 'trust' %}aria-current="page"{% endif %}>Trust</a>
+    {% endif %}
+    {% if show_workspace_tabs %}
+      <a class="tab {% if tab == 'tasks' %}tab-active{% endif %}" href="?tab=tasks" {% if tab == 'tasks' %}aria-current="page"{% endif %}>Tasks</a>
+      <a class="tab {% if tab == 'documents' %}tab-active{% endif %}" href="?tab=documents" {% if tab == 'documents' %}aria-current="page"{% endif %}>Documents</a>
+      <a class="tab {% if tab == 'people' %}tab-active{% endif %}" href="?tab=people" {% if tab == 'people' %}aria-current="page"{% endif %}>People</a>
+      <a class="tab {% if tab == 'history' %}tab-active{% endif %}" href="?tab=history" {% if tab == 'history' %}aria-current="page"{% endif %}>History</a>
+    {% endif %}
+    <a class="tab {% if tab == 'contacts' %}tab-active{% endif %}" href="?tab=contacts" {% if tab == 'contacts' %}aria-current="page"{% endif %}>Contacts</a>
+    {% if billing_visible %}
+      <a class="tab {% if tab == 'billing' %}tab-active{% endif %}" href="?tab=billing" {% if tab == 'billing' %}aria-current="page"{% endif %}>Billing</a>
+    {% endif %}
   {% endif %}
 </nav>
 
@@ -186,7 +269,7 @@
   <section class="card overflow-hidden">
     <div class="card-head">
       <div><h2 class="section-title">File details</h2><p class="section-hint">Recorded information for this transaction.</p></div>
-      {% if not read_only and not details_editing %}
+      {% if not read_only and not is_void and not is_cancelled and not details_editing %}
         <a class="btn btn-secondary btn-sm" href="?tab=details&edit=1" data-modal-link><span class="material-symbols-outlined text-[16px]">edit</span>Edit Details</a>
       {% endif %}
     </div>
@@ -205,6 +288,12 @@
           <div class="detail-row"><dt>Sale Price</dt><dd class="detail-value num">{{ file.sale_price_cents|cad_cents }}</dd></div>
           <div class="detail-row"><dt>List Price</dt><dd class="detail-value num">{{ file.list_price_cents|cad_cents }}</dd></div>
           <div class="detail-row"><dt>Contract Status</dt><dd class="detail-value">{{ file.get_status_display }}</dd></div>
+          {% if file.status_reason %}
+            <div class="detail-row md:col-span-2"><dt>{% if file.status == 'void' %}Void reason{% else %}Cancellation reason{% endif %}</dt><dd class="detail-value whitespace-pre-wrap">{{ file.status_reason }}</dd></div>
+          {% endif %}
+          {% if file.status_changed_at %}
+            <div class="detail-row md:col-span-2"><dt>Status changed</dt><dd class="detail-value">{{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} · {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</dd></div>
+          {% endif %}
           <div class="detail-row"><dt>Pending Date</dt><dd class="detail-value">{{ file.pending_date|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>Close Date</dt><dd class="detail-value">{{ file.close_date|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>Payout Date</dt><dd class="detail-value">{{ file.payout_date|default:'Not entered' }}</dd></div>
@@ -247,6 +336,7 @@
     </dialog>
   {% endif %}
 
+  {% if not is_void %}
   <section class="mt-6">
     <div class="flex items-center justify-between gap-3 mb-3">
       <div><h2 class="section-title">Contacts on this file</h2><p class="section-hint">Also available in the Contacts tab.</p></div>
@@ -263,9 +353,10 @@
       {% include 'components/empty_state.html' with title='No contacts on this file' description='Add a contact or reuse one from the brokerage address book.' action_url=add_contact_url action_label='Add Contact' %}
     {% endif %}
   </section>
+  {% endif %}
 {% endif %}
 
-{% if tab == 'contacts' %}
+{% if tab == 'contacts' and not is_void %}
   <div class="flex items-center justify-between gap-3 mb-4">
     <div><h2 class="section-title text-base">Contacts ({{ file_contacts|length }})</h2><p class="section-hint">Contacts on this file with the role recorded for each.</p></div>
     {% if can_add_contacts %}
@@ -293,7 +384,7 @@
       <h2 class="section-title text-base">Billing</h2>
       <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>. Draft figures only. Unresolved policies are shown explicitly.</p>
     </div>
-    {% if not read_only %}
+    {% if not read_only and billing_accessible %}
       <a href="{% url 'billing_edit' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Billing</a>
     {% endif %}
   </div>

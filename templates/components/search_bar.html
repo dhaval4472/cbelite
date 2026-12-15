@@ -65,6 +65,7 @@
       </details>
     {% endif %}
     {% if due_month_value %}<input type="hidden" name="due_month" value="{{ due_month_value }}">{% endif %}
+    {% if show_voided %}<input type="hidden" name="show_voided" value="1">{% endif %}
     <button type="submit" class="btn btn-secondary">Search</button>
     <span id="search-indicator" class="htmx-indicator items-center gap-1.5 text-xs text-accent" role="status">
       <span class="material-symbols-outlined text-[16px]">sync</span>Searching…

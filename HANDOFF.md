@@ -9,6 +9,13 @@ The Django brokerage portal is implemented and locally verified. The Stitch expo
 Django monolith at the repository root with the apps `core`, `accounts`, `agents`,
 `transactions`, `contacts`, `billing`, `crm` and `integrations`.
 
+## Void and Cancelled files (2026-12-15)
+
+- Added admin-only **Void File** and **Cancel File** buttons on approved Pending/Finalized/Sold files. Both open a confirmation dialog with a required reason; the reason, actor and timestamp are stored on the file and audited. General Edit File hides those two statuses and cannot edit a terminal file.
+- **Void** hides the file from the main/agent/agent-created lists, overview, live suggestions, reminders/follow-ups, duplicate-address matching, volume reports and both trust reports, and blocks assigned agent access. Only the admin-only **Voided Files** archive (`/files/?show_voided=1`) shows voided files and their reasons. Void is blocked when posted trust activity or saved commission/posted cap history exists.
+- **Cancel** adds the `cancelled` transaction status. Cancelled files remain in the main Files list (with a Cancelled badge) and both trust reports, are read-only for assigned agents, retain a read-only Billing tab, and keep trust management available. Normal commission payout steps are closed; admins can use **Return Trust** (`trust_return` payout type) with Date Paid and Cheque Date to return the remaining trust. Cancelled files are excluded from volume/commission totals, reminders and active/pending/sold counts.
+- Migration `transactions.0022` adds `status_reason`, `status_changed_at`, `status_changed_by`, the `cancelled` status and the `trust_return` payout type. New tests are in `tests/test_void_cancel.py`.
+
 ## Latest client change list (2026-12-15)
 
 - Removed MSC renewal from the agent profile, agent month panel, agent reminder preferences and agent actions; admin retains the fields and receives MSC reminders in the admin digest.
