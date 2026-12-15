@@ -1,4 +1,4 @@
-"""Agent self-service password change and the shared 4–12 letters/numbers rule."""
+"""Agent self-service password change and the shared 4–12 letters/numbers/symbols rule."""
 from django.test import TestCase
 
 from accounts.models import User
@@ -40,16 +40,23 @@ class PasswordRuleTests(TestCase):
         agent.user.refresh_from_db()
         self.assertTrue(agent.user.check_password('Ab12Cd'))
 
-    def test_admin_password_replace_rejects_a_symbol(self):
+    def test_admin_password_replace_accepts_symbols_and_rejects_spaces(self):
         agent = create_agent('replace.bad@cbelite.ca', password='1234')
-        response = self.client.post(
+        accepted = self.client.post(
             f'/agents/{agent.pk}/password/',
             {'password1': 'ab#12', 'password2': 'ab#12'},
+        )
+        self.assertEqual(accepted.status_code, 302)
+        agent.user.refresh_from_db()
+        self.assertTrue(agent.user.check_password('ab#12'))
+        rejected = self.client.post(
+            f'/agents/{agent.pk}/password/',
+            {'password1': 'ab 12', 'password2': 'ab 12'},
             follow=True,
         )
-        self.assertContains(response, 'brokerage password rule')
+        self.assertContains(rejected, 'brokerage password rule')
         agent.user.refresh_from_db()
-        self.assertTrue(agent.user.check_password('1234'))
+        self.assertTrue(agent.user.check_password('ab#12'))
 
 
 class AgentPasswordChangeTests(TestCase):
@@ -76,7 +83,7 @@ class AgentPasswordChangeTests(TestCase):
         self.assertEqual(page.status_code, 200)
         for name in ('current_password', 'new_password1', 'new_password2'):
             self.assertContains(page, f'name="{name}"')
-        self.assertContains(page, '4–12 letters or numbers')
+        self.assertContains(page, '4–12 letters, numbers or symbols')
 
     def test_agent_changes_the_password_and_stays_signed_in(self):
         response = self._post(new='ab12')
@@ -106,9 +113,9 @@ class AgentPasswordChangeTests(TestCase):
         })
         self.assertRedirects(signed_in, '/my-home/')
 
-    def test_digits_only_and_letters_only_new_passwords_are_accepted(self):
+    def test_digits_only_letters_only_and_symbol_passwords_are_accepted(self):
         current = '1234'
-        for password in ('5678', 'wxyz'):
+        for password in ('5678', 'wxyz', 'ab#12', '!@#$'):
             with self.subTest(password=password):
                 response = self._post(current=current, new=password)
                 self.assertRedirects(response, '/my-profile/')
@@ -125,10 +132,10 @@ class AgentPasswordChangeTests(TestCase):
 
     def test_weak_or_mismatched_values_are_rejected(self):
         cases = [
-            ({'new': 'abc'}, 'letters or numbers'),
-            ({'new': 'abcdefghijklm'}, 'letters or numbers'),
-            ({'new': 'ab 12'}, 'letters or numbers'),
-            ({'new': 'ab#12'}, 'letters or numbers'),
+            ({'new': 'abc'}, 'letters, numbers or symbols'),
+            ({'new': 'abcdefghijklm'}, 'letters, numbers or symbols'),
+            ({'new': 'ab 12'}, 'letters, numbers or symbols'),
+            ({'new': 'ab12é'}, 'letters, numbers or symbols'),
             ({'new': 'ab12', 'confirm': 'cd34'}, 'do not match'),
             ({'new': '1234'}, 'different from your current one'),
         ]

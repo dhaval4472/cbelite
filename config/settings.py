@@ -143,7 +143,7 @@ if env_bool('TRUST_X_FORWARDED_PROTO'):
 # sanitise X-Forwarded-For. Otherwise REMOTE_ADDR is recorded.
 TRUST_X_FORWARDED_FOR = env_bool('TRUST_X_FORWARDED_FOR')
 
-# Pilot-only agent password policy (letters or numbers). Flagged for security
+# Pilot-only agent password policy (letters, numbers or symbols). Flagged for security
 # review in REQUIREMENTS.md. The older *_DIGITS env names are still read so an
 # existing deployment .env keeps working until it is updated.
 AGENT_PASSWORD_MIN_LENGTH = int(os.environ.get(

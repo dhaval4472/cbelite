@@ -107,7 +107,7 @@ class AdminAccountTests(TestCase):
             '/manage-admins/add/', {**ADMIN_FORM, 'password1': 'abc', 'password2': 'abc'},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'letters or numbers')
+        self.assertContains(response, 'letters, numbers or symbols')
         self.assertFalse(User.objects.filter(email='dana@cbelite.ca').exists())
 
     def test_mismatched_passwords_are_rejected(self):

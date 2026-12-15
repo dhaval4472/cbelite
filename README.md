@@ -85,7 +85,7 @@ Email verification is required before password-reset links can use the address. 
 - **Forgot password?** at `/agent-login/` accepts a username or saved email. The page returns the same message whether or not an account exists, and only sends a link to a verified email.
 - Reset links use Django auth tokens, expire, and work once. Reset requests are rate-limited.
 - Administrators retain the password-replacement fallback for agents without a verified email.
-- The pilot rule remains 4–12 letters or numbers. It is documented as requiring security review; a stronger policy needs client agreement and a migration decision because existing passwords must not be silently invalidated.
+- The pilot rule remains 4–12 letters, numbers or symbols. It is documented as requiring security review; a stronger policy needs client agreement and a migration decision because existing passwords must not be silently invalidated.
 
 ### Agent access, status and home
 
@@ -288,7 +288,7 @@ Copy `.env.example` to `.env`. Important settings:
 - `DB_PATH` — SQLite path relative to the project root.
 - `TECH_ADMIN_ENABLED` — separate Django admin (default false).
 - `PORTAL_SHOW_WORKSPACE_TABS`, `PORTAL_SHOW_COMPANY_SETTINGS`, `PORTAL_SHOW_TASK_TEMPLATES` — held-back sections; all default to false, which hides the sidebar links and redirects direct URLs until set true.
-- `AGENT_PASSWORD_MIN_LENGTH`, `AGENT_PASSWORD_MAX_LENGTH` — pilot password rule (4–12 letters or numbers; needs security review). The older `..._DIGITS` names still work if the new ones are absent.
+- `AGENT_PASSWORD_MIN_LENGTH`, `AGENT_PASSWORD_MAX_LENGTH` — pilot password rule (4–12 letters, numbers or symbols; needs security review). The older `..._DIGITS` names still work if the new ones are absent.
 - `LOGIN_FAILURE_LIMIT`, `LOGIN_LOCKOUT_MINUTES` — throttling.
 - `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL`, `PORTAL_BASE_URL` — email verification, password-reset and reminder delivery. Local defaults use the console backend; production should use Google Workspace SMTP or a relay.
 - `AGENT_INVITE_TIMEOUT_HOURS`, `AGENT_EMAIL_CHANGE_TIMEOUT_HOURS`, `EMAIL_VERIFICATION_TIMEOUT_HOURS`, `PASSWORD_RESET_TIMEOUT`, `PASSWORD_RESET_REQUEST_LIMIT`, `PASSWORD_RESET_REQUEST_WINDOW_MINUTES` — one-time link lifetimes and reset-request throttling.
