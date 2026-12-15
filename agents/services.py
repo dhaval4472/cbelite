@@ -371,6 +371,7 @@ def monthly_due_ledger(agent: AgentProfile, dues=None, focus_period: date = None
                     'amount_cents': payment.amount_cents,
                     'amount': from_cents(payment.amount_cents),
                     'received_on': payment.received_on,
+                    'cheque_date': payment.cheque_date,
                     'note': payment.note,
                 }
                 for payment in payments
@@ -454,7 +455,8 @@ def add_monthly_due(agent: AgentProfile, period: date, amount_cents: int,
 
 
 def record_due_payment(due: AgentMonthlyDue, amount_cents: int, received_on: date,
-                       note: str = '', actor=None) -> AgentMonthlyDuePayment:
+                       cheque_date=None, note: str = '',
+                       actor=None) -> AgentMonthlyDuePayment:
     """Record a full or partial payment against a due.
 
     Payments may never exceed the derived remaining balance. The check runs
@@ -474,6 +476,7 @@ def record_due_payment(due: AgentMonthlyDue, amount_cents: int, received_on: dat
             due=due,
             amount_cents=amount_cents,
             received_on=received_on,
+            cheque_date=cheque_date,
             note=(note or '').strip(),
             recorded_by=actor,
         )

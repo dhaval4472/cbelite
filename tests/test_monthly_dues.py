@@ -322,7 +322,11 @@ class MyProfileDuesTests(MonthlyDueTestBase):
 
     def test_agent_sees_own_dues_and_remaining_read_only(self):
         self.client.force_login(self.agent.user)
-        page = self.client.get('/my-profile/')
+        profile_page = self.client.get('/my-profile/')
+        self.assertContains(profile_page, 'Monthly Dues')
+        self.assertContains(profile_page, '?tab=monthly-dues')
+        self.assertNotContains(profile_page, 'December 2026')
+        page = self.client.get('/my-profile/?tab=monthly-dues')
         self.assertContains(page, 'Monthly Dues')
         self.assertContains(page, 'December 2026')
         self.assertContains(page, '$100.00 CAD')
@@ -335,7 +339,7 @@ class MyProfileDuesTests(MonthlyDueTestBase):
         other = create_agent('hidden.due@cbelite.ca', 'Hidden', 'Agent')
         add_monthly_due(other, period=date(2026, 11, 1), amount_cents=99900)
         self.client.force_login(self.agent.user)
-        page = self.client.get('/my-profile/')
+        page = self.client.get('/my-profile/?tab=monthly-dues')
         self.assertContains(page, 'December 2026')
         self.assertNotContains(page, 'November 2026')
         self.assertNotContains(page, '$999.00 CAD')

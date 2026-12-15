@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 
 from contacts.forms import (
@@ -10,10 +11,32 @@ from contacts.models import Contact, FileContact
 from core.mixins import AdminRequiredMixin
 from core.models import AuditLog
 from transactions.models import TransactionFile
+from transactions.services import files_for_user
 
 
 def _require_admin(request):
     return request.user.is_authenticated and request.user.role == 'admin'
+
+
+def _file_for_contact_management(request, pk):
+    """Admins manage any file; agents only their assigned files."""
+    if not request.user.is_authenticated:
+        return None, redirect('admin_login')
+    role = getattr(request.user, 'role', None)
+    if role == 'admin':
+        return get_object_or_404(TransactionFile, pk=pk), None
+    if role == 'agent':
+        file = get_object_or_404(files_for_user(request.user), pk=pk)
+        return file, None
+    return None, redirect('admin_login')
+
+
+def _contacts_visible_to(request, file):
+    """Shared contacts visible for matching: all for admins, assigned-file contacts for agents."""
+    if request.user.role == 'admin':
+        return Contact.objects.all()
+    file_ids = files_for_user(request.user).values_list('pk', flat=True)
+    return Contact.objects.filter(file_links__file_id__in=file_ids).distinct()
 
 
 def _configure_opposite_brokerage(contact_form, is_opposite):
@@ -28,31 +51,47 @@ def _configure_opposite_brokerage(contact_form, is_opposite):
 
 
 def contact_picker(request, pk):
-    """HTMX partial: search reusable contacts by name, company or email."""
-    if not _require_admin(request):
-        return redirect('admin_login')
-    file = get_object_or_404(TransactionFile, pk=pk)
+    """HTMX / JSON-fragment picker: search contacts this user may match."""
+    file, denied = _file_for_contact_management(request, pk)
+    if denied:
+        return denied
     q = request.GET.get('q', '').strip()
-    contacts = Contact.objects.all()
+    contacts = _contacts_visible_to(request, file)
     if q:
         contacts = contacts.filter(
             Q(first_name__icontains=q) | Q(last_name__icontains=q)
             | Q(company__icontains=q) | Q(email__icontains=q)
+            | Q(phone__icontains=q) | Q(mobile__icontains=q)
         )
     return render(request, 'contacts/partials/contact_picker.html', {
-        'file': file, 'contacts': contacts[:20], 'q': q,
+        'file': file, 'contacts': contacts.order_by(
+            'company', 'last_name', 'first_name', 'pk',
+        )[:20], 'q': q,
     })
 
 
 def file_contact_add(request, pk):
-    """Admin-only. Create a contact for this file, optionally from saved details."""
-    if not _require_admin(request):
-        return redirect('admin_login')
-    file = get_object_or_404(TransactionFile, pk=pk)
+    """Add a contact to an assigned file.
+
+    Admins can search the full contact book; agents can match against contacts
+    already attached to their assigned files. A selected saved contact can be
+    attached directly, or used as prefill for a new shared contact.
+    """
+    file, denied = _file_for_contact_management(request, pk)
+    if denied:
+        return denied
+    saved_contacts = list(
+        _contacts_visible_to(request, file).order_by(
+            'company', 'last_name', 'first_name', 'pk',
+        )
+    )
     role_form = RoleChoiceForm(request.POST or None)
     contact_form = ContactFieldsForm(request.POST or None)
-    saved_contact_form = SavedContactForm(request.POST or None)
-    saved_contacts = list(Contact.objects.all())
+    saved_contact_form = SavedContactForm(
+        request.POST or None, contacts=Contact.objects.filter(
+            pk__in=[contact.pk for contact in saved_contacts],
+        ),
+    )
     saved_contact_form.fields['source_contact'].widget.contact_details = {
         str(contact.pk): {
             field: (
@@ -67,30 +106,41 @@ def file_contact_add(request, pk):
     role_value = request.POST.get('role', '') if request.method == 'POST' else ''
     opposite_brokerage = role_value == 'opposite_brokerage'
     _configure_opposite_brokerage(contact_form, opposite_brokerage)
+    link_mode = (request.POST.get('link_mode') or 'new') if request.method == 'POST' else 'new'
 
-    forms_valid = (
-        request.method == 'POST' and role_form.is_valid()
-        and contact_form.is_valid() and saved_contact_form.is_valid()
+    role_valid = request.method == 'POST' and role_form.is_valid()
+    saved_valid = request.method == 'POST' and saved_contact_form.is_valid()
+    source = (
+        saved_contact_form.cleaned_data.get('source_contact')
+        if saved_valid else None
     )
-    if forms_valid and opposite_brokerage \
+    linking_existing = link_mode == 'link' and source is not None
+    contact_valid = linking_existing or (
+        request.method == 'POST' and contact_form.is_valid()
+    )
+    forms_valid = role_valid and saved_valid and contact_valid
+    if forms_valid and not linking_existing and opposite_brokerage \
             and not (contact_form.cleaned_data.get('company') or '').strip():
         contact_form.add_error('company', 'Enter the brokerage name for an Opposite Brokerage contact.')
         forms_valid = False
 
     if forms_valid:
         role = role_form.cleaned_data['role']
-        source = saved_contact_form.cleaned_data['source_contact']
-        # A saved contact is only a prefill source. Saving always creates a new
-        # reusable contact from the (possibly edited) submitted fields; the
-        # selected saved contact and other file snapshots are never changed.
-        contact = contact_form.save()
+        if linking_existing:
+            contact = source
+        else:
+            # A saved contact is only a prefill source in create mode. Saving
+            # creates a new reusable contact from the submitted fields.
+            contact = contact_form.save()
 
         link = FileContact(file=file, contact=contact, role=role)
         link.apply_snapshot()
         link.save()
         changed_sides = ensure_billing_sides(file)
         detail = f'{link.get_role_display()} — {link.snapshot_display_name}'
-        if source:
+        if linking_existing:
+            detail += f' (linked existing contact #{contact.pk})'
+        elif source:
             detail += f' (prefilled from contact #{source.pk})'
         AuditLog.record(request.user, 'Contact added to file', 'TransactionFile', file.pk, detail)
         if changed_sides:
@@ -99,6 +149,8 @@ def file_contact_add(request, pk):
         messages.success(request, 'Contact added to this file.')
         if request.POST.get('add_another'):
             return redirect('file_contact_add', pk=file.pk)
+        if request.user.role == 'agent':
+            return redirect(f"/my-files/{file.pk}/?tab=contacts")
         return redirect(f"{file.get_absolute_url()}?tab=contacts")
 
     return render(request, 'contacts/contact_form.html', {
@@ -107,6 +159,7 @@ def file_contact_add(request, pk):
         'contact_form': contact_form,
         'saved_contact_form': saved_contact_form,
         'opposite_brokerage': opposite_brokerage,
+        'agent_view': request.user.role == 'agent',
     })
 
 

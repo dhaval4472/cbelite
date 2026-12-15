@@ -24,7 +24,7 @@
 
 <section class="mb-5">
   {% url 'trust_account_report' as report_url %}
-  {% include 'components/search_bar.html' with action=report_url placeholder='Search by file number or address' %}
+  {% include 'components/search_bar.html' with action=report_url placeholder='Search by file number or address' show_date_range=True %}
 </section>
 <section>{% include 'reports/partials/trust_results.html' %}</section>
 {% endblock %}

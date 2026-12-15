@@ -258,6 +258,18 @@
     });
 
     // Keep the selected file-detail tab visible in the horizontally scrolling tab bar.
+    // Server-rendered bottom-right notifications auto-dismiss and can be closed.
+    document.querySelectorAll('[data-toast]').forEach(function (item) {
+      var timer = window.setTimeout(function () {
+        if (item.parentElement) item.parentElement.removeChild(item);
+      }, 8000);
+      var close = item.querySelector('[data-toast-close]');
+      if (close) close.addEventListener('click', function () {
+        window.clearTimeout(timer);
+        if (item.parentElement) item.parentElement.removeChild(item);
+      });
+    });
+
     var activeTab = document.querySelector('.tabs .tab-active');
     if (activeTab) {
       window.setTimeout(function () {
@@ -746,6 +758,56 @@
         if (form) form.dispatchEvent(new Event('input', { bubbles: true }));
       });
     }
+
+    // Search saved contacts and sync the selected result into the source select.
+    document.querySelectorAll('[data-contact-picker]').forEach(function (wrapper) {
+      var input = wrapper.querySelector('[data-contact-picker-input]');
+      var results = wrapper.querySelector('[data-contact-picker-results]');
+      var url = wrapper.getAttribute('data-picker-url');
+      var source = document.querySelector('[data-contact-source]');
+      if (!input || !results || !url || !source) return;
+      var timer = null;
+      var controller = null;
+      function closeResults() {
+        results.classList.add('hidden');
+        results.innerHTML = '';
+      }
+      function fetchResults() {
+        if (controller) controller.abort();
+        controller = new AbortController();
+        fetch(url + '?q=' + encodeURIComponent(input.value.trim()), {
+          signal: controller.signal,
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        }).then(function (response) {
+          if (!response.ok) throw new Error('Contact search failed');
+          return response.text();
+        }).then(function (html) {
+          results.innerHTML = html;
+          results.classList.remove('hidden');
+        }).catch(function (error) {
+          if (error.name !== 'AbortError') closeResults();
+        });
+      }
+      input.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(fetchResults, 200);
+      });
+      input.addEventListener('focus', function () {
+        if (!results.innerHTML) fetchResults();
+      });
+      results.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-select-contact]');
+        if (!button || !source) return;
+        source.value = button.getAttribute('data-select-contact');
+        source.dispatchEvent(new Event('change', { bubbles: true }));
+        closeResults();
+        var form = wrapper.closest('form');
+        if (form) form.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      document.addEventListener('click', function (event) {
+        if (!wrapper.contains(event.target)) closeResults();
+      });
+    });
 
     // Connect hints and field errors to their controls for assistive tech.
     document.querySelectorAll('.min-w-0').forEach(function (wrapper) {

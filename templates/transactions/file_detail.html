@@ -38,7 +38,7 @@
         <span class="text-[11px] text-ink-3">
           {% if file.created_by_id == request.user.id and file.review_status == 'draft' %}Draft — editable
           {% elif file.review_status == 'corrections_requested' %}Corrections requested — editable
-          {% elif file.review_status == 'under_review' %}Submitted — read-only
+          {% elif file.review_status == 'under_review' %}Need Review — read-only
           {% elif file.created_by_id == request.user.id and file.review_status == 'approved' %}Approved — read-only
           {% else %}Read-only view{% endif %}
         </span>
@@ -92,7 +92,7 @@
 {% if file.review_status == 'under_review' %}
   <div class="notice notice-info mb-4" role="status">
     <span class="material-symbols-outlined text-[18px] mt-0.5">hourglass_top</span>
-    <span>{% if read_only %}Submitted for review{% if file.submitted_at %} on {{ file.submitted_at|date:'M j, Y g:i a' }}{% endif %}. This file is read-only while an administrator reviews it.{% else %}Submitted for review{% if file.submitted_at %} on {{ file.submitted_at|date:'M j, Y g:i a' }}{% endif %}. Approve it to add it to the main Files list.{% endif %}</span>
+    <span>{% if read_only %}Need Review{% if file.submitted_at %} on {{ file.submitted_at|date:'M j, Y g:i a' }}{% endif %}. This file is read-only while an administrator reviews it.{% else %}Need Review{% if file.submitted_at %} on {{ file.submitted_at|date:'M j, Y g:i a' }}{% endif %}. Approve it to add it to the main Files list.{% endif %}</span>
   </div>
 {% elif file.review_status == 'draft' and not read_only %}
   <div class="notice notice-warn mb-4" role="status">
@@ -167,7 +167,9 @@
 
 <nav class="tabs" aria-label="File sections">
   <a class="tab {% if tab == 'details' %}tab-active{% endif %}" href="?tab=details" {% if tab == 'details' %}aria-current="page"{% endif %}>Details</a>
-  <a class="tab {% if tab == 'trust' %}tab-active{% endif %}" href="?tab=trust" {% if tab == 'trust' %}aria-current="page"{% endif %}>Trust</a>
+  {% if trust_visible %}
+    <a class="tab {% if tab == 'trust' %}tab-active{% endif %}" href="?tab=trust" {% if tab == 'trust' %}aria-current="page"{% endif %}>Trust</a>
+  {% endif %}
   {% if show_workspace_tabs %}
     <a class="tab {% if tab == 'tasks' %}tab-active{% endif %}" href="?tab=tasks" {% if tab == 'tasks' %}aria-current="page"{% endif %}>Tasks</a>
     <a class="tab {% if tab == 'documents' %}tab-active{% endif %}" href="?tab=documents" {% if tab == 'documents' %}aria-current="page"{% endif %}>Documents</a>
@@ -197,7 +199,9 @@
           <div class="detail-row"><dt>Assigned Agent(s)</dt><dd class="detail-value">{{ file.assigned_agents_label }}{% if file.representation == 'dual' and file.dual_agent_mode == 'different' %}<span class="block text-[11px] text-ink-3">{{ file.get_dual_agent_mode_display }}</span>{% endif %}</dd></div>
           <div class="detail-row"><dt>Listing Type</dt><dd class="detail-value">{{ file.get_representation_display }} <span class="text-[10px] text-ink-3">(provisional mapping)</span></dd></div>
           <div class="detail-row"><dt>Property Type</dt><dd class="detail-value">{{ file.get_type_display }}</dd></div>
-          <div class="detail-row md:col-span-2"><dt>Internal Comments</dt><dd class="detail-value whitespace-pre-wrap">{{ file.comments|display_or_default }}</dd></div>
+          {% if not read_only or file.is_finalized %}
+            <div class="detail-row md:col-span-2"><dt>Internal Comments</dt><dd class="detail-value whitespace-pre-wrap">{{ file.comments|display_or_default }}</dd></div>
+          {% endif %}
           <div class="detail-row"><dt>Sale Price</dt><dd class="detail-value num">{{ file.sale_price_cents|cad_cents }}</dd></div>
           <div class="detail-row"><dt>List Price</dt><dd class="detail-value num">{{ file.list_price_cents|cad_cents }}</dd></div>
           <div class="detail-row"><dt>Contract Status</dt><dd class="detail-value">{{ file.get_status_display }}</dd></div>
@@ -246,7 +250,7 @@
   <section class="mt-6">
     <div class="flex items-center justify-between gap-3 mb-3">
       <div><h2 class="section-title">Contacts on this file</h2><p class="section-hint">Also available in the Contacts tab.</p></div>
-      {% if not read_only %}
+      {% if can_add_contacts %}
         <a href="{% url 'file_contact_add' pk=file.pk %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">person_add</span>Add Contact</a>
       {% endif %}
     </div>
@@ -254,8 +258,6 @@
       <div class="grid md:grid-cols-2 gap-3">
         {% for link in file_contacts %}{% include 'components/contact_card.html' with link=link %}{% endfor %}
       </div>
-    {% elif read_only %}
-      {% include 'components/empty_state.html' with title='No contacts on this file' description='Contacts added by the brokerage will appear here.' %}
     {% else %}
       {% url 'file_contact_add' pk=file.pk as add_contact_url %}
       {% include 'components/empty_state.html' with title='No contacts on this file' description='Add a contact or reuse one from the brokerage address book.' action_url=add_contact_url action_label='Add Contact' %}
@@ -266,7 +268,7 @@
 {% if tab == 'contacts' %}
   <div class="flex items-center justify-between gap-3 mb-4">
     <div><h2 class="section-title text-base">Contacts ({{ file_contacts|length }})</h2><p class="section-hint">Contacts on this file with the role recorded for each.</p></div>
-    {% if not read_only %}
+    {% if can_add_contacts %}
       <a href="{% url 'file_contact_add' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">person_add</span>Add Contact</a>
     {% endif %}
   </div>
@@ -279,7 +281,7 @@
   {% endif %}
 {% endif %}
 
-{% if tab == 'trust' %}
+{% if tab == 'trust' and trust_visible %}
   {% include 'transactions/partials/trust_tab.html' %}
 {% endif %}
 

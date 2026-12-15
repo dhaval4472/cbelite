@@ -224,11 +224,11 @@ def month_events(user, on_date=None):
                 EVENT_BIRTHDAY: profile.notify_birthdays,
                 EVENT_WORK_ANNIVERSARY: profile.notify_work_anniversaries,
                 EVENT_HOME_ANNIVERSARY: profile.notify_home_anniversaries,
-                EVENT_MSC: profile.notify_msc_renewals,
             }
+            # MSC renewal dates are retained by administrators only.
             events = [
                 event for event in events
-                if allowed.get(event['kind'], True)
+                if event['kind'] != EVENT_MSC and allowed.get(event['kind'], True)
             ]
     events.sort(key=lambda event: (
         event['date'], EVENT_ORDER.get(event['kind'], 99), event['title'],
@@ -331,6 +331,7 @@ def agent_action_items(agent, today=None, horizon_days=60):
                 source_id=activity.pk,
                 category='transaction' if activity.file_id else 'prospect',
             )
+            items[key]['file_id'] = activity.file_id
         for contact in CrmContact.objects.filter(
             agent=agent, next_follow_up_date__isnull=False,
         ):
@@ -455,20 +456,6 @@ def agent_action_items(agent, today=None, horizon_days=60):
                         source_id=transaction_file.pk,
                     )
 
-    if agent.notify_msc_renewals and agent.msc_renewal_month and agent.msc_renewal_day:
-        occurrence = _next_occurrence(
-            agent.msc_renewal_month, agent.msc_renewal_day, today,
-        )
-        if occurrence is not None and occurrence <= horizon:
-            key = f'msc:{agent.pk}:{occurrence.year}'
-            items[key] = _action_item(
-                EVENT_MSC, key, 'MSC renewal', occurrence,
-                detail='Renewal date from your agent profile.',
-                url='/my-profile/',
-                source_type='agent_date',
-                source_id=agent.pk,
-            )
-
     if agent.notify_inactivity:
         for contact in CrmContact.objects.filter(agent=agent):
             last_touch = _contact_last_touch(contact)
@@ -516,6 +503,98 @@ def split_action_items(items, today):
         'today': [item for item in items if item['due_date'] == today],
         'upcoming': [item for item in items if item['due_date'] > today],
     }
+
+
+CLIENT_FOLLOWUP_KINDS = {
+    EVENT_ACTIVITY, EVENT_CONTACT_FOLLOWUP, EVENT_LEAD_FOLLOWUP, EVENT_INACTIVITY,
+}
+
+
+def home_followup_groups(agent, action_items, today=None, horizon_days=60):
+    """Split the home page's due follow-ups into client and file groups.
+
+    Client follow-ups are CRM/contact/lead follow-up activities and reminders.
+    File follow-ups are file deadlines, file-linked CRM activities and open
+    workspace tasks for the agent's approved files. Nothing is created or
+    changed here; links open the existing record.
+    """
+    today = today or timezone.localdate()
+    horizon = today + timedelta(days=horizon_days)
+    earliest = today - timedelta(days=60)
+    client = []
+    file_items = []
+
+    for item in action_items:
+        if item['kind'] in CLIENT_FOLLOWUP_KINDS and not item.get('file_id'):
+            client.append(item)
+        elif item['kind'] == EVENT_CONDITION or (
+            item['kind'] == EVENT_ACTIVITY and item.get('file_id')
+        ):
+            file_items.append(item)
+
+    files = list(
+        files_for_user(agent.user).filter(review_status='approved')
+        .exclude(status__in=['sold', 'void'])
+    )
+    for transaction_file in files:
+        for field, label, kind_key in (
+            ('condition_removal_date', 'Condition removal', 'condition'),
+            ('close_date', 'Closing date', 'closing'),
+            ('possession_date', 'Possession date', 'possession'),
+        ):
+            due = getattr(transaction_file, field, None)
+            if field == 'condition_removal_date' and not agent.notify_condition_reminders:
+                continue
+            if due is None or due > horizon or due < earliest:
+                continue
+            if field == 'condition_removal_date' and any(
+                item['kind'] == EVENT_CONDITION
+                and item.get('source_id') == transaction_file.pk
+                and item['due_date'] == due
+                for item in file_items
+            ):
+                continue
+            key = f'file_{kind_key}:{transaction_file.pk}:{due.isoformat()}'
+            file_items.append({
+                'kind': kind_key,
+                'kind_label': label,
+                'key': key,
+                'title': f'{label} — {transaction_file.address}',
+                'detail': f'File {transaction_file.file_number}',
+                'due_date': due,
+                'url': f'/my-files/{transaction_file.pk}/',
+                'overdue': due < today,
+                'postponed': False,
+            })
+
+    from transactions.models import WorkspaceTask
+
+    tasks = WorkspaceTask.objects.filter(
+        file__in=files,
+        status__in=['pending', 'in_review'],
+        due_date__isnull=False,
+        due_date__gte=earliest,
+        due_date__lte=horizon,
+    ).select_related('file').order_by('due_date', 'pk')
+    for task in tasks:
+        file_items.append({
+            'kind': 'file_task',
+            'kind_label': 'File task',
+            'key': f'workspace_task:{task.pk}:{task.due_date.isoformat()}',
+            'title': task.name,
+            'detail': f'{task.file.file_number} · {task.file.address}',
+            'due_date': task.due_date,
+            'url': f'/my-files/{task.file_id}/',
+            'overdue': task.due_date < today,
+            'postponed': False,
+        })
+
+    def sort_key(item):
+        return (item['due_date'], EVENT_ORDER.get(item['kind'], 90), item['title'])
+
+    client.sort(key=sort_key)
+    file_items.sort(key=sort_key)
+    return {'client': client, 'file': file_items}
 
 
 def _matches_today(value, today):

@@ -140,18 +140,32 @@
   </header>
 
   <main id="main-content" class="w-full max-w-7xl mx-auto px-4 md:px-6 py-6 md:py-8 flex-1">
-    {% if messages %}
-      <div class="mb-5 space-y-2" aria-live="polite">
-        {% for message in messages %}
-          <div class="notice {% if 'error' in message.tags %}notice-error{% elif 'success' in message.tags %}notice-success{% else %}notice-info{% endif %}">
-            <span class="material-symbols-outlined text-[18px] mt-0.5">{% if 'error' in message.tags %}error{% elif 'success' in message.tags %}check_circle{% else %}info{% endif %}</span>
-            <span>{{ message }}</span>
-          </div>
-        {% endfor %}
-      </div>
-    {% endif %}
     {% block content %}{% endblock %}
   </main>
+</div>
+
+<div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false">
+  {% for message in messages %}
+    <div class="toast-item {% if 'error' in message.tags %}toast-error{% elif 'success' in message.tags %}toast-success{% else %}toast-info{% endif %}" data-toast role="{% if 'error' in message.tags %}alert{% else %}status{% endif %}">
+      <span class="material-symbols-outlined text-[18px] mt-0.5" aria-hidden="true">{% if 'error' in message.tags %}error{% elif 'success' in message.tags %}check_circle{% else %}info{% endif %}</span>
+      <span class="min-w-0 flex-1">{{ message }}</span>
+      <button type="button" class="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100" data-toast-close aria-label="Dismiss notification">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+      </button>
+    </div>
+  {% endfor %}
+  {% for notification in toast_notifications %}
+    <div class="toast-item {% if notification.kind == 'error' %}toast-error{% elif notification.kind == 'success' %}toast-success{% else %}toast-info{% endif %}" data-toast role="{% if notification.kind == 'error' %}alert{% else %}status{% endif %}">
+      <span class="material-symbols-outlined text-[18px] mt-0.5" aria-hidden="true">{% if notification.kind == 'error' %}error{% elif notification.kind == 'success' %}check_circle{% elif notification.kind == 'warning' %}warning{% else %}notifications{% endif %}</span>
+      <span class="min-w-0 flex-1">
+        {{ notification.message }}
+        {% if notification.url %}<a href="{{ notification.url }}" class="block mt-1 font-semibold underline">{{ notification.label|default:'Open' }}</a>{% endif %}
+      </span>
+      <button type="button" class="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100" data-toast-close aria-label="Dismiss notification">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+      </button>
+    </div>
+  {% endfor %}
 </div>
 
 <div id="htmx-toast" class="htmx-toast border-red-200 text-red-800" role="alert" aria-live="assertive" hidden>

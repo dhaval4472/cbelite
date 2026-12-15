@@ -70,7 +70,8 @@ class TodayActionsTests(ActionsAndDashboardTestBase):
         self.assertTrue(any(item['kind'] == 'birthday' for item in items.values()))
         self.assertTrue(any(item['kind'] == 'home_anniversary' for item in items.values()))
         self.assertTrue(any(item['kind'] == 'inactivity' for item in items.values()))
-        self.assertTrue(any(item['kind'] == 'msc_renewal' for item in items.values()))
+        # MSC renewal is admin-only and no longer appears in the agent's actions.
+        self.assertFalse(any(item['kind'] == 'msc_renewal' for item in items.values()))
 
     def test_complete_and_postpone_update_the_correct_records(self):
         file = self.approve_file(

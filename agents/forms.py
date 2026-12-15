@@ -170,7 +170,7 @@ class NotificationPreferencesForm(forms.ModelForm):
         fields = [
             'email_reminders', 'notify_birthdays',
             'notify_home_anniversaries', 'notify_home_six_month',
-            'notify_home_one_year', 'notify_msc_renewals',
+            'notify_home_one_year',
             'notify_work_anniversaries', 'notify_condition_reminders',
             'notify_lead_followups', 'notify_inactivity',
             'inactivity_reminder_days',
@@ -181,7 +181,6 @@ class NotificationPreferencesForm(forms.ModelForm):
             'notify_home_anniversaries': 'Yearly home purchase anniversaries on my files',
             'notify_home_six_month': 'Six-month home purchase reminders',
             'notify_home_one_year': 'One-year home purchase reminders',
-            'notify_msc_renewals': 'My MSC renewal date',
             'notify_work_anniversaries': 'My CB Elite work anniversary',
             'notify_condition_reminders': 'Transaction condition-removal and deadline alerts',
             'notify_lead_followups': 'Prospect, lead and contact follow-up reminders',
@@ -193,7 +192,6 @@ class NotificationPreferencesForm(forms.ModelForm):
             'notify_home_anniversaries': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_home_six_month': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_home_one_year': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
-            'notify_msc_renewals': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_work_anniversaries': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_condition_reminders': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
             'notify_lead_followups': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
@@ -465,6 +463,10 @@ class MonthlyDuePaymentForm(forms.Form):
         label='Received on',
         widget=forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
     )
+    cheque_date = forms.DateField(
+        label='Cheque date', required=False,
+        widget=forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
+    )
     note = forms.CharField(
         label='Note', required=False, max_length=200,
         widget=forms.TextInput(attrs={
@@ -497,6 +499,7 @@ class MonthlyDuePaymentForm(forms.Form):
             due=self.due,
             amount_cents=to_cents(self.cleaned_data['amount']),
             received_on=self.cleaned_data['received_on'],
+            cheque_date=self.cleaned_data.get('cheque_date'),
             note=self.cleaned_data.get('note') or '',
             actor=actor,
         )
@@ -545,6 +548,10 @@ class MonthlyDueReceivedForm(forms.Form):
         label='Received on',
         widget=forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
     )
+    cheque_date = forms.DateField(
+        label='Cheque date', required=False,
+        widget=forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
+    )
 
     def __init__(self, *args, due=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -563,6 +570,7 @@ class MonthlyDueReceivedForm(forms.Form):
             due=self.due,
             amount_cents=due_remaining_cents(self.due),
             received_on=self.cleaned_data['received_on'],
+            cheque_date=self.cleaned_data.get('cheque_date'),
             note='',
             actor=actor,
         )

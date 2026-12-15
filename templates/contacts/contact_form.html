@@ -2,7 +2,7 @@
 {% load portal_tags %}
 {% block title %}{% if editing %}Edit Contact{% else %}Add Contact{% endif %} — CB Elite{% endblock %}
 {% block breadcrumb %}
-  <a href="{% url 'file_detail' pk=file.pk %}">{{ file.file_number }}</a>
+  <a href="{% if agent_view %}{% url 'agent_file_detail' pk=file.pk %}{% else %}{% url 'file_detail' pk=file.pk %}{% endif %}">{{ file.file_number }}</a>
   <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
   <span class="font-semibold text-accent">{% if editing %}Edit Contact{% else %}Add Contact{% endif %}</span>
 {% endblock %}
@@ -46,10 +46,27 @@
         <div class="card-head bg-inset"><h2 class="section-title">Contact type and saved details</h2></div>
         <div class="card-body space-y-5">
           <div>{% include 'components/form_field.html' with field=role_form.role %}</div>
+          <div class="border border-line rounded-md p-3" data-contact-picker data-picker-url="{% url 'contact_picker' pk=file.pk %}">
+            <label class="field-label" for="contact-picker-search">Search saved contacts</label>
+            <input type="search" id="contact-picker-search" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none" placeholder="Search by name, company, email or phone" autocomplete="off" data-contact-picker-input>
+            <div class="mt-2 hidden" data-contact-picker-results></div>
+            <p class="field-hint mt-2">{% if agent_view %}Matches are limited to contacts already attached to your assigned files.{% else %}Search the full reusable contact book.{% endif %}</p>
+          </div>
           <div>
             {% include 'components/form_field.html' with field=saved_contact_form.source_contact %}
-            <p class="field-hint mt-2">Loading saved details fills the fields below except Contact Type. Edit anything you like, then save — a new contact is created from those details for this file. The selected saved contact and other files stay unchanged.</p>
+            <p class="field-hint mt-2">Select a saved contact to prefill the details below, or choose “Attach the selected saved contact directly” to link it without creating a duplicate. Creating a new contact from prefilled details leaves the selected contact and other files unchanged.</p>
           </div>
+          <fieldset>
+            <legend class="field-label">{{ saved_contact_form.link_mode.label }}</legend>
+            <div class="space-y-2">
+              {% for radio in saved_contact_form.link_mode %}
+                <label class="flex items-start gap-3 border border-line rounded-md p-3 cursor-pointer">
+                  <span>{{ radio.tag }}</span>
+                  <span class="text-xs text-ink-2">{{ radio.choice_label }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </fieldset>
         </div>
       </section>
     {% endif %}
@@ -76,7 +93,7 @@
     </section>
 
     <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
-      <a href="{% url 'file_detail' pk=file.pk %}?tab=contacts" class="btn btn-secondary">Cancel</a>
+      <a href="{% if agent_view %}{% url 'agent_file_detail' pk=file.pk %}{% else %}{% url 'file_detail' pk=file.pk %}{% endif %}?tab=contacts" class="btn btn-secondary">Cancel</a>
       {% if not editing %}
         <button type="submit" name="add_another" value="1" class="btn btn-secondary" data-submit-button><span data-submit-label>Save and Add Another</span></button>
       {% endif %}

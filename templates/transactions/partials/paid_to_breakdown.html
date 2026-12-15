@@ -1,0 +1,14 @@
+{% load portal_tags %}
+<div class="rounded-md border border-line bg-inset p-3" data-paid-to-breakdown>
+  <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Paid To — applicable brokerage for both sides</p>
+  <div class="grid sm:grid-cols-2 gap-3 mt-2">
+    {% for row in paid_to_rows %}
+      <div class="rounded border border-line bg-white p-3">
+        <p class="text-[11px] text-ink-3">{{ row.side_label }}{% if row.represented %} · Represented by CB Elite{% else %} · Outside side{% endif %}</p>
+        <p class="text-sm font-semibold mt-0.5">{{ row.brokerage_name }}</p>
+        <p class="text-[11px] text-ink-3 mt-0.5">{{ row.agent_name }}{% if row.amount_cents is not None %} · <span class="num">{{ row.amount_cents|money }}</span> incl. GST{% endif %}</p>
+      </div>
+    {% endfor %}
+  </div>
+  <p class="field-hint mt-2">Read-only display from the saved Billing sides. The actual payee is still entered on each payment record; nothing is paid automatically.</p>
+</div>

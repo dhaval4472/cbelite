@@ -1,6 +1,7 @@
 from django.test import TestCase
 
 from contacts.models import Contact, FileContact
+from core.models import AuditLog
 from contacts.services import sync_assigned_agent_contact
 from tests.helpers import (
     contact_form_payload, create_admin, create_agent, create_file, file_form_payload,
@@ -198,16 +199,109 @@ class ContactWorkflowTests(TestCase):
         link.refresh_from_db()
         self.assertEqual(link.snapshot_first_name, 'Cynthia')
 
-    def test_agent_cannot_reach_global_contact_directory(self):
+    def test_agent_can_add_contact_to_assigned_file_but_search_is_scoped(self):
+        visible = Contact.objects.create(
+            first_name='Visible', last_name='Match', company='Match Realty',
+        )
+        link = FileContact(file=self.file_a, contact=visible, role='buyer')
+        link.apply_snapshot()
+        link.save()
+        hidden = Contact.objects.create(
+            first_name='Global', last_name='Private', company='Private Realty',
+        )
+        other_agent = create_agent('other.contact@cbelite.ca', 'Other', 'Agent')
+        other_file = create_file(other_agent, '900 Other Contact Road')
+        other_contact = Contact.objects.create(
+            first_name='OtherFile', last_name='Hidden',
+        )
+        other_link = FileContact(file=other_file, contact=other_contact, role='buyer')
+        other_link.apply_snapshot()
+        other_link.save()
+
         self.client.force_login(self.agent.user)
-        for url in (
+        add_page = self.client.get(f'/files/{self.file_a.pk}/contacts/add/')
+        self.assertEqual(add_page.status_code, 200)
+        self.assertContains(add_page, 'Search saved contacts')
+        self.assertContains(add_page, 'data-contact-picker')
+        picker = self.client.get(f'/files/{self.file_a.pk}/contacts/picker/?q=Match')
+        self.assertContains(picker, 'Visible Match')
+        self.assertNotContains(picker, 'Global Private')
+        self.assertNotContains(picker, 'OtherFile Hidden')
+        self.assertNotContains(
+            self.client.get(f'/files/{self.file_a.pk}/contacts/picker/?q=Private'), 'Global Private',
+        )
+
+        response = self.client.post(
             f'/files/{self.file_a.pk}/contacts/add/',
-            f'/files/{self.file_a.pk}/contacts/picker/',
-            '/contacts/',
-        ):
-            with self.subTest(url=url):
-                response = self.client.get(url)
-                self.assertIn(response.status_code, (302, 404))
+            contact_form_payload(first_name='AgentAdded', last_name='Client', role='buyer'),
+        )
+        self.assertRedirects(response, f'/my-files/{self.file_a.pk}/?tab=contacts')
+        added = Contact.objects.get(first_name='AgentAdded', last_name='Client')
+        self.assertTrue(FileContact.objects.filter(
+            file=self.file_a, contact=added, role='buyer',
+        ).exists())
+        self.assertTrue(AuditLog.objects.filter(
+            actor=self.agent.user, action='Contact added to file',
+        ).exists())
+
+        denied = self.client.post(
+            f'/files/{other_file.pk}/contacts/add/',
+            contact_form_payload(first_name='Denied', last_name='Contact', role='buyer'),
+        )
+        self.assertEqual(denied.status_code, 404)
+        self.assertFalse(Contact.objects.filter(first_name='Denied').exists())
+        hidden.refresh_from_db()
+
+    def test_agent_can_link_existing_scoped_contact_without_creating_duplicate(self):
+        existing = Contact.objects.create(
+            first_name='Reuse', last_name='Me', company='Reuse Realty',
+            email='reuse@example.test',
+        )
+        link = FileContact(file=self.file_a, contact=existing, role='seller')
+        link.apply_snapshot()
+        link.save()
+        other_agent = create_agent('unassigned.link@cbelite.ca', 'Unassigned', 'Agent')
+        other_file = create_file(other_agent, '901 Unassigned Link Road')
+        foreign = Contact.objects.create(
+            first_name='Foreign', last_name='Contact',
+        )
+        foreign_link = FileContact(file=other_file, contact=foreign, role='buyer')
+        foreign_link.apply_snapshot()
+        foreign_link.save()
+
+        self.client.force_login(self.agent.user)
+        before = Contact.objects.count()
+        response = self.client.post(f'/files/{self.file_b.pk}/contacts/add/', {
+            'role': 'buyer',
+            'source_contact': existing.pk,
+            'link_mode': 'link',
+        })
+        self.assertRedirects(response, f'/my-files/{self.file_b.pk}/?tab=contacts')
+        self.assertEqual(Contact.objects.count(), before)
+        new_link = FileContact.objects.get(file=self.file_b, contact=existing)
+        self.assertEqual(new_link.role, 'buyer')
+        self.assertEqual(new_link.snapshot_display_name, 'Reuse Me')
+
+        # A contact that only exists on another agent's file cannot be linked.
+        response = self.client.post(f'/files/{self.file_b.pk}/contacts/add/', {
+            'role': 'buyer', 'source_contact': foreign.pk, 'link_mode': 'link',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(FileContact.objects.filter(
+            file=self.file_b, contact=foreign,
+        ).count(), 0)
+
+    def test_agent_cannot_edit_existing_contacts_or_use_global_directory(self):
+        self.client.force_login(self.agent.user)
+        contact = Contact.objects.create(first_name='Existing', last_name='Contact')
+        link = FileContact(file=self.file_a, contact=contact, role='buyer')
+        link.apply_snapshot()
+        link.save()
+        response = self.client.get(
+            f'/files/{self.file_a.pk}/contacts/{link.pk}/edit/',
+        )
+        self.assertRedirects(response, '/admin-login/', fetch_redirect_response=False)
+        self.assertIn(self.client.get('/contacts/').status_code, (302, 404))
 
     def test_agent_sees_only_contacts_on_assigned_file(self):
         contact_a = Contact.objects.create(first_name='Visible', last_name='Contact')

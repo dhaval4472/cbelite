@@ -13,10 +13,16 @@
         <p class="text-[11px] text-ink-3 mt-1">Credits, debits and adjustments</p>
       </div>
       <div class="card p-4 col-span-2 lg:col-span-1">
-        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Total trust held</p>
+        <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">{% if date_filtered %}Closing trust{% else %}Total trust held{% endif %}</p>
         <p class="text-2xl font-semibold num mt-2 text-accent">{{ total_balance_cents|money_signed }}</p>
-        <p class="text-[11px] text-ink-3 mt-1">Sum of the current balances below</p>
+        <p class="text-[11px] text-ink-3 mt-1">{% if date_filtered %}As of the end of the selected range{% else %}Sum of the current balances below{% endif %}</p>
       </div>
+      {% if date_filtered %}
+        <div class="card p-4 col-span-2 lg:col-span-3">
+          <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Opening trust in range</p>
+          <p class="text-xl font-semibold num mt-1">{{ opening_total_cents|money_signed }}</p>
+        </div>
+      {% endif %}
     </section>
   {% endif %}
 
@@ -41,8 +47,9 @@
               {% endif %}
             </div>
             <div class="text-right shrink-0">
-              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Current trust balance</p>
+              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">{% if date_filtered %}Closing trust balance{% else %}Current trust balance{% endif %}</p>
               <p class="num text-lg font-semibold text-accent">{{ group.balance_cents|money_signed }}</p>
+              {% if date_filtered %}<p class="text-[11px] text-ink-3 mt-0.5">Opening {{ group.opening_cents|money_signed }}</p>{% endif %}
             </div>
           </header>
 
@@ -97,8 +104,12 @@
   {% else %}
     {% if pending_files %}
       {% include 'components/empty_state.html' with title='No deposited credits yet' description='The files above have a trust amount but still need a deposit date. Add the date and their credits will appear here.' %}
+    {% elif date_error %}
+      {% include 'components/empty_state.html' with title='Check the date range' description=date_error %}
     {% elif q %}
       {% include 'components/empty_state.html' with title='No matching trust deposits' description='No files with trust deposits match that file number or address. Try another search.' %}
+    {% elif date_filtered %}
+      {% include 'components/empty_state.html' with title='No trust activity in this date range' description='No dated trust entries fall within the selected From and To dates.' %}
     {% else %}
       {% include 'components/empty_state.html' with title='No trust deposits yet' description='A credit appears here once a file has a trust cheque amount and a trust date cheque deposited. An adjustment shows as a debit.' %}
     {% endif %}

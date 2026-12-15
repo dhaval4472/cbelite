@@ -34,7 +34,8 @@ from agents.dashboard import agent_dashboard_metrics
 from agents.forms import AgentIncomeGoalForm, NotificationPreferencesForm
 from agents.models import ReminderAction
 from agents.reminders import (
-    agent_action_items, month_event_counts, month_events, split_action_items,
+    agent_action_items, home_followup_groups, month_event_counts, month_events,
+    split_action_items,
 )
 from core.money import to_cents
 from agents.services import ensure_cap_period, monthly_due_ledger
@@ -768,6 +769,26 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
             len(context['action_groups']['overdue'])
             + len(context['action_groups']['today'])
         )
+        followups = home_followup_groups(
+            profile, action_items, today=today, horizon_days=60,
+        )
+        context['client_followups'] = followups['client']
+        context['file_followups'] = followups['file']
+        due_followups = [
+            item for item in followups['client'] + followups['file']
+            if item['due_date'] <= today
+        ]
+        context['followup_due_count'] = len(due_followups)
+        if due_followups:
+            context['toast_notifications'] = [{
+                'kind': 'warning',
+                'message': (
+                    f'{len(due_followups)} client or file follow-up'
+                    f'{"s" if len(due_followups) != 1 else ""} need attention today.'
+                ),
+                'url': '#followups',
+                'label': 'View follow-ups',
+            }]
         context['dashboard'] = agent_dashboard_metrics(profile, today=today)
         context['goal_form'] = AgentIncomeGoalForm(profile=profile)
         return context
@@ -795,6 +816,10 @@ class MyProfileView(AgentRequiredMixin, TemplateView):
         ensure_cap_period(profile)
         context['cap'] = cap_summary(profile)
         context['due_ledger'] = monthly_due_ledger(profile)
+        profile_tab = self.request.GET.get('tab', 'profile')
+        if profile_tab not in {'profile', 'monthly-dues'}:
+            profile_tab = 'profile'
+        context['profile_tab'] = profile_tab
         return context
 
 

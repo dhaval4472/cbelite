@@ -31,6 +31,7 @@
           <input type="hidden" name="page" value="{{ page_obj.number }}">
           <input type="hidden" name="due_month" value="{{ due_month_value }}">
           <input type="date" name="received_on" aria-label="Date received from {{ agent.full_name }}" class="h-8 w-[128px] px-2 rounded-md border border-line-strong bg-white text-xs text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none" value="{% if bound_due_agent_pk == agent.pk and bound_due_action == 'pay' %}{{ bound_due_form.received_on.value|default:'' }}{% else %}{% now 'Y-m-d' %}{% endif %}">
+          <input type="date" name="cheque_date" aria-label="Cheque date from {{ agent.full_name }}" class="h-8 w-[128px] px-2 rounded-md border border-line-strong bg-white text-xs text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none" value="{% if bound_due_agent_pk == agent.pk and bound_due_action == 'pay' %}{{ bound_due_form.cheque_date.value|default:'' }}{% endif %}">
           <button type="submit" class="btn btn-primary btn-sm" aria-label="Mark {{ row.remaining|cad_amount }} received from {{ agent.full_name }} for {{ row.period_label }}">Mark received</button>
         </form>
         <p class="text-[11px] text-ink-3">Records {{ row.remaining|cad_amount }} for {{ row.period_label }}</p>
@@ -61,6 +62,7 @@
     <div role="alert">
       {% if bound_due_action == 'pay' %}
         {% for error in bound_due_form.received_on.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% for error in bound_due_form.cheque_date.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
         {% for error in bound_due_form.non_field_errors %}<p class="field-error">{{ error }}</p>{% endfor %}
       {% else %}
         {% for error in bound_due_form.period.errors %}<p class="field-error">{{ error }}</p>{% endfor %}

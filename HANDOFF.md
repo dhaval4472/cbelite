@@ -1,6 +1,6 @@
 # CB Elite Brokerage Portal — final handoff
 
-Date: 2026-12-14
+Date: 2026-12-15
 
 ## Status
 
@@ -8,6 +8,17 @@ The Django brokerage portal is implemented and locally verified. The Stitch expo
 `stitch_cb_elite_brokerage_portal/` remains the visual reference only. This workspace is a
 Django monolith at the repository root with the apps `core`, `accounts`, `agents`,
 `transactions`, `contacts`, `billing`, `crm` and `integrations`.
+
+## Latest client change list (2026-12-15)
+
+- Removed MSC renewal from the agent profile, agent month panel, agent reminder preferences and agent actions; admin retains the fields and receives MSC reminders in the admin digest.
+- My Profile now has **Profile** and **Monthly Dues** tabs. Total Dues Paid / Total paid summary cards were removed from the agent view; payment history stays visible under the Monthly Dues tab. Agent home shows separate **Client follow-ups** and **File follow-ups** cards, and flash messages plus due follow-ups appear as dismissible bottom-right pop-ups.
+- Agent-created submissions display **Need Review** while keeping the draft → submit → review → approved workflow. Agents have no Internal Comments field; comments and trust are hidden from agents until the file is finalized, then shown read-only with server-side mutation checks unchanged.
+- Agents can add contacts to assigned files and search/match only contacts already attached to their assigned files. They can attach a matching contact directly or create a new shared contact from the form; editing existing contacts stays admin-only.
+- File creation (admin and agent) checks normalized portal property addresses and shows a duplicate warning requiring explicit confirmation. Admin sees matching file links; agents get a generic warning without unrelated file details. Docket integration is deferred.
+- Trust Ledger by Trade accepts From/To dates and shows opening/closing balances. Cheque date is stored and displayed on trust deposits, balance payments, outside-brokerage records, trust/commission payouts and monthly dues payments. Commission payout shows a Paid To brokerage breakdown for both sides, Date Paid and Cheque Date columns, and an admin-only **Agent Payout** action (`agent_payout`) available after payout start and outside-brokerage payment.
+- Migration files: `agents.0013` (due payment cheque date) and `transactions.0021` (cheque dates, Need Review choice, agent payout type).
+- Still pending: client's handwritten office-dues example and negative-amount meaning (item 15); docket integration (item 13). Existing dual-agent and seller-only billing were verified by the existing regression suite.
 
 ## Auth, reminders, private CRM and Google integration (2026-12-14 review update)
 

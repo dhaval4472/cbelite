@@ -95,7 +95,7 @@ An agent can sign in only when their status is **Active** and **Account access**
 - **On Hold:** login and existing sessions are blocked, while administrators retain all details. Returning the agent to Active resets the accumulated cap to zero, preserves cap/file/billing history and restores access to previous files when account access is enabled.
 - **Moved:** permanently closes that account and removes the agent from new assignment pickers. Administrators retain the profile and all historical records. Create a new account if the person returns; do not reopen the Moved account.
 
-Agents land on `/my-home/`, which welcomes them by name and shows Today's Actions, dashboard goals, monthly dues, recent assigned files and quick links. Only administrators can change agent status. Agents can still change their own password with their current password.
+Agents land on `/my-home/`, which welcomes them by name and shows client and file follow-ups, Today's Actions, dashboard goals, monthly dues, recent assigned files and quick links. Agents can add contacts to their assigned files, while comments and trust are shown read-only only after finalization. My Profile has Profile and Monthly Dues tabs and omits the Total Dues Paid summary. Only administrators can change agent status. Agents can still change their own password with their current password.
 
 Set `TECH_ADMIN_ENABLED=true` in `.env` only if you need the technical `/django-admin/` interface; it is separate from the brokerage dashboard.
 
@@ -103,7 +103,7 @@ Set `TECH_ADMIN_ENABLED=true` in `.env` only if you need the technical `/django-
 
 - Agent **date of birth**, **date joined CB Elite** and **MSC renewal month/day** are stored on `AgentProfile`. Contact birthdays are stored on the shared `Contact` record (and snapshotted on file contacts) and on private `CrmContact` records.
 - **Home purchase anniversaries** are derived from a Buyer or Dual file's **Possession Date** and its buyer contacts. They are not a second copy of the date; changing the file updates the anniversary.
-- **Today's Actions** on the agent home shows overdue/due-today/upcoming condition-removal deadlines, CRM activities, lead/contact follow-ups, birthdays, home anniversaries, inactivity follow-ups and MSC renewals. Agents can mark an item done, postpone it to a date, or open the related record.
+- **Today's Actions** on the agent home shows overdue/due-today/upcoming condition-removal deadlines, CRM activities, lead/contact follow-ups, birthdays, home anniversaries and inactivity follow-ups. MSC renewals are administrator-only. Agents can mark an item done, postpone it to a date, or open the related record.
 - Home anniversary preferences offer **six-month**, **one-year** and **yearly** options. Six-month/one-year are one-time milestones; yearly is recurring. Work anniversaries are kept separate and are not used as home anniversaries.
 - Each agent chooses reminder categories under **My Profile → Reminder preferences** (or the agent-home quick link). Prospect/lead follow-ups and transaction/condition alerts have separate preferences. Portal reminders work with Google disconnected.
 - The daily job sends one digest per verified email per day:

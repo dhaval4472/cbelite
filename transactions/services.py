@@ -1,3 +1,4 @@
+import re
 from calendar import monthrange
 from datetime import date, timedelta
 
@@ -20,6 +21,48 @@ def allocate_file_number() -> str:
         candidate = FileNumberSequence.allocate()
         if not TransactionFile.objects.filter(file_number__iexact=candidate).exists():
             return candidate
+
+
+def _address_part(value):
+    return ' '.join(re.sub(r'[^a-z0-9]+', ' ', (value or '').casefold()).split())
+
+
+def _postal_part(value):
+    return re.sub(r'[^a-z0-9]', '', (value or '').casefold())
+
+
+def duplicate_address_matches(address, city='', postal_code='', exclude_pk=None):
+    """Portal files whose normalised property address matches.
+
+    Case, punctuation and extra whitespace are ignored. City and postal code
+    are compared only when both records have them, so missing parts in older
+    files do not hide a genuine duplicate. All portal files, including drafts,
+    are checked; docket integration is separate.
+    """
+    from transactions.models import TransactionFile
+
+    address_key = _address_part(address)
+    if not address_key:
+        return []
+    city_key = _address_part(city)
+    postal_key = _postal_part(postal_code)
+    matches = []
+    queryset = TransactionFile.objects.select_related(
+        'agent__user', 'buyer_agent__user', 'seller_agent__user',
+    ).order_by('file_number')
+    if exclude_pk is not None:
+        queryset = queryset.exclude(pk=exclude_pk)
+    for transaction_file in queryset:
+        if _address_part(transaction_file.address) != address_key:
+            continue
+        existing_city = _address_part(transaction_file.city)
+        existing_postal = _postal_part(transaction_file.postal_code)
+        if city_key and existing_city and city_key != existing_city:
+            continue
+        if postal_key and existing_postal and postal_key != existing_postal:
+            continue
+        matches.append(transaction_file)
+    return matches
 
 
 def side_agents(transaction_file) -> dict:
@@ -151,6 +194,8 @@ def _payout_particulars(payout) -> str:
         particulars = f"Seller's lawyer payment to {payee}"
     elif payout.payment_type == 'brokerage_account':
         particulars = f'Transfer to brokerage account — {payee}'
+    elif payout.payment_type == 'agent_payout':
+        particulars = f'Agent payout to {payee}'
     else:
         particulars = f'Payout to {payee}'
     if payout.reference:
@@ -272,6 +317,7 @@ def trust_history_rows(transaction_file) -> list:
             'type_label': deposit.entry_type,
             'date_received': deposit.date_received,
             'date_deposited': deposit.date_deposited,
+            'cheque_date': deposit.cheque_date,
             'date_paid': None,
             'description': (deposit.notes or '').strip(),
             'reference': deposit.reference,
@@ -287,6 +333,7 @@ def trust_history_rows(transaction_file) -> list:
             'type_label': payment.entry_type,
             'date_received': payment.date_received,
             'date_deposited': payment.date_deposited,
+            'cheque_date': payment.cheque_date,
             'date_paid': None,
             'description': (payment.notes or '').strip(),
             'reference': payment.reference,
@@ -303,6 +350,7 @@ def trust_history_rows(transaction_file) -> list:
             'date_received': None,
             'date_deposited': None,
             'date_paid': payout.date_paid,
+            'cheque_date': payout.cheque_date,
             'description': (payout.notes or '').strip(),
             'reference': payout.reference,
             'amount_cents': payout.amount_cents,
@@ -464,8 +512,9 @@ def commission_payout_summary(transaction_file) -> dict:
     outside_paid = _posted_payout_cents(transaction_file, 'outside_brokerage')
     lawyer_paid = _posted_payout_cents(transaction_file, 'seller_lawyer')
     transfer_paid = _posted_payout_cents(transaction_file, 'brokerage_account')
+    agent_paid = _posted_payout_cents(transaction_file, 'agent_payout')
     other_paid = _posted_payout_cents(transaction_file, 'other')
-    total_paid = outside_paid + lawyer_paid + transfer_paid + other_paid
+    total_paid = outside_paid + lawyer_paid + transfer_paid + agent_paid + other_paid
     outside_remaining = max(0, outside_required - outside_paid)
 
     if not applies:
@@ -490,6 +539,7 @@ def commission_payout_summary(transaction_file) -> dict:
     can_transfer = (
         started and not stale_reason and outside_remaining == 0 and current_cents > 0
     )
+    can_record_agent_payout = bool(can_transfer)
     can_record_lawyer = applies and not started and status == 'excess' and current_cents > 0
 
     return {
@@ -515,12 +565,14 @@ def commission_payout_summary(transaction_file) -> dict:
         'outside_remaining_cents': outside_remaining,
         'lawyer_paid_cents': lawyer_paid,
         'transfer_paid_cents': transfer_paid,
+        'agent_paid_cents': agent_paid,
         'other_paid_cents': other_paid,
         'total_paid_cents': total_paid,
         'available_cents': max(0, current_cents),
         'can_start': can_start,
         'can_record_outside': can_record_outside,
         'can_transfer': can_transfer,
+        'can_record_agent_payout': can_record_agent_payout,
         'can_record_lawyer': can_record_lawyer,
         'outside_cap_cents': min(outside_remaining, max(0, current_cents)),
         'transfer_cap_cents': max(0, current_cents),
@@ -657,7 +709,8 @@ def trust_payment_balance_error(transaction_file, amount_cents) -> str:
 
 
 def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_paid,
-                        paid_to, reference='', notes='', actor=None, side=''):
+                        paid_to, cheque_date=None, reference='', notes='',
+                        actor=None, side=''):
     """Record one confirmed outgoing payment and post its single DR entry."""
     from transactions.models import TrustPayout
 
@@ -717,6 +770,25 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
                 "The seller's lawyer payment is only offered while Current Trust is "
                 'more than the expected total.'
             )
+    elif payment_type == 'agent_payout':
+        if not summary['applies']:
+            raise ValueError(
+                'An agent payout is only available on Seller and Dual files.'
+            )
+        if not summary['started']:
+            raise ValueError(
+                'Start the commission payout before recording an agent payout.'
+            )
+        if summary['stale_reason']:
+            raise ValueError(
+                'The payout is flagged for review. Recalculate it before recording '
+                'another payment.'
+            )
+        if summary['outside_remaining_cents'] > 0:
+            raise ValueError(
+                'Record the outside brokerage payment in full before recording an '
+                'agent payout.'
+            )
 
     return TrustPayout.objects.create(
         file=transaction_file,
@@ -725,6 +797,7 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
         amount_cents=amount_cents,
         paid_to=paid_to.strip(),
         date_paid=date_paid,
+        cheque_date=cheque_date,
         reference=(reference or '').strip(),
         notes=(notes or '').strip(),
         created_by=actor,
@@ -848,17 +921,15 @@ def balance_type(balance_cents) -> str:
     return '—'
 
 
-def trust_account_report(search='') -> dict:
+def trust_account_report(search='', date_from=None, date_to=None) -> dict:
     """Trust report grouped by file, newest activity first.
 
-    Only files with at least one eligible trust credit appear in the balance
-    groups, so a file with no deposit never produces an empty group. Files that
-    have a trust amount but no deposit date are returned separately as
-    ``pending_files``: they stay out of the credits and totals, but the report
-    can point the administrator at the missing date instead of hiding them.
-    Repeated saves cannot duplicate a credit because the report reads the trust
-    fields instead of copying them, and edits to the amount or deposit date are
-    reflected immediately.
+    Only files with at least one eligible trust row in the selected period
+    appear in the groups. When From/To dates are supplied, the opening balance
+    is the cumulative trust balance immediately before the From date, each row
+    carries a running balance from that opening, and the group closing balance
+    is as of the To date (or the end of the ledger when To is blank). Files
+    with a trust amount but no deposit date stay in ``pending_files``.
     """
     from transactions.models import TransactionFile
 
@@ -878,10 +949,33 @@ def trust_account_report(search='') -> dict:
         'trust_deposits', 'trust_balance_payments', 'trust_payouts',
     ).distinct().order_by('file_number')
 
+    date_filtered = bool(date_from or date_to)
     groups = []
     pending_files = []
     for transaction_file in files:
-        rows = trust_transactions(transaction_file)
+        all_rows = trust_transactions(transaction_file)
+        opening_cents = 0
+        if date_filtered:
+            if date_from:
+                opening_cents = sum(
+                    (row['credit_cents'] or 0) - (row['debit_cents'] or 0)
+                    for row in all_rows if row['date'] < date_from
+                )
+            rows = []
+            running = opening_cents
+            for row in all_rows:
+                if date_from and row['date'] < date_from:
+                    continue
+                if date_to and row['date'] > date_to:
+                    continue
+                period_row = dict(row)
+                running += (period_row['credit_cents'] or 0) - (period_row['debit_cents'] or 0)
+                period_row['balance_cents'] = running
+                rows.append(period_row)
+            closing_cents = running
+        else:
+            rows = all_rows
+            closing_cents = rows[-1]['balance_cents'] if rows else 0
         if rows:
             groups.append({
                 'file': transaction_file,
@@ -890,7 +984,9 @@ def trust_account_report(search='') -> dict:
                 'city': transaction_file.city,
                 'postal_code': transaction_file.postal_code,
                 'rows': rows,
-                'balance_cents': rows[-1]['balance_cents'],
+                'opening_cents': opening_cents,
+                'balance_cents': closing_cents,
+                'closing_cents': closing_cents,
                 'last_date': rows[-1]['date'],
             })
         pending_cents = pending_trust_amount_cents(transaction_file)
@@ -911,6 +1007,9 @@ def trust_account_report(search='') -> dict:
         'file_count': len(groups),
         'entry_count': sum(len(group['rows']) for group in groups),
         'total_balance_cents': sum(group['balance_cents'] for group in groups),
+        'opening_total_cents': sum(group['opening_cents'] for group in groups),
+        'closing_total_cents': sum(group['closing_cents'] for group in groups),
+        'date_filtered': date_filtered,
         'pending_files': pending_files,
         'pending_count': len(pending_files),
         'pending_total_cents': sum(

@@ -30,7 +30,7 @@ class TransactionFile(models.Model):
     ]
     REVIEW_STATUS_CHOICES = [
         ('draft', 'Draft'),
-        ('under_review', 'Under Review'),
+        ('under_review', 'Need Review'),
         ('corrections_requested', 'Corrections Requested'),
         ('approved', 'Approved'),
     ]
@@ -162,6 +162,11 @@ class TransactionFile(models.Model):
     @property
     def is_agent_draft(self):
         return self.review_status == 'draft'
+
+    @property
+    def is_finalized(self):
+        """True once an administrator has finalized the file for billing."""
+        return self.status in {'active', 'sold'}
 
     @property
     def show_buyer_fields(self):
@@ -353,6 +358,7 @@ class TrustDeposit(models.Model):
     amount_cents = models.BigIntegerField(null=True, blank=True)
     date_received = models.DateField(null=True, blank=True)
     date_deposited = models.DateField(null=True, blank=True)
+    cheque_date = models.DateField('Cheque date', null=True, blank=True)
     # Kept for the record only. The deposit date now decides whether an entry
     # is counted, so this column is not read when the balance is worked out.
     deposited = models.BooleanField(default=False)
@@ -412,6 +418,7 @@ class TrustBalancePayment(models.Model):
     received_from = models.CharField('Received from', max_length=150, blank=True)
     date_received = models.DateField(null=True, blank=True)
     date_deposited = models.DateField(null=True, blank=True)
+    cheque_date = models.DateField('Cheque date', null=True, blank=True)
     # Kept for the record only; the deposit date decides what is counted.
     deposited = models.BooleanField(default=False)
     reference = models.CharField(max_length=100, blank=True)
@@ -461,6 +468,7 @@ class TrustPayout(models.Model):
         ('outside_brokerage', 'Outside brokerage payment'),
         ('seller_lawyer', "Seller's lawyer payment"),
         ('brokerage_account', 'Transfer to brokerage account'),
+        ('agent_payout', 'Agent payout'),
     ]
     SIDE_CHOICES = [('buyer', 'Buyer side'), ('seller', 'Seller side')]
 
@@ -474,6 +482,7 @@ class TrustPayout(models.Model):
     amount_cents = models.BigIntegerField(null=True, blank=True)
     paid_to = models.CharField('Paid to', max_length=150, blank=True)
     date_paid = models.DateField('Date paid', null=True, blank=True)
+    cheque_date = models.DateField('Cheque date', null=True, blank=True)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
@@ -500,6 +509,7 @@ class TrustPayout(models.Model):
             'outside_brokerage': 'Outside brokerage',
             'seller_lawyer': 'Seller lawyer',
             'brokerage_account': 'Brokerage transfer',
+            'agent_payout': 'Agent payout',
         }.get(self.payment_type, 'Payout')
 
 
@@ -563,6 +573,7 @@ class OutsideBrokeragePayment(models.Model):
         help_text='Used when no saved contact is selected.',
     )
     amount_cents = models.BigIntegerField(null=True, blank=True)
+    cheque_date = models.DateField('Cheque date', null=True, blank=True)
     cheque_date_sent = models.DateField(null=True, blank=True)
     cheque_date_deposited = models.DateField(null=True, blank=True)
     reference = models.CharField('Cheque / payment reference', max_length=100, blank=True)

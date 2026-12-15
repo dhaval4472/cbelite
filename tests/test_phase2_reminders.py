@@ -67,7 +67,8 @@ class ReminderCalculationTests(TestCase):
         self.assertIn('birthday', kinds)
         self.assertIn('home_anniversary', kinds)
         self.assertIn('work_anniversary', kinds)
-        self.assertIn('msc_renewal', kinds)
+        # MSC renewal dates are retained by administrators only.
+        self.assertNotIn('msc_renewal', kinds)
         titles = ' '.join(event['title'] for event in events)
         self.assertIn('Cara Client', titles)
         self.assertIn('77 Anniversary Lane', titles)
@@ -81,6 +82,7 @@ class ReminderCalculationTests(TestCase):
         self.assertIn('Otto Other', titles)
         self.assertIn('Cara Client', titles)
         self.assertIn('Priya Private', titles)
+        self.assertIn('msc_renewal', {event['kind'] for event in events})
 
     def test_agent_home_shows_this_month_panel(self):
         self.client.force_login(self.agent.user)
@@ -99,7 +101,7 @@ class ReminderCalculationTests(TestCase):
     def test_today_digest_respects_preferences(self):
         events = today_events_for_agent(self.agent)
         kinds = {event['kind'] for event in events}
-        self.assertEqual(kinds, {'birthday', 'home_anniversary', 'msc_renewal', 'work_anniversary'})
+        self.assertEqual(kinds, {'birthday', 'home_anniversary', 'work_anniversary'})
         self.agent.notify_birthdays = False
         self.agent.notify_home_anniversaries = False
         self.agent.notify_work_anniversaries = False
@@ -107,7 +109,7 @@ class ReminderCalculationTests(TestCase):
             'notify_birthdays', 'notify_home_anniversaries',
             'notify_work_anniversaries',
         ])
-        self.assertEqual({e['kind'] for e in today_events_for_agent(self.agent)}, {'msc_renewal'})
+        self.assertEqual(today_events_for_agent(self.agent), [])
         self.agent.email_reminders = False
         self.agent.save(update_fields=['email_reminders'])
         self.assertEqual(today_events_for_agent(self.agent), [])
@@ -142,15 +144,18 @@ class NotificationPreferenceTests(TestCase):
 
     def test_agent_saves_reminder_preferences_with_an_audit_entry(self):
         self.client.force_login(self.agent.user)
-        self.assertContains(self.client.get('/my-profile/notifications/'), 'Reminder preferences')
+        page = self.client.get('/my-profile/notifications/')
+        self.assertContains(page, 'Reminder preferences')
+        self.assertNotContains(page, 'notify_msc_renewals')
+        self.assertNotContains(page, 'My MSC renewal date')
         response = self.client.post('/my-profile/notifications/', {
-            'notify_msc_renewals': 'on',
+            'notify_birthdays': 'on',
         })
         self.assertRedirects(response, '/my-profile/notifications/')
         self.agent.refresh_from_db()
         self.assertFalse(self.agent.email_reminders)
-        self.assertFalse(self.agent.notify_birthdays)
-        self.assertTrue(self.agent.notify_msc_renewals)
+        self.assertTrue(self.agent.notify_birthdays)
+        self.assertFalse(self.agent.notify_work_anniversaries)
         self.assertTrue(AuditLog.objects.filter(action='Reminder preferences updated').exists())
 
     def test_admin_cannot_edit_an_agents_preferences_through_the_agent_page(self):
@@ -213,6 +218,7 @@ class DailyReminderCommandTests(TestCase):
         admin_mail = next(m for m in mail.outbox if m.to == ['office@cbelite.ca'])
         self.assertIn('brokerage reminders', admin_mail.body.lower())
         self.assertIn('Dana Digest', admin_mail.body)
+        self.assertIn('MSC renewal', admin_mail.body)
 
     def test_dry_run_sends_nothing(self):
         output = self._run('--date', TODAY.isoformat(), '--dry-run')

@@ -8,6 +8,12 @@
   <p class="text-sm text-ink-2 mt-1.5">Your brokerage profile information. Contact your administrator if any details need to change.</p>
 </header>
 
+<nav class="tabs mb-5" aria-label="Profile sections">
+  <a class="tab {% if profile_tab == 'profile' %}tab-active{% endif %}" href="?tab=profile" {% if profile_tab == 'profile' %}aria-current="page"{% endif %}>Profile</a>
+  <a class="tab {% if profile_tab == 'monthly-dues' %}tab-active{% endif %}" href="?tab=monthly-dues" {% if profile_tab == 'monthly-dues' %}aria-current="page"{% endif %}>Monthly Dues</a>
+</nav>
+
+{% if profile_tab == 'profile' %}
 <div class="grid lg:grid-cols-3 gap-5">
   <div class="lg:col-span-2 space-y-5">
     <section class="card overflow-hidden">
@@ -36,7 +42,6 @@
           <div class="detail-row"><dt>Postal Code</dt><dd class="detail-value">{{ profile.postal_code|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>GST No.</dt><dd class="detail-value">{{ profile.gst_no|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>Date Joined CB Elite</dt><dd class="detail-value">{{ profile.date_joined_cb|default:'Not entered' }}</dd></div>
-          <div class="detail-row"><dt>MSC Renewal Date</dt><dd class="detail-value">{{ profile.msc_renewal_display }}</dd></div>
         </dl>
       </div>
     </section>
@@ -83,7 +88,7 @@
     <section class="card overflow-hidden">
       <div class="card-head"><h2 class="section-title">Reminders</h2></div>
       <div class="card-body">
-        <p class="text-sm font-semibold">Birthdays, home anniversaries and MSC</p>
+        <p class="text-sm font-semibold">Birthdays and home anniversaries</p>
         <p class="text-xs text-ink-2 mt-1">Choose which daily reminder emails you receive. You can turn all of them off without affecting account access.</p>
         <a href="{% url 'notification_preferences' %}" class="btn btn-secondary btn-block mt-4">
           <span class="material-symbols-outlined text-[18px]">notifications</span>Reminder preferences
@@ -116,8 +121,8 @@
     </section>
   </div>
 </div>
-
-<section class="card overflow-hidden mt-5" id="monthly-dues">
+{% else %}
+<section class="card overflow-hidden" id="monthly-dues">
   <div class="card-head">
     <div>
       <h2 class="section-title">Monthly Dues</h2>
@@ -126,7 +131,7 @@
     <span class="badge badge-neutral">{{ due_ledger.due_count }} due{{ due_ledger.due_count|pluralize }}</span>
   </div>
   <div class="card-body space-y-5">
-    <div class="grid sm:grid-cols-3 gap-4">
+    <div class="grid sm:grid-cols-2 gap-4">
       <div class="border border-line rounded-md p-4">
         <p class="text-xs text-ink-2">Outstanding balance</p>
         <p class="num text-lg font-semibold">{{ due_ledger.outstanding|cad_amount }}</p>
@@ -134,10 +139,6 @@
       <div class="border border-line rounded-md p-4">
         <p class="text-xs text-ink-2">Total charged</p>
         <p class="num text-lg font-semibold">{{ due_ledger.charged|cad_amount }}</p>
-      </div>
-      <div class="border border-line rounded-md p-4">
-        <p class="text-xs text-ink-2">Total paid</p>
-        <p class="num text-lg font-semibold">{{ due_ledger.paid|cad_amount }}</p>
       </div>
     </div>
 
@@ -163,7 +164,7 @@
                 </td>
                 <td class="text-xs">
                   {% for payment in row.payments %}
-                    <span class="num">{{ payment.received_on|date:'d M Y' }} — {{ payment.amount|cad_amount }}</span>{% if not forloop.last %}<br>{% endif %}
+                    <span class="num">{{ payment.received_on|date:'d M Y' }}{% if payment.cheque_date %} (cheque {{ payment.cheque_date|date:'d M Y' }}){% endif %} — {{ payment.amount|cad_amount }}</span>{% if not forloop.last %}<br>{% endif %}
                   {% empty %}
                     <span class="text-ink-3">No payments yet</span>
                   {% endfor %}
@@ -187,7 +188,7 @@
               <div><dt class="text-ink-3">Paid</dt><dd class="num font-semibold">{{ row.paid|cad_amount }}</dd></div>
               <div><dt class="text-ink-3">Remaining</dt><dd class="num font-semibold">{{ row.remaining|cad_amount }}</dd></div>
             </dl>
-            {% if row.payments %}<p class="mt-2 text-[11px] text-ink-3">{% for payment in row.payments %}{{ payment.received_on|date:'d M Y' }} · {{ payment.amount|cad_amount }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>{% endif %}
+            {% if row.payments %}<p class="mt-2 text-[11px] text-ink-3">{% for payment in row.payments %}{{ payment.received_on|date:'d M Y' }}{% if payment.cheque_date %} (cheque {{ payment.cheque_date|date:'d M Y' }}){% endif %} · {{ payment.amount|cad_amount }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>{% endif %}
           </article>
         {% endfor %}
       </div>
@@ -196,4 +197,5 @@
     {% endif %}
   </div>
 </section>
+{% endif %}
 {% endblock %}

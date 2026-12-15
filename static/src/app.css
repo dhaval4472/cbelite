@@ -161,8 +161,21 @@
     @apply fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2 rounded-md border bg-white p-3 text-xs shadow-panel;
     bottom: max(1rem, env(safe-area-inset-bottom));
   }
+  .toast-stack {
+    @apply fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2;
+    bottom: max(1rem, env(safe-area-inset-bottom));
+    pointer-events: none;
+  }
+  .toast-stack > * { pointer-events: auto; }
+  .toast-item {
+    @apply flex items-start gap-2 rounded-md border bg-white p-3 text-xs shadow-panel;
+  }
+  .toast-success { @apply border-emerald-200 text-emerald-800; }
+  .toast-error { @apply border-red-200 text-red-800; }
+  .toast-info { @apply border-amber-200 text-amber-900; }
   @media (max-width: 639px) {
     .htmx-toast { @apply left-3 right-3 max-w-none; }
+    .toast-stack { @apply left-3 right-3 max-w-none; }
   }
 }
 

@@ -8,6 +8,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.views.generic import TemplateView, View
 
 from agents.models import AgentProfile
@@ -140,8 +141,44 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         search = (self.request.GET.get('q') or '').strip()
-        context['q'] = search
-        context.update(trust_account_report(search))
+        date_from_raw = (self.request.GET.get('date_from') or '').strip()
+        date_to_raw = (self.request.GET.get('date_to') or '').strip()
+        date_from = parse_date(date_from_raw) if date_from_raw else None
+        date_to = parse_date(date_to_raw) if date_to_raw else None
+        date_error = ''
+        if date_from_raw and date_from is None:
+            date_error = f'"{date_from_raw}" is not a valid From date.'
+        elif date_to_raw and date_to is None:
+            date_error = f'"{date_to_raw}" is not a valid To date.'
+        elif date_from and date_to and date_from > date_to:
+            date_error = 'The From date must be on or before the To date.'
+        if date_error:
+            date_from = date_to = None
+        has_date_filter = bool(date_from or date_to)
+        if date_from and date_to:
+            summary = f"{date_from:%b} {date_from.day}, {date_from.year} – {date_to:%b} {date_to.day}, {date_to.year}"
+        elif date_from:
+            summary = f"From {date_from:%b} {date_from.day}, {date_from.year}"
+        elif date_to:
+            summary = f"Up to {date_to:%b} {date_to.day}, {date_to.year}"
+        else:
+            summary = ''
+        clear_params = f'q={search}' if search else ''
+        context.update({
+            'q': search,
+            'date_from': date_from,
+            'date_to': date_to,
+            'date_from_value': date_from_raw,
+            'date_to_value': date_to_raw,
+            'date_error': date_error,
+            'has_date_filter': has_date_filter,
+            'date_filter_summary': summary,
+            'show_date_range': True,
+            'date_clear_query': clear_params,
+        })
+        context.update(trust_account_report(
+            search, date_from=date_from, date_to=date_to,
+        ))
         return context
 
     def render_to_response(self, context, **response_kwargs):

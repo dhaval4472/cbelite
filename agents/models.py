@@ -251,6 +251,7 @@ class AgentMonthlyDuePayment(models.Model):
     )
     amount_cents = models.BigIntegerField()
     received_on = models.DateField()
+    cheque_date = models.DateField('Cheque date', null=True, blank=True)
     note = models.CharField(max_length=200, blank=True)
     recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,

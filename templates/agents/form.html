@@ -317,7 +317,7 @@
                         <tbody>
                           {% for payment in row.payments %}
                             <tr>
-                              <td class="num">{{ payment.received_on|date:'d M Y' }}</td>
+                              <td class="num">{{ payment.received_on|date:'d M Y' }}{% if payment.cheque_date %}<span class="block text-[11px] text-ink-3">Cheque {{ payment.cheque_date|date:'d M Y' }}</span>{% endif %}</td>
                               <td class="num text-right">{{ payment.amount|cad_amount }}</td>
                               <td class="text-xs text-ink-2">{{ payment.note|default:'—' }}</td>
                               <td class="text-right">
@@ -332,9 +332,10 @@
                     <p class="field-hint">No payments recorded yet.</p>
                   {% endif %}
                   {% for error in row.payment_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-                  <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3 items-end">
+                  <div class="grid sm:grid-cols-2 lg:grid-cols-5 gap-x-4 gap-y-3 items-end">
                     <div>{% include 'components/form_field.html' with field=row.payment_form.amount %}</div>
                     <div>{% include 'components/form_field.html' with field=row.payment_form.received_on %}</div>
+                    <div>{% include 'components/form_field.html' with field=row.payment_form.cheque_date %}</div>
                     <div>{% include 'components/form_field.html' with field=row.payment_form.note %}</div>
                     <div><button type="submit" form="due-pay-{{ row.due.pk }}" class="btn btn-secondary w-full">Record Payment</button></div>
                   </div>

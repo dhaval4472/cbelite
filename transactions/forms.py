@@ -299,7 +299,7 @@ class AgentDraftFileForm(TransactionFileForm):
             'agent', 'type', 'mls_no', 'address', 'city', 'postal_code',
             'representation', 'primary_crm_contact', 'primary_crm_contact_role',
             'offer_date', 'condition_removal_date',
-            'possession_date', 'list_date', 'comments',
+            'possession_date', 'list_date',
         ]
 
     def __init__(self, *args, agent, **kwargs):
@@ -489,18 +489,23 @@ class TrustDepositForm(forms.ModelForm):
 
     class Meta:
         model = TrustDeposit
-        fields = ['amount', 'date_received', 'date_deposited', 'reference', 'notes']
+        fields = [
+            'amount', 'date_received', 'date_deposited', 'cheque_date',
+            'reference', 'notes',
+        ]
         widgets = {
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'date_deposited': forms.DateInput(
                 attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
             ),
+            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
         }
         labels = {
             'date_received': 'Date received',
             'date_deposited': 'Deposit / transaction date',
+            'cheque_date': 'Cheque date',
             'notes': 'Reason / description',
         }
 
@@ -556,7 +561,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
         model = TrustBalancePayment
         fields = [
             'amount', 'received_from', 'date_received', 'date_deposited',
-            'reference', 'notes',
+            'cheque_date', 'reference', 'notes',
         ]
         widgets = {
             'received_from': forms.TextInput(attrs={'class': INPUT}),
@@ -564,12 +569,14 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'date_deposited': forms.DateInput(
                 attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
             ),
+            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
         }
         labels = {
             'date_received': 'Date received',
             'date_deposited': 'Deposit / transaction date',
+            'cheque_date': 'Cheque date',
             'notes': 'Reason / description',
         }
 
@@ -624,15 +631,17 @@ class TrustPayoutForm(forms.ModelForm):
 
     class Meta:
         model = TrustPayout
-        fields = ['amount', 'paid_to', 'date_paid', 'reference', 'notes']
+        fields = ['amount', 'paid_to', 'date_paid', 'cheque_date', 'reference', 'notes']
         widgets = {
             'paid_to': forms.TextInput(attrs={'class': INPUT}),
             'date_paid': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
         }
         labels = {
             'date_paid': 'Date paid',
+            'cheque_date': 'Cheque date',
             'notes': 'Reason / description',
         }
 
@@ -706,11 +715,12 @@ class OutsideBrokerageForm(forms.ModelForm):
     class Meta:
         model = OutsideBrokeragePayment
         fields = [
-            'brokerage_contact', 'brokerage_name', 'amount',
+            'brokerage_contact', 'brokerage_name', 'amount', 'cheque_date',
             'cheque_date_sent', 'cheque_date_deposited', 'reference', 'status', 'notes',
         ]
         widgets = {
             'brokerage_name': forms.TextInput(attrs={'class': INPUT}),
+            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'cheque_date_sent': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'cheque_date_deposited': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'reference': forms.TextInput(attrs={'class': INPUT}),

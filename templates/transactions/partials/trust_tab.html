@@ -224,6 +224,7 @@
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.reference %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_received %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_deposited %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_deposit_form.cheque_date %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_deposit_form.notes %}</div>
           </form>
         </div>
@@ -257,6 +258,7 @@
             <div>{% include 'components/form_field.html' with field=trust_balance_form.reference %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.date_received %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.date_deposited %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_balance_form.cheque_date %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_balance_form.notes %}</div>
           </form>
         </div>
@@ -281,6 +283,12 @@
         {% endif %}
       </div>
     </div>
+
+    {% if commission_payout.applies and paid_to_rows %}
+      <div class="card-body border-b border-line pb-4">
+        {% include 'transactions/partials/paid_to_breakdown.html' %}
+      </div>
+    {% endif %}
 
     {% if commission_payout_form.non_field_errors %}
       <div class="card-body pb-0">
@@ -324,6 +332,7 @@
               <div>{% include 'components/form_field.html' with field=commission_payout_form.amount %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.paid_to %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.date_paid %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.cheque_date %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
               <div class="md:col-span-3 flex items-center justify-between gap-2 border-t border-line pt-3">
@@ -358,6 +367,7 @@
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Transferred to brokerage account</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.transfer_paid_cents|money }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Current Trust available</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.available_cents|money }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Seller's lawyer payments</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.lawyer_paid_cents|money }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent payout recorded</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.agent_paid_cents|money }}</p></div>
             <div class="sm:col-span-2"><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Payout status</p><p class="text-sm font-semibold mt-0.5">
               {% if commission_payout.workflow == 'paying_outside' %}Pay the outside brokerage first
               {% elif commission_payout.workflow == 'ready_for_transfer' %}Ready to transfer the remainder
@@ -369,7 +379,7 @@
           {% if commission_payout.workflow == 'completed' %}
             <div class="notice notice-success mt-4" role="note">
               <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
-              <span class="text-xs">All trust steps are recorded. The agent is paid from the appropriate brokerage account under the brokerage's confirmed workflow, not directly from trust by this system.</span>
+              <span class="text-xs">All trust steps are recorded. Any agent payout recorded from trust is shown above; otherwise the agent is paid from the appropriate brokerage account under the brokerage's confirmed workflow, not directly from trust by this system.</span>
             </div>
           {% endif %}
 
@@ -387,6 +397,7 @@
               <div>{% include 'components/form_field.html' with field=commission_payout_form.amount %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.paid_to %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.date_paid %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.cheque_date %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
               <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
@@ -401,13 +412,14 @@
     {% if trust_payouts %}
       <div class="hidden overflow-x-auto border-t border-line md:block">
         <table class="data-table min-w-[760px]">
-          <thead><tr><th>Type</th><th>Paid to</th><th>Date paid</th><th class="text-right">Amount</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
+          <thead><tr><th>Type</th><th>Paid to</th><th>Date paid</th><th>Cheque date</th><th class="text-right">Amount</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
           <tbody>
             {% for payout in trust_payouts %}
               <tr>
                 <td class="font-semibold">{{ payout.entry_type }}</td>
                 <td class="font-semibold">{{ payout.paid_to|default:'—' }}</td>
                 <td>{{ payout.date_paid|date:'M j, Y'|default:'Not entered' }}</td>
+                <td>{{ payout.cheque_date|date:'M j, Y'|default:'Not entered' }}</td>
                 <td class="num text-right font-semibold text-rose-700">{% if payout.amount_cents %}{{ payout.amount_cents|money }}{% else %}—{% endif %}</td>
                 <td>
                   {% if payout.is_posted %}<span class="badge badge-active">Counted — DR</span>
@@ -437,7 +449,7 @@
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <p class="text-sm font-semibold">{{ payout.entry_type }}</p>
-                <p class="mt-0.5 text-[11px] text-ink-3">{{ payout.paid_to|default:'Payee not entered' }}{% if payout.date_paid %} · {{ payout.date_paid|date:'M j, Y' }}{% endif %}</p>
+                <p class="mt-0.5 text-[11px] text-ink-3">{{ payout.paid_to|default:'Payee not entered' }}{% if payout.date_paid %} · Paid {{ payout.date_paid|date:'M j, Y' }}{% endif %}{% if payout.cheque_date %} · Cheque {{ payout.cheque_date|date:'M j, Y' }}{% endif %}</p>
                 {% if payout.reference %}<p class="mt-1 text-[11px] text-ink-3">{{ payout.reference }}</p>{% endif %}
               </div>
               <p class="num shrink-0 text-sm font-semibold text-rose-700">{% if payout.amount_cents %}{{ payout.amount_cents|money }}{% else %}—{% endif %}</p>
@@ -483,6 +495,7 @@
             <div>{% include 'components/form_field.html' with field=trust_payout_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.paid_to %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.notes %}</div>
           </form>
@@ -555,7 +568,8 @@
           </div>
         </div>
         {% if outside_brokerage.amount_state == 'amount' %}
-          <div class="grid sm:grid-cols-3 gap-x-6 gap-y-3 mt-4 border-t border-line pt-3">
+          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-3 mt-4 border-t border-line pt-3">
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date|default:'Not entered' }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date sent</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date_sent|default:'Not entered' }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date deposited</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date_deposited|default:'Not entered' }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reference</p><p class="text-sm mt-0.5">{{ outside_brokerage.reference|default:'Not entered' }}</p></div>
@@ -588,6 +602,7 @@
             <div>{% include 'components/form_field.html' with field=outside_form.brokerage_contact %}</div>
             <div>{% include 'components/form_field.html' with field=outside_form.brokerage_name %}</div>
             <div>{% include 'components/form_field.html' with field=outside_form.amount %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_form.cheque_date %}</div>
             <div>{% include 'components/form_field.html' with field=outside_form.status %}</div>
             <div>{% include 'components/form_field.html' with field=outside_form.reference %}</div>
             <div>{% include 'components/form_field.html' with field=outside_form.cheque_date_sent %}</div>
@@ -606,7 +621,10 @@
   {# ---------- 6. Pay Agent (review only) ---------- #}
   <section class="card overflow-hidden" aria-label="Pay agent review">
     <div class="card-head">
-      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">Expected and saved commission pay for review only. Agent pay is made from the brokerage account, not directly from trust by this system.</p></div>
+      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">Expected and saved commission pay for review. Agent pay is normally made from the brokerage account; when the outside brokerage step is complete, an admin can record an Agent Payout from the remaining trust.</p></div>
+      {% if not read_only and commission_payout.can_record_agent_payout %}
+        <a href="?tab=trust&amp;agent_payout=1" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">payments</span>Agent Payout</a>
+      {% endif %}
     </div>
     <div class="card-body grid sm:grid-cols-3 gap-x-6 gap-y-4">
       <div>
@@ -625,14 +643,52 @@
           <p class="text-sm text-ink-3 mt-0.5">Not saved yet</p>
         {% endfor %}
       </div>
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent payout recorded</p>
+        <p class="text-sm font-semibold num mt-0.5">{{ commission_payout.agent_paid_cents|money }}</p>
+      </div>
       <div class="sm:col-span-3">
         <div class="notice notice-warn" role="note">
           <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
-          <span class="text-xs">No money is sent by this system and no agent is marked paid automatically. These figures are for review. A recorded payout is a confirmed trust debit, and its amount is the actual amount paid, not a calculated payout.</span>
+          <span class="text-xs">No money is sent by this system and no agent is marked paid automatically. Agent Payout becomes available after the payout starts and the outside brokerage is paid in full. A recorded payout is a confirmed trust debit, and its amount is the actual amount paid, not a calculated payout. The Paid To breakdown in Commission Payout shows both sides' applicable brokerages.</span>
         </div>
       </div>
     </div>
   </section>
+
+  {% if not read_only and agent_payout_form %}
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=trust" aria-labelledby="agent-payout-dialog-title">
+      <div class="app-dialog-panel">
+        <div class="app-dialog-head">
+          <div>
+            <h2 id="agent-payout-dialog-title" class="section-title">Record Agent Payout</h2>
+            <p class="section-hint">Records the actual amount paid to the agent from trust and posts one trust debit. It never sends money or creates a cheque.</p>
+          </div>
+          <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+        <div class="app-dialog-body space-y-4">
+          {% include 'transactions/partials/paid_to_breakdown.html' %}
+          {% for error in agent_payout_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+          <form id="agent-payout-form" method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="payment_type" value="agent_payout">
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.amount %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.paid_to %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.date_paid %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.reference %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=agent_payout_form.notes %}</div>
+          </form>
+        </div>
+        <div class="app-dialog-foot">
+          <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+          <button type="submit" form="agent-payout-form" class="btn btn-primary" data-submit-button><span data-submit-label>Record Agent Payout</span></button>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}
 
   {# ---------- 7. Trust History ---------- #}
   <section class="card overflow-hidden" aria-label="Trust transaction history">
@@ -656,9 +712,10 @@
                   {{ row.type_label }}
                   {% if row.entry.is_opening %}<span class="block text-[10px] font-bold uppercase tracking-wide text-accent">Opening</span>{% endif %}
                 </td>
-                <td>{{ row.date_received|date:'M j, Y'|default:'—' }}</td>
+                <td>{{ row.date_received|date:'M j, Y'|default:'—' }}{% if row.cheque_date and not row.date_paid %}<span class="block text-[11px] text-ink-3">Cheque {{ row.cheque_date|date:'M j, Y' }}</span>{% endif %}</td>
                 <td>
                   {% if row.date_paid %}{{ row.date_paid|date:'M j, Y' }}
+                    {% if row.cheque_date %}<span class="block text-[11px] text-ink-3">Cheque {{ row.cheque_date|date:'M j, Y' }}</span>{% endif %}
                   {% else %}{{ row.date_deposited|date:'M j, Y'|default:'—' }}{% endif %}
                 </td>
                 <td class="text-ink-2">
@@ -708,7 +765,7 @@
               <div class="min-w-0">
                 <p class="text-sm font-semibold">{{ row.type_label }}{% if row.entry.is_opening %}<span class="ml-1 text-[10px] font-bold uppercase tracking-wide text-accent">Opening</span>{% endif %}</p>
                 <p class="mt-0.5 text-[11px] text-ink-3">
-                  {% if row.date_paid %}Paid {{ row.date_paid|date:'M j, Y' }}
+                  {% if row.date_paid %}Paid {{ row.date_paid|date:'M j, Y' }}{% if row.cheque_date %} · cheque {{ row.cheque_date|date:'M j, Y' }}{% endif %}
                   {% elif row.date_deposited %}Deposited {{ row.date_deposited|date:'M j, Y' }}
                   {% else %}Date not entered{% endif %}
                   {% if row.date_received %} · received {{ row.date_received|date:'M j, Y' }}{% endif %}

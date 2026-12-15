@@ -1,7 +1,7 @@
 {% load portal_tags %}
 <form method="get" action="{{ action }}" class="space-y-3"
       hx-get="{{ action }}" hx-target="#results" hx-select="#results" hx-swap="outerHTML"
-      hx-trigger="input changed delay:250ms from:#search-input{% if status_choices %}, change from:#status-filter{% endif %}{% if date_fields %}, change from:#date-field, change from:#date-from, change from:#date-to{% endif %}"
+      hx-trigger="input changed delay:250ms from:#search-input{% if status_choices %}, change from:#status-filter{% endif %}{% if date_fields %}, change from:#date-field, change from:#date-from, change from:#date-to{% endif %}{% if show_date_range %}, change from:#report-date-from, change from:#report-date-to{% endif %}"
       hx-indicator="#search-indicator">
   <div class="flex flex-wrap items-center gap-3">
     <div class="relative flex-1 min-w-[220px]">
@@ -11,6 +11,16 @@
              placeholder="{{ placeholder|default:'Search by file number or address' }}"
              class="w-full h-10 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
     </div>
+    {% if show_date_range %}
+      <div>
+        <label class="sr-only" for="report-date-from">From date</label>
+        <input id="report-date-from" type="date" name="date_from" value="{{ date_from|date:'Y-m-d' }}" aria-label="From date" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+      </div>
+      <div>
+        <label class="sr-only" for="report-date-to">To date</label>
+        <input id="report-date-to" type="date" name="date_to" value="{{ date_to|date:'Y-m-d' }}" aria-label="To date" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+      </div>
+    {% endif %}
     {% if status_choices %}
       <select id="status-filter" name="status" aria-label="Filter by status" class="h-10 px-3 pr-8 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:outline-none">
         <option value="">All statuses</option>
@@ -63,6 +73,7 @@
       <a class="btn btn-ghost" href="{{ action }}{% if due_month_value %}?due_month={{ due_month_value }}{% endif %}">Clear filters</a>
     {% endif %}
   </div>
+  {% if date_error %}<p class="field-error" role="alert">{{ date_error }}</p>{% endif %}
   {% if has_date_filter %}
     <div class="flex flex-wrap items-center gap-2 text-xs">
       <span class="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-accent-soft text-accent">

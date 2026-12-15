@@ -79,6 +79,30 @@ class SavedContactForm(forms.Form):
         empty_label='— Enter details below —',
         widget=ContactSourceSelect(attrs={'class': SELECT, 'data-contact-source': 'true'}),
     )
+    link_mode = forms.ChoiceField(
+        label='When a saved contact is selected',
+        required=False,
+        initial='new',
+        choices=[
+            ('new', 'Create a new contact from the details below'),
+            ('link', 'Attach the selected saved contact directly'),
+        ],
+        widget=forms.RadioSelect,
+    )
+
+    def __init__(self, *args, contacts=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if contacts is not None:
+            self.fields['source_contact'].queryset = contacts
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('link_mode') == 'link' and not cleaned.get('source_contact'):
+            self.add_error(
+                'source_contact',
+                'Choose a saved contact to attach directly, or choose to create a new contact.',
+            )
+        return cleaned
 
 
 class FileContactEditForm(forms.Form):

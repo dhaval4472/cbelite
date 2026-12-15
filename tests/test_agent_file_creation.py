@@ -154,7 +154,7 @@ class AgentFileCreationTests(TestCase):
         admin = self._admin_client()
         review_page = admin.get('/files/agent-created/')
         self.assertContains(review_page, file.file_number)
-        self.assertContains(review_page, 'Under Review')
+        self.assertContains(review_page, 'Need Review')
         self.assertNotContains(admin.get('/files/'), file.file_number)
 
     def test_admin_approval_adds_file_to_main_list_without_changing_status(self):

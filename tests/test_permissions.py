@@ -48,7 +48,7 @@ class AgentObjectIsolationTests(TestCase):
         self.assertContains(response, 'Read-only view')
         self.assertNotContains(response, 'Edit File')
         self.assertNotContains(response, 'Edit Billing')
-        self.assertNotContains(response, 'Add Contact')
+        self.assertContains(response, 'Add Contact')
 
     def test_admin_urls_are_unavailable_to_agents(self):
         cases = [
@@ -59,8 +59,6 @@ class AgentObjectIsolationTests(TestCase):
             ('/agents/', '/'),
             ('/agents/add/', '/admin-login/'),
             (f'/agents/{self.agent_b.pk}/edit/', '/admin-login/'),
-            (f'/files/{self.file_a.pk}/contacts/add/', '/admin-login/'),
-            (f'/files/{self.file_a.pk}/contacts/picker/', '/admin-login/'),
             (f'/files/{self.file_a.pk}/billing/edit/', '/admin-login/'),
         ]
         for url, expected_redirect in cases:
@@ -75,7 +73,6 @@ class AgentObjectIsolationTests(TestCase):
             (f'/files/{self.file_a.pk}/details/', {'sale_price': '999999'}),
             (f'/agents/{self.agent_a.pk}/edit/', {'first_name': 'Hacked', 'status': 'moved'}),
             (f'/agents/{self.agent_a.pk}/password/', {'password1': '9999', 'password2': '9999'}),
-            (f'/files/{self.file_a.pk}/contacts/add/', dict(contact_form_payload(), role='buyer')),
             (f'/files/{self.file_a.pk}/billing/edit/', {
                 'buyer-commission_mode': '$', 'buyer-entered_value': '1000',
                 'seller-commission_mode': '$', 'seller-entered_value': '',

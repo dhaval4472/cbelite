@@ -42,7 +42,8 @@ from transactions.models import (
 )
 from transactions.services import (
     allocate_file_number, apply_task_template, commission_payout_summary,
-    files_for_user, record_trust_payout, recalculate_commission_payout,
+    duplicate_address_matches, files_for_user, record_trust_payout,
+    recalculate_commission_payout,
     record_workspace_event, start_commission_payout, sync_opening_trust_deposit,
     trust_debit_balance_error, trust_history_rows, trust_opening_breakdown,
     trust_payment_balance_error, trust_transactions, workspace_participants,
@@ -244,35 +245,58 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
         return context
 
 
+def _address_warning_matches(request, form, exclude_pk=None):
+    source = form.cleaned_data if getattr(form, 'is_valid', lambda: False)() else request.POST
+    return duplicate_address_matches(
+        source.get('address') or '',
+        source.get('city') or '',
+        source.get('postal_code') or '',
+        exclude_pk=exclude_pk,
+    )
+
+
 def file_create(request):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     form = TransactionFileForm(request.POST or None)
+    matches = []
+    if request.method == 'POST':
+        matches = _address_warning_matches(request, form)
+    confirmed = request.POST.get('confirm_duplicate_address') == '1'
     if request.method == 'POST' and form.is_valid():
-        try:
-            with transaction.atomic():
-                file = form.save(commit=False)
-                # Blank means the admin let the database sequence choose.
-                file.file_number = (
-                    form.cleaned_data.get('file_number') or allocate_file_number()
-                )
-                file.created_by = request.user
-                file.review_status = 'approved'
-                file.save()
-                ensure_billing_sides(file)
-                sync_agent_contacts(file, actor=request.user)
-                sync_opening_trust_deposit(file, actor=request.user)
-                AuditLog.record(request.user, 'File created', 'TransactionFile', file.pk,
-                                f'{file.file_number} — {file.address}')
-        except IntegrityError:
-            # A concurrent create could take the same number between the form
-            # check and the insert. Re-render with a readable field error.
-            form.add_error('file_number', 'That file number was just used. Choose another.')
+        if matches and not confirmed:
+            form.add_error(
+                None,
+                'This property address already exists in the portal. Review the '
+                'duplicate warning and confirm to create the file anyway.',
+            )
         else:
-            messages.success(request, f'File {file.file_number} has been created.')
-            return redirect('file_detail', pk=file.pk)
+            try:
+                with transaction.atomic():
+                    file = form.save(commit=False)
+                    # Blank means the admin let the database sequence choose.
+                    file.file_number = (
+                        form.cleaned_data.get('file_number') or allocate_file_number()
+                    )
+                    file.created_by = request.user
+                    file.review_status = 'approved'
+                    file.save()
+                    ensure_billing_sides(file)
+                    sync_agent_contacts(file, actor=request.user)
+                    sync_opening_trust_deposit(file, actor=request.user)
+                    AuditLog.record(request.user, 'File created', 'TransactionFile', file.pk,
+                                    f'{file.file_number} — {file.address}')
+            except IntegrityError:
+                # A concurrent create could take the same number between the form
+                # check and the insert. Re-render with a readable field error.
+                form.add_error('file_number', 'That file number was just used. Choose another.')
+            else:
+                messages.success(request, f'File {file.file_number} has been created.')
+                return redirect('file_detail', pk=file.pk)
     return render(request, 'transactions/file_form.html', {
         'form': form, 'title': 'Add File', 'submit_label': 'Save File',
+        'duplicate_address_warning': bool(matches),
+        'duplicate_address_matches': matches,
     })
 
 
@@ -322,35 +346,49 @@ def agent_file_create(request):
     if agent is None:
         return redirect('agent_login')
     form = AgentDraftFileForm(request.POST or None, agent=agent)
+    matches = []
+    if request.method == 'POST':
+        matches = _address_warning_matches(request, form)
+    confirmed = request.POST.get('confirm_duplicate_address') == '1'
     if request.method == 'POST' and form.is_valid():
-        with transaction.atomic():
-            file = form.save(commit=False)
-            file.file_number = allocate_file_number()
-            file.created_by = request.user
-            file.review_status = 'draft'
-            file.status = 'pending'
-            file.submitted_at = None
-            file.reviewed_by = None
-            file.reviewed_at = None
-            file.save()
-            ensure_billing_sides(file)
-            sync_agent_contacts(file, actor=request.user)
-            AgentFileAction.record(
-                file, 'created', actor=request.user, agent=agent,
-                detail=f'Draft created for {file.address}',
+        if matches and not confirmed:
+            form.add_error(
+                None,
+                'This property address already exists in the portal. Review the '
+                'duplicate warning and confirm to create the file anyway.',
             )
-            AuditLog.record(
-                request.user, 'Agent draft created', 'TransactionFile', file.pk,
-                f'{file.file_number} — {file.address}',
+        else:
+            with transaction.atomic():
+                file = form.save(commit=False)
+                file.file_number = allocate_file_number()
+                file.created_by = request.user
+                file.review_status = 'draft'
+                file.status = 'pending'
+                file.submitted_at = None
+                file.reviewed_by = None
+                file.reviewed_at = None
+                file.save()
+                ensure_billing_sides(file)
+                sync_agent_contacts(file, actor=request.user)
+                AgentFileAction.record(
+                    file, 'created', actor=request.user, agent=agent,
+                    detail=f'Draft created for {file.address}',
+                )
+                AuditLog.record(
+                    request.user, 'Agent draft created', 'TransactionFile', file.pk,
+                    f'{file.file_number} — {file.address}',
+                )
+            messages.success(
+                request,
+                f'Draft {file.file_number} created. You can edit it until you submit it for review.',
             )
-        messages.success(
-            request,
-            f'Draft {file.file_number} created. You can edit it until you submit it for review.',
-        )
-        return redirect('agent_file_detail', pk=file.pk)
+            return redirect('agent_file_detail', pk=file.pk)
     return render(request, 'transactions/agent_file_form.html', {
         'form': form,
         'title': 'New draft' if not form.instance.pk else f'Edit draft {form.instance.file_number}',
+        'duplicate_address_warning': bool(matches),
+        # Do not reveal another client's file details to an agent.
+        'duplicate_address_matches': [],
     })
 
 
@@ -437,7 +475,6 @@ def agent_file_submit(request, pk):
                 'condition_removal_date': transaction_file.condition_removal_date.isoformat() if transaction_file.condition_removal_date else '',
                 'possession_date': transaction_file.possession_date.isoformat() if transaction_file.possession_date else '',
                 'list_date': transaction_file.list_date.isoformat() if transaction_file.list_date else '',
-                'comments': transaction_file.comments,
                 'primary_crm_contact': transaction_file.primary_crm_contact.name if transaction_file.primary_crm_contact else '',
                 'primary_crm_contact_role': transaction_file.primary_crm_contact_role,
             },
@@ -1078,6 +1115,7 @@ def commission_payout_payment_save(request, pk):
                 payment_type=payment_type,
                 amount_cents=to_cents(data['amount']),
                 date_paid=data['date_paid'],
+                cheque_date=data.get('cheque_date'),
                 paid_to=data['paid_to'],
                 reference=data.get('reference', ''),
                 notes=data.get('notes', ''),
@@ -1095,10 +1133,14 @@ def commission_payout_payment_save(request, pk):
             )
             messages.success(
                 request,
-                'Payment recorded and posted as a trust debit.',
+                'Agent payout recorded and posted as a trust debit.'
+                if payment_type == 'agent_payout'
+                else 'Payment recorded and posted as a trust debit.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the payout payment errors below.')
+    if payment_type == 'agent_payout':
+        return _render_trust_with_errors(request, file, agent_payout_form=form)
     return _render_trust_with_errors(request, file, commission_payout_form=form)
 
 
@@ -1106,9 +1148,12 @@ def _detail_context(request, file, read_only):
     sides = billing_sides_summary(file)
     billing_open = billing_accessible(file)
     tab = request.GET.get('tab', 'details')
+    trust_visible = (not read_only) or file.is_finalized
     if tab in HIDDEN_WORKSPACE_TABS and (
         not settings.PORTAL_SHOW_WORKSPACE_TABS or tab == 'signing'
     ):
+        tab = 'details'
+    if tab == 'trust' and not trust_visible:
         tab = 'details'
     if tab == 'billing' and not billing_open:
         tab = 'details'
@@ -1210,6 +1255,34 @@ def _detail_context(request, file, read_only):
     ]
 
     payout_summary = commission_payout_summary(file)
+    paid_to_rows = []
+    for side_name in ('buyer', 'seller'):
+        side_data = sides.get(side_name, {})
+        side_values = side_data.get('values', {})
+        paid_to_rows.append({
+            'side': side_name,
+            'side_label': 'Buyer side' if side_name == 'buyer' else 'Seller side',
+            'brokerage_name': side_data.get('brokerage_name') or 'Unknown',
+            'agent_name': side_data.get('agent_name') or 'Not entered',
+            'represented': side_data.get('represented'),
+            'amount_cents': (
+                side_values.get('total_cents')
+                if side_values.get('state') == 'draft' else None
+            ),
+            'amount_state': side_values.get('state'),
+        })
+    agent_payout_form = None
+    if (
+        not read_only and request.GET.get('agent_payout') == '1'
+        and payout_summary.get('can_record_agent_payout')
+    ):
+        agent_payout_form = CommissionPayoutPaymentForm(
+            payment_type='agent_payout',
+            initial={
+                'amount': from_cents(payout_summary['transfer_cap_cents']),
+                'paid_to': file.assigned_agents_label,
+            },
+        )
     commission_payout_form = None
     commission_payout_side = ''
     commission_payout_payee = ''
@@ -1262,6 +1335,8 @@ def _detail_context(request, file, read_only):
     return {
         'file': file,
         'read_only': read_only,
+        'trust_visible': trust_visible,
+        'can_add_contacts': True,
         'deduction_form': deduction_form,
         'deduction_editing_agent_id': deduction_editing_agent_id,
         'is_admin_view': not read_only,
@@ -1295,10 +1370,12 @@ def _detail_context(request, file, read_only):
         'outside_form': outside_form,
         'outside_editing': outside_editing,
         'payout_records': payout_records,
+        'paid_to_rows': paid_to_rows,
         'commission_payout': payout_summary,
         'commission_payout_form': commission_payout_form,
         'commission_payout_side': commission_payout_side,
         'commission_payout_payee': commission_payout_payee,
+        'agent_payout_form': agent_payout_form,
         'workspace_tasks': workspace_tasks,
         'workspace_progress': workspace_task_progress(file),
         'workspace_documents': list(
