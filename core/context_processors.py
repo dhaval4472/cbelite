@@ -1,10 +1,76 @@
 from django.conf import settings
+from django.urls import reverse
+from django.utils import timezone
 
 
 def portal(request):
     user = getattr(request, 'user', None)
     role = getattr(user, 'role', '') if user and user.is_authenticated else ''
     profile = getattr(user, 'agent_profile', None) if role == 'agent' else None
+
+    now = timezone.localtime()
+    if now.hour < 12:
+        greeting = 'Good morning'
+    elif now.hour < 17:
+        greeting = 'Good afternoon'
+    else:
+        greeting = 'Good evening'
+
+    greeting_name = ''
+    if user and user.is_authenticated:
+        if role == 'agent' and profile is not None:
+            greeting_name = (
+                profile.first_name
+                or user.get_short_name()
+                or user.username
+                or 'there'
+            )
+        else:
+            greeting_name = user.get_short_name() or 'there'
+
+    notifications = []
+    notification_count = 0
+    if user and user.is_authenticated:
+        if role == 'agent' and profile is not None:
+            # Reuse the real Today's Actions/reminder engine for the sidebar
+            # notification drawer; only this agent's own items are returned.
+            from agents.reminders import agent_action_items
+
+            today = timezone.localdate()
+            items = agent_action_items(profile, today=today, horizon_days=0)
+            due = [item for item in items if item['due_date'] <= today]
+            notification_count = len(due)
+            notifications = [{
+                'kind_label': item['kind_label'],
+                'title': item['title'],
+                'detail': item['detail'],
+                'url': item['url'],
+                'due_date': item['due_date'],
+                'overdue': item['overdue'],
+            } for item in due[:12]]
+        elif role == 'admin':
+            # The only admin notification is the real agent-created review
+            # queue; no private CRM details are exposed here.
+            from transactions.models import TransactionFile
+
+            review_count = TransactionFile.objects.filter(
+                created_by__role='agent',
+                review_status='under_review',
+            ).exclude(status='void').count()
+            notification_count = review_count
+            if review_count:
+                notifications = [{
+                    'kind_label': 'Review queue',
+                    'title': (
+                        f'{review_count} agent-created file'
+                        f'{"s" if review_count != 1 else ""} need review'
+                    ),
+                    'detail': 'Open Agent-Created Files to approve or request corrections.',
+                    'url': reverse('agent_created_files') + '?review=under_review',
+                    'due_date': None,
+                    'overdue': False,
+                }]
+
     return {
         'portal_role': role,
         'is_admin_user': role == 'admin',
@@ -13,4 +79,8 @@ def portal(request):
         'show_workspace_tabs': settings.PORTAL_SHOW_WORKSPACE_TABS,
         'show_company_settings': settings.PORTAL_SHOW_COMPANY_SETTINGS,
         'show_task_templates': settings.PORTAL_SHOW_TASK_TEMPLATES,
+        'portal_greeting': greeting,
+        'portal_greeting_name': greeting_name,
+        'sidebar_notifications': notifications,
+        'sidebar_notification_count': notification_count,
     }

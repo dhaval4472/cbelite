@@ -1,6 +1,6 @@
 # CB Elite Brokerage Portal — final handoff
 
-Date: 2026-12-15
+Date: 2026-12-16
 
 ## Status
 
@@ -8,6 +8,15 @@ The Django brokerage portal is implemented and locally verified. The Stitch expo
 `stitch_cb_elite_brokerage_portal/` remains the visual reference only. This workspace is a
 Django monolith at the repository root with the apps `core`, `accounts`, `agents`,
 `transactions`, `contacts`, `billing`, `crm` and `integrations`.
+
+## CBE Lite visual redesign (2026-12-16)
+
+- Reworked the shared app shell into a calm, premium CBE Lite interface inspired by the client's Wealthsimple reference: slim white desktop icon rail (`76px`) with accessible hover/focus tooltips, active-page highlight, mobile labelled drawer, and a bottom-left profile trigger opening an account menu with existing profile/account links and POST sign-out.
+- Updated the design tokens in `tailwind.config.js` and `static/src/app.css`: cool mist canvas, deeper ink, refined cobalt accent, softer borders/shadows, larger card/table/button radii, pill buttons, roomier card padding, and improved focus styles.
+- Added a real sidebar notification drawer. Agent notifications reuse the existing Today's Actions/follow-up engine for due/overdue items; admin notifications show the actual agent-created review queue count. Supports close button, Escape, outside click, focus return/trap, and truthful empty states. No fake notifications or new read/unread model were invented.
+- Dashboard headers now show configured-timezone greetings (`Good morning/afternoon/evening, First Name`) with graceful name fallbacks. Admin overview and agent home were reorganized into cleaner hierarchy with real existing cards, primary create actions, and preserved search/recent/follow-up/dues/dashboard content.
+- Auth pages use the updated clean shell/header. All existing routes, permissions, feature flags, forms, and financial/business logic remain unchanged. No Rooms, Inbox/messages, My Documents/signing, investment, or holdings widgets were added because those features do not exist in this product.
+- Added `tests/test_redesign_ui.py`; full regression batches passed after the redesign.
 
 ## Void and Cancelled files (2026-12-15)
 

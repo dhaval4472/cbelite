@@ -14,135 +14,206 @@
   <script src="{% static 'js/app.js' %}" defer></script>
 </head>
 <body class="bg-canvas font-sans text-ink antialiased">
-<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-navy-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a>
-<div id="nav-scrim" class="fixed inset-0 bg-navy-900/50 z-30 hidden md:hidden"></div>
+<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-navy-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a>
+<div id="nav-scrim" class="fixed inset-0 bg-navy-900/30 z-30 hidden md:hidden"></div>
 
-<aside id="portal-sidebar"
-       class="fixed left-0 top-0 h-full w-64 bg-navy-900 z-40 flex flex-col justify-between shadow-card md:translate-x-0 sidebar-mobile">
-  <div class="flex flex-col">
-    <div class="p-5 flex flex-col gap-1">
-      <div class="flex items-center gap-3">
-        <div class="w-8 h-8 rounded-lg bg-accent flex items-center justify-center text-white font-bold text-sm">CB</div>
-        <div class="flex flex-col">
-          <span class="text-sm font-semibold tracking-tight text-white leading-tight">CB Elite</span>
-          <span class="text-xs text-slate-400 leading-none">Brokerage Portal</span>
-        </div>
-      </div>
-      <span class="mt-2 inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded bg-navy-800 text-[11px] text-slate-300">
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>Winnipeg, Manitoba
-      </span>
-    </div>
+<aside id="portal-sidebar" class="app-sidebar" aria-label="Primary navigation">
+  <a href="{% if is_admin_user %}{% url 'overview' %}{% else %}{% url 'agent_home' %}{% endif %}" class="side-brand" aria-label="CB Elite home">
+    <span class="side-brand-mark">CB</span>
+    <span class="side-brand-copy">
+      <span class="text-sm font-semibold leading-tight tracking-tight text-ink">CB Elite</span>
+      <span class="text-[11px] leading-none text-ink-3">Brokerage Portal</span>
+    </span>
+  </a>
 
-    <nav class="px-3 py-2" aria-label="Main navigation">
-      {% if is_admin_user %}
-        <span class="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">Administration</span>
-        <div class="mt-2 flex flex-col gap-1">
-          <a href="{% url 'overview' %}" class="nav-link {% if request.resolver_match.url_name == 'overview' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name == 'overview' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">dashboard</span><span>Overview</span>
-          </a>
-          <a href="{% url 'file_list' %}" class="nav-link {% if request.resolver_match.url_name in 'file_list,file_detail,file_add,file_edit' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'file_list,file_detail,file_add,file_edit' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">folder_open</span><span>Files</span>
-          </a>
-          <a href="{% url 'agent_created_files' %}" class="nav-link {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">pending_actions</span><span>Agent-Created Files</span>
-          </a>
-          <a href="{% url 'reports_home' %}" class="nav-link {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">assessment</span><span>Reports</span>
-          </a>
-          <a href="{% url 'crm_admin_summary' %}" class="nav-link {% if request.resolver_match.url_name == 'crm_admin_summary' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name == 'crm_admin_summary' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">insights</span><span>CRM Summary</span>
-          </a>
-          <a href="{% url 'agent_list' %}" class="nav-link {% if request.resolver_match.url_name in 'agent_list,agent_add,agent_edit' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'agent_list,agent_add,agent_edit' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">badge</span><span>Manage Agents</span>
-          </a>
-          <a href="{% url 'admin_list' %}" class="nav-link {% if request.resolver_match.url_name in 'admin_list,admin_add,admin_edit' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'admin_list,admin_add,admin_edit' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">admin_panel_settings</span><span>Manage Admins</span>
-          </a>
-          {% if show_company_settings %}
-            <a href="{% url 'company_home' %}" class="nav-link {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list' %}aria-current="page"{% endif %}>
-              <span class="material-symbols-outlined text-[20px]">corporate_fare</span><span>Company Settings</span>
-            </a>
-          {% endif %}
-          {% if show_task_templates %}
-            <a href="{% url 'task_template_list' %}" class="nav-link {% if request.resolver_match.url_name in 'task_template_list,task_template_add,task_template_edit' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'task_template_list,task_template_add,task_template_edit' %}aria-current="page"{% endif %}>
-              <span class="material-symbols-outlined text-[20px]">checklist</span><span>Task Templates</span>
-            </a>
-          {% endif %}
-        </div>
-      {% else %}
-        <span class="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">Agent Desk</span>
-        <div class="mt-2 flex flex-col gap-1">
-          <a href="{% url 'agent_home' %}" class="nav-link {% if request.resolver_match.url_name == 'agent_home' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name == 'agent_home' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">home</span><span>Home</span>
-          </a>
-          <a href="{% url 'agent_files' %}" class="nav-link {% if request.resolver_match.url_name in 'agent_files,agent_file_detail' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'agent_files,agent_file_detail' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">topic</span><span>My Files</span>
-          </a>
-          <a href="{% url 'crm_home' %}" class="nav-link {% if request.resolver_match.url_name in 'crm_home,crm_lead_list,crm_lead_add,crm_lead_detail,crm_lead_edit,crm_activity_add,crm_activity_edit' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'crm_home,crm_lead_list,crm_lead_add,crm_lead_detail,crm_lead_edit,crm_activity_add,crm_activity_edit' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">handshake</span><span>CRM</span>
-          </a>
-          <a href="{% url 'crm_contact_list' %}" class="nav-link {% if request.resolver_match.url_name in 'crm_contact_list,crm_contact_add,crm_contact_detail,crm_contact_edit,crm_google_import_start,crm_google_import_review' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'crm_contact_list,crm_contact_add,crm_contact_detail,crm_contact_edit,crm_google_import_start,crm_google_import_review' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">contacts</span><span>CRM Contacts</span>
-          </a>
-          <a href="{% url 'calendar_events' %}" class="nav-link {% if request.resolver_match.url_name in 'calendar_events,google_status' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name in 'calendar_events,google_status' %}aria-current="page"{% endif %}>
-            <span class="material-symbols-outlined text-[20px]">calendar_month</span><span>Calendar</span>
-          </a>
-          {% if agent_profile_visible %}
-            <a href="{% url 'my_profile' %}" class="nav-link {% if request.resolver_match.url_name == 'my_profile' %}nav-link-active{% endif %}" {% if request.resolver_match.url_name == 'my_profile' %}aria-current="page"{% endif %}>
-              <span class="material-symbols-outlined text-[20px]">account_box</span><span>My Profile</span>
-            </a>
-          {% endif %}
-        </div>
+  <nav class="app-sidebar-nav" aria-label="Main navigation">
+    {% if is_admin_user %}
+      <p class="side-group-label">Administration</p>
+      <a href="{% url 'overview' %}" class="side-rail-link {% if request.resolver_match.url_name == 'overview' %}side-rail-link-active{% endif %}" aria-label="Overview" title="Overview" {% if request.resolver_match.url_name == 'overview' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">dashboard</span>
+        <span class="side-rail-label" role="tooltip">Overview</span>
+      </a>
+      <a href="{% url 'file_list' %}" class="side-rail-link {% if request.resolver_match.url_name in 'file_list,file_detail,file_add,file_edit' %}side-rail-link-active{% endif %}" aria-label="Files" title="Files" {% if request.resolver_match.url_name in 'file_list,file_detail,file_add,file_edit' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">folder_open</span>
+        <span class="side-rail-label" role="tooltip">Files</span>
+      </a>
+      <a href="{% url 'agent_created_files' %}" class="side-rail-link {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}side-rail-link-active{% endif %}" aria-label="Agent-Created Files" title="Agent-Created Files" {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">pending_actions</span>
+        <span class="side-rail-label" role="tooltip">Agent-Created Files</span>
+      </a>
+      <a href="{% url 'reports_home' %}" class="side-rail-link {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}side-rail-link-active{% endif %}" aria-label="Reports" title="Reports" {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">assessment</span>
+        <span class="side-rail-label" role="tooltip">Reports</span>
+      </a>
+      <a href="{% url 'crm_admin_summary' %}" class="side-rail-link {% if request.resolver_match.url_name == 'crm_admin_summary' %}side-rail-link-active{% endif %}" aria-label="CRM Summary" title="CRM Summary" {% if request.resolver_match.url_name == 'crm_admin_summary' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">insights</span>
+        <span class="side-rail-label" role="tooltip">CRM Summary</span>
+      </a>
+      <a href="{% url 'agent_list' %}" class="side-rail-link {% if request.resolver_match.url_name in 'agent_list,agent_add,agent_edit' %}side-rail-link-active{% endif %}" aria-label="Manage Agents" title="Manage Agents" {% if request.resolver_match.url_name in 'agent_list,agent_add,agent_edit' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">badge</span>
+        <span class="side-rail-label" role="tooltip">Manage Agents</span>
+      </a>
+      <a href="{% url 'admin_list' %}" class="side-rail-link {% if request.resolver_match.url_name in 'admin_list,admin_add,admin_edit' %}side-rail-link-active{% endif %}" aria-label="Manage Admins" title="Manage Admins" {% if request.resolver_match.url_name in 'admin_list,admin_add,admin_edit' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">admin_panel_settings</span>
+        <span class="side-rail-label" role="tooltip">Manage Admins</span>
+      </a>
+      {% if show_company_settings %}
+        <a href="{% url 'company_home' %}" class="side-rail-link {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list' %}side-rail-link-active{% endif %}" aria-label="Company Settings" title="Company Settings" {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list' %}aria-current="page"{% endif %}>
+          <span class="material-symbols-outlined text-[21px]" aria-hidden="true">corporate_fare</span>
+          <span class="side-rail-label" role="tooltip">Company Settings</span>
+        </a>
       {% endif %}
-    </nav>
-  </div>
+      {% if show_task_templates %}
+        <a href="{% url 'task_template_list' %}" class="side-rail-link {% if request.resolver_match.url_name in 'task_template_list,task_template_add,task_template_edit' %}side-rail-link-active{% endif %}" aria-label="Task Templates" title="Task Templates" {% if request.resolver_match.url_name in 'task_template_list,task_template_add,task_template_edit' %}aria-current="page"{% endif %}>
+          <span class="material-symbols-outlined text-[21px]" aria-hidden="true">checklist</span>
+          <span class="side-rail-label" role="tooltip">Task Templates</span>
+        </a>
+      {% endif %}
+    {% else %}
+      <p class="side-group-label">Agent Desk</p>
+      <a href="{% url 'agent_home' %}" class="side-rail-link {% if request.resolver_match.url_name == 'agent_home' %}side-rail-link-active{% endif %}" aria-label="Home" title="Home" {% if request.resolver_match.url_name == 'agent_home' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">home</span>
+        <span class="side-rail-label" role="tooltip">Home</span>
+      </a>
+      <a href="{% url 'agent_files' %}" class="side-rail-link {% if request.resolver_match.url_name in 'agent_files,agent_file_detail' %}side-rail-link-active{% endif %}" aria-label="My Files" title="My Files" {% if request.resolver_match.url_name in 'agent_files,agent_file_detail' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">topic</span>
+        <span class="side-rail-label" role="tooltip">My Files</span>
+      </a>
+      <a href="{% url 'crm_home' %}" class="side-rail-link {% if request.resolver_match.url_name in 'crm_home,crm_lead_list,crm_lead_add,crm_lead_detail,crm_lead_edit,crm_activity_add,crm_activity_edit' %}side-rail-link-active{% endif %}" aria-label="CRM" title="CRM" {% if request.resolver_match.url_name in 'crm_home,crm_lead_list,crm_lead_add,crm_lead_detail,crm_lead_edit,crm_activity_add,crm_activity_edit' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">handshake</span>
+        <span class="side-rail-label" role="tooltip">CRM</span>
+      </a>
+      <a href="{% url 'crm_contact_list' %}" class="side-rail-link {% if request.resolver_match.url_name in 'crm_contact_list,crm_contact_add,crm_contact_detail,crm_contact_edit,crm_google_import_start,crm_google_import_review' %}side-rail-link-active{% endif %}" aria-label="CRM Contacts" title="CRM Contacts" {% if request.resolver_match.url_name in 'crm_contact_list,crm_contact_add,crm_contact_detail,crm_contact_edit,crm_google_import_start,crm_google_import_review' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">contacts</span>
+        <span class="side-rail-label" role="tooltip">CRM Contacts</span>
+      </a>
+      <a href="{% url 'calendar_events' %}" class="side-rail-link {% if request.resolver_match.url_name in 'calendar_events,google_status' %}side-rail-link-active{% endif %}" aria-label="Calendar" title="Calendar" {% if request.resolver_match.url_name in 'calendar_events,google_status' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">calendar_month</span>
+        <span class="side-rail-label" role="tooltip">Calendar</span>
+      </a>
+      {% if agent_profile_visible %}
+        <a href="{% url 'my_profile' %}" class="side-rail-link {% if request.resolver_match.url_name == 'my_profile' %}side-rail-link-active{% endif %}" aria-label="My Profile" title="My Profile" {% if request.resolver_match.url_name == 'my_profile' %}aria-current="page"{% endif %}>
+          <span class="material-symbols-outlined text-[21px]" aria-hidden="true">account_box</span>
+          <span class="side-rail-label" role="tooltip">My Profile</span>
+        </a>
+      {% endif %}
+    {% endif %}
 
-  <div class="p-3 border-t border-white/10">
-    <div class="flex items-center gap-2.5 px-2 py-2 rounded-md">
-      <div class="w-8 h-8 rounded-full bg-navy-700 flex items-center justify-center text-white text-xs font-semibold">
-        {{ request.user.get_short_name|slice:":2"|upper }}
-      </div>
-      <div class="min-w-0">
-        <p class="text-xs font-semibold text-white truncate">{{ request.user.get_full_name }}</p>
-        <p class="text-[11px] text-slate-400 truncate">{{ request.user.role_label }}</p>
-      </div>
-    </div>
-    <form method="post" action="{% url 'logout' %}" class="mt-1">
-      {% csrf_token %}
-      <button type="submit" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs text-slate-400 hover:bg-navy-800 hover:text-white">
-        <span class="material-symbols-outlined text-[18px]">logout</span><span>Sign out</span>
-      </button>
-    </form>
+    <span class="side-divider" aria-hidden="true"></span>
+    <button type="button" data-panel-toggle="notifications-panel" aria-controls="notifications-panel" aria-expanded="false" class="side-rail-link" aria-label="Notifications{% if sidebar_notification_count %} ({{ sidebar_notification_count }}){% endif %}" title="Notifications">
+      <span class="material-symbols-outlined text-[21px]" aria-hidden="true">notifications</span>
+      {% if sidebar_notification_count %}<span class="notification-unread-dot" aria-hidden="true">{% if sidebar_notification_count > 9 %}9+{% else %}{{ sidebar_notification_count }}{% endif %}</span>{% endif %}
+      <span class="side-rail-label" role="tooltip">Notifications</span>
+    </button>
+  </nav>
+
+  <div class="border-t border-line p-3">
+    <button type="button" id="profile-menu-toggle" class="side-profile-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu" aria-label="Open account menu">
+      <span class="side-profile-avatar" aria-hidden="true">{{ request.user.get_short_name|slice:":2"|upper|default:"CB" }}</span>
+      <span class="side-profile-copy">
+        <span class="truncate text-sm font-semibold text-ink">{{ request.user.get_full_name|default:request.user.role_label }}</span>
+        <p class="truncate text-[11px] text-ink-3">{{ request.user.role_label }}</p>
+      </span>
+      <span class="side-rail-label" role="tooltip">Account</span>
+    </button>
   </div>
 </aside>
 
-<div class="md:pl-64 flex flex-col min-h-screen">
-  <header class="sticky top-0 z-20 h-16 bg-white/95 backdrop-blur border-b border-line">
-    <div class="h-16 px-4 md:px-6 flex items-center gap-3">
+<div class="md:pl-[76px] flex flex-col min-h-screen">
+  <header class="sticky top-0 z-20 h-16 bg-white/85 backdrop-blur border-b border-line">
+    <div class="h-16 px-4 md:px-8 flex items-center gap-3">
       <button type="button" id="nav-toggle" aria-label="Open navigation" aria-controls="portal-sidebar" aria-expanded="false"
-              class="md:hidden w-9 h-9 grid place-items-center rounded-md border border-line text-ink">
-        <span class="material-symbols-outlined text-[20px]">menu</span>
+              class="md:hidden w-10 h-10 grid place-items-center rounded-full border border-line bg-white text-ink">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu</span>
       </button>
       <nav class="flex items-center gap-2 text-xs text-ink-2 min-w-0" aria-label="Breadcrumb">
         <span class="font-semibold text-ink">CB Elite</span>
-        <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+        <span class="material-symbols-outlined text-[16px] text-slate-400" aria-hidden="true">chevron_right</span>
         {% block breadcrumb %}<span class="font-semibold text-accent">Portal</span>{% endblock %}
       </nav>
       <div class="flex-1"></div>
-      <span class="hidden sm:inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-inset border border-line text-[11px] text-ink-2">
+      <span class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-inset border border-line text-[11px] font-medium text-ink-2">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
         {{ request.user.role|capfirst }} portal
       </span>
-      <div class="w-8 h-8 rounded-full bg-accent-soft text-accent grid place-items-center">
-        <span class="material-symbols-outlined text-[18px]">person</span>
-      </div>
     </div>
   </header>
 
-  <main id="main-content" class="w-full max-w-7xl mx-auto px-4 md:px-6 py-6 md:py-8 flex-1">
+  <main id="main-content" class="w-full max-w-[1440px] mx-auto px-4 md:px-8 py-6 md:py-10 flex-1">
     {% block content %}{% endblock %}
   </main>
 </div>
+
+<div id="profile-menu" class="profile-menu" role="menu" aria-labelledby="profile-menu-toggle" hidden>
+  <div class="border-b border-line px-4 py-3">
+    <p class="text-sm font-semibold text-ink">{{ request.user.get_full_name|default:request.user.role_label }}</p>
+    <p class="mt-0.5 text-xs text-ink-3">{{ request.user.role_label }}</p>
+  </div>
+  <div class="py-1.5">
+    {% if is_agent_user %}
+      {% if agent_profile_visible %}
+        <a href="{% url 'my_profile' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">account_box</span>My Profile</a>
+      {% endif %}
+      <a href="{% url 'my_profile_account' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">manage_accounts</span>Account setup</a>
+      <a href="{% url 'notification_preferences' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">notifications</span>Reminder preferences</a>
+    {% else %}
+      <a href="{% url 'admin_list' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">admin_panel_settings</span>Manage Administrators</a>
+    {% endif %}
+  </div>
+  <div class="border-t border-line p-1.5">
+    <form method="post" action="{% url 'logout' %}">
+      {% csrf_token %}
+      <button type="submit" class="profile-menu-item text-rose-700 hover:bg-red-50 hover:text-rose-800" role="menuitem">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">logout</span>Sign out
+      </button>
+    </form>
+  </div>
+</div>
+
+<div id="side-panel-backdrop" class="side-panel-backdrop" data-panel-close hidden></div>
+<aside id="notifications-panel" class="side-drawer" role="dialog" aria-modal="true" aria-labelledby="notifications-title" tabindex="-1" hidden>
+  <div class="flex items-center justify-between border-b border-line px-5 py-4">
+    <div>
+      <h2 id="notifications-title" class="text-base font-semibold tracking-tight text-ink">Notifications</h2>
+      <p class="mt-0.5 text-xs text-ink-3">{% if is_agent_user %}Due and overdue follow-ups{% else %}Items needing attention{% endif %}</p>
+    </div>
+    <button type="button" class="icon-btn" data-panel-close aria-label="Close notifications">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+    </button>
+  </div>
+  <div class="flex-1 overflow-y-auto p-4">
+    {% if sidebar_notifications %}
+      <ul class="space-y-2.5">
+        {% for item in sidebar_notifications %}
+          <li>
+            <a href="{{ item.url }}" class="block rounded-xl border border-line p-4 transition-colors hover:border-accent/40 hover:bg-accent-soft/40">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
+                {% if item.overdue %}<span class="text-[11px] font-semibold text-rose-700">Overdue</span>{% endif %}
+                {% if item.due_date %}<span class="num text-[11px] text-ink-3">{{ item.due_date|date:'M j, Y' }}</span>{% endif %}
+              </div>
+              <p class="mt-2 text-sm font-semibold text-ink">{{ item.title }}</p>
+              {% if item.detail %}<p class="mt-1 text-xs leading-5 text-ink-2">{{ item.detail }}</p>{% endif %}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <div class="empty-state !border-0 !bg-inset !py-10">
+        <span class="material-symbols-outlined text-[30px] text-accent" aria-hidden="true">notifications_none</span>
+        <h3 class="mt-2 text-sm font-semibold text-ink">{% if is_agent_user %}You're all caught up{% else %}No items need attention{% endif %}</h3>
+        <p class="mx-auto mt-1.5 max-w-xs text-xs leading-5 text-ink-2">{% if is_agent_user %}No follow-ups or reminders are due right now. New items will appear here and on your home page.{% else %}Nothing in the review queue needs attention right now.{% endif %}</p>
+      </div>
+    {% endif %}
+  </div>
+  {% if is_agent_user %}
+    <div class="border-t border-line px-5 py-3 text-[11px] text-ink-3">
+      <a href="{% url 'agent_home' %}#today-actions" class="font-semibold text-accent hover:underline">Open Today's Actions</a>
+      <span aria-hidden="true"> · </span>
+      <a href="{% url 'notification_preferences' %}" class="font-semibold text-accent hover:underline">Reminder preferences</a>
+    </div>
+  {% endif %}
+</aside>
 
 <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false">
   {% for message in messages %}

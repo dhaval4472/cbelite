@@ -4,7 +4,7 @@
 - Python 3.12, Django 5.2 LTS (pinned `5.2.19`), SQLite, Django Templates, Tailwind CSS 3.4 (local build), HTMX + a small vanilla JS enhancement layer.
 - Django monolith at the workspace root. Apps: `core`, `accounts`, `agents`, `transactions`, `contacts`, `billing`.
 - Business calculations live only in service modules (`core/money.py`, `agents/services.py`, `billing/services.py`). Never calculate authoritative money in templates or JavaScript.
-- The Stitch export in `stitch_cb_elite_brokerage_portal/` is the visual reference. Keep its navy sidebar, pale canvas, white cards, Inter + JetBrains Mono typography, Material Symbols icons, spacing and responsive behaviour. Its fabricated compliance copy is intentionally not used.
+- The client-approved visual direction is the **CBE Lite quiet-ledger** redesign (2026-12-16), inspired by a clean Wealthsimple-like layout while retaining CBE branding: slim white desktop icon rail with hover/focus tooltips, full labelled mobile drawer, soft canvas, white rounded cards, pill controls, Inter + JetBrains Mono typography and Material Symbols icons. The Stitch export in `stitch_cb_elite_brokerage_portal/` remains historical reference only; its fabricated compliance copy is not used.
 
 ## Permissions
 - Two explicit roles: `admin` and `agent`. Separate login pages (`/admin-login/`, `/agent-login/`) with login throttling, CSRF and POST-only logout.

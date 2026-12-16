@@ -13,13 +13,18 @@
   <script src="{% static 'js/app.js' %}" defer></script>
 </head>
 <body class="bg-canvas font-sans text-ink antialiased">
-  <header class="h-16 bg-navy-900 flex items-center px-5 md:px-8">
-    <div class="flex items-center gap-2.5">
-      <div class="w-8 h-8 rounded-md bg-white text-navy-900 grid place-items-center text-xs font-bold">CB</div>
-      <div><p class="text-sm font-semibold leading-tight text-white">CB Elite</p><p class="text-[11px] text-slate-400 leading-none">Brokerage Portal</p></div>
+  <header class="h-16 bg-white/85 backdrop-blur border-b border-line">
+    <div class="max-w-6xl mx-auto h-full px-4 md:px-8 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-navy-900 text-white grid place-items-center text-xs font-bold shadow-card">CB</div>
+        <div><p class="text-sm font-semibold leading-tight text-ink">CB Elite</p><p class="text-[11px] text-ink-3 leading-none">Brokerage Portal</p></div>
+      </div>
+      <span class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-inset border border-line text-[11px] font-medium text-ink-2">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Winnipeg, Manitoba
+      </span>
     </div>
   </header>
-  <main class="max-w-6xl mx-auto px-4 md:px-8 py-8 md:py-12">
+  <main class="max-w-6xl mx-auto px-4 md:px-8 py-8 md:py-14">
     {% block content %}{% endblock %}
   </main>
   <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false">

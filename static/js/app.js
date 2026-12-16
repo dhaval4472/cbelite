@@ -73,6 +73,116 @@
     if (mobileQuery && mobileQuery.addEventListener) mobileQuery.addEventListener('change', handleViewportChange);
     else window.addEventListener('resize', handleViewportChange);
 
+    // Account popover in the sidebar footer.
+    var profileToggle = document.getElementById('profile-menu-toggle');
+    var profileMenu = document.getElementById('profile-menu');
+    function closeProfileMenu(restoreFocus) {
+      if (!profileMenu || profileMenu.hidden) return;
+      profileMenu.hidden = true;
+      if (profileToggle) {
+        profileToggle.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) profileToggle.focus();
+      }
+    }
+    function openProfileMenu() {
+      if (!profileMenu || !profileToggle) return;
+      closeSidePanels(false);
+      closeNav(false);
+      profileMenu.hidden = false;
+      profileToggle.setAttribute('aria-expanded', 'true');
+      var firstItem = profileMenu.querySelector('a, button');
+      if (firstItem) window.setTimeout(function () { firstItem.focus(); }, 20);
+    }
+    if (profileToggle && profileMenu) {
+      profileToggle.addEventListener('click', function () {
+        if (profileMenu.hidden) openProfileMenu();
+        else closeProfileMenu(true);
+      });
+      profileMenu.addEventListener('click', function (event) {
+        if (event.target.closest('a, button')) {
+          window.setTimeout(function () { closeProfileMenu(false); }, 0);
+        }
+      });
+    }
+
+    // Side drawers (notifications) with Escape, outside-click and focus handling.
+    var sideBackdrop = document.getElementById('side-panel-backdrop');
+    var activePanel = null;
+    var activePanelTrigger = null;
+    function closeSidePanels(restoreFocus) {
+      if (!activePanel) {
+        if (sideBackdrop) sideBackdrop.hidden = true;
+        return;
+      }
+      activePanel.hidden = true;
+      if (sideBackdrop) sideBackdrop.hidden = true;
+      if (activePanelTrigger) {
+        activePanelTrigger.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) activePanelTrigger.focus();
+      }
+      activePanel = null;
+      activePanelTrigger = null;
+    }
+    function openSidePanel(panel, trigger) {
+      if (!panel) return;
+      closeProfileMenu(false);
+      closeSidePanels(false);
+      closeNav(false);
+      activePanel = panel;
+      activePanelTrigger = trigger || null;
+      panel.hidden = false;
+      if (sideBackdrop) sideBackdrop.hidden = false;
+      if (trigger) trigger.setAttribute('aria-expanded', 'true');
+      var closeButton = panel.querySelector('[data-panel-close]');
+      window.setTimeout(function () {
+        if (closeButton) closeButton.focus();
+        else panel.focus();
+      }, 30);
+    }
+    document.querySelectorAll('[data-panel-toggle]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var panel = document.getElementById(button.getAttribute('data-panel-toggle') || '');
+        if (!panel) return;
+        if (activePanel === panel) closeSidePanels(true);
+        else openSidePanel(panel, button);
+      });
+    });
+    document.querySelectorAll('[data-panel-close]').forEach(function (closer) {
+      closer.addEventListener('click', function () { closeSidePanels(true); });
+    });
+    document.addEventListener('click', function (event) {
+      if (profileMenu && !profileMenu.hidden
+          && !profileMenu.contains(event.target)
+          && !profileToggle.contains(event.target)) {
+        closeProfileMenu(false);
+      }
+      if (activePanel && !activePanel.contains(event.target)
+          && !event.target.closest('[data-panel-toggle]')) {
+        closeSidePanels(false);
+      }
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') {
+        if (activePanel) { closeSidePanels(true); return; }
+        if (profileMenu && !profileMenu.hidden) { closeProfileMenu(true); return; }
+      }
+      if (event.key === 'Tab' && activePanel) {
+        var focusable = activePanel.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+        );
+        if (!focusable.length) return;
+        var first = focusable[0];
+        var last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    });
+
     // Focused edit dialogs. Native <dialog> gives Escape handling and focus
     // containment; the page behind keeps its scroll position instead of
     // jumping to the top when a query-param form is opened.
