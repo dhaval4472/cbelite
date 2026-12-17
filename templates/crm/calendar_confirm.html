@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% block title %}Confirm calendar event — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'crm_home' %}">CRM</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Confirm calendar event</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <header class="mb-6">
+    <p class="dashboard-eyebrow">Optional calendar action</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ confirm_title|default:'Confirm this calendar event?' }}</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Review the date, title and source before continuing. Nothing is sent to contacts, and no two-way sync runs.</p>
+  </header>
+
+  <section class="card overflow-hidden mb-5">
+    <div class="card-head"><h2 class="section-title">Event details</h2><span class="badge badge-neutral">{{ source_label }}</span></div>
+    <div class="card-body">
+      <dl class="grid md:grid-cols-2 gap-x-8">
+        <div class="detail-row"><dt>Title</dt><dd class="detail-value font-semibold">{{ event_title }}</dd></div>
+        <div class="detail-row"><dt>Date</dt><dd class="detail-value num">{{ event_date|date:'M j, Y' }}</dd></div>
+        <div class="detail-row"><dt>Time</dt><dd class="detail-value">{% if start_time %}{{ start_time|time:'g:i A' }}{% else %}All-day reminder{% endif %}</dd></div>
+        <div class="detail-row"><dt>Source</dt><dd class="detail-value">{{ source_label }}</dd></div>
+        {% if contact %}<div class="detail-row"><dt>Contact</dt><dd class="detail-value">{{ contact.name }} (private CRM)</dd></div>{% endif %}
+        {% if event_location %}<div class="detail-row"><dt>Location field</dt><dd class="detail-value">{{ event_location }}</dd></div>{% endif %}
+      </dl>
+      {% if event_description %}<p class="mt-4 border-t border-line pt-4 text-sm text-ink-2 whitespace-pre-line">{{ event_description }}</p>{% endif %}
+    </div>
+  </section>
+
+  {% if not write_available %}
+    <div class="notice notice-info mb-5" role="note"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ write_reason }}</span></div>
+  {% endif %}
+
+  <form method="post" class="card p-5 space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="confirmed" value="1">
+    {% if is_contact_reminder %}
+      <input type="hidden" name="title" value="{{ event_title }}">
+      <input type="hidden" name="event_date" value="{{ event_date|date:'Y-m-d' }}">
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label class="field-label" for="confirm-time">Time (optional)</label>
+          <input type="time" name="start_time" id="confirm-time" value="{% if start_time %}{{ start_time|time:'H:i' }}{% endif %}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+        </div>
+      </div>
+    {% else %}
+      <input type="hidden" name="title" value="{{ event_title }}">
+      <input type="hidden" name="event_date" value="{{ event_date|date:'Y-m-d' }}">
+      <input type="hidden" name="start_time" value="{% if start_time %}{{ start_time|time:'H:i' }}{% endif %}">
+      <input type="hidden" name="description" value="{{ event_description }}">
+    {% endif %}
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <a href="{{ cancel_url }}" class="btn btn-secondary">Cancel</a>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" name="action" value="ics" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>Download calendar file (.ics)</button>
+        {% if write_available %}
+          <button type="submit" name="action" value="google" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">event_available</span>Add to Google Calendar</button>
+        {% endif %}
+      </div>
+    </div>
+    <p class="field-hint">Repeated confirmation of the same event is prevented. Changing or deleting a portal date later never changes or deletes an event already added to Google.</p>
+  </form>
+</div>
+{% endblock %}

@@ -198,6 +198,12 @@ def _payout_particulars(payout) -> str:
         particulars = f'Agent payout to {payee}'
     elif payout.payment_type == 'trust_return':
         particulars = f'Trust return to {payee}'
+    elif payout.payment_type == 'deposit_refund':
+        particulars = f'Deposit refund to {payee}'
+    elif payout.payment_type == 'listing_brokerage':
+        particulars = f'Deposit to listing brokerage — {payee}'
+    elif payout.payment_type == 'nsf_reversal':
+        particulars = f'NSF / returned deposit reversal — {payee}'
     else:
         particulars = f'Payout to {payee}'
     if payout.reference:
@@ -1162,6 +1168,61 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
             item['amount_cents'] for item in pending_files
         ),
     }
+
+
+FILE_CONDITION_DATE_FIELDS = (
+    ('mortgage_condition_date', 'Mortgage approval condition deadline', 'Mortgage condition due'),
+    ('inspection_condition_date', 'Home inspection condition deadline', 'Home inspection condition due'),
+    ('lawyer_condition_date', "Lawyer's approval condition deadline", "Lawyer's approval due"),
+    ('other_condition_date', 'Other condition deadline', 'Other condition due'),
+    ('condition_removal_date', 'Condition removal (existing general date)', 'Condition removal due'),
+)
+
+
+def file_calendar_date_events(transaction_file) -> list:
+    """Current file date events available for explicit agent calendar action.
+
+    The date is part of each source key: if a date changes or is deleted, a
+    new key may be prepared but an existing Google event is never edited or
+    removed automatically.
+    """
+    events = []
+    for field_name, label, title_prefix in FILE_CONDITION_DATE_FIELDS:
+        value = getattr(transaction_file, field_name, None)
+        if value is None:
+            continue
+        events.append({
+            'kind': field_name,
+            'kind_label': label,
+            'source_type': 'file_date',
+            'source_key': f'file_date:{transaction_file.pk}:{field_name}:{value.isoformat()}',
+            'title': f'{title_prefix} – {transaction_file.address}',
+            'event_date': value,
+            'start_time': None,
+            'description': (
+                f'{label} for file {transaction_file.file_number} — '
+                f'{transaction_file.address}. Prepared from the portal; no two-way sync.'
+            ),
+            'location': transaction_file.address,
+        })
+    if transaction_file.possession_date:
+        value = transaction_file.possession_date
+        events.append({
+            'kind': 'possession_date',
+            'kind_label': 'Possession date',
+            'source_type': 'file_date',
+            'source_key': f'file_date:{transaction_file.pk}:possession_date:{value.isoformat()}',
+            'title': f'Possession – {transaction_file.address}',
+            'event_date': value,
+            'start_time': None,
+            'description': (
+                f'Possession date for file {transaction_file.file_number} — '
+                f'{transaction_file.address}. Prepared from the portal; no two-way sync.'
+            ),
+            'location': transaction_file.address,
+        })
+    events.sort(key=lambda item: (item['event_date'], item['title']))
+    return events
 
 
 def _seller_names(transaction_file) -> str:

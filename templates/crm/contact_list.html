@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load portal_tags %}
 {% block title %}CRM Contacts — CB Elite{% endblock %}
 {% block breadcrumb %}
   <a href="{% url 'crm_home' %}">CRM</a>
@@ -8,14 +9,52 @@
 {% block content %}
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
+    <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM contacts</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private to you. These contacts are separate from the brokerage's shared office and file contacts.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Private to you. Manage each person through one relationship lifecycle — Database, Lead, Customer, Closed or Cancelled — with an optional A–D priority level.</p>
   </div>
   <div class="flex flex-wrap gap-2">
-    <a href="{% url 'crm_home' %}" class="btn btn-secondary">Pipeline</a>
-    <a href="{% url 'crm_contact_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">person_add</span>Add Contact</a>
+    <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
+    <a href="{% url 'crm_contact_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">person_add</span>Add Contact</a>
   </div>
 </header>
+
+<section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-5" aria-label="Contact lifecycle folders">
+  <a href="{% url 'crm_contact_list' %}{% if level %}?level={{ level }}{% endif %}" class="card p-4 hover:border-accent/40 transition-colors {% if not classification %}ring-2 ring-accent/30{% endif %}">
+    <p class="text-xs text-ink-3">All contacts</p><p class="num text-2xl font-semibold mt-1">{{ contacts|length }}</p>
+  </a>
+  {% for value, label in classification_choices %}
+    <a href="?classification={{ value }}{% if level %}&amp;level={{ level }}{% endif %}" class="card p-4 hover:border-accent/40 transition-colors {% if classification == value %}ring-2 ring-accent/30{% endif %}">
+      <p class="text-xs text-ink-3">{{ label }}</p><p class="num text-2xl font-semibold mt-1">{{ lifecycle_counts|get_item:value }}</p>
+    </a>
+  {% endfor %}
+</section>
+
+<section class="card mb-5" aria-label="Level folders">
+  <div class="card-body">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="section-title">Priority level folders</h2>
+        <p class="section-hint">A highest priority · B high priority · C closer relationship · D newly met. Levels are independent of lifecycle status.</p>
+      </div>
+      <nav class="flex flex-wrap gap-2" aria-label="Contact level folders">
+        <a href="{% url 'crm_contact_list' %}{% if classification %}?classification={{ classification }}{% endif %}" class="btn btn-sm {% if not level %}btn-primary{% else %}btn-secondary{% endif %}">All levels</a>
+        {% for value, label in level_choices %}
+          <a href="?level={{ value }}{% if classification %}&amp;classification={{ classification }}{% endif %}" class="btn btn-sm {% if level == value %}btn-primary{% else %}btn-secondary{% endif %}" {% if level == value %}aria-current="page"{% endif %}>{{ label }} ({{ level_counts|get_item:value }})</a>
+        {% endfor %}
+      </nav>
+    </div>
+    {% if level in 'ABCD' and level %}
+      <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-inset/40 p-4">
+        <div>
+          <p class="text-sm font-semibold">Level {{ level }} folder calendar action</p>
+          <p class="text-xs text-ink-2 mt-1">Prepare one optional event for your own calendar, for example “Level {{ level }} – Diwali party”. No contacts are invited or emailed.</p>
+        </div>
+        <a href="{% url 'crm_level_calendar' level=level %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">calendar_add_on</span>Prepare level calendar event</a>
+      </div>
+    {% endif %}
+  </div>
+</section>
 
 <section class="card mb-5">
   <div class="card-body">
@@ -25,16 +64,16 @@
         <input type="search" name="q" id="q" value="{{ q }}" placeholder="Name, email, phone or address" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
       </div>
       <div>
-        <label class="field-label" for="classification">Classification</label>
-        <select name="classification" id="classification" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-          <option value="">All</option>
+        <label class="field-label" for="status">Relationship status</label>
+        <select name="classification" id="status" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+          <option value="">All statuses</option>
           {% for value, label in classification_choices %}<option value="{{ value }}" {% if classification == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </div>
       <div>
-        <label class="field-label" for="level">Database level</label>
+        <label class="field-label" for="level">Priority level</label>
         <select name="level" id="level" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-          <option value="">All</option>
+          <option value="">All levels</option>
           {% for value, label in level_choices %}<option value="{{ value }}" {% if level == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </div>
@@ -52,7 +91,7 @@
 
 <section class="card overflow-hidden mb-5">
   <div class="card-head">
-    <div><h2 class="section-title">Contacts</h2><p class="section-hint">{{ contacts|length }} contact{{ contacts|length|pluralize }} in your private CRM.</p></div>
+    <div><h2 class="section-title">Contacts</h2><p class="section-hint">{{ contacts|length }} contact{{ contacts|length|pluralize }} in your private CRM. Click a row to open the profile.</p></div>
     {% if google_connection and google_connection.is_connected and google_connection.has_contacts_scope %}
       <form method="post" action="{% url 'crm_google_import_start' %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">Import from Google Contacts</button></form>
     {% else %}
@@ -61,18 +100,38 @@
   </div>
   {% if contacts %}
     <div class="overflow-x-auto">
-      <table class="data-table min-w-[860px]">
-        <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Classification</th><th>Roles</th><th>Next follow-up</th><th class="text-right">Open</th></tr></thead>
+      <table class="data-table min-w-[980px]">
+        <thead><tr><th>Contact</th><th>Status</th><th>Level</th><th>Roles</th><th>Last contacted / next follow-up</th><th>Change status</th></tr></thead>
         <tbody>
           {% for contact in contacts %}
-            <tr>
-              <td><a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="font-semibold text-accent hover:underline">{{ contact.name }}</a>{% if contact.address %}<p class="text-xs text-ink-3">{{ contact.address }}</p>{% endif %}</td>
-              <td class="text-xs break-all">{{ contact.email|default:'—' }}</td>
-              <td class="text-xs">{{ contact.phone|default:'—' }}</td>
-              <td><span class="badge badge-neutral">{{ contact.get_classification_display }}</span>{% if contact.classification == 'database' and contact.database_level %}<p class="text-[11px] text-ink-3 mt-1">Level {{ contact.database_level }}</p>{% endif %}</td>
+            <tr data-row-href="{% url 'crm_contact_detail' pk=contact.pk %}" tabindex="0" role="link" aria-label="Open {{ contact.name }}" class="cursor-pointer">
+              <td>
+                <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="font-semibold text-accent hover:underline">{{ contact.name }}</a>
+                {% if contact.address %}<p class="text-xs text-ink-3">{{ contact.address }}</p>{% endif %}
+                {% if contact.email or contact.phone %}<p class="text-[11px] text-ink-3">{{ contact.email|default:contact.phone }}</p>{% endif %}
+              </td>
+              <td><span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span></td>
+              <td>{% if contact.database_level %}<span class="badge badge-neutral">Level {{ contact.database_level }}</span>{% else %}<span class="text-xs text-ink-3">—</span>{% endif %}</td>
               <td class="text-xs text-ink-2">{{ contact.roles_display|default:'—' }}</td>
-              <td class="num text-xs">{{ contact.next_follow_up_date|date:'M j, Y'|default:'—' }}</td>
-              <td class="text-right"><a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="text-xs font-semibold text-accent hover:underline">Open</a></td>
+              <td class="text-xs">
+                <details class="inline-details" data-no-row-link>
+                  <summary class="cursor-pointer font-semibold text-accent">Dates</summary>
+                  <p class="mt-1 text-ink-2">Last contacted: <span class="num">{{ contact.last_contacted_at|date:'M j, Y'|default:'—' }}</span></p>
+                  <p class="text-ink-2">Next follow-up: <span class="num">{{ contact.next_follow_up_date|date:'M j, Y'|default:'—' }}</span></p>
+                </details>
+              </td>
+              <td>
+                <form method="post" action="{% url 'crm_contact_status' pk=contact.pk %}" class="flex items-center gap-1.5" data-no-row-link>
+                  {% csrf_token %}
+                  <input type="hidden" name="return_to" value="list">
+                  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                  <label class="sr-only" for="status-{{ contact.pk }}">Relationship status for {{ contact.name }}</label>
+                  <select name="classification" id="status-{{ contact.pk }}" class="h-9 px-2 rounded-md border border-line-strong bg-white text-xs">
+                    {% for value, label in classification_choices %}<option value="{{ value }}" {% if contact.classification == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                  </select>
+                  <button type="submit" class="btn btn-secondary btn-sm">Save</button>
+                </form>
+              </td>
             </tr>
           {% endfor %}
         </tbody>
@@ -80,7 +139,7 @@
     </div>
   {% else %}
     <div class="card-body">
-      {% include 'components/empty_state.html' with title='No CRM contacts' description='Add your own private contacts or start a Google Contacts import review.' action_url='/crm/contacts/add/' action_label='Add Contact' %}
+      {% include 'components/empty_state.html' with title='No matching contacts' description='Add a contact or clear the filters to see your private CRM contacts.' action_url='/crm/contacts/add/' action_label='Add Contact' %}
     </div>
   {% endif %}
 </section>

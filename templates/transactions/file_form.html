@@ -127,10 +127,14 @@
     </section>
 
     <section class="card overflow-hidden" data-conditional-section data-rep="buyer" aria-label="Buyer transaction dates"{% if form.representation.value and form.representation.value != 'buyer' %} hidden{% endif %}>
-      <div class="card-head bg-inset"><div><h2 class="section-title">Transaction dates</h2><p class="section-hint">Offer, condition removal and possession dates apply to Buyer files.</p></div></div>
+      <div class="card-head bg-inset"><div><h2 class="section-title">Transaction dates</h2><p class="section-hint">Offer, offer, condition deadlines and possession dates apply to Buyer files. The original single condition-removal date is preserved as a general date.</p></div></div>
       <div class="card-body grid md:grid-cols-3 gap-x-6 gap-y-5">
         <div>{% include 'components/form_field.html' with field=form.offer_date %}</div>
         <div>{% include 'components/form_field.html' with field=form.condition_removal_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.mortgage_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.inspection_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.lawyer_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.other_condition_date %}</div>
         <div>{% include 'components/form_field.html' with field=form.possession_date %}</div>
       </div>
     </section>
@@ -140,6 +144,10 @@
         <div>{% include 'components/form_field.html' with field=form.list_date %}</div>
         <div>{% include 'components/form_field.html' with field=form.offer_date %}</div>
         <div>{% include 'components/form_field.html' with field=form.condition_removal_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.mortgage_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.inspection_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.lawyer_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.other_condition_date %}</div>
         <div>{% include 'components/form_field.html' with field=form.possession_date %}</div>
         <div class="md:col-span-2 border-t border-line pt-5">
           <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-3">Trust cheque record</p>

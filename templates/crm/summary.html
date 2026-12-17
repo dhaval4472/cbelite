@@ -36,7 +36,7 @@
 
 <section class="card overflow-hidden">
   <div class="card-head">
-    <div><h2 class="section-title">Leads by agent and status</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }}. Current basis: lead creation date. Confirm with the client if status-change date is preferred.</p></div>
+    <div><h2 class="section-title">Legacy leads by agent and status</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }}. Basis: legacy lead creation date. Active/Pending mappings are flagged for client confirmation ({{ flagged_total }}) and are not assumed to be Leads or Customers.</p></div>
     <span class="badge badge-neutral">{{ rows|length }} agent{{ rows|length|pluralize }}</span>
   </div>
   {% if rows %}
@@ -68,6 +68,32 @@
   {% endif %}
 </section>
 
+
+<section class="card overflow-hidden mt-5">
+  <div class="card-head">
+    <div><h2 class="section-title">Contact lifecycle counts by agent and status</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }}. Aggregate-only; basis: contact creation date. Prospect values were migrated to Lead; original values are preserved internally.</p></div>
+    <span class="badge badge-neutral">{{ contact_rows|length }} agent{{ contact_rows|length|pluralize }}</span>
+  </div>
+  {% if contact_rows %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[720px]">
+        <thead><tr><th>Agent</th>{% for value, label in contact_statuses %}<th class="text-right">{{ label }}</th>{% endfor %}<th class="text-right">Total</th></tr></thead>
+        <tbody>
+          {% for row in contact_rows %}
+            <tr>
+              <td class="font-semibold">{{ row.agent_name }}</td>
+              {% for value, label in contact_statuses %}<td class="num text-right">{{ row.statuses|get_item:value }}</td>{% endfor %}
+              <td class="num text-right font-semibold">{{ row.total }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr class="bg-inset font-semibold"><td>All agents</td>{% for value, label in contact_statuses %}<td class="num text-right">{{ contact_totals|get_item:value }}</td>{% endfor %}<td class="num text-right">{{ contact_grand_total }}</td></tr></tfoot>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body"><p class="field-hint">No CRM contacts were created in this period.</p></div>
+  {% endif %}
+</section>
 <div class="notice notice-info mt-5">
   <span class="material-symbols-outlined text-[18px] mt-0.5">visibility_off</span>
   <span>Privacy by design: this report reads only aggregate counts. It has no links to lead pages and never selects lead names, contacts, notes, values or activities.</span>

@@ -1,0 +1,82 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}GST Report — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">GST Report</span>{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <p class="dashboard-eyebrow">Private to {{ agent.full_name }}</p>
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Agent GST report</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Read-only report of your own files using saved billing data. It never changes billing or accounting records and never includes another agent's files.</p>
+</header>
+
+<section class="card mb-5">
+  <div class="card-body">
+    <form method="get" class="flex flex-wrap items-end gap-3">
+      <div><label class="field-label" for="start">From</label><input type="date" name="start" id="start" value="{{ start_value }}" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+      <div><label class="field-label" for="end">To</label><input type="date" name="end" id="end" value="{{ end_value }}" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+      <button type="submit" class="btn btn-secondary">Update report</button>
+      <a href="{% url 'agent_commission_report' %}" class="btn btn-ghost">Upcoming commission &amp; cap</a>
+    </form>
+    {% if date_error %}<p class="field-error mt-2" role="alert">{{ date_error }}</p>{% endif %}
+  </div>
+</section>
+
+<div class="notice notice-warn mb-5" role="note">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+  <div>
+    <p class="font-semibold">Paid/closed definition needs brokerage confirmation.</p>
+    <p class="mt-1 text-xs">The client documents say “paid/closed files”. It is not confirmed whether that means both paid and closed or either, nor which date controls inclusion. The first table below shows admin-recorded Sold files by Close Date as a <strong>provisional closed-file basis</strong>; it is not labelled final paid GST. The second table shows forecast GST for possession-year files pushed to billing, which is not money received or paid.</p>
+  </div>
+</div>
+
+<section class="card overflow-hidden mb-5" aria-label="Closed files GST">
+  <div class="card-head"><div><h2 class="section-title">Closed / Sold files — provisional GST basis</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }} · Close Date basis · {{ closed_count }} file{{ closed_count|pluralize }} · Confirm paid/closed inclusion rule before treating as final paid GST.</p></div></div>
+  {% if closed_rows %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[760px]">
+        <thead><tr><th>Close date</th><th>File</th><th>Property</th><th>Sides</th><th class="cell-amount">Commission</th><th class="cell-amount">GST</th><th class="cell-amount">Total incl. GST</th></tr></thead>
+        <tbody>
+          {% for row in closed_rows %}
+            <tr>
+              <td class="num">{{ row.date|date:'M j, Y' }}</td>
+              <td><a href="{% url 'agent_file_detail' pk=row.file.pk %}" class="num font-semibold text-accent hover:underline">{{ row.file_number }}</a></td>
+              <td>{{ row.address }}</td>
+              <td class="text-xs">{{ row.sides_label }}</td>
+              <td class="cell-amount num">{% if row.commission_cents is not None %}{{ row.commission_cents|money }}{% else %}—{% endif %}</td>
+              <td class="cell-amount num">{% if row.gst_cents is not None %}{{ row.gst_cents|money }}{% else %}—{% endif %}</td>
+              <td class="cell-amount num font-semibold">{% if row.total_cents is not None %}{{ row.total_cents|money }}{% else %}—{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr class="bg-inset font-semibold"><td colspan="4">Closed-basis total (provisional; incomplete rows excluded)</td><td class="cell-amount num">{{ closed_totals.commission_cents|money }}</td><td class="cell-amount num">{{ closed_totals.gst_cents|money }}</td><td class="cell-amount num">{{ closed_totals.total_cents|money }}</td></tr></tfoot>
+      </table>
+    </div>
+  {% else %}<div class="card-body"><p class="field-hint">No Sold files with a Close Date in this period.</p></div>{% endif %}
+</section>
+
+<section class="card overflow-hidden" aria-label="Forecast GST">
+  <div class="card-head"><div><h2 class="section-title">Forecast GST — not paid or received</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }} · Possession-date basis for files pushed to billing and not yet Sold · {{ forecast_count }} file{{ forecast_count|pluralize }}.</p></div></div>
+  {% if forecast_rows %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[760px]">
+        <thead><tr><th>Possession date</th><th>File</th><th>Property</th><th>Sides</th><th class="cell-amount">Commission</th><th class="cell-amount">Estimated GST</th><th class="cell-amount">Estimated total</th></tr></thead>
+        <tbody>
+          {% for row in forecast_rows %}
+            <tr>
+              <td class="num">{{ row.date|date:'M j, Y' }}</td>
+              <td><a href="{% url 'agent_file_detail' pk=row.file.pk %}" class="num font-semibold text-accent hover:underline">{{ row.file_number }}</a></td>
+              <td>{{ row.address }}</td>
+              <td class="text-xs">{{ row.sides_label }}</td>
+              <td class="cell-amount num">{% if row.commission_cents is not None %}{{ row.commission_cents|money }}{% else %}—{% endif %}</td>
+              <td class="cell-amount num">{% if row.gst_cents is not None %}{{ row.gst_cents|money }}{% else %}—{% endif %}</td>
+              <td class="cell-amount num font-semibold">{% if row.total_cents is not None %}{{ row.total_cents|money }}{% else %}—{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr class="bg-inset font-semibold"><td colspan="4">Forecast total (not money received or paid)</td><td class="cell-amount num">{{ forecast_totals.commission_cents|money }}</td><td class="cell-amount num">{{ forecast_totals.gst_cents|money }}</td><td class="cell-amount num">{{ forecast_totals.total_cents|money }}</td></tr></tfoot>
+      </table>
+    </div>
+  {% else %}<div class="card-body"><p class="field-hint">No forecast rows in this period.</p></div>{% endif %}
+  {% if missing_billing_count %}<div class="card-body pt-0"><p class="field-hint text-amber-700">{{ missing_billing_count }} file(s) have incomplete billing figures and are excluded from the totals rather than guessing amounts.</p></div>{% endif %}
+</section>
+{% endblock %}

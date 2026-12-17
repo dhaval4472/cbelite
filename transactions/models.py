@@ -104,10 +104,28 @@ class TransactionFile(models.Model):
 
     # Buyer-side dates
     offer_date = models.DateField(null=True, blank=True)
+    # Preserved original single condition-removal date. New category dates are
+    # stored separately; no migration guesses which category an old value was.
     condition_removal_date = models.DateField(null=True, blank=True)
+    mortgage_condition_date = models.DateField(
+        'Mortgage approval condition deadline', null=True, blank=True,
+    )
+    inspection_condition_date = models.DateField(
+        'Home inspection condition deadline', null=True, blank=True,
+    )
+    lawyer_condition_date = models.DateField(
+        "Lawyer's approval condition deadline", null=True, blank=True,
+    )
+    other_condition_date = models.DateField(
+        'Other condition deadline', null=True, blank=True,
+    )
     possession_date = models.DateField(null=True, blank=True)
     # Seller / Dual dates and cheque record (kept separate from commission earnings)
     list_date = models.DateField(null=True, blank=True)
+    billing_pushed_on = models.DateField(
+        'Pushed to billing date', null=True, blank=True,
+        help_text='Date the file was pushed to billing. Shown separately from cap and possession dates.',
+    )
     # Deal milestones for the agent volume report. Admin-entered and optional;
     # never derived from possession or payout dates.
     pending_date = models.DateField(null=True, blank=True)
@@ -387,6 +405,27 @@ class TrustDeposit(models.Model):
     is_opening = models.BooleanField(default=False)
     # Set only by the data migration that imported the original single record.
     legacy_imported = models.BooleanField(default=False)
+    # Expanded trust-module fields (reviewable extension of the existing ledger;
+    # existing rows keep their values and remain counted as before).
+    METHOD_CHOICES = [
+        ('cheque', 'Cheque'),
+        ('e_transfer', 'E-transfer'),
+        ('other', 'Other approved method'),
+    ]
+    payer = models.CharField(max_length=150, blank=True)
+    method = models.CharField(max_length=20, choices=METHOD_CHOICES, default='cheque', blank=True)
+    date_cleared = models.DateField(null=True, blank=True)
+    receipt_no = models.BigIntegerField(null=True, blank=True, unique=True)
+    receipt_sent_offeror_on = models.DateField(null=True, blank=True)
+    receipt_sent_offeree_on = models.DateField(null=True, blank=True)
+    scan = models.FileField(
+        storage=private_document_storage, upload_to='trust/scans/', blank=True,
+    )
+    migrated = models.BooleanField(default=False)
+    reverses_payout = models.OneToOneField(
+        'TrustPayout', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='reversed_by_deposit',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+', verbose_name='Recorded by',
@@ -418,6 +457,26 @@ class TrustDeposit(models.Model):
     def entry_type(self):
         return 'Adjustment' if self.is_adjustment else 'Deposit'
 
+    @property
+    def is_cleared(self):
+        return bool(self.date_cleared)
+
+    @property
+    def has_reversal(self):
+        return TrustPayout.objects.filter(reverses_deposit=self).exists()
+
+    @property
+    def status_label(self):
+        if not self.is_posted:
+            return 'Received' if self.date_received else 'Entered'
+        if self.has_reversal:
+            return 'NSF / reversed'
+        return 'Cleared' if self.is_cleared else 'Deposited'
+
+    @property
+    def needs_broker_review(self):
+        return bool(self.cheque_date and self.date_received and self.cheque_date > self.date_received)
+
 
 class TrustBalancePayment(models.Model):
     """An additional amount received (for example from a lawyer) for a file.
@@ -440,6 +499,18 @@ class TrustBalancePayment(models.Model):
     deposited = models.BooleanField(default=False)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
+    payer = models.CharField(max_length=150, blank=True)
+    method = models.CharField(max_length=20, choices=TrustDeposit.METHOD_CHOICES, default='cheque', blank=True)
+    date_cleared = models.DateField(null=True, blank=True)
+    receipt_no = models.BigIntegerField(null=True, blank=True, unique=True)
+    scan = models.FileField(
+        storage=private_document_storage, upload_to='trust/scans/', blank=True,
+    )
+    migrated = models.BooleanField(default=False)
+    reverses_payout = models.OneToOneField(
+        'TrustPayout', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='reversed_by_balance',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+', verbose_name='Recorded by',
@@ -466,6 +537,16 @@ class TrustBalancePayment(models.Model):
     def entry_type(self):
         return 'Adjustment' if self.is_adjustment else 'Balance'
 
+    @property
+    def is_cleared(self):
+        return bool(self.date_cleared)
+
+    @property
+    def status_label(self):
+        if not self.is_posted:
+            return 'Received' if self.date_received else 'Entered'
+        return 'Cleared' if self.is_cleared else 'Deposited'
+
 
 class TrustPayout(models.Model):
     """A payment made out of the file's trust money.
@@ -487,6 +568,15 @@ class TrustPayout(models.Model):
         ('brokerage_account', 'Transfer to brokerage account'),
         ('agent_payout', 'Agent payout'),
         ('trust_return', 'Return of trust funds'),
+        ('deposit_refund', 'Deposit refund'),
+        ('listing_brokerage', 'Deposit to listing brokerage'),
+        ('nsf_reversal', 'NSF / returned deposit reversal'),
+    ]
+    METHOD_CHOICES = [
+        ('cheque', 'Cheque'),
+        ('e_transfer', 'E-transfer'),
+        ('direct_transfer', 'Direct transfer'),
+        ('other', 'Other approved method'),
     ]
     SIDE_CHOICES = [('buyer', 'Buyer side'), ('seller', 'Seller side')]
 
@@ -503,6 +593,20 @@ class TrustPayout(models.Model):
     cheque_date = models.DateField('Cheque date', null=True, blank=True)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
+    method = models.CharField(max_length=20, choices=METHOD_CHOICES, default='cheque', blank=True)
+    date_cleared = models.DateField(null=True, blank=True)
+    scan = models.FileField(
+        storage=private_document_storage, upload_to='trust/scans/', blank=True,
+    )
+    migrated = models.BooleanField(default=False)
+    reverses_deposit = models.OneToOneField(
+        'TrustDeposit', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='reversal_payout',
+    )
+    reverses_balance_payment = models.OneToOneField(
+        'TrustBalancePayment', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='reversal_payout',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+', verbose_name='Recorded by',
@@ -522,6 +626,27 @@ class TrustPayout(models.Model):
         return bool(self.date_paid and self.amount_cents)
 
     @property
+    def is_cleared(self):
+        return bool(self.date_cleared)
+
+    @property
+    def has_reversal(self):
+        return (
+            TrustDeposit.objects.filter(reverses_payout=self).exists()
+            or TrustBalancePayment.objects.filter(reverses_payout=self).exists()
+        )
+
+    @property
+    def status_label(self):
+        if not self.is_posted:
+            return 'Entered'
+        if self.payment_type == 'nsf_reversal':
+            return 'NSF reversal'
+        if self.has_reversal:
+            return 'Reversed'
+        return 'Cleared' if self.is_cleared else 'Issued'
+
+    @property
     def entry_type(self):
         return {
             'outside_brokerage': 'Outside brokerage',
@@ -529,7 +654,42 @@ class TrustPayout(models.Model):
             'brokerage_account': 'Brokerage transfer',
             'agent_payout': 'Agent payout',
             'trust_return': 'Trust return',
+            'deposit_refund': 'Deposit refund',
+            'listing_brokerage': 'Listing brokerage',
+            'nsf_reversal': 'NSF reversal',
         }.get(self.payment_type, 'Payout')
+
+
+class NonTrustReceipt(models.Model):
+    """Money received outside trust (for example buyer-side commission to chequing).
+
+    This record is deliberately not part of the trust ledger and never changes
+    any trust balance or trial balance.
+    """
+
+    SOURCE_CHOICES = [
+        ('buyer_commission', 'Buyer-side commission received to chequing'),
+        ('other', 'Other non-trust receipt'),
+    ]
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='non_trust_receipts',
+    )
+    source = models.CharField(max_length=30, choices=SOURCE_CHOICES, default='buyer_commission')
+    amount_cents = models.BigIntegerField()
+    received_on = models.DateField()
+    reference = models.CharField(max_length=100, blank=True)
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-received_on', '-pk']
+
+    def __str__(self):
+        return f'{self.file.file_number} · non-trust receipt {self.amount_cents}'
 
 
 class CommissionPayoutState(models.Model):
@@ -832,3 +992,122 @@ class WorkspaceEvent(models.Model):
 
     def __str__(self):
         return f'{self.kind}: {self.detail}'
+
+
+class TrustFileProfile(models.Model):
+    """Reviewed trust-module header details for a file.
+
+    Kept separate from the existing transaction status; enabling these fields
+    does not change the established trust workflow or move money.
+    """
+
+    SIDE_CHOICES = [
+        ('seller', 'Seller'),
+        ('buyer', 'Buyer'),
+        ('dual', 'Dual'),
+    ]
+    DEAL_TYPE_CHOICES = [
+        ('resale', 'Resale'),
+        ('new_home', 'New home'),
+        ('shay_homes', 'Shay Homes'),
+    ]
+    STATUS_CHOICES = [
+        ('open', 'Open'),
+        ('on_hold', 'On hold'),
+        ('closed', 'Closed'),
+    ]
+    CONDITION_CHOICES = [
+        ('subject', 'Subject to conditions'),
+        ('satisfied', 'Conditions satisfied / firm'),
+        ('collapsed', 'Collapsed / not satisfied'),
+    ]
+
+    file = models.OneToOneField(
+        TransactionFile, on_delete=models.CASCADE, related_name='trust_profile',
+    )
+    side = models.CharField(max_length=10, choices=SIDE_CHOICES, blank=True)
+    deal_type = models.CharField(max_length=15, choices=DEAL_TYPE_CHOICES, default='resale')
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='open')
+    condition_status = models.CharField(
+        max_length=12, choices=CONDITION_CHOICES, default='subject',
+    )
+    acceptance_date = models.DateField(null=True, blank=True)
+    buyer_lawyer = models.CharField(max_length=150, blank=True)
+    seller_lawyer = models.CharField(max_length=150, blank=True)
+    other_brokerage = models.CharField(max_length=150, blank=True)
+    initial_deposit_held_by_builder = models.BooleanField(
+        default=False,
+        help_text='Shay Homes seller/dual initial deposit held by builder; not money in our trust ledger.',
+    )
+    hold_reason = models.CharField(max_length=300, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.file.file_number} trust profile'
+
+
+class BusinessHoliday(models.Model):
+    """Maintained Manitoba business-day holiday calendar for deadline flags."""
+
+    date = models.DateField(unique=True)
+    name = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        ordering = ['date']
+
+    def __str__(self):
+        return f'{self.date} {self.name}'.strip()
+
+
+class TrustPeriodLock(models.Model):
+    """Month-end trust period lock; unlocking requires an authorized reason."""
+
+    month_end = models.DateField(unique=True)
+    locked_at = models.DateTimeField(default=timezone.now)
+    locked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    unlocked_at = models.DateTimeField(null=True, blank=True)
+    unlocked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    unlock_reason = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-month_end']
+
+    @property
+    def is_locked(self):
+        return self.unlocked_at is None
+
+
+class QuickBooksReconciliation(models.Model):
+    """Monthly uploaded QuickBooks trust-account reconciliation (record only)."""
+
+    month_end = models.DateField(unique=True)
+    trust_account_balance_cents = models.BigIntegerField(null=True, blank=True)
+    trial_balance_cents = models.BigIntegerField(null=True, blank=True)
+    uploaded_file = models.FileField(
+        storage=private_document_storage, upload_to='trust/reconciliations/', blank=True,
+    )
+    notes = models.TextField(blank=True)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-month_end']
+
+    @property
+    def difference_cents(self):
+        if self.trust_account_balance_cents is None or self.trial_balance_cents is None:
+            return None
+        return self.trial_balance_cents - self.trust_account_balance_cents

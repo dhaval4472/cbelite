@@ -18,6 +18,8 @@ from transactions.services import files_for_user
 EVENT_BIRTHDAY = 'birthday'
 EVENT_WORK_ANNIVERSARY = 'work_anniversary'
 EVENT_HOME_ANNIVERSARY = 'home_anniversary'
+EVENT_HOUSE_ANNIVERSARY = 'house_anniversary'
+EVENT_MARRIAGE_ANNIVERSARY = 'marriage_anniversary'
 EVENT_MSC = 'msc_renewal'
 EVENT_CONDITION = 'condition_removal'
 EVENT_ACTIVITY = 'activity'
@@ -29,6 +31,8 @@ EVENT_LABELS = {
     EVENT_BIRTHDAY: 'Birthday',
     EVENT_WORK_ANNIVERSARY: 'Work anniversary',
     EVENT_HOME_ANNIVERSARY: 'Home purchase anniversary',
+    EVENT_HOUSE_ANNIVERSARY: 'House anniversary',
+    EVENT_MARRIAGE_ANNIVERSARY: 'Marriage anniversary',
     EVENT_MSC: 'MSC renewal',
     EVENT_CONDITION: 'Condition removal',
     EVENT_ACTIVITY: 'CRM activity',
@@ -44,9 +48,19 @@ EVENT_ORDER = {
     EVENT_INACTIVITY: 4,
     EVENT_BIRTHDAY: 5,
     EVENT_HOME_ANNIVERSARY: 6,
-    EVENT_MSC: 7,
-    EVENT_WORK_ANNIVERSARY: 8,
+    EVENT_HOUSE_ANNIVERSARY: 7,
+    EVENT_MARRIAGE_ANNIVERSARY: 8,
+    EVENT_MSC: 9,
+    EVENT_WORK_ANNIVERSARY: 10,
 }
+
+CONDITION_DATE_FIELDS = (
+    ('condition_removal_date', 'Condition removal', 'condition'),
+    ('mortgage_condition_date', 'Mortgage approval condition', 'mortgage_condition'),
+    ('inspection_condition_date', 'Home inspection condition', 'inspection_condition'),
+    ('lawyer_condition_date', "Lawyer's approval condition", 'lawyer_condition'),
+    ('other_condition_date', 'Other condition', 'other_condition'),
+)
 
 
 def add_months(value, months):
@@ -139,6 +153,37 @@ def _home_anniversary_events(files, year, month):
     return events
 
 
+def _crm_contact_anniversary_events(agent, year, month):
+    events = []
+    for contact in CrmContact.objects.filter(agent=agent):
+        for field, kind, label in (
+            ('house_anniversary', EVENT_HOUSE_ANNIVERSARY, 'House anniversary'),
+            ('marriage_anniversary', EVENT_MARRIAGE_ANNIVERSARY, 'Marriage anniversary'),
+        ):
+            value = getattr(contact, field)
+            if value is None or value.month != month:
+                continue
+            if field == 'house_anniversary':
+                duplicate_file = any(
+                    transaction_file.possession_date
+                    and transaction_file.possession_date.month == value.month
+                    and transaction_file.possession_date.day == value.day
+                    for transaction_file in contact.primary_files.filter(
+                        review_status='approved',
+                    ).exclude(status__in=['void', 'cancelled'])
+                )
+                if duplicate_file:
+                    continue
+            events.append(_event(
+                kind,
+                _date_in_year(value, year, month),
+                f'{contact.name} — {label.lower()}',
+                'Private CRM contact anniversary',
+                f'/crm/contacts/{contact.pk}/',
+            ))
+    return events
+
+
 def _contact_birthday_events(files, year, month):
     events = []
     seen = set()
@@ -224,10 +269,13 @@ def month_events(user, on_date=None):
         profile = getattr(user, 'agent_profile', None)
         if profile is not None:
             events.extend(_crm_contact_birthday_events(profile, year, month))
+            events.extend(_crm_contact_anniversary_events(profile, year, month))
             allowed = {
                 EVENT_BIRTHDAY: profile.notify_birthdays,
                 EVENT_WORK_ANNIVERSARY: profile.notify_work_anniversaries,
                 EVENT_HOME_ANNIVERSARY: profile.notify_home_anniversaries,
+                EVENT_HOUSE_ANNIVERSARY: profile.notify_home_anniversaries,
+                EVENT_MARRIAGE_ANNIVERSARY: profile.notify_home_anniversaries,
             }
             # MSC renewal dates are retained by administrators only.
             events = [
@@ -248,8 +296,8 @@ def month_event_counts(events):
 
 
 def _action_item(kind, key, title, due, detail='', url='', source_type='',
-                 source_id=None, category='transaction'):
-    return {
+                 source_id=None, category='transaction', **extra):
+    item = {
         'kind': kind,
         'kind_label': EVENT_LABELS.get(kind, kind),
         'key': key,
@@ -263,6 +311,8 @@ def _action_item(kind, key, title, due, detail='', url='', source_type='',
         'overdue': False,
         'postponed': False,
     }
+    item.update(extra)
+    return item
 
 
 def _buyer_contact_names(transaction_file):
@@ -305,21 +355,29 @@ def agent_action_items(agent, today=None, horizon_days=60):
 
     if agent.notify_condition_reminders:
         for transaction_file in files:
-            due = transaction_file.condition_removal_date
-            if due is None or transaction_file.status in {'sold', 'void'}:
+            if transaction_file.status in {'sold', 'void', 'cancelled'}:
                 continue
-            if due > horizon:
-                continue
-            key = f'condition:{transaction_file.pk}:{due.isoformat()}'
-            items[key] = _action_item(
-                EVENT_CONDITION, key,
-                f'Condition removal — {transaction_file.address}',
-                due,
-                detail=f'File {transaction_file.file_number}; confirm the condition is removed.',
-                url=f'/my-files/{transaction_file.pk}/',
-                source_type='file_condition',
-                source_id=transaction_file.pk,
-            )
+            for field_name, label, short_name in CONDITION_DATE_FIELDS:
+                due = getattr(transaction_file, field_name, None)
+                if due is None or due > horizon:
+                    continue
+                if field_name == 'condition_removal_date':
+                    key = f'condition:{transaction_file.pk}:{due.isoformat()}'
+                    title = f'Condition removal — {transaction_file.address}'
+                else:
+                    key = f'condition:{transaction_file.pk}:{short_name}:{due.isoformat()}'
+                    title = f'{label} — {transaction_file.address}'
+                items[key] = _action_item(
+                    EVENT_CONDITION, key, title, due,
+                    detail=(
+                        f'File {transaction_file.file_number}; confirm the '
+                        f'{label.lower()} deadline/status.'
+                    ),
+                    url=f'/my-files/{transaction_file.pk}/',
+                    source_type='file_condition',
+                    source_id=transaction_file.pk,
+                    condition_field=field_name,
+                )
 
     if agent.notify_lead_followups:
         for activity in CrmActivity.objects.filter(
@@ -461,6 +519,36 @@ def agent_action_items(agent, today=None, horizon_days=60):
                         source_id=transaction_file.pk,
                     )
 
+    if agent.notify_home_anniversaries:
+        for contact in CrmContact.objects.filter(agent=agent):
+            for field, kind, label in (
+                ('house_anniversary', EVENT_HOUSE_ANNIVERSARY, 'House anniversary'),
+                ('marriage_anniversary', EVENT_MARRIAGE_ANNIVERSARY, 'Marriage anniversary'),
+            ):
+                value = getattr(contact, field)
+                if value is None:
+                    continue
+                if field == 'house_anniversary' and any(
+                    transaction_file.possession_date
+                    and transaction_file.possession_date.month == value.month
+                    and transaction_file.possession_date.day == value.day
+                    for transaction_file in contact.primary_files.filter(
+                        review_status='approved',
+                    ).exclude(status__in=['void', 'cancelled'])
+                ):
+                    continue
+                occurrence = _next_occurrence(value.month, value.day, today)
+                if occurrence is None or occurrence > horizon:
+                    continue
+                key = f'crm_{kind}:{contact.pk}:{occurrence.year}'
+                items[key] = _action_item(
+                    kind, key, f'{contact.name} — {label.lower()}', occurrence,
+                    detail='Private CRM contact anniversary.',
+                    url=f'/crm/contacts/{contact.pk}/',
+                    source_type='crm_contact', source_id=contact.pk,
+                    category='prospect',
+                )
+
     if agent.notify_inactivity:
         for contact in CrmContact.objects.filter(agent=agent):
             last_touch = _contact_last_touch(contact)
@@ -542,26 +630,28 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
         .exclude(status__in=['sold', 'void', 'cancelled'])
     )
     for transaction_file in files:
-        for field, label, kind_key in (
-            ('condition_removal_date', 'Condition removal', 'condition'),
+        date_rows = list(CONDITION_DATE_FIELDS) + [
             ('close_date', 'Closing date', 'closing'),
             ('possession_date', 'Possession date', 'possession'),
-        ):
+        ]
+        for field, label, kind_key in date_rows:
             due = getattr(transaction_file, field, None)
-            if field == 'condition_removal_date' and not agent.notify_condition_reminders:
+            if field in {name for name, _, _ in CONDITION_DATE_FIELDS} \
+                    and not agent.notify_condition_reminders:
                 continue
             if due is None or due > horizon or due < earliest:
                 continue
-            if field == 'condition_removal_date' and any(
+            if field in {name for name, _, _ in CONDITION_DATE_FIELDS} and any(
                 item['kind'] == EVENT_CONDITION
                 and item.get('source_id') == transaction_file.pk
+                and item.get('condition_field', 'condition_removal_date') == field
                 and item['due_date'] == due
                 for item in file_items
             ):
                 continue
             key = f'file_{kind_key}:{transaction_file.pk}:{due.isoformat()}'
             file_items.append({
-                'kind': kind_key,
+                'kind': 'condition' if field in {name for name, _, _ in CONDITION_DATE_FIELDS} else kind_key,
                 'kind_label': label,
                 'key': key,
                 'title': f'{label} — {transaction_file.address}',
@@ -570,6 +660,7 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
                 'url': f'/my-files/{transaction_file.pk}/',
                 'overdue': due < today,
                 'postponed': False,
+                'condition_field': field,
             })
 
     from transactions.models import WorkspaceTask

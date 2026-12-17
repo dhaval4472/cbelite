@@ -221,7 +221,8 @@ def apply_import_batch(batch, action_map=None, actor=None):
             phone=data.get('phone', ''),
             address=data.get('address', ''),
             birthday=birthday,
-            classification='prospect',
+            classification='lead',
+            source='google_contacts',
             google_resource_name=data.get('google_resource_name', ''),
             google_last_imported_at=timezone.now(),
             created_by=actor or batch.created_by,
@@ -303,3 +304,22 @@ def disconnect_google_for_user(user):
     connection.last_error = ''
     connection.save()
     return True
+
+
+# -- explicit user-confirmed calendar actions -----------------------------
+
+def create_google_calendar_event(connection, event):
+    """Create one event in the agent's Google Calendar (mocked in tests)."""
+    credentials = google_api.credentials_for(connection)
+    start = event['start']
+    end = event['end']
+    body = {
+        'summary': event['title'],
+        'description': event.get('description', ''),
+        'location': event.get('location', ''),
+        'start': start,
+        'end': end,
+    }
+    return google_api.create_calendar_event(
+        credentials, connection.calendar_id, body,
+    )

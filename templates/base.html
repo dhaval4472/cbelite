@@ -91,6 +91,14 @@
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">calendar_month</span>
         <span class="side-rail-label" role="tooltip">Calendar</span>
       </a>
+      <a href="{% url 'agent_gst_report' %}" class="side-rail-link {% if request.resolver_match.url_name == 'agent_gst_report' %}side-rail-link-active{% endif %}" aria-label="GST Report" title="GST Report" {% if request.resolver_match.url_name == 'agent_gst_report' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">receipt_long</span>
+        <span class="side-rail-label" role="tooltip">GST Report</span>
+      </a>
+      <a href="{% url 'agent_commission_report' %}" class="side-rail-link {% if request.resolver_match.url_name == 'agent_commission_report' %}side-rail-link-active{% endif %}" aria-label="Upcoming Commission" title="Upcoming Commission" {% if request.resolver_match.url_name == 'agent_commission_report' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">payments</span>
+        <span class="side-rail-label" role="tooltip">Upcoming Commission</span>
+      </a>
       {% if agent_profile_visible %}
         <a href="{% url 'my_profile' %}" class="side-rail-link {% if request.resolver_match.url_name == 'my_profile' %}side-rail-link-active{% endif %}" aria-label="My Profile" title="My Profile" {% if request.resolver_match.url_name == 'my_profile' %}aria-current="page"{% endif %}>
           <span class="material-symbols-outlined text-[21px]" aria-hidden="true">account_box</span>

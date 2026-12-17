@@ -9,4 +9,8 @@ urlpatterns = [
     path('<int:pk>/edit/', views.agent_file_edit, name='agent_file_edit'),
     path('<int:pk>/submit/', views.agent_file_submit, name='agent_file_submit'),
     path('<int:pk>/delete/', views.agent_file_delete, name='agent_file_delete'),
+    path(
+        '<int:pk>/calendar-dates/', views.agent_file_calendar_dates,
+        name='agent_file_calendar_dates',
+    ),
 ]

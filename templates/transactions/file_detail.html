@@ -299,6 +299,27 @@
           <div class="detail-row"><dt>Payout Date</dt><dd class="detail-value">{{ file.payout_date|default:'Not entered' }}</dd></div>
           <div class="detail-row"><dt>Expected Agent Payout</dt><dd class="detail-value num">{{ file.expected_agent_payout_cents|cad_cents }}</dd></div>
         </dl>
+        <div class="mt-5 border-t border-line pt-4" aria-label="File dates">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Transaction dates</h3>
+              <p class="field-hint">Existing and new condition deadlines are kept separately; changing/removing a date never edits an existing Google event.</p>
+            </div>
+            {% if read_only and has_calendar_dates %}
+              <a href="{% url 'agent_file_calendar_dates' pk=file.pk %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">calendar_add_on</span>Add dates to calendar</a>
+            {% endif %}
+          </div>
+          <dl class="grid md:grid-cols-2 gap-x-8 mt-3">
+            <div class="detail-row"><dt>Offer date</dt><dd class="detail-value">{{ file.offer_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
+            <div class="detail-row"><dt>Possession date</dt><dd class="detail-value">{{ file.possession_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
+            <div class="detail-row"><dt>Mortgage approval condition</dt><dd class="detail-value">{{ file.mortgage_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
+            <div class="detail-row"><dt>Home inspection condition</dt><dd class="detail-value">{{ file.inspection_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
+            <div class="detail-row"><dt>Lawyer's approval condition</dt><dd class="detail-value">{{ file.lawyer_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
+            <div class="detail-row"><dt>Other condition</dt><dd class="detail-value">{{ file.other_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
+            <div class="detail-row"><dt>General condition removal (existing)</dt><dd class="detail-value">{{ file.condition_removal_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
+            <div class="detail-row"><dt>Pushed to billing</dt><dd class="detail-value">{{ file.billing_pushed_on|date:'M j, Y'|default:'Not recorded' }}</dd></div>
+          </dl>
+        </div>
     </div>
   </section>
 
@@ -324,6 +345,7 @@
             <div>{% include 'components/form_field.html' with field=details_form.pending_date %}</div>
             <div>{% include 'components/form_field.html' with field=details_form.close_date %}</div>
             <div>{% include 'components/form_field.html' with field=details_form.payout_date %}</div>
+            <div>{% include 'components/form_field.html' with field=details_form.billing_pushed_on %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=details_form.comments %}</div>
             <p class="md:col-span-2 field-hint">Expected Agent Payout is stored as a money amount and is separate from Payout Date.</p>
           </form>

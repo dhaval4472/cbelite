@@ -52,6 +52,7 @@
               <td>
                 <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="font-semibold text-accent hover:underline">{{ lead.name }}</a>
                 {% if lead.company %}<p class="text-xs text-ink-2">{{ lead.company }}</p>{% endif %}
+                {% if lead.lifecycle_mapping_flagged %}<p class="text-[11px] text-amber-700 mt-1">Mapping review needed: legacy {{ lead.get_status_display }} status</p>{% endif %}
               </td>
               <td><span class="badge {{ lead.status_badge_class }}">{{ lead.get_status_display }}</span></td>
               <td class="text-xs">{{ lead.get_source_display }}</td>

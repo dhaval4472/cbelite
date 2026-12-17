@@ -5,7 +5,7 @@
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My Google Calendar</h1>
-    <p class="text-sm text-ink-2 mt-1.5">A read-only view of your own authorized Google Calendar. Google manages the events; the portal does not store or edit them.</p>
+    <p class="text-sm text-ink-2 mt-1.5">A view of your own authorized Google Calendar. Google manages the events; the portal does not store event copies or run two-way sync. Explicit confirmed calendar actions can add events only when you grant the optional event permission.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'google_status' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">link</span>Google connection</a>
@@ -81,6 +81,6 @@
 
 <div class="notice notice-info mt-5">
   <span class="material-symbols-outlined text-[18px] mt-0.5">visibility_off</span>
-  <span>Read-only display: the portal does not create, edit, sync, or store Google Calendar events. Your portal contacts, deal dates and reminders live in the portal and work even when Google is disconnected.</span>
+  <span>The portal never creates events automatically and does not run two-way sync or store Google event copies. Optional explicit calendar actions require your confirmation and Calendar event permission; changed or deleted portal dates never edit or remove existing Google events. Portal contacts, deal dates and reminders work even when Google is disconnected.</span>
 </div>
 {% endblock %}

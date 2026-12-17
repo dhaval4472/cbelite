@@ -14,6 +14,7 @@
     <div class="flex flex-wrap items-center gap-2">
       <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ lead.name }}</h1>
       <span class="badge {{ lead.status_badge_class }}">{{ lead.get_status_display }}</span>
+      {% if lead.lifecycle_mapping_flagged %}<span class="badge badge-pending">Lifecycle mapping review needed</span>{% endif %}
     </div>
     <p class="text-sm text-ink-2 mt-1.5">{% if lead.company %}{{ lead.company }} · {% endif %}{{ lead.get_source_display }} · updated {{ lead.updated_at|date:'M j, Y g:i A' }}</p>
   </div>

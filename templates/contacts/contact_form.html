@@ -21,6 +21,24 @@
     {% for error in role_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
     {% for error in saved_contact_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
     {% for error in contact_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+    {% if crm_duplicate_matches %}
+      <div class="notice notice-warn" role="alert" data-duplicate-crm-contact-warning>
+        <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+        <div>
+          <p class="font-semibold">Possible duplicate in your private CRM.</p>
+          <ul class="mt-1 space-y-1 text-xs">
+            {% for match in crm_duplicate_matches %}
+              <li>{{ match.name }}{% if match.email %} · {{ match.email }}{% endif %}{% if match.phone %} · {{ match.phone }}{% endif %}</li>
+            {% endfor %}
+          </ul>
+          <p class="mt-2 text-xs">Choose that CRM contact above with “Attach the selected private CRM contact” to link it instead, or confirm below to create a new contact anyway.</p>
+          <label class="mt-2 flex items-start gap-2 cursor-pointer text-xs">
+            <input type="checkbox" name="confirm_duplicate_crm_contact" value="1" class="mt-0.5 accent-accent">
+            <span>I reviewed the similar contact(s) and still want to create a new CRM contact.</span>
+          </label>
+        </div>
+      </div>
+    {% endif %}
 
     {% if editing %}
       <section class="card overflow-hidden">
@@ -54,19 +72,31 @@
           </div>
           <div>
             {% include 'components/form_field.html' with field=saved_contact_form.source_contact %}
-            <p class="field-hint mt-2">Select a saved contact to prefill the details below, or choose “Attach the selected saved contact directly” to link it without creating a duplicate. Creating a new contact from prefilled details leaves the selected contact and other files unchanged.</p>
+            <p class="field-hint mt-2">Select a saved office contact to prefill the details below, or choose “Attach the selected saved office contact directly” to link it without creating a duplicate.</p>
           </div>
+          {% if agent_view %}
+          <div>
+            {% include 'components/form_field.html' with field=saved_contact_form.crm_source_contact %}
+            <p class="field-hint mt-2">Your private CRM contacts are visible only to you here. Selecting one can prefill the public contact details below; private CRM notes are never copied to the office contact or shown to the office.</p>
+          </div>
+          {% endif %}
           <fieldset>
             <legend class="field-label">{{ saved_contact_form.link_mode.label }}</legend>
             <div class="space-y-2">
               {% for radio in saved_contact_form.link_mode %}
+                {% if agent_view or radio.data.value != 'link_crm' %}
                 <label class="flex items-start gap-3 border border-line rounded-md p-3 cursor-pointer">
                   <span>{{ radio.tag }}</span>
                   <span class="text-xs text-ink-2">{{ radio.choice_label }}</span>
                 </label>
+                {% endif %}
               {% endfor %}
             </div>
+            {% for error in saved_contact_form.crm_source_contact.errors %}<p class="field-error mt-2" role="alert">{{ error }}</p>{% endfor %}
           </fieldset>
+          {% if agent_view %}
+            <p class="field-hint">A newly entered person is added to your private CRM automatically. If a similar CRM contact exists, you will review it before saving.</p>
+          {% endif %}
         </div>
       </section>
     {% endif %}

@@ -1,11 +1,20 @@
-"""CRM read helpers and privacy-safe aggregate reporting."""
-from datetime import timedelta
+"""CRM read helpers, privacy-safe aggregate reporting, recurring reminders.
 
+All contact/lead/activity queries are scoped by agent. Financial values are
+never calculated here; reminders only read existing record dates.
+"""
+from calendar import monthrange
+from datetime import date, timedelta
+
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Sum
 from django.utils import timezone
 
 from agents.models import AgentProfile
-from crm.models import CrmActivity, Lead
+from core.models import AuditLog
+from crm.models import (
+    ContactRecurrenceAction, ContactRecurrenceRule, CrmActivity, CrmContact, Lead,
+)
 
 
 def lead_queryset(agent):
@@ -45,17 +54,66 @@ def upcoming_activities(agent, days=7, today=None):
     ).select_related('lead', 'contact', 'file').order_by('due_date', 'pk')
 
 
+def contact_lifecycle_counts(agent):
+    counts = {value: 0 for value, _ in CrmContact._meta.get_field('classification').choices}
+    rows = CrmContact.objects.filter(agent=agent).values(
+        'classification',
+    ).annotate(total=Count('pk'))
+    for row in rows:
+        counts[row['classification']] = row['total']
+    return counts
+
+
+def contact_level_counts(agent):
+    counts = {level: 0 for level in ('A', 'B', 'C', 'D')}
+    rows = CrmContact.objects.filter(agent=agent).exclude(
+        database_level='',
+    ).values('database_level').annotate(total=Count('pk'))
+    for row in rows:
+        if row['database_level'] in counts:
+            counts[row['database_level']] = row['total']
+    return counts
+
+
+def find_crm_duplicates(agent, *, name='', email='', phone='', exclude_pk=None):
+    """Possible duplicates in one agent's private CRM (never another agent's)."""
+    from django.db.models import Q
+
+    query = Q()
+    email = (email or '').strip().lower()
+    phone = (phone or '').strip()
+    name = (name or '').strip()
+    if email:
+        query |= Q(email__iexact=email)
+    if phone:
+        query |= Q(phone__iexact=phone)
+    if name:
+        query |= Q(name__iexact=name)
+    if not query:
+        return []
+    qs = CrmContact.objects.filter(agent=agent).filter(query)
+    if exclude_pk:
+        qs = qs.exclude(pk=exclude_pk)
+    return list(qs.order_by('name', 'pk')[:10])
+
+
 def admin_lead_summary(start, end):
     """Aggregate lead counts by agent/status for one date range.
 
     Only counts and agent names are selected. Lead names, contacts, notes,
-    activities and values never enter this result.
+    activities and values never enter this result. Legacy lead creation date is
+    still the period basis; existing Active/Pending rows are flagged separately.
     """
     rows = Lead.objects.filter(
         created_at__date__gte=start, created_at__date__lte=end,
-    ).values(
+    ).values('agent_id', 'status').annotate(total=Count('pk')).order_by(
         'agent_id', 'status',
-    ).annotate(total=Count('pk')).order_by('agent_id', 'status')
+    )
+    flagged = Lead.objects.filter(
+        created_at__date__gte=start, created_at__date__lte=end,
+        lifecycle_mapping_flagged=True,
+    ).values('agent_id').annotate(total=Count('pk'))
+    flagged_map = {row['agent_id']: row['total'] for row in flagged}
     agents = AgentProfile.objects.filter(
         pk__in={row['agent_id'] for row in rows},
     ).select_related('user')
@@ -67,6 +125,7 @@ def admin_lead_summary(start, end):
             'agent_name': agent_names.get(row['agent_id'], 'Unknown agent'),
             'statuses': {value: 0 for value, _ in Lead.STATUS_CHOICES},
             'total': 0,
+            'flagged_count': flagged_map.get(row['agent_id'], 0),
         })
         bucket['statuses'][row['status']] = row['total']
         bucket['total'] += row['total']
@@ -79,4 +138,422 @@ def admin_lead_summary(start, end):
         'totals': totals,
         'grand_total': sum(totals.values()),
         'statuses': Lead.STATUS_CHOICES,
+        'flagged_total': sum(flagged_map.values()),
+    }
+
+
+def admin_contact_lifecycle_summary(start, end):
+    """Aggregate contact lifecycle counts by agent and status (no details).
+
+    This complements the legacy lead report without exposing names, notes,
+    roles, levels, activities or referrals.
+    """
+    rows = CrmContact.objects.filter(
+        created_at__date__gte=start, created_at__date__lte=end,
+    ).values('agent_id', 'classification').annotate(total=Count('pk'))
+    agents = AgentProfile.objects.filter(
+        pk__in={row['agent_id'] for row in rows},
+    ).select_related('user')
+    agent_names = {agent.pk: agent.full_name for agent in agents}
+    choices = CrmContact._meta.get_field('classification').choices
+    by_agent = {}
+    for row in rows:
+        bucket = by_agent.setdefault(row['agent_id'], {
+            'agent_id': row['agent_id'],
+            'agent_name': agent_names.get(row['agent_id'], 'Unknown agent'),
+            'statuses': {value: 0 for value, _ in choices},
+            'total': 0,
+        })
+        bucket['statuses'][row['classification']] = row['total']
+        bucket['total'] += row['total']
+    totals = {value: 0 for value, _ in choices}
+    for bucket in by_agent.values():
+        for value in totals:
+            totals[value] += bucket['statuses'][value]
+    return {
+        'rows': sorted(by_agent.values(), key=lambda row: row['agent_name'].lower()),
+        'totals': totals,
+        'grand_total': sum(totals.values()),
+        'statuses': choices,
+    }
+
+
+# -- recurring lead reminders ---------------------------------------------
+
+def advance_recurrence_date(due_date, value, unit):
+    """Advance a rhythm date; month-end dates clamp to the target month end."""
+    value = int(value)
+    if value < 1:
+        raise ValueError('Recurrence interval must be at least 1.')
+    if unit == 'days':
+        return due_date + timedelta(days=value)
+    if unit == 'weeks':
+        return due_date + timedelta(days=7 * value)
+    if unit == 'months':
+        month_index = due_date.year * 12 + (due_date.month - 1) + value
+        year, month = divmod(month_index, 12)
+        month += 1
+        day = min(due_date.day, monthrange(year, month)[1])
+        return date(year, month, day)
+    raise ValueError('Unknown recurrence unit.')
+
+
+def set_contact_status(contact, new_status, actor=None, *, reason=''):
+    """Change lifecycle status without touching any file/Lead status.
+
+    Returns (changed, previous_status). Audit entries contain status labels only,
+    never contact names, notes or other private content.
+    """
+    valid = {value for value, _ in CrmContact._meta.get_field('classification').choices}
+    if new_status not in valid:
+        raise ValueError('Invalid relationship status.')
+    previous = contact.classification
+    if previous == new_status:
+        return False, previous
+    with transaction.atomic():
+        contact.classification = new_status
+        contact.save(update_fields=['classification', 'updated_at'])
+        if previous == 'lead' and new_status != 'lead':
+            ContactRecurrenceRule.objects.filter(
+                contact=contact, active=True,
+            ).update(active=False, updated_at=timezone.now())
+        summary = f'Relationship status changed from {previous} to {new_status}'
+        if reason:
+            summary += f' ({reason})'
+        summary += '; private contact content is not recorded.'
+        AuditLog.record(
+            actor, 'CRM contact status changed', 'CRMContact', contact.pk, summary,
+        )
+    return True, previous
+
+
+def process_recurrence_action(rule, action, actor, *, due_date=None, note=''):
+    """Idempotently complete/pass/opt-out one recurring reminder occurrence.
+
+    One unique action row per (rule, due_date) plus a conditional rule update
+    makes retries and concurrent double-submits safe on SQLite. Completing logs
+    a completed activity; passing never creates a false customer interaction;
+    opting out stops the rule and changes Lead -> Database.
+    """
+    if action not in {'completed', 'passed', 'opt_out'}:
+        raise ValueError('Choose a valid reminder action.')
+    expected = rule.next_due_date
+    if due_date is not None and due_date != expected:
+        existing = ContactRecurrenceAction.objects.filter(
+            rule=rule, due_date=due_date,
+        ).first()
+        if existing is not None:
+            return {
+                'already_processed': True, 'action_record': existing,
+                'activity': existing.activity, 'rule': rule,
+            }
+        raise ValueError('This reminder occurrence has already changed. Refresh and try again.')
+    if not rule.active:
+        existing = ContactRecurrenceAction.objects.filter(
+            rule=rule, due_date=expected,
+        ).first()
+        if existing is not None:
+            return {
+                'already_processed': True, 'action_record': existing,
+                'activity': existing.activity, 'rule': rule,
+            }
+        raise ValueError('This recurring reminder is no longer active.')
+
+    existing = ContactRecurrenceAction.objects.filter(
+        rule=rule, due_date=expected,
+    ).first()
+    if existing is not None:
+        return {
+            'already_processed': True, 'action_record': existing,
+            'activity': existing.activity, 'rule': rule,
+        }
+
+    acted_on = timezone.localdate()
+    key = f'recurrence:{rule.pk}:{expected.isoformat()}'
+    try:
+        with transaction.atomic():
+            contact = rule.contact
+            activity = None
+            if action == 'completed':
+                activity = CrmActivity.objects.create(
+                    agent=rule.agent,
+                    crm_contact=contact,
+                    kind='note',
+                    subject='Recurring lead follow-up completed',
+                    notes=(note or '').strip(),
+                    completed_on=acted_on,
+                    completed_by=actor,
+                    completed_at=timezone.now(),
+                    created_by=actor,
+                )
+                if contact.last_contacted_at is None or contact.last_contacted_at < acted_on:
+                    contact.last_contacted_at = acted_on
+                    contact.save(update_fields=['last_contacted_at', 'updated_at'])
+            action_record = ContactRecurrenceAction.objects.create(
+                rule=rule,
+                agent=rule.agent,
+                contact=contact,
+                due_date=expected,
+                acted_on=acted_on,
+                action=action,
+                actor=actor,
+                activity=activity,
+                note=(note or '').strip()[:300],
+                idempotency_key=key,
+            )
+            if action == 'opt_out':
+                updated = ContactRecurrenceRule.objects.filter(
+                    pk=rule.pk, active=True, next_due_date=expected,
+                ).update(active=False, updated_at=timezone.now())
+                if not updated:
+                    raise IntegrityError('Rule changed concurrently.')
+                rule.active = False
+                if contact.classification == 'lead':
+                    contact.classification = 'database'
+                    contact.save(update_fields=['classification', 'updated_at'])
+                AuditLog.record(
+                    actor, 'CRM recurring reminder opted out', 'CRMContact', contact.pk,
+                    'Recurring Lead reminder stopped; relationship status changed from '
+                    'lead to database. Private contact content is not recorded.',
+                )
+            else:
+                next_due = advance_recurrence_date(
+                    expected, rule.interval_value, rule.interval_unit,
+                )
+                updated = ContactRecurrenceRule.objects.filter(
+                    pk=rule.pk, active=True, next_due_date=expected,
+                ).update(next_due_date=next_due, updated_at=timezone.now())
+                if not updated:
+                    raise IntegrityError('Rule changed concurrently.')
+                rule.next_due_date = next_due
+                if action == 'completed':
+                    AuditLog.record(
+                        actor, 'CRM recurring reminder completed', 'CRMActivity',
+                        activity.pk,
+                        'Completed lead follow-up logged; next recurrence scheduled. '
+                        'Private activity content is not recorded.',
+                    )
+                else:
+                    AuditLog.record(
+                        actor, 'CRM recurring reminder passed', 'CRMContact', contact.pk,
+                        'Reminder renewed without logging a customer interaction. '
+                        'Private contact content is not recorded.',
+                    )
+            return {
+                'already_processed': False, 'action_record': action_record,
+                'activity': activity, 'rule': rule,
+            }
+    except IntegrityError:
+        existing = ContactRecurrenceAction.objects.filter(
+            rule=rule, due_date=expected,
+        ).first()
+        if existing is not None:
+            return {
+                'already_processed': True, 'action_record': existing,
+                'activity': existing.activity, 'rule': rule,
+            }
+        raise
+
+
+# -- reminder box ---------------------------------------------------------
+
+def _next_occurrence(month, day, today):
+    if not month or not day:
+        return None
+    year = today.year
+    candidate = date(year, month, min(day, monthrange(year, month)[1]))
+    if candidate < today:
+        year += 1
+        candidate = date(year, month, min(day, monthrange(year, month)[1]))
+    return candidate
+
+
+def _status_language(contact):
+    status = contact.classification
+    labels = dict(CrmContact._meta.get_field('classification').choices)
+    return status, labels.get(status, status.title())
+
+
+def _reminder_item(*, kind, kind_label, title, due_date, contact, detail='',
+                   url='', source_type='crm_contact', source_id=None, **extra):
+    status, status_label = _status_language(contact)
+    # Database and Lead reminders carry distinct labels and CSS classes; colour
+    # is never the only differentiator.
+    group = status if status in {'database', 'lead'} else 'customer'
+    item = {
+        'kind': kind,
+        'kind_label': kind_label,
+        'title': title,
+        'detail': detail,
+        'due_date': due_date,
+        'url': url,
+        'contact': contact,
+        'contact_status': status,
+        'contact_status_label': status_label,
+        'reminder_group': group,
+        'reminder_group_label': {
+            'database': 'Database reminder',
+            'lead': 'Lead reminder',
+            'customer': f'{status_label} reminder',
+        }.get(group, 'Customer reminder'),
+        'reminder_css': f'reminder-{group}',
+        'source_type': source_type,
+        'source_id': source_id or contact.pk,
+        'overdue': due_date < timezone.localdate(),
+        'can_calendar': True,
+    }
+    item.update(extra)
+    return item
+
+
+def contact_reminder_box(agent, today=None, days=7):
+    """Current/overdue and next-N-days contact reminders for the home page.
+
+    Includes individual next follow-ups, recurring Lead reminders, birthdays,
+    and manual house/marriage anniversaries. Existing file-derived home
+    anniversaries stay in the existing reminder engine; a manual house date is
+    skipped here when a linked primary file has the same month/day so the same
+    contact/property/date is not duplicated.
+    """
+    today = today or timezone.localdate()
+    horizon = today + timedelta(days=days)
+    current, upcoming = [], []
+    contacts = list(
+        CrmContact.objects.filter(agent=agent).select_related('referred_by')
+        .prefetch_related('primary_files')
+    )
+
+    def add(item):
+        if item['due_date'] <= horizon:
+            if item['due_date'] <= today:
+                current.append(item)
+            else:
+                upcoming.append(item)
+
+    for contact in contacts:
+        base_url = f'/crm/contacts/{contact.pk}/'
+        if contact.next_follow_up_date:
+            add(_reminder_item(
+                kind='contact_followup',
+                kind_label='Contact follow-up',
+                title=f'Follow up with {contact.name}',
+                due_date=contact.next_follow_up_date,
+                contact=contact,
+                detail=(
+                    f'Next follow-up · {contact.contact_status_label} contact'
+                    + (f' · Level {contact.database_level}' if contact.database_level else '')
+                ),
+                url=base_url,
+                source_type='contact_followup',
+                source_id=contact.pk,
+                calendar_url=f'/crm/contacts/{contact.pk}/calendar/?date={contact.next_follow_up_date.isoformat()}',
+            ))
+        rule = getattr(contact, 'recurrence_rule', None)
+        if (
+            contact.classification == 'lead' and rule is not None and rule.active
+        ):
+            add(_reminder_item(
+                kind='lead_recurrence',
+                kind_label='Recurring lead reminder',
+                title=f'Recurring follow-up — {contact.name}',
+                due_date=rule.next_due_date,
+                contact=contact,
+                detail=(
+                    f'Every {rule.interval_value} '
+                    f'{rule.get_interval_unit_display().lower()} · {rule.get_due_count_label() if hasattr(rule, "get_due_count_label") else "Complete, Pass or Opt out"}'
+                ),
+                url=base_url,
+                source_type='lead_recurrence',
+                source_id=rule.pk,
+                rule=rule,
+                occurrence_date=rule.next_due_date.isoformat(),
+                recurrence_action_url=f'/crm/contacts/{contact.pk}/recurrence/action/',
+                calendar_url=f'/crm/contacts/{contact.pk}/calendar/?date={rule.next_due_date.isoformat()}&kind=recurrence',
+            ))
+        if contact.birthday:
+            occurrence = _next_occurrence(
+                contact.birthday.month, contact.birthday.day, today,
+            )
+            if occurrence and occurrence <= horizon:
+                add(_reminder_item(
+                    kind='birthday',
+                    kind_label='Birthday',
+                    title=f'{contact.name} — birthday',
+                    due_date=occurrence,
+                    contact=contact,
+                    detail='Customer birthday reminder',
+                    url=base_url,
+                ))
+        if contact.marriage_anniversary:
+            occurrence = _next_occurrence(
+                contact.marriage_anniversary.month,
+                contact.marriage_anniversary.day,
+                today,
+            )
+            if occurrence and occurrence <= horizon:
+                add(_reminder_item(
+                    kind='marriage_anniversary',
+                    kind_label='Marriage anniversary',
+                    title=f'{contact.name} — marriage anniversary',
+                    due_date=occurrence,
+                    contact=contact,
+                    detail='Customer anniversary reminder',
+                    url=base_url,
+                ))
+        if contact.house_anniversary:
+            # Avoid duplicating an existing file-derived home anniversary for
+            # the same contact/property/date.
+            duplicates_file = any(
+                transaction_file.possession_date
+                and (
+                    transaction_file.possession_date.month,
+                    transaction_file.possession_date.day,
+                ) == (
+                    contact.house_anniversary.month,
+                    contact.house_anniversary.day,
+                )
+                for transaction_file in contact.primary_files.all()
+                if transaction_file.status not in {'void', 'cancelled'}
+            )
+            if not duplicates_file:
+                occurrence = _next_occurrence(
+                    contact.house_anniversary.month,
+                    contact.house_anniversary.day,
+                    today,
+                )
+                if occurrence and occurrence <= horizon:
+                    add(_reminder_item(
+                        kind='house_anniversary',
+                        kind_label='House anniversary',
+                        title=f'{contact.name} — house anniversary',
+                        due_date=occurrence,
+                        contact=contact,
+                        detail='Customer house anniversary reminder',
+                        url=base_url,
+                    ))
+
+    kind_order = {
+        'contact_followup': 1, 'lead_recurrence': 2, 'birthday': 3,
+        'house_anniversary': 4, 'marriage_anniversary': 5,
+    }
+    current.sort(key=lambda item: (
+        item['due_date'], kind_order.get(item['kind'], 9), item['title'],
+    ))
+    upcoming.sort(key=lambda item: (
+        item['due_date'], kind_order.get(item['kind'], 9), item['title'],
+    ))
+    return {
+        'today': today,
+        'horizon': horizon,
+        'current': current,
+        'upcoming': upcoming,
+        'current_count': len(current),
+        'upcoming_count': len(upcoming),
+        'total_count': len(current) + len(upcoming),
+        'database_count': sum(
+            1 for item in current + upcoming if item['reminder_group'] == 'database'
+        ),
+        'lead_count': sum(
+            1 for item in current + upcoming if item['reminder_group'] == 'lead'
+        ),
     }

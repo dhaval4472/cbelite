@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Trust compliance reports — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Trust compliance reports</span>{% endblock %}
+{% block content %}
+<header class="mb-6">
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Trust compliance reports &amp; review</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Draft trust-module reports based on the existing trust rows. Trust fiscal year: June 1 – May 31 (separate from the January–December commission cap year). No automatic bank or QuickBooks reconciliation runs.</p>
+</header>
+
+<div class="notice notice-warn mb-5" role="note"><span class="material-symbols-outlined text-[18px] mt-0.5">gavel</span><div><p class="font-semibold">Accountant / lawyer review required before live trust-money use.</p><p class="mt-1 text-xs">Deposit deadlines, permitted payout purposes, refund authority, NSF handling and reconciliation/cut-over rules must be confirmed by the brokerage's accountant or lawyer. The portal records entries; it does not move money or issue cheques.</p></div></div>
+
+<section class="card mb-5">
+  <div class="card-body">
+    <form method="get" class="flex flex-wrap items-end gap-3">
+      <div><label class="field-label" for="date_from">From</label><input type="date" id="date_from" name="date_from" value="{{ date_from_value }}" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+      <div><label class="field-label" for="date_to">To</label><input type="date" id="date_to" name="date_to" value="{{ date_to_value }}" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+      <div><label class="field-label" for="stale_days">Stale after (days)</label><input type="number" min="1" id="stale_days" name="stale_days" value="{{ stale_days }}" class="h-10 w-28 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+      <button type="submit" class="btn btn-secondary">Update reports</button>
+    </form>
+    {% if date_error %}<p class="field-error mt-2" role="alert">{{ date_error }}</p>{% endif %}
+    <p class="field-hint mt-2">Current trust fiscal year: {{ fiscal_start|date:'M j, Y' }} – {{ fiscal_end|date:'M j, Y' }}.</p>
+  </div>
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="Receipts journal">
+  <div class="card-head"><div><h2 class="section-title">Receipts journal</h2><p class="section-hint">All trust money received in date order · {{ receipts.count }} receipt{{ receipts.count|pluralize }} · total {{ receipts.total_cents|money }}</p></div><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=receipts" class="btn btn-secondary btn-sm">Export CSV (Excel-compatible)</a></div>
+  {% if receipts.rows %}<div class="overflow-x-auto"><table class="data-table min-w-[920px]"><thead><tr><th>Deposited</th><th>Receipt #</th><th>File</th><th>Payer</th><th>Method</th><th>Reference</th><th>Received</th><th>Cleared</th><th class="cell-amount">Amount</th></tr></thead><tbody>
+    {% for row in receipts.rows %}<tr><td class="num">{{ row.date|date:'M j, Y' }}</td><td class="num">{{ row.receipt_no|default:'—' }}</td><td><span class="num font-semibold">{{ row.file_number }}</span></td><td>{{ row.payer|default:'—' }}</td><td>{{ row.method }}</td><td class="text-xs">{{ row.reference|default:'—' }}</td><td class="num text-xs">{{ row.date_received|date:'Y-m-d'|default:'—' }}</td><td class="num text-xs">{{ row.date_cleared|date:'Y-m-d'|default:'Not cleared' }}</td><td class="cell-amount num">{{ row.amount_cents|money }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="card-body"><p class="field-hint">No receipts in this period.</p></div>{% endif %}
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="Disbursements journal">
+  <div class="card-head"><div><h2 class="section-title">Disbursements journal</h2><p class="section-hint">Withdrawals ordered by cheque/reference number · {{ disbursements.count }} payment{{ disbursements.count|pluralize }} · total {{ disbursements.total_cents|money }}</p></div><div class="flex flex-wrap gap-2">{% if disbursements.gap_count %}<span class="badge badge-pending">{{ disbursements.gap_count }} possible reference gap{{ disbursements.gap_count|pluralize }}</span>{% endif %}<a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=disbursements" class="btn btn-secondary btn-sm">Export CSV (Excel-compatible)</a></div></div>
+  {% if disbursements.rows %}<div class="overflow-x-auto"><table class="data-table min-w-[960px]"><thead><tr><th>Reference</th><th>Issued</th><th>File</th><th>Payee</th><th>Purpose</th><th>Method</th><th>Bank cleared</th><th class="cell-amount">Amount</th><th>Gap note</th></tr></thead><tbody>
+    {% for row in disbursements.rows %}<tr><td class="num font-semibold">{{ row.reference|default:'—' }}</td><td class="num">{{ row.date|date:'M j, Y' }}</td><td class="num">{{ row.file_number }}</td><td>{{ row.payee }}</td><td class="text-xs">{{ row.purpose }}</td><td>{{ row.method }}</td><td class="num text-xs">{{ row.date_cleared|date:'Y-m-d'|default:'—' }}</td><td class="cell-amount num">{{ row.amount_cents|money }}</td><td class="text-xs">{% if row.gap_before %}Possible gap — verify{% else %}—{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div><p class="field-hint px-5 py-3">{{ disbursements.gap_note }}</p>{% else %}<div class="card-body"><p class="field-hint">No disbursements in this period.</p></div>{% endif %}
+</section>
+
+<div class="grid lg:grid-cols-2 gap-5 mb-5">
+  <section class="card overflow-hidden" aria-label="Outstanding items">
+    <div class="card-head"><div><h2 class="section-title">Outstanding items</h2><p class="section-hint">Not deposited, not cleared, and issued payments not yet cleared by the bank.</p></div><span class="badge badge-neutral">{{ outstanding.count }}</span></div>
+    <div class="card-body space-y-3 text-xs">
+      <div><p class="font-semibold">Not deposited ({{ outstanding.undeposited|length }})</p>{% for row in outstanding.undeposited %}<p class="mt-1">{{ row.file.file_number }} · {{ row.kind }} · {{ row.amount_cents|money }} · {{ row.date|default:'no date' }}</p>{% empty %}<p class="field-hint">None.</p>{% endfor %}</div>
+      <div class="border-t border-line pt-2"><p class="font-semibold">Deposited, not cleared ({{ outstanding.uncleared_deposits|length }})</p>{% for row in outstanding.uncleared_deposits %}<p class="mt-1">{{ row.file.file_number }} · {{ row.kind }} · {{ row.amount_cents|money }}</p>{% empty %}<p class="field-hint">None.</p>{% endfor %}</div>
+      <div class="border-t border-line pt-2"><p class="font-semibold">Issued payments not cleared ({{ outstanding.uncleared_payouts|length }})</p>{% for row in outstanding.uncleared_payouts %}<p class="mt-1">{{ row.file.file_number }} · {{ row.kind }} · {{ row.amount_cents|money }} · ref {{ row.reference|default:'—' }}</p>{% empty %}<p class="field-hint">None.</p>{% endfor %}</div>
+    </div>
+  </section>
+
+  <section class="card overflow-hidden" aria-label="Late deposits and stale balances">
+    <div class="card-head"><div><h2 class="section-title">Late deposits &amp; stale balances</h2><p class="section-hint">Deadline uses weekend + maintained holiday table. Stale balances are open files with funds and no activity for {{ stale_days }} days.</p></div></div>
+    <div class="card-body space-y-3 text-xs">
+      <div><p class="font-semibold">Late deposits ({{ late_deposits.count }})</p>{% for row in late_deposits.rows %}<p class="mt-1">{{ row.file_number }} · deadline {{ row.deadline|date:'M j' }} · deposited {{ row.date_deposited|date:'M j' }} ({{ row.days_late }} day{{ row.days_late|pluralize }}){% if row.note %} · {{ row.note }}{% endif %}</p>{% empty %}<p class="field-hint">None in selected period.</p>{% endfor %}</div>
+      <div class="border-t border-line pt-2"><p class="font-semibold">Stale balances ({{ stale_balances.count }})</p>{% for row in stale_balances.rows %}<p class="mt-1">{{ row.file_number }} · {{ row.address }} · {{ row.balance_cents|money }} · last {{ row.last_activity|date:'M j, Y' }} ({{ row.days_inactive }} days)</p>{% empty %}<p class="field-hint">None.</p>{% endfor %}</div>
+    </div>
+  </section>
+</div>
+
+<section class="card overflow-hidden mb-5" aria-label="Period locks">
+  <div class="card-head"><div><h2 class="section-title">Period locks</h2><p class="section-hint">Locking a month blocks posting in that month. Unlocking requires an authorized user and a reason.</p></div></div>
+  <div class="card-body grid md:grid-cols-2 gap-5">
+    <form method="post" action="{% url 'trust_period_lock_update' %}" class="space-y-2">
+      {% csrf_token %}<input type="hidden" name="action" value="lock">
+      <label class="field-label" for="lock-month">Lock month</label><input type="month" id="lock-month" name="month" class="h-10 px-3 rounded-md border border-line-strong text-sm" required>
+      <button type="submit" class="btn btn-secondary btn-sm">Lock month</button>
+    </form>
+    <form method="post" action="{% url 'trust_period_lock_update' %}" class="space-y-2">
+      {% csrf_token %}<input type="hidden" name="action" value="unlock">
+      <label class="field-label" for="unlock-month">Unlock month (reason required)</label><input type="month" id="unlock-month" name="month" class="h-10 px-3 rounded-md border border-line-strong text-sm" required>
+      <input type="text" name="reason" placeholder="Reason for unlocking" class="w-full h-10 px-3 rounded-md border border-line-strong text-sm" required>
+      <button type="submit" class="btn btn-secondary btn-sm text-amber-700">Unlock month</button>
+    </form>
+  </div>
+  {% if period_locks %}<div class="card-body pt-0"><ul class="text-xs space-y-1">{% for lock in period_locks %}<li><span class="num font-semibold">{{ lock.month_end|date:'M Y' }}</span> — {% if lock.is_locked %}Locked {{ lock.locked_at|date:'M j, Y' }}{% else %}Unlocked {{ lock.unlocked_at|date:'M j, Y' }} ({{ lock.unlock_reason }}){% endif %}</li>{% endfor %}</ul></div>{% endif %}
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="QuickBooks reconciliation">
+  <div class="card-head"><div><h2 class="section-title">Monthly QuickBooks reconciliation uploads</h2><p class="section-hint">Record only. Upload the reconciliation for a month-end and enter the QuickBooks balance to compare with the portal trial balance; the portal never connects to QuickBooks or the bank automatically.</p></div></div>
+  <div class="card-body grid md:grid-cols-2 gap-5">
+    <form method="post" action="{% url 'quickbooks_reconciliation_save' %}" enctype="multipart/form-data" class="grid sm:grid-cols-2 gap-3">
+      {% csrf_token %}
+      <div><label class="field-label" for="recon-month">Month</label><input type="month" id="recon-month" name="month_end" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full" required></div>
+      <div><label class="field-label" for="recon-trust">QuickBooks trust balance</label><input type="text" inputmode="decimal" id="recon-trust" name="trust_account_balance" placeholder="0.00" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full"></div>
+      <div><label class="field-label" for="recon-tb">Portal trial balance</label><input type="text" inputmode="decimal" id="recon-tb" name="trial_balance" placeholder="0.00" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full"></div>
+      <div><label class="field-label" for="recon-file">Reconciliation file (PDF/JPG/PNG)</label><input type="file" id="recon-file" name="uploaded_file" accept=".pdf,.jpg,.jpeg,.png" class="block w-full text-xs"></div>
+      <div class="sm:col-span-2"><label class="field-label" for="recon-notes">Notes</label><input type="text" id="recon-notes" name="notes" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full"></div>
+      <div class="sm:col-span-2"><button type="submit" class="btn btn-secondary btn-sm">Save reconciliation record</button></div>
+    </form>
+    <div>
+      {% if reconciliations %}
+        <ul class="divide-y divide-line text-xs">{% for recon in reconciliations %}<li class="py-2"><span class="num font-semibold">{{ recon.month_end|date:'M Y' }}</span> · QuickBooks {{ recon.trust_account_balance_cents|money }} · portal {{ recon.trial_balance_cents|money }}{% if recon.difference_cents is not None %} · difference {{ recon.difference_cents|money_signed }}{% endif %}{% if recon.uploaded_file %} · <a class="text-accent underline" href="{% url 'quickbooks_reconciliation_download' pk=recon.pk %}">download file</a>{% endif %}</li>{% endfor %}</ul>
+      {% else %}<p class="field-hint">No reconciliation records uploaded yet.</p>{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="card overflow-hidden" aria-label="Year-end package">
+  <div class="card-head"><div><h2 class="section-title">Year-end package — {{ year_end.fiscal_year_start|date:'M j, Y' }} to {{ year_end.fiscal_year_end|date:'M j, Y' }}</h2><p class="section-hint">Twelve month-end trial balance totals, receipts/disbursements journals for the fiscal year, and uploaded QuickBooks reconciliations.</p></div></div>
+  <div class="card-body">
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+      {% for item in year_end.trial_balances %}<div class="rounded border border-line p-2"><p class="text-ink-3">{{ item.month_end|date:'M Y' }}</p><p class="num font-semibold">{{ item.total_cents|money }}</p></div>{% endfor %}
+    </div>
+    <p class="field-hint mt-3">Fiscal-year receipts: {{ year_end.receipts.total_cents|money }} · disbursements: {{ year_end.disbursements.total_cents|money }} · file ledgers: {{ year_end.file_ledgers|length }} · uploaded reconciliations: {{ year_end.reconciliations|length }}.</p>
+  </div>
+</section>
+{% endblock %}

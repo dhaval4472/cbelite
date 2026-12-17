@@ -1,6 +1,6 @@
 # CB Elite — Brokerage Portal
 
-A responsive Django web application for a Winnipeg/Manitoba brokerage. It replaces the static Google Stitch export with connected workflows for files, agents, reusable contacts and draft billing. The CBE Lite interface uses a calm white/pale-canvas design system with a slim icon sidebar on desktop, labelled mobile drawer, rounded cards, pill controls, Inter + JetBrains Mono typography and Material Symbols icons.
+A responsive Django web application for a Winnipeg/Manitoba brokerage. The latest client-document implementation map and unresolved financial/legal decisions are in `CLIENT_DOCUMENTS_IMPLEMENTATION.md`. It replaces the static Google Stitch export with connected workflows for files, agents, reusable contacts and draft billing. The CBE Lite interface uses a calm white/pale-canvas design system with a slim icon sidebar on desktop, labelled mobile drawer, rounded cards, pill controls, Inter + JetBrains Mono typography and Material Symbols icons.
 
 The original export is preserved in `stitch_cb_elite_brokerage_portal/` as a visual reference only.
 

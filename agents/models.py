@@ -383,3 +383,88 @@ class FileCapPosting(models.Model):
 
     def __str__(self):
         return f'{self.agent.full_name} · {self.file.file_number} cap posting'
+
+
+class CapPlanPeriod(models.Model):
+    """Effective-dated commission plan / cap period per the client cap spec.
+
+    The existing AgentProfile/CommissionPlanHistory fields remain intact for
+    the current calculator. This model supports the reviewable spec engine
+    without rewriting posted charges or historical plan terms.
+    """
+
+    plan = models.CharField(max_length=10, choices=AgentProfile.PLAN_CHOICES)
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='cap_plan_periods',
+    )
+    split_percentage = models.DecimalField(
+        max_digits=6, decimal_places=3, null=True, blank=True,
+    )
+    fixed_fee_cents = models.BigIntegerField(default=0)
+    annual_cap_cents = models.BigIntegerField(default=1_000_000)
+    fee_after_cap_cents = models.BigIntegerField(default=25_000)
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=4, default='0.0500')
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-effective_from', '-pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['agent', 'effective_from'],
+                name='unique_cap_plan_period_start',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.agent.full_name} · {self.effective_from} · {self.get_plan_display()}'
+
+
+class CapLedgerEntry(models.Model):
+    """Append-only cap charge/adjustment ledger for the reviewable spec engine.
+
+    Existing CapContribution/FileCapPosting history is never rewritten. This
+    ledger is only written by the explicit spec-engine service and is not
+    enabled for automatic real-money postings until accounting confirms rules.
+    """
+
+    ENTRY_TYPE_CHOICES = [
+        ('charge', 'Charge'),
+        ('adjustment', 'Adjustment'),
+    ]
+
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='cap_ledger_entries',
+    )
+    deal = models.ForeignKey(
+        'transactions.TransactionFile', null=True, blank=True,
+        on_delete=models.PROTECT, related_name='cap_ledger_entries',
+    )
+    plan_period = models.ForeignKey(
+        CapPlanPeriod, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='ledger_entries',
+    )
+    cap_period_start = models.DateField()
+    cap_period_end = models.DateField()
+    entry_type = models.CharField(max_length=12, choices=ENTRY_TYPE_CHOICES)
+    amount_cents = models.BigIntegerField(help_text='Pre-GST charge or adjustment; may be negative.')
+    gst_cents = models.BigIntegerField(default=0)
+    reason = models.TextField(blank=True)
+    payout_key = models.CharField(max_length=160, blank=True, db_index=True)
+    idempotency_key = models.CharField(max_length=200, unique=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    posted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-posted_at', '-pk']
+
+    def __str__(self):
+        return f'{self.agent.full_name} · {self.cap_period_start.year} · {self.amount_cents} cents'

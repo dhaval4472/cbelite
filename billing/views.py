@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from agents.models import AgentProfile
@@ -49,6 +50,9 @@ def billing_edit(request, pk):
             instance.incomplete_reason = values.get('reason', '')
             instance.updated_by = request.user
             instance.save()
+        if file.billing_pushed_on is None:
+            file.billing_pushed_on = timezone.localdate()
+            file.save(update_fields=['billing_pushed_on', 'updated_at'])
         AuditLog.record(request.user, 'Billing draft saved', 'TransactionFile', file.pk,
                         f'Buyer/Seller billing drafts updated for {file.file_number}')
         breakdown, _ = refresh_file_commission(file, actor=request.user)

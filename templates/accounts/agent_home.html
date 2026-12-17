@@ -36,6 +36,8 @@
   </a>
 </section>
 
+{% include 'crm/partials/reminder_box.html' %}
+
 <section class="grid md:grid-cols-2 gap-5 mb-5" id="followups">
   <div class="card overflow-hidden">
     <div class="card-head">
@@ -335,6 +337,8 @@
         <a href="{% url 'agent_files' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">topic</span>Open my files</a>
         <a href="{% url 'crm_home' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">handshake</span>Open my CRM</a>
         <a href="{% url 'calendar_events' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">calendar_month</span>Open my calendar</a>
+        <a href="{% url 'agent_gst_report' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">receipt_long</span>GST report</a>
+        <a href="{% url 'agent_commission_report' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">payments</span>Upcoming commission &amp; cap</a>
         {% if agent_profile_visible %}<a href="{% url 'my_profile' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">account_box</span>View my profile</a>{% endif %}
         <a href="{% url 'my_profile_password' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">password</span>Change my password</a>
         <a href="{% url 'notification_preferences' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">notifications</span>Reminder preferences</a>

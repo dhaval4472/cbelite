@@ -70,6 +70,22 @@
             <dd class="text-xs font-semibold num">{{ trust_breakdown.balance_payments_cents|money }}</dd>
           </div>
         {% endif %}
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-[11px] text-ink-3">Deposits received (cleared or pending clear)</dt>
+          <dd class="text-xs font-semibold num">{{ trust_deposits_received_cents|money }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-[11px] text-ink-3">Cleared balance available (strict)</dt>
+          <dd class="text-xs font-semibold num">{{ trust_cleared_available_cents|money_signed }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-[11px] text-ink-3">Paid out (issued)</dt>
+          <dd class="text-xs font-semibold num">{{ trust_paid_out_cents|money }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-[11px] text-ink-3">{% if trust_net_cents >= 0 %}Amount still required from lawyer / builder{% else %}Potential excess — needs reviewed recipient and authority{% endif %}</dt>
+          <dd class="text-xs font-semibold num">{{ trust_net_cents|money_signed }}</dd>
+        </div>
         <div class="flex items-baseline justify-between gap-3 pt-2 mt-1 border-t border-line">
           <dt class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Current Trust</dt>
           <dd class="text-sm font-bold num">{{ trust_current_cents|money_signed }}</dd>
@@ -239,11 +255,18 @@
             {% csrf_token %}
             {% if trust_deposit_editing and trust_deposit_editing != 'add' %}<input type="hidden" name="deposit" value="{{ trust_deposit_editing }}">{% endif %}
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.amount %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_deposit_form.payer %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_deposit_form.method %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.reference %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_received %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_deposited %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_deposit_form.receipt_no %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_deposit_form.receipt_sent_offeror_on %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_deposit_form.receipt_sent_offeree_on %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_deposit_form.notes %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_deposit_form.scan %}</div>
           </form>
         </div>
         <div class="app-dialog-foot">
@@ -273,11 +296,16 @@
             {% if trust_balance_editing and trust_balance_editing != 'add' %}<input type="hidden" name="payment" value="{{ trust_balance_editing }}">{% endif %}
             <div>{% include 'components/form_field.html' with field=trust_balance_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.received_from %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_balance_form.payer %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_balance_form.method %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.reference %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.date_received %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.date_deposited %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_balance_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_balance_form.receipt_no %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_balance_form.notes %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_balance_form.scan %}</div>
           </form>
         </div>
         <div class="app-dialog-foot">
@@ -356,10 +384,13 @@
               {% for error in commission_payout_form.non_field_errors %}<p class="field-error md:col-span-3" role="alert">{{ error }}</p>{% endfor %}
               <div>{% include 'components/form_field.html' with field=commission_payout_form.amount %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.paid_to %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.method %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.date_paid %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.cheque_date %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.date_cleared %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
+              <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.scan %}</div>
               <div class="md:col-span-3 flex items-center justify-between gap-2 border-t border-line pt-3">
                 <p class="text-[11px] text-ink-3">Suggested amount is the excess only. Confirm the recipient, amount, date, reference and instructions before saving.</p>
                 <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Record Seller's Lawyer Payment</span></button>
@@ -421,10 +452,13 @@
               {% for error in commission_payout_form.non_field_errors %}<p class="field-error md:col-span-3" role="alert">{{ error }}</p>{% endfor %}
               <div>{% include 'components/form_field.html' with field=commission_payout_form.amount %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.paid_to %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.method %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.date_paid %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.cheque_date %}</div>
+              <div>{% include 'components/form_field.html' with field=commission_payout_form.date_cleared %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
+              <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.scan %}</div>
               <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">
                 <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Record Payment</span></button>
               </div>
@@ -519,10 +553,13 @@
             {% if trust_payout_editing and trust_payout_editing != 'add' %}<input type="hidden" name="payout" value="{{ trust_payout_editing }}">{% endif %}
             <div>{% include 'components/form_field.html' with field=trust_payout_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.paid_to %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.method %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.notes %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.scan %}</div>
           </form>
         </div>
         <div class="app-dialog-foot">
@@ -701,10 +738,13 @@
             <input type="hidden" name="payment_type" value="agent_payout">
             <div>{% include 'components/form_field.html' with field=agent_payout_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=agent_payout_form.paid_to %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.method %}</div>
             <div>{% include 'components/form_field.html' with field=agent_payout_form.date_paid %}</div>
             <div>{% include 'components/form_field.html' with field=agent_payout_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=agent_payout_form.reference %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=agent_payout_form.notes %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=agent_payout_form.scan %}</div>
           </form>
         </div>
         <div class="app-dialog-foot">
@@ -746,6 +786,50 @@
         </div>
       </div>
     </dialog>
+  {% endif %}
+
+  {% if not read_only %}
+  <details class="card overflow-hidden" aria-label="Trust file header and status">
+    <summary class="card-head bg-inset cursor-pointer select-none">
+      <div><h2 class="section-title">Trust file header, status &amp; controls</h2><p class="section-hint">Side, deal type, conditions, hold/closed status and draft workflow fields. Posted entries above are never edited.</p></div>
+      <span class="material-symbols-outlined text-[20px] text-ink-3" data-details-chevron aria-hidden="true">expand_more</span>
+    </summary>
+    <div class="card-body">
+      {% if trust_profile %}
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4 text-xs">
+          <div class="metric-tile !p-3"><p class="metric-label">Trust status</p><p class="mt-1 font-semibold">{{ trust_profile.get_status_display }}</p>{% if trust_profile.hold_reason %}<p class="text-rose-700 mt-1">{{ trust_profile.hold_reason }}</p>{% endif %}</div>
+          <div class="metric-tile !p-3"><p class="metric-label">Side / deal type</p><p class="mt-1 font-semibold">{{ trust_profile.get_side_display|default:file.get_representation_display }} · {{ trust_profile.get_deal_type_display }}</p></div>
+          <div class="metric-tile !p-3"><p class="metric-label">Conditions</p><p class="mt-1 font-semibold">{{ trust_profile.get_condition_status_display }}</p>{% if trust_profile.acceptance_date %}<p class="text-ink-3 mt-1">Accepted {{ trust_profile.acceptance_date|date:'M j, Y' }}</p>{% endif %}</div>
+          <div class="metric-tile !p-3"><p class="metric-label">Builder-held deposit</p><p class="mt-1 font-semibold">{% if trust_profile.initial_deposit_held_by_builder %}Held by builder (not in trust ledger){% else %}Not flagged{% endif %}</p></div>
+        </div>
+      {% endif %}
+      {% if trust_profile_form %}
+        <form method="post" action="{% url 'trust_profile_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4">
+          {% csrf_token %}
+          {% for error in trust_profile_form.non_field_errors %}<p class="field-error md:col-span-3" role="alert">{{ error }}</p>{% endfor %}
+          {% for field in trust_profile_form %}
+            <div>{% include 'components/form_field.html' with field=field %}</div>
+          {% endfor %}
+          <div class="md:col-span-3 flex justify-end"><button type="submit" class="btn btn-secondary btn-sm">Save trust header &amp; status</button></div>
+        </form>
+      {% endif %}
+      <div class="grid sm:grid-cols-2 gap-3 mt-4 border-t border-line pt-4">
+        {% if trust_profile.status == 'open' %}
+          <form method="post" action="{% url 'trust_hold_toggle' pk=file.pk %}" class="flex flex-wrap items-end gap-2">
+            {% csrf_token %}<input type="hidden" name="action" value="hold">
+            <div class="flex-1 min-w-[200px]"><label class="field-label" for="hold_reason">Place file trust on hold (reason)</label><input id="hold_reason" name="hold_reason" class="w-full h-9 px-2 rounded-md border border-line-strong text-xs"></div>
+            <button type="submit" class="btn btn-secondary btn-sm">Place on hold</button>
+          </form>
+        {% elif trust_profile.status == 'on_hold' %}
+          <form method="post" action="{% url 'trust_hold_toggle' pk=file.pk %}" class="flex items-end gap-2">
+            {% csrf_token %}<input type="hidden" name="action" value="open">
+            <button type="submit" class="btn btn-secondary btn-sm">Return to Open</button>
+          </form>
+        {% endif %}
+      </div>
+      <p class="field-hint mt-3">The draft expanded trust workflow requires brokerage/accountant/lawyer review before real-money use. The portal records entries; it never transfers funds or issues cheques.</p>
+    </div>
+  </details>
   {% endif %}
 
   {# ---------- 7. Trust History ---------- #}
@@ -792,6 +876,33 @@
                   {% if not read_only %}
                     {% if row.posted %}
                       <span class="text-[11px] text-ink-3">Posted history</span>
+                      {% if row.kind == 'deposit' and not row.entry.is_cleared and not row.entry.has_reversal %}
+                        <form method="post" action="{% url 'trust_deposit_clear' pk=file.pk deposit_pk=row.entry.pk %}" class="inline">
+                          {% csrf_token %}<input type="hidden" name="cleared_date" value="{% now 'Y-m-d' %}">
+                          <button type="submit" class="btn btn-ghost btn-sm">Mark cleared</button>
+                        </form>
+                      {% endif %}
+                      {% if row.kind == 'deposit' and row.signed_cents > 0 and not row.entry.has_reversal %}
+                        <details class="inline-details text-left" data-no-row-link>
+                          <summary class="text-[11px] font-semibold text-rose-700 cursor-pointer">Reverse / NSF</summary>
+                          <form method="post" action="{% url 'trust_deposit_reverse' pk=file.pk deposit_pk=row.entry.pk %}" class="mt-1 space-y-1 min-w-[180px]">
+                            {% csrf_token %}
+                            <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Reversal date">
+                            <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 px-2 rounded border border-line-strong text-xs w-full">
+                            <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
+                          </form>
+                        </details>
+                      {% elif row.kind == 'payout' and row.posted and not row.entry.has_reversal %}
+                        <details class="inline-details text-left" data-no-row-link>
+                          <summary class="text-[11px] font-semibold text-rose-700 cursor-pointer">Reverse</summary>
+                          <form method="post" action="{% url 'trust_payout_reverse' pk=file.pk payout_pk=row.entry.pk %}" class="mt-1 space-y-1 min-w-[180px]">
+                            {% csrf_token %}
+                            <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Reversal date">
+                            <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 px-2 rounded border border-line-strong text-xs w-full">
+                            <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
+                          </form>
+                        </details>
+                      {% endif %}
                     {% else %}
                       <a href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% elif row.kind == 'balance' %}balance{% else %}payout{% endif %}={{ row.entry.pk }}" data-modal-link class="btn btn-ghost btn-sm">Edit</a>
                       <form method="post" action="{% if row.kind == 'deposit' %}{% url 'trust_deposit_delete' pk=file.pk deposit_pk=row.entry.pk %}{% elif row.kind == 'balance' %}{% url 'trust_balance_delete' pk=file.pk payment_pk=row.entry.pk %}{% else %}{% url 'trust_payout_delete' pk=file.pk payout_pk=row.entry.pk %}{% endif %}" class="inline">

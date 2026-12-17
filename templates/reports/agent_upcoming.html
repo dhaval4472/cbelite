@@ -1,0 +1,118 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Upcoming Commission &amp; Cap — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Upcoming Commission &amp; Cap</span>{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <p class="dashboard-eyebrow">Private to {{ agent.full_name }}</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Upcoming commission &amp; cap</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Estimated/upcoming amounts are separated from posted/closed figures. Files pushed to billing are used; possession year controls the upcoming commission view while cap period dates remain flagged for confirmation.</p>
+  </div>
+  <form method="get" class="flex items-end gap-2">
+    <div>
+      <label class="field-label" for="year">Year</label>
+      <select name="year" id="year" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+        {% for option in year_options %}<option value="{{ option }}" {% if option == year %}selected{% endif %}>{{ option }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-secondary">View year</button>
+  </form>
+</header>
+{% if year_error %}<div class="notice notice-warn mb-4" role="alert"><span>{{ year_error }}</span></div>{% endif %}
+
+<div class="notice notice-warn mb-5" role="note">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+  <div>
+    <p class="font-semibold">Cap trigger date conflict — client confirmation required.</p>
+    <p class="mt-1 text-xs">The cap specification uses condition removal/finalized date, or offer accepted date when there are no conditions. The client example also mentions the date pushed to billing. Those dates are stored and shown separately below. Neither cap preview is final or posted; existing posted history is unchanged.</p>
+  </div>
+</div>
+
+<section class="card overflow-hidden mb-5" aria-label="Upcoming commission for year">
+  <div class="card-head"><div><h2 class="section-title">{{ year }} upcoming commission — forecast (not received or paid)</h2><p class="section-hint">Files pushed to billing with a {{ year }} possession date that are not yet Sold. Amounts come from saved BillingSide data for your represented side(s).</p></div><span class="badge badge-neutral">{{ upcoming_count }} file{{ upcoming_count|pluralize }}</span></div>
+  {% if upcoming_rows %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[980px]">
+        <thead><tr><th>Possession</th><th>File</th><th>Property</th><th>Status</th><th>Created</th><th>Pushed to billing</th><th>Condition trigger</th><th>Offer</th><th class="cell-amount">Commission</th><th class="cell-amount">GST</th><th class="cell-amount">Total incl. GST</th></tr></thead>
+        <tbody>
+          {% for row in upcoming_rows %}
+            <tr>
+              <td class="num">{{ row.possession_date|date:'M j, Y'|default:'—' }}</td>
+              <td><a href="{% url 'agent_file_detail' pk=row.file.pk %}" class="num font-semibold text-accent hover:underline">{{ row.file_number }}</a></td>
+              <td>{{ row.address }}</td>
+              <td>{{ row.status_label }}</td>
+              <td class="num text-xs">{{ row.created_on|date:'Y-m-d' }}</td>
+              <td class="num text-xs">{{ row.billing_pushed_on|date:'Y-m-d'|default:'Not recorded' }}</td>
+              <td class="num text-xs">{{ row.condition_date|date:'Y-m-d'|default:'Not entered' }}</td>
+              <td class="num text-xs">{{ row.offer_date|date:'Y-m-d'|default:'Not entered' }}</td>
+              <td class="cell-amount num">{% if row.commission_cents is not None %}{{ row.commission_cents|money }}{% else %}—{% endif %}</td>
+              <td class="cell-amount num">{% if row.gst_cents is not None %}{{ row.gst_cents|money }}{% else %}—{% endif %}</td>
+              <td class="cell-amount num font-semibold">{% if row.total_cents is not None %}{{ row.total_cents|money }}{% else %}—{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr class="bg-inset font-semibold"><td colspan="8">{{ year }} forecast total — not money received or paid</td><td class="cell-amount num">{{ upcoming_totals.commission_cents|money }}</td><td class="cell-amount num">{{ upcoming_totals.gst_cents|money }}</td><td class="cell-amount num">{{ upcoming_totals.total_cents|money }}</td></tr></tfoot>
+      </table>
+    </div>
+  {% else %}<div class="card-body"><p class="field-hint">No upcoming files pushed to billing with a {{ year }} possession date.</p></div>{% endif %}
+  {% if missing_billing_count %}<div class="card-body pt-0"><p class="field-hint text-amber-700">{{ missing_billing_count }} file(s) have incomplete billing figures and are excluded from totals.</p></div>{% endif %}
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="Cap period previews">
+  <div class="card-head"><div><h2 class="section-title">{{ year }} cap period previews — provisional, not posted</h2><p class="section-hint">Two candidate trigger dates are shown side by side because the source documents conflict. Annual cap {{ cap_condition.annual_cap_cents|money }}, configured fee {{ cap_condition.plan_period.fee_after_cap_cents|money }}. This does not change existing cap history.</p></div></div>
+  <div class="card-body grid lg:grid-cols-2 gap-5">
+    <div>
+      <h3 class="text-sm font-semibold">{{ cap_condition.label }}</h3>
+      <p class="section-hint mb-2">Period {{ cap_condition.period_start|date:'M j, Y' }} – {{ cap_condition.period_end|date:'M j, Y' }} · {{ cap_condition.count }} deal(s). Not posted.</p>
+      {% if cap_condition.previews %}
+        <ul class="divide-y divide-line text-xs">
+          {% for item in cap_condition.previews %}
+            <li class="py-2 flex flex-wrap justify-between gap-2"><span><span class="num font-semibold">{{ item.row.file_number }}</span> · {{ item.cap_date|date:'M j, Y' }}</span><span class="num">charge {{ item.target_cents|money }} · counts toward cap {{ item.toward_cap_cents|money }} · GST {{ item.gst_cents|money }}</span></li>
+          {% endfor %}
+        </ul>
+        <p class="mt-2 text-sm font-semibold num">Toward cap: {{ cap_condition.totals.toward_cap_cents|money }} · remaining {{ cap_condition.remaining_cents|money }} · GST {{ cap_condition.totals.gst_cents|money }}</p>
+      {% else %}<p class="field-hint">No deals with a {{ year }} condition/offer trigger date and complete billing.</p>{% endif %}
+    </div>
+    <div class="border-t lg:border-t-0 lg:border-l border-line pt-4 lg:pt-0 lg:pl-5">
+      <h3 class="text-sm font-semibold">{{ cap_push.label }}</h3>
+      <p class="section-hint mb-2">Period {{ cap_push.period_start|date:'M j, Y' }} – {{ cap_push.period_end|date:'M j, Y' }} · {{ cap_push.count }} deal(s). Not posted.</p>
+      {% if cap_push.previews %}
+        <ul class="divide-y divide-line text-xs">
+          {% for item in cap_push.previews %}
+            <li class="py-2 flex flex-wrap justify-between gap-2"><span><span class="num font-semibold">{{ item.row.file_number }}</span> · {{ item.cap_date|date:'M j, Y' }}</span><span class="num">charge {{ item.target_cents|money }} · counts toward cap {{ item.toward_cap_cents|money }} · GST {{ item.gst_cents|money }}</span></li>
+          {% endfor %}
+        </ul>
+        <p class="mt-2 text-sm font-semibold num">Toward cap: {{ cap_push.totals.toward_cap_cents|money }} · remaining {{ cap_push.remaining_cents|money }} · GST {{ cap_push.totals.gst_cents|money }}</p>
+      {% else %}<p class="field-hint">No deals pushed to billing in {{ year }} with complete billing.</p>{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="Posted and closed amounts">
+  <div class="card-head"><div><h2 class="section-title">{{ year }} closed files — provisional recorded basis</h2><p class="section-hint">Sold files with a {{ year }} Close Date. These are recorded closed-file billing figures; paid status is not tracked in the portal, so do not treat them as confirmed paid.</p></div></div>
+  {% if closed_rows %}
+    <div class="overflow-x-auto"><table class="data-table min-w-[760px]"><thead><tr><th>Close date</th><th>File</th><th>Property</th><th class="cell-amount">Commission</th><th class="cell-amount">GST</th><th class="cell-amount">Total incl. GST</th></tr></thead><tbody>
+      {% for row in closed_rows %}<tr><td class="num">{{ row.close_date|date:'M j, Y' }}</td><td><span class="num font-semibold">{{ row.file_number }}</span></td><td>{{ row.address }}</td><td class="cell-amount num">{{ row.commission_cents|default_if_none:0|money }}</td><td class="cell-amount num">{{ row.gst_cents|default_if_none:0|money }}</td><td class="cell-amount num font-semibold">{{ row.total_cents|default_if_none:0|money }}</td></tr>{% endfor %}
+    </tbody><tfoot><tr class="bg-inset font-semibold"><td colspan="3">Closed-basis total — provisional</td><td class="cell-amount num">{{ closed_totals.commission_cents|money }}</td><td class="cell-amount num">{{ closed_totals.gst_cents|money }}</td><td class="cell-amount num">{{ closed_totals.total_cents|money }}</td></tr></tfoot></table></div>
+  {% else %}<div class="card-body"><p class="field-hint">No Sold files with a {{ year }} Close Date.</p></div>{% endif %}
+</section>
+
+<section class="card overflow-hidden" aria-label="Posted cap ledger">
+  <div class="card-head"><div><h2 class="section-title">{{ year }} posted cap ledger</h2><p class="section-hint">Append-only spec ledger entries (if any) and existing posted cap contributions are shown separately from the previews above.</p></div></div>
+  <div class="card-body space-y-3">
+    {% if posted_cap_ledger %}
+      <div class="overflow-x-auto"><table class="data-table min-w-[680px]"><thead><tr><th>Posted</th><th>Deal</th><th>Type</th><th class="cell-amount">Pre-GST</th><th class="cell-amount">GST</th><th>Reason</th></tr></thead><tbody>
+        {% for entry in posted_cap_ledger %}<tr><td class="text-xs">{{ entry.posted_at|date:'M j, Y' }}</td><td class="num">{% if entry.deal %}{{ entry.deal.file_number }}{% else %}—{% endif %}</td><td>{{ entry.get_entry_type_display }}</td><td class="cell-amount num">{{ entry.amount_cents|money_signed }}</td><td class="cell-amount num">{{ entry.gst_cents|money }}</td><td class="text-xs">{{ entry.reason }}</td></tr>{% endfor %}
+      </tbody><tfoot><tr class="bg-inset font-semibold"><td colspan="3">Posted spec-ledger total</td><td class="cell-amount num">{{ posted_cap_ledger_total_cents|money_signed }}</td><td></td><td></td></tr></tfoot></table></div>
+    {% else %}<p class="field-hint">No spec-engine cap ledger entries posted for {{ year }}. Existing posted history is unchanged.</p>{% endif %}
+    {% if legacy_posted_cap %}
+      <div class="border-t border-line pt-3">
+        <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Existing posted cap contributions (legacy ledger)</p>
+        <p class="text-sm num font-semibold">Total: {{ legacy_posted_cap_total_cents|money }}</p>
+      </div>
+    {% endif %}
+    <p class="field-hint">Posted cap ledger entries are append-only and are never edited or deleted. Adjustments appear separately with file, cap period, pre-GST amount, GST and reason.</p>
+  </div>
+</section>
+{% endblock %}

@@ -1,6 +1,7 @@
 import re
 
 from django import forms
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 
 from agents.models import AgentProfile, FileCapPosting
@@ -10,13 +11,26 @@ from contacts.models import Contact, FileContact
 from core.money import from_cents, to_cents
 from transactions.models import (
     OutsideBrokeragePayment, TaskTemplate, TaskTemplateItem, TransactionFile,
-    TrustBalancePayment, TrustDeposit, TrustPayout, WorkspaceDocument,
+    TrustBalancePayment, TrustDeposit, TrustFileProfile, TrustPayout,
+    WorkspaceDocument,
 )
 
 INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
 SELECT = INPUT
 DATE = INPUT.replace('px-3', 'px-3') + ' date-input'
 TEXTAREA = 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
+FILE = 'block w-full text-xs text-ink-2 file:mr-3 file:rounded-full file:border-0 file:bg-inset file:px-3 file:py-1.5 file:text-xs file:font-semibold'
+
+
+def clean_trust_scan(upload):
+    if not upload:
+        return upload
+    suffix = '.' + upload.name.rsplit('.', 1)[-1].lower() if '.' in upload.name else ''
+    if suffix not in {'.pdf', '.jpg', '.jpeg', '.png'}:
+        raise ValidationError('Trust scans must be PDF, JPG or PNG files.')
+    if upload.size > 10 * 1024 * 1024:
+        raise ValidationError('Trust scans must be 10 MB or smaller.')
+    return upload
 
 
 class FileStatusReasonForm(forms.Form):
@@ -103,9 +117,11 @@ class TransactionFileForm(forms.ModelForm):
             'agent', 'dual_agent_mode', 'buyer_agent', 'seller_agent',
             'status', 'type', 'mls_no', 'address', 'city', 'postal_code',
             'representation',
-            'offer_date', 'condition_removal_date', 'possession_date',
-            'list_date', 'date_cheque_received', 'date_cheque_deposited',
-            'comments',
+            'offer_date', 'condition_removal_date',
+            'mortgage_condition_date', 'inspection_condition_date',
+            'lawyer_condition_date', 'other_condition_date',
+            'possession_date', 'list_date', 'date_cheque_received',
+            'date_cheque_deposited', 'comments',
         ]
         labels = {
             'date_cheque_received': 'Trust date cheque received',
@@ -121,6 +137,10 @@ class TransactionFileForm(forms.ModelForm):
             'representation': forms.Select(attrs={'class': SELECT, 'data-representation': 'true'}),
             'offer_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
             'condition_removal_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
+            'mortgage_condition_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
+            'inspection_condition_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
+            'lawyer_condition_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
+            'other_condition_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
             'possession_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'both'}),
             'list_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'seller'}),
             'date_cheque_received': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-rep': 'seller'}),
@@ -326,6 +346,8 @@ class AgentDraftFileForm(TransactionFileForm):
             'agent', 'type', 'mls_no', 'address', 'city', 'postal_code',
             'representation', 'primary_crm_contact', 'primary_crm_contact_role',
             'offer_date', 'condition_removal_date',
+            'mortgage_condition_date', 'inspection_condition_date',
+            'lawyer_condition_date', 'other_condition_date',
             'possession_date', 'list_date',
         ]
 
@@ -406,17 +428,20 @@ class FileDetailsForm(forms.ModelForm):
         model = TransactionFile
         fields = [
             'sale_price', 'list_price', 'expected_agent_payout',
-            'pending_date', 'close_date', 'payout_date', 'comments',
+            'pending_date', 'close_date', 'payout_date', 'billing_pushed_on',
+            'comments',
         ]
         labels = {
             'pending_date': 'Pending Date',
             'close_date': 'Close Date',
+            'billing_pushed_on': 'Pushed to billing date',
         }
         widgets = {
             'comments': forms.Textarea(attrs={'class': 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none', 'rows': 4}),
             'pending_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'close_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'payout_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'billing_pushed_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -517,22 +542,33 @@ class TrustDepositForm(forms.ModelForm):
     class Meta:
         model = TrustDeposit
         fields = [
-            'amount', 'date_received', 'date_deposited', 'cheque_date',
-            'reference', 'notes',
+            'amount', 'payer', 'method', 'date_received', 'date_deposited',
+            'date_cleared', 'cheque_date', 'reference', 'receipt_no',
+            'receipt_sent_offeror_on', 'receipt_sent_offeree_on', 'notes',
+            'scan',
         ]
         widgets = {
+            'payer': forms.TextInput(attrs={'class': INPUT}),
+            'method': forms.Select(attrs={'class': SELECT}),
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'date_deposited': forms.DateInput(
                 attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
             ),
+            'date_cleared': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'reference': forms.TextInput(attrs={'class': INPUT}),
+            'receipt_no': forms.NumberInput(attrs={'class': INPUT, 'min': '1'}),
+            'receipt_sent_offeror_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'receipt_sent_offeree_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+            'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
             'date_received': 'Date received',
             'date_deposited': 'Deposit / transaction date',
             'cheque_date': 'Cheque date',
+            'receipt_sent_offeror_on': 'Receipt copy sent to offeror',
+            'receipt_sent_offeree_on': 'Receipt copy sent to offeree',
             'notes': 'Reason / description',
         }
 
@@ -548,6 +584,9 @@ class TrustDepositForm(forms.ModelForm):
             'Required when the amount is negative, so the trust history '
             'explains the adjustment.'
         )
+
+    def clean_scan(self):
+        return clean_trust_scan(self.cleaned_data.get('scan'))
 
     def clean(self):
         cleaned = super().clean()
@@ -566,6 +605,8 @@ class TrustDepositForm(forms.ModelForm):
         record = super().save(commit=False)
         amount = self.cleaned_data.get('amount')
         record.amount_cents = to_cents(amount) if amount is not None else None
+        if not record.method:
+            record.method = 'cheque'
         if commit:
             record.save()
         return record
@@ -587,23 +628,33 @@ class TrustBalancePaymentForm(forms.ModelForm):
     class Meta:
         model = TrustBalancePayment
         fields = [
-            'amount', 'received_from', 'date_received', 'date_deposited',
-            'cheque_date', 'reference', 'notes',
+            'amount', 'received_from', 'payer', 'method', 'date_received',
+            'date_deposited', 'date_cleared', 'cheque_date', 'reference',
+            'receipt_no', 'notes', 'scan',
         ]
         widgets = {
             'received_from': forms.TextInput(attrs={'class': INPUT}),
+            'payer': forms.TextInput(attrs={'class': INPUT}),
+            'method': forms.Select(attrs={'class': SELECT}),
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'date_deposited': forms.DateInput(
                 attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
             ),
+            'date_cleared': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'reference': forms.TextInput(attrs={'class': INPUT}),
+            'receipt_no': forms.NumberInput(attrs={'class': INPUT, 'min': '1'}),
+            'receipt_sent_offeror_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'receipt_sent_offeree_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+            'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
             'date_received': 'Date received',
             'date_deposited': 'Deposit / transaction date',
             'cheque_date': 'Cheque date',
+            'receipt_sent_offeror_on': 'Receipt copy sent to offeror',
+            'receipt_sent_offeree_on': 'Receipt copy sent to offeree',
             'notes': 'Reason / description',
         }
 
@@ -619,6 +670,9 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'Required when the amount is negative, so the trust history '
             'explains the adjustment.'
         )
+
+    def clean_scan(self):
+        return clean_trust_scan(self.cleaned_data.get('scan'))
 
     def clean(self):
         cleaned = super().clean()
@@ -637,6 +691,8 @@ class TrustBalancePaymentForm(forms.ModelForm):
         record = super().save(commit=False)
         amount = self.cleaned_data.get('amount')
         record.amount_cents = to_cents(amount) if amount is not None else None
+        if not record.method:
+            record.method = 'cheque'
         if commit:
             record.save()
         return record
@@ -658,13 +714,19 @@ class TrustPayoutForm(forms.ModelForm):
 
     class Meta:
         model = TrustPayout
-        fields = ['amount', 'paid_to', 'date_paid', 'cheque_date', 'reference', 'notes']
+        fields = [
+            'amount', 'paid_to', 'method', 'date_paid', 'cheque_date',
+            'date_cleared', 'reference', 'notes', 'scan',
+        ]
         widgets = {
             'paid_to': forms.TextInput(attrs={'class': INPUT}),
+            'method': forms.Select(attrs={'class': SELECT}),
             'date_paid': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'date_cleared': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+            'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
             'date_paid': 'Date paid',
@@ -680,6 +742,9 @@ class TrustPayoutForm(forms.ModelForm):
             'Optional. Record why the money was paid out so the trust history '
             'explains it.'
         )
+
+    def clean_scan(self):
+        return clean_trust_scan(self.cleaned_data.get('scan'))
 
     def clean(self):
         cleaned = super().clean()
@@ -698,6 +763,8 @@ class TrustPayoutForm(forms.ModelForm):
         record = super().save(commit=False)
         amount = self.cleaned_data.get('amount')
         record.amount_cents = to_cents(amount) if amount is not None else None
+        if not record.method:
+            record.method = 'cheque'
         if commit:
             record.save()
         return record
@@ -961,3 +1028,26 @@ class WorkspaceParticipantForm(forms.Form):
         if not (cleaned.get('user') or cleaned.get('contact') or cleaned.get('name')):
             self.add_error('name', 'Choose an existing agent or contact, or enter an external name.')
         return cleaned
+
+
+class TrustFileProfileForm(forms.ModelForm):
+    """Admin-only trust file header/status fields (draft module extension)."""
+
+    class Meta:
+        model = TrustFileProfile
+        fields = [
+            'side', 'deal_type', 'status', 'condition_status',
+            'acceptance_date', 'buyer_lawyer', 'seller_lawyer',
+            'other_brokerage', 'initial_deposit_held_by_builder', 'hold_reason',
+        ]
+        widgets = {
+            'side': forms.Select(attrs={'class': SELECT}),
+            'deal_type': forms.Select(attrs={'class': SELECT}),
+            'status': forms.Select(attrs={'class': SELECT}),
+            'condition_status': forms.Select(attrs={'class': SELECT}),
+            'acceptance_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'buyer_lawyer': forms.TextInput(attrs={'class': INPUT}),
+            'seller_lawyer': forms.TextInput(attrs={'class': INPUT}),
+            'other_brokerage': forms.TextInput(attrs={'class': INPUT}),
+            'hold_reason': forms.TextInput(attrs={'class': INPUT}),
+        }

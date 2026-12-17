@@ -43,10 +43,13 @@ class GoogleConnectionTests(TestCase):
         self.assertNotIn('refresh-secret-value', connection.encrypted_refresh_token)
         self.assertNotIn('access-secret-value', connection.encrypted_access_token)
 
-    def test_oauth_scopes_are_read_only_for_calendar_and_contacts(self):
+    def test_oauth_scopes_keep_contacts_read_only_and_limit_calendar_write(self):
         self.assertIn('https://www.googleapis.com/auth/calendar.readonly', google_api.SCOPES)
         self.assertIn('https://www.googleapis.com/auth/contacts.readonly', google_api.SCOPES)
-        self.assertNotIn('https://www.googleapis.com/auth/calendar.events', google_api.SCOPES)
+        # Least-privilege event scope is requested for explicit user-confirmed
+        # calendar actions; existing read-only connections must reconnect.
+        self.assertIn('https://www.googleapis.com/auth/calendar.events', google_api.SCOPES)
+        self.assertNotIn('https://www.googleapis.com/auth/calendar', google_api.SCOPES)
 
     @override_settings(
         GOOGLE_OAUTH_CLIENT_ID='client-id',
@@ -108,7 +111,7 @@ class CalendarDisplayTests(TestCase):
     def test_not_connected_page_offers_connect_and_portal_still_works(self):
         page = self.client.get('/integrations/calendar/')
         self.assertContains(page, 'Connect Google to see your calendar here')
-        self.assertContains(page, 'does not create, edit, sync, or store')
+        self.assertContains(page, 'never creates events automatically')
         self.assertEqual(self.client.get('/my-home/').status_code, 200)
 
     def test_connected_calendar_is_displayed_read_only(self):
@@ -206,7 +209,7 @@ class GoogleContactsImportTests(TestCase):
         created = CrmContact.objects.get(agent=self.agent, email='new.client@example.ca')
         self.assertEqual(created.name, 'New Client')
         self.assertEqual(created.phone, '204-555-0101')
-        self.assertEqual(created.classification, 'prospect')
+        self.assertEqual(created.classification, 'lead')
         existing.refresh_from_db()
         self.assertEqual(existing.name, 'Manual Name')
         self.assertEqual(existing.notes, 'Manual private note')

@@ -9,6 +9,29 @@ urlpatterns = [
     path('contacts/<int:pk>/', views.contact_detail, name='crm_contact_detail'),
     path('contacts/<int:pk>/edit/', views.contact_edit, name='crm_contact_edit'),
     path(
+        'contacts/<int:pk>/status/', views.contact_status_update,
+        name='crm_contact_status',
+    ),
+    path(
+        'contacts/<int:pk>/activity/', views.contact_activity_create,
+        name='crm_contact_activity_add',
+    ),
+    path(
+        'contacts/<int:pk>/recurrence/', views.contact_recurrence_set,
+        name='crm_contact_recurrence_set',
+    ),
+    path(
+        'contacts/<int:pk>/recurrence/action/', views.contact_recurrence_action,
+        name='crm_contact_recurrence_action',
+    ),
+    path(
+        'contacts/<int:pk>/calendar/', views.contact_reminder_calendar,
+        name='crm_contact_reminder_calendar',
+    ),
+    path('levels/<str:level>/calendar/', views.level_calendar, name='crm_level_calendar'),
+    path('open-houses/', views.open_house_list, name='crm_open_house_list'),
+    path('open-houses/add/', views.open_house_create, name='crm_open_house_add'),
+    path(
         'contacts/import/google/', views.google_contacts_import_start,
         name='crm_google_import_start',
     ),

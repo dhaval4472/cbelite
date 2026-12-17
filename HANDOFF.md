@@ -1,6 +1,6 @@
 # CB Elite Brokerage Portal — final handoff
 
-Date: 2026-12-16
+Date: 2026-12-17
 
 ## Status
 
@@ -8,6 +8,18 @@ The Django brokerage portal is implemented and locally verified. The Stitch expo
 `stitch_cb_elite_brokerage_portal/` remains the visual reference only. This workspace is a
 Django monolith at the repository root with the apps `core`, `accounts`, `agents`,
 `transactions`, `contacts`, `billing`, `crm` and `integrations`.
+
+## Client documents implementation (2026-12-17)
+
+- Read all three client documents and recorded the requirement-by-requirement findings matrix, decisions, migration/rollback notes and test/limitations report in `CLIENT_DOCUMENTS_IMPLEMENTATION.md`.
+- Contact-first CRM: lifecycle statuses Database/Lead/Customer/Closed/Cancelled with Prospect→Lead migration preserving `legacy_classification`; legacy Active/Pending leads flagged and preserved; A–D levels independent of status; house/marriage anniversaries, source and safe same-agent referrals; accessible contact list/status change/notes reveal; simple completed-activity form; legacy task/lead/file activity selectors/due dates preserved.
+- Recurring Lead reminders with Completed/Pass/Opt out, idempotent occurrence history, month-end date handling and home reminder box with distinct Database/Lead labels + colours; birthdays/house/marriage anniversaries included; optional `.ics` or explicitly consented Google event actions.
+- Open House Log with private agent ownership, existing contact linking or new contact duplicate review; file-contact add can select agent CRM contacts and adds newly entered people to CRM without copying private notes to shared office contacts; e-signature external integration remains deferred.
+- File date categories added (mortgage, inspection, lawyer, other condition) with original single condition-removal date preserved separately; explicit file date calendar confirmation/dedupe/change-safety.
+- Agent-only GST report (provisional closed vs forecast separated) and upcoming commission/cap year report showing all dates and both cap trigger previews; `billing_pushed_on` stored.
+- Reviewable cap-spec engine additively implemented with tests for all client examples; existing billing calculator/posting untouched pending accounting/client confirmation of conflicts.
+- Draft expanded trust workflow additively implemented and tested (cleared-funds gate, deadlines, receipts, reversals/NSF, period locks, QuickBooks reconciliation record, fiscal-year reports, migrated mode fields, non-trust receipts). Existing Trust tab preserved; new reversal UI gated off by default pending reviewer approval; no live trust migration/cutover performed.
+- Google OAuth adds least-privilege optional `calendar.events` scope; existing read-only connections must reconnect; live credentials/SMTP still unconfigured and tests are simulated/mocked.
 
 ## CBE Lite visual redesign (2026-12-16)
 

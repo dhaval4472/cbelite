@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}Open House Log — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'crm_home' %}">CRM</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Open House Log</span>
+{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <p class="dashboard-eyebrow">Private to {{ agent.full_name }}</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Open House Log</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Collect open-house and lead-source visitors, link an existing private CRM contact, or review a new contact before it is added. No messages are sent automatically.</p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary">Contacts</a>
+    <a href="{% url 'crm_open_house_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add Open House Entry</a>
+  </div>
+</header>
+
+<section class="card overflow-hidden">
+  <div class="card-head"><div><h2 class="section-title">Logged visitors</h2><p class="section-hint">Only your own log entries are visible. Other agents and administrators cannot open this sheet.</p></div><span class="badge badge-neutral">{{ logs|length }} entr{{ logs|length|pluralize:"y,ies" }}</span></div>
+  {% if logs %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[820px]">
+        <thead><tr><th>Event date</th><th>Visitor</th><th>Source</th><th>Property / file</th><th>CRM contact</th><th>Notes</th></tr></thead>
+        <tbody>
+          {% for log in logs %}
+            <tr>
+              <td class="num">{{ log.event_date|date:'M j, Y' }}</td>
+              <td><p class="font-semibold">{{ log.visitor_name }}</p>{% if log.email %}<p class="text-xs text-ink-2 break-all">{{ log.email }}</p>{% endif %}{% if log.phone %}<p class="text-xs text-ink-2">{{ log.phone }}</p>{% endif %}</td>
+              <td><span class="badge badge-neutral">{{ log.get_source_display }}</span></td>
+              <td class="text-xs">{% if log.file %}<a href="{% url 'agent_file_detail' pk=log.file.pk %}" class="font-semibold text-accent hover:underline">{{ log.file.file_number }}</a><br>{{ log.property_address|default:log.file.address }}{% else %}{{ log.property_address|default:'—' }}{% endif %}</td>
+              <td class="text-xs">{% if log.crm_contact %}<a href="{% url 'crm_contact_detail' pk=log.crm_contact.pk %}" class="font-semibold text-accent hover:underline">{{ log.crm_contact.name }}</a>{% else %}—{% endif %}</td>
+              <td class="text-xs text-ink-2">{{ log.notes|default:'—' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body">{% include 'components/empty_state.html' with title='No open house entries yet' description='Log an open house visitor to link or add them to your private CRM.' action_url='/crm/open-houses/add/' action_label='Add Open House Entry' %}</div>
+  {% endif %}
+</section>
+{% endblock %}

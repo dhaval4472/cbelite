@@ -10,6 +10,7 @@
 {% block content %}
 <div class="max-w-4xl mx-auto">
   <header class="mb-6">
+    <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ title }}</h1>
     <p class="text-sm text-ink-2 mt-1.5">Private to you. Administrators cannot open this contact or its notes through CRM.</p>
   </header>
@@ -23,14 +24,18 @@
         <div>{% include 'components/form_field.html' with field=form.email %}</div>
         <div>{% include 'components/form_field.html' with field=form.phone %}</div>
         <div>{% include 'components/form_field.html' with field=form.birthday %}</div>
+        <div>{% include 'components/form_field.html' with field=form.house_anniversary %}</div>
+        <div>{% include 'components/form_field.html' with field=form.marriage_anniversary %}</div>
         <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.address %}</div>
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head bg-inset"><h2 class="section-title">Classification &amp; activity</h2></div>
+      <div class="card-head bg-inset"><div><h2 class="section-title">Lifecycle, level &amp; referrals</h2><p class="section-hint">Priority level A–D can be assigned to any status. Status changes never change a transaction file.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
         <div>{% include 'components/form_field.html' with field=form.classification %}</div>
         <div>{% include 'components/form_field.html' with field=form.database_level %}</div>
+        <div>{% include 'components/form_field.html' with field=form.source %}</div>
+        <div>{% include 'components/form_field.html' with field=form.referred_by %}</div>
         <div>{% include 'components/form_field.html' with field=form.last_contacted_at %}</div>
         <div>{% include 'components/form_field.html' with field=form.next_follow_up_date %}</div>
         <div class="md:col-span-2">
@@ -40,7 +45,7 @@
               <label class="flex items-center gap-2 text-sm border border-line rounded-md px-3 py-2 cursor-pointer">{{ checkbox.tag }}<span>{{ checkbox.choice_label }}</span></label>
             {% endfor %}
           </div>
-          <p class="field-hint mt-2">For Database contacts, choose a Level A–D. Role tags are optional.</p>
+          <p class="field-hint mt-2">Role tags are optional and preserved when the relationship status changes.</p>
         </div>
       </div>
     </section>
@@ -48,7 +53,7 @@
       <div class="card-head bg-inset"><h2 class="section-title">Private notes</h2></div>
       <div class="card-body">
         {% include 'components/form_field.html' with field=form.notes %}
-        <p class="field-hint mt-2">Notes remain private and are never written to the audit log or admin reports.</p>
+        <p class="field-hint mt-2">Notes remain private and are never written to the audit log, shared office contacts, or admin reports.</p>
       </div>
     </section>
     <div class="flex justify-end gap-2">

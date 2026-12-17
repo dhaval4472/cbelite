@@ -850,12 +850,12 @@
       syncContactRole();
     }
 
-    var sourceSelect = document.querySelector('[data-contact-source]');
-    if (sourceSelect) {
-      var detailFields = [
-        'first_name', 'last_name', 'company', 'address', 'city', 'country',
-        'province', 'postal_code', 'phone', 'mobile', 'email'
-      ];
+    var sourceSelects = document.querySelectorAll('[data-contact-source]');
+    var detailFields = [
+      'first_name', 'last_name', 'company', 'address', 'city', 'country',
+      'province', 'postal_code', 'phone', 'mobile', 'email'
+    ];
+    sourceSelects.forEach(function (sourceSelect) {
       sourceSelect.addEventListener('change', function () {
         var option = sourceSelect.options[sourceSelect.selectedIndex];
         detailFields.forEach(function (field) {
@@ -867,7 +867,7 @@
         var form = sourceSelect.closest('form');
         if (form) form.dispatchEvent(new Event('input', { bubbles: true }));
       });
-    }
+    });
 
     // Search saved contacts and sync the selected result into the source select.
     document.querySelectorAll('[data-contact-picker]').forEach(function (wrapper) {
@@ -1053,6 +1053,19 @@
         showToast('That update could not be completed. Please try again.');
         var errorBox = previewError();
         if (errorBox) errorBox.hidden = false;
+      });
+    });
+
+    // Notes reveal on hover/focus (CSS) and click/tap toggle (JS).
+    document.querySelectorAll('[data-note-reveal]').forEach(function (wrapper) {
+      var button = wrapper.querySelector('[data-note-reveal-btn]');
+      if (!button) return;
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        var open = wrapper.getAttribute('data-open') === 'true';
+        wrapper.setAttribute('data-open', open ? 'false' : 'true');
+        button.setAttribute('aria-expanded', open ? 'false' : 'true');
       });
     });
 

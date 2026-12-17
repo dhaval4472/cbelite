@@ -11,9 +11,19 @@ from django.utils import timezone
 from core.money import format_cad_cents
 
 CONTACT_CLASSIFICATION_CHOICES = [
-    ('customer', 'Customer'),
-    ('prospect', 'Prospect'),
     ('database', 'Database'),
+    ('lead', 'Lead'),
+    ('customer', 'Customer'),
+    ('closed', 'Closed'),
+    ('cancelled', 'Cancelled'),
+]
+CONTACT_SOURCE_CHOICES = [
+    ('personal', 'Personal contact'),
+    ('referral', 'Referral'),
+    ('online_lead', 'Online lead'),
+    ('open_house', 'Open house'),
+    ('google_contacts', 'Google Contacts'),
+    ('other', 'Other'),
 ]
 DATABASE_LEVEL_CHOICES = [
     ('A', 'Level A'),
@@ -21,6 +31,8 @@ DATABASE_LEVEL_CHOICES = [
     ('C', 'Level C'),
     ('D', 'Level D'),
 ]
+# Kept as a public alias because earlier code and reports used this name.
+CONTACT_LEVEL_CHOICES = DATABASE_LEVEL_CHOICES
 ROLE_TAG_CHOICES = [
     ('customer', 'Customer'),
     ('lawyer', 'Lawyer'),
@@ -41,14 +53,38 @@ class CrmContact(models.Model):
     phone = models.CharField(max_length=40, blank=True)
     address = models.CharField('Home address', max_length=300, blank=True)
     birthday = models.DateField(null=True, blank=True)
+    house_anniversary = models.DateField(
+        'House anniversary', null=True, blank=True,
+        help_text='Optional manual house anniversary. Never overwritten by a file date.',
+    )
+    marriage_anniversary = models.DateField(
+        'Marriage anniversary', null=True, blank=True,
+    )
     notes = models.TextField(blank=True)
     last_contacted_at = models.DateField(null=True, blank=True)
     next_follow_up_date = models.DateField(null=True, blank=True)
     classification = models.CharField(
-        max_length=20, choices=CONTACT_CLASSIFICATION_CHOICES, default='prospect',
+        max_length=20, choices=CONTACT_CLASSIFICATION_CHOICES, default='lead',
+        verbose_name='Relationship status',
     )
+    # Point-in-time copy of the old classification value, populated by the
+    # Prospect -> Lead migration so original data is never silently lost.
+    legacy_classification = models.CharField(max_length=20, blank=True)
     database_level = models.CharField(
-        max_length=1, choices=DATABASE_LEVEL_CHOICES, blank=True,
+        'Priority level', max_length=1, choices=DATABASE_LEVEL_CHOICES, blank=True,
+    )
+    source = models.CharField(
+        max_length=30, choices=CONTACT_SOURCE_CHOICES, default='personal', blank=True,
+    )
+    referred_by = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='referrals',
+        help_text='Another contact in the same agent CRM who referred this person.',
+    )
+    linked_contact = models.ForeignKey(
+        'contacts.Contact', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='crm_contacts',
+        help_text='Shared office/file contact created from or linked to this CRM contact. Notes are never copied.',
     )
     role_tags = models.JSONField(default=list, blank=True)
     google_resource_name = models.CharField(max_length=255, blank=True)
@@ -84,7 +120,28 @@ class CrmContact(models.Model):
     def save(self, *args, **kwargs):
         if not isinstance(self.role_tags, list):
             self.role_tags = []
+        if self.classification == 'prospect':
+            # Defensive compatibility for old code paths; new choices use Lead.
+            self.classification = 'lead'
         super().save(*args, **kwargs)
+
+    @property
+    def contact_status_label(self):
+        return self.get_classification_display()
+
+    @property
+    def status_badge_class(self):
+        return {
+            'database': 'badge-neutral',
+            'lead': 'badge-pending',
+            'customer': 'badge-active',
+            'closed': 'badge-sold',
+            'cancelled': 'badge-void',
+        }.get(self.classification, 'badge-neutral')
+
+    @property
+    def display_source(self):
+        return self.get_source_display() if self.source else 'Personal contact'
 
 
 class CrmImportBatch(models.Model):
@@ -186,6 +243,8 @@ class Lead(models.Model):
         ('website', 'Website'),
         ('social', 'Social media'),
         ('open_house', 'Open house'),
+        ('online_lead', 'Online lead'),
+        ('personal', 'Personal contact'),
         ('google_contacts', 'Google Contacts'),
         ('other', 'Other'),
     ]
@@ -226,6 +285,10 @@ class Lead(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     status_changed_at = models.DateTimeField(default=timezone.now)
+    lifecycle_mapping_flagged = models.BooleanField(
+        default=False,
+        help_text='Legacy Active/Pending status needs client confirmation before mapping to a contact lifecycle status.',
+    )
 
     class Meta:
         ordering = ['-updated_at', '-pk']
@@ -236,6 +299,11 @@ class Lead(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        if self.status in {'active', 'pending'}:
+            self.lifecycle_mapping_flagged = True
+        super().save(*args, **kwargs)
 
     @property
     def value_display(self):
@@ -258,10 +326,12 @@ class Lead(models.Model):
 class CrmActivity(models.Model):
     KIND_CHOICES = [
         ('call', 'Call'),
+        ('text', 'Text'),
         ('email', 'Email'),
         ('meeting', 'Meeting'),
-        ('task', 'Task'),
         ('note', 'Note'),
+        ('referral', 'Referral'),
+        ('task', 'Task'),
     ]
 
     agent = models.ForeignKey(
@@ -289,6 +359,12 @@ class CrmActivity(models.Model):
     notes = models.TextField(blank=True)
     due_date = models.DateField(null=True, blank=True)
     completed_on = models.DateField(null=True, blank=True)
+    is_referral = models.BooleanField(default=False)
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
@@ -320,3 +396,140 @@ class CrmActivity(models.Model):
     @property
     def timeline_date(self):
         return self.completed_on or self.due_date or self.created_at.date()
+
+
+class ContactRecurrenceRule(models.Model):
+    """Recurring follow-up schedule for one private CRM contact in Lead status."""
+
+    UNIT_CHOICES = [
+        ('days', 'Days'),
+        ('weeks', 'Weeks'),
+        ('months', 'Months'),
+    ]
+
+    contact = models.OneToOneField(
+        CrmContact, on_delete=models.CASCADE, related_name='recurrence_rule',
+    )
+    agent = models.ForeignKey(
+        'agents.AgentProfile', on_delete=models.PROTECT,
+        related_name='contact_recurrence_rules',
+    )
+    interval_value = models.PositiveSmallIntegerField(default=1)
+    interval_unit = models.CharField(max_length=10, choices=UNIT_CHOICES, default='weeks')
+    next_due_date = models.DateField()
+    active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['next_due_date', 'pk']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(interval_value__gte=1),
+                name='crm_recurrence_interval_positive',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.contact.name} — every {self.interval_value} {self.get_interval_unit_display().lower()}'
+
+
+class ContactRecurrenceAction(models.Model):
+    """Append-only decision history for a recurring lead reminder occurrence.
+
+    A unique (rule, due_date) constraint makes retries and double-clicks
+    idempotent: one occurrence can be completed, passed or opted out once.
+    """
+
+    ACTION_CHOICES = [
+        ('completed', 'Completed'),
+        ('passed', 'Passed for later'),
+        ('opt_out', 'Opted out'),
+    ]
+
+    rule = models.ForeignKey(
+        ContactRecurrenceRule, on_delete=models.CASCADE, related_name='actions',
+    )
+    agent = models.ForeignKey(
+        'agents.AgentProfile', on_delete=models.PROTECT, related_name='recurrence_actions',
+    )
+    contact = models.ForeignKey(
+        CrmContact, on_delete=models.CASCADE, related_name='recurrence_actions',
+    )
+    due_date = models.DateField()
+    acted_on = models.DateField(default=timezone.localdate)
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    activity = models.ForeignKey(
+        CrmActivity, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='recurrence_actions',
+    )
+    note = models.CharField(max_length=300, blank=True)
+    idempotency_key = models.CharField(max_length=160, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['rule', 'due_date'], name='unique_recurrence_decision_per_occurrence',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.contact.name} · {self.due_date} · {self.get_action_display()}'
+
+
+class OpenHouseLog(models.Model):
+    """Private per-agent open-house/lead-source log entry."""
+
+    SOURCE_CHOICES = [
+        ('open_house', 'Open house'),
+        ('referral', 'Referral'),
+        ('online_lead', 'Online lead'),
+        ('personal', 'Personal contact'),
+        ('other', 'Other'),
+    ]
+
+    agent = models.ForeignKey(
+        'agents.AgentProfile', on_delete=models.PROTECT, related_name='open_house_logs',
+    )
+    file = models.ForeignKey(
+        'transactions.TransactionFile', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='open_house_logs',
+    )
+    event_date = models.DateField()
+    property_address = models.CharField(max_length=200, blank=True)
+    visitor_name = models.CharField(max_length=150)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    source = models.CharField(
+        max_length=30, choices=SOURCE_CHOICES, default='open_house',
+    )
+    crm_contact = models.ForeignKey(
+        CrmContact, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='open_house_entries',
+    )
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-event_date', '-pk']
+        indexes = [
+            models.Index(fields=['agent', 'event_date']),
+        ]
+
+    def __str__(self):
+        return f'{self.event_date} — {self.visitor_name}'

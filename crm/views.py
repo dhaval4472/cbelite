@@ -1,28 +1,41 @@
 """Private CRM views.
 
-Every lead and activity query is filtered by the signed-in agent's profile.
-Administrator access is limited to :func:`admin_summary`, which reads aggregate
+Every lead, contact, recurrence, open-house log and activity query is filtered
+by the signed-in agent's profile. Administrator access is limited to aggregate
 counts only. Hidden buttons are never the authorization boundary.
 """
 from datetime import date
 
 from django.contrib import messages
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from core.models import AuditLog
-from crm.forms import CrmActivityForm, CrmContactForm, LeadForm
+from crm.forms import (
+    ContactRecurrenceForm, ContactStatusForm, CrmActivityForm,
+    CrmContactActivityForm, CrmContactForm, CrmLevelCalendarForm, LeadForm,
+    OpenHouseLogForm,
+)
 from crm.models import (
-    CrmActivity, CrmContact, CrmImportBatch, CrmImportRow, Lead,
-    ROLE_TAG_CHOICES,
+    ContactRecurrenceRule, CrmActivity, CrmContact, CrmImportBatch, CrmImportRow,
+    Lead, OpenHouseLog, ROLE_TAG_CHOICES,
 )
 from crm.services import (
-    admin_lead_summary, overdue_activities, pipeline_counts, pipeline_value,
-    upcoming_activities,
+    admin_contact_lifecycle_summary, admin_lead_summary, contact_level_counts,
+    contact_lifecycle_counts, contact_reminder_box, find_crm_duplicates,
+    overdue_activities, pipeline_counts, pipeline_value, process_recurrence_action,
+    set_contact_status, upcoming_activities,
 )
 from integrations import google_api, services as google_services
+from integrations.calendar_actions import (
+    CalendarActionError, build_ics, google_write_available, prepare_calendar_actions,
+)
 
 
 def _agent_profile(request):
@@ -41,6 +54,15 @@ def _agent_redirect(request):
     return None
 
 
+def _safe_next(request, fallback):
+    target = request.POST.get('next') or request.GET.get('next') or ''
+    if target and url_has_allowed_host_and_scheme(
+        target, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    ):
+        return target
+    return fallback
+
+
 def crm_home(request):
     response = _agent_redirect(request)
     if response:
@@ -49,6 +71,7 @@ def crm_home(request):
     leads = Lead.objects.filter(agent=agent).select_related(
         'crm_contact', 'contact', 'file',
     )
+    contacts = CrmContact.objects.filter(agent=agent).select_related('referred_by')
     context = {
         'agent': agent,
         'counts': pipeline_counts(agent),
@@ -56,12 +79,18 @@ def crm_home(request):
         'overdue': overdue_activities(agent)[:8],
         'upcoming': upcoming_activities(agent)[:8],
         'recent_leads': leads[:8],
-        'contact_count': CrmContact.objects.filter(agent=agent).count(),
+        'contact_count': contacts.count(),
+        'recent_contacts': contacts.order_by('-updated_at', '-pk')[:6],
+        'lifecycle_counts': contact_lifecycle_counts(agent),
+        'level_counts': contact_level_counts(agent),
+        'reminder_box': contact_reminder_box(agent),
         'recent_imports': CrmImportBatch.objects.filter(agent=agent)[:3],
         'today': timezone.localdate(),
     }
     return render(request, 'crm/home.html', context)
 
+
+# -- legacy lead pipeline (preserved for existing records) ----------------
 
 def lead_list(request):
     response = _agent_redirect(request)
@@ -168,10 +197,10 @@ def lead_edit(request, pk):
 
 
 def _touch_contact(activity):
-    """Update the private CRM contact's last-contacted date for a completed communication."""
+    """Update last-contacted date for a completed interaction."""
     if (
         activity.crm_contact_id and activity.completed_on
-        and activity.kind in {'call', 'email', 'meeting'}
+        and activity.kind in {'call', 'text', 'email', 'meeting', 'referral'}
     ):
         contact = activity.crm_contact
         if contact.last_contacted_at is None or contact.last_contacted_at < activity.completed_on:
@@ -210,6 +239,8 @@ def activity_create(request):
         messages.success(request, 'Activity recorded.')
         if activity.lead_id:
             return redirect('crm_lead_detail', pk=activity.lead_id)
+        if activity.crm_contact_id:
+            return redirect('crm_contact_detail', pk=activity.crm_contact_id)
         return redirect('crm_home')
     return render(request, 'crm/activity_form.html', {
         'form': form, 'title': 'Add Activity', 'agent': agent,
@@ -244,6 +275,8 @@ def activity_edit(request, pk):
         messages.success(request, 'Activity updated.')
         if saved.lead_id:
             return redirect('crm_lead_detail', pk=saved.lead_id)
+        if saved.crm_contact_id:
+            return redirect('crm_contact_detail', pk=saved.crm_contact_id)
         return redirect('crm_home')
     return render(request, 'crm/activity_form.html', {
         'form': form,
@@ -260,7 +293,11 @@ def activity_complete(request, pk):
     activity = _owned_activity(request, pk)
     if activity.completed_on is None:
         activity.completed_on = timezone.localdate()
-        activity.save(update_fields=['completed_on', 'updated_at'])
+        activity.completed_by = request.user
+        activity.completed_at = timezone.now()
+        activity.save(update_fields=[
+            'completed_on', 'completed_by', 'completed_at', 'updated_at',
+        ])
         _touch_contact(activity)
         AuditLog.record(
             request.user, 'CRM activity completed', 'CRMActivity', activity.pk,
@@ -279,7 +316,11 @@ def activity_reopen(request, pk):
     activity = _owned_activity(request, pk)
     if activity.completed_on is not None:
         activity.completed_on = None
-        activity.save(update_fields=['completed_on', 'updated_at'])
+        activity.completed_by = None
+        activity.completed_at = None
+        activity.save(update_fields=[
+            'completed_on', 'completed_by', 'completed_at', 'updated_at',
+        ])
         AuditLog.record(
             request.user, 'CRM activity reopened', 'CRMActivity', activity.pk,
             'Private CRM activity reopened; content is not recorded.',
@@ -295,7 +336,8 @@ def activity_reopen(request, pk):
 def _owned_contact(request, pk):
     agent = _agent_profile(request)
     return get_object_or_404(
-        CrmContact.objects.select_related('agent'), pk=pk, agent=agent,
+        CrmContact.objects.select_related('agent', 'referred_by', 'linked_contact'),
+        pk=pk, agent=agent,
     )
 
 
@@ -305,38 +347,43 @@ def contact_list(request):
         return response
     agent = _agent_profile(request)
     q = (request.GET.get('q') or '').strip()
-    classification = request.GET.get('classification', '')
+    classification = request.GET.get('classification') or request.GET.get('status', '')
     level = request.GET.get('level', '')
     tag = request.GET.get('tag', '')
-    contacts = CrmContact.objects.filter(agent=agent)
+    contacts = CrmContact.objects.filter(agent=agent).select_related('referred_by')
     if q:
         contacts = contacts.filter(
             models.Q(name__icontains=q) | models.Q(email__icontains=q)
             | models.Q(phone__icontains=q) | models.Q(address__icontains=q)
         )
-    if classification in dict(CrmContact._meta.get_field('classification').choices):
+    status_choices = CrmContact._meta.get_field('classification').choices
+    if classification in dict(status_choices):
         contacts = contacts.filter(classification=classification)
     if level in {'A', 'B', 'C', 'D'}:
         contacts = contacts.filter(database_level=level)
     contacts = contacts.order_by('name', 'pk')
     if tag:
-        # SQLite in this pilot does not support JSONField contains, so filter
-        # the small per-agent list in Python while keeping the database filter
-        # for all normal fields.
         contacts = [
             contact for contact in contacts if tag in (contact.role_tags or [])
         ]
+    write_available, write_reason = google_write_available(request.user)
     return render(request, 'crm/contact_list.html', {
         'contacts': contacts,
         'q': q,
         'classification': classification,
+        'status': classification,
         'level': level,
         'tag': tag,
-        'classification_choices': CrmContact._meta.get_field('classification').choices,
+        'classification_choices': status_choices,
         'level_choices': CrmContact._meta.get_field('database_level').choices,
         'tag_choices': ROLE_TAG_CHOICES,
-        'import_batches': CrmImportBatch.objects.filter(agent=agent)[:3],
+        'lifecycle_counts': contact_lifecycle_counts(agent),
+        'level_counts': contact_level_counts(agent),
+        'status_form': ContactStatusForm(initial={'classification': classification}) if False else ContactStatusForm(),
         'google_connection': getattr(request.user, 'calendar_connection', None),
+        'calendar_write_available': write_available,
+        'calendar_write_reason': write_reason,
+        'import_batches': CrmImportBatch.objects.filter(agent=agent)[:3],
     })
 
 
@@ -361,19 +408,56 @@ def contact_create(request):
     })
 
 
+def _contact_detail_context(request, contact, activity_form=None, recurrence_form=None):
+    activities = contact.activities.select_related(
+        'lead', 'file', 'completed_by',
+    ).order_by('completed_on', 'due_date', '-created_at', '-pk')
+    return {
+        'contact': contact,
+        'status_form': ContactStatusForm(initial={'classification': contact.classification}),
+        'recurrence_form': recurrence_form or ContactRecurrenceForm(
+            initial={
+                'interval_value': getattr(contact.recurrence_rule, 'interval_value', 1)
+                if hasattr(contact, 'recurrence_rule') and contact.recurrence_rule else 1,
+                'interval_unit': getattr(contact.recurrence_rule, 'interval_unit', 'weeks')
+                if hasattr(contact, 'recurrence_rule') and contact.recurrence_rule else 'weeks',
+                'next_due_date': (
+                    contact.recurrence_rule.next_due_date
+                    if hasattr(contact, 'recurrence_rule') and contact.recurrence_rule
+                    else contact.next_follow_up_date
+                ),
+            }
+        ),
+        'recurrence_rule': getattr(contact, 'recurrence_rule', None),
+        'recurrence_actions': contact.recurrence_actions.select_related('actor')[:10],
+        'activity_form': activity_form or CrmContactActivityForm(),
+        'leads': contact.leads.select_related('file').order_by('-updated_at', '-pk'),
+        'activities': activities,
+        'referrals': contact.referrals.all().order_by('name', 'pk'),
+        'files': contact.primary_files.filter(review_status='approved').order_by('-updated_at')[:10],
+        'open_house_entries': contact.open_house_entries.select_related('file')[:5],
+        'calendar_write_available': google_write_available(request.user)[0],
+        'calendar_write_reason': google_write_available(request.user)[1],
+    }
+
+
 def contact_detail(request, pk):
     response = _agent_redirect(request)
     if response:
         return response
     contact = _owned_contact(request, pk)
-    return render(request, 'crm/contact_detail.html', {
-        'contact': contact,
-        'leads': contact.leads.select_related('file').order_by('-updated_at', '-pk'),
-        'activities': contact.activities.select_related('lead', 'file').order_by(
-            'completed_on', 'due_date', '-created_at', '-pk',
-        ),
-        'files': contact.primary_files.filter(review_status='approved').order_by('-updated_at')[:10],
+    try:
+        rule = contact.recurrence_rule
+    except ContactRecurrenceRule.DoesNotExist:
+        rule = None
+    recurrence_form = ContactRecurrenceForm(initial={
+        'interval_value': rule.interval_value if rule else 1,
+        'interval_unit': rule.interval_unit if rule else 'weeks',
+        'next_due_date': rule.next_due_date if rule else contact.next_follow_up_date,
     })
+    context = _contact_detail_context(request, contact, recurrence_form=recurrence_form)
+    context['recurrence_rule'] = rule
+    return render(request, 'crm/contact_detail.html', context)
 
 
 def contact_edit(request, pk):
@@ -395,6 +479,410 @@ def contact_edit(request, pk):
     return render(request, 'crm/contact_form.html', {
         'form': form, 'title': 'Edit CRM Contact', 'contact': contact,
         'agent': contact.agent,
+    })
+
+
+@require_POST
+def contact_status_update(request, pk):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    form = ContactStatusForm(request.POST)
+    if form.is_valid():
+        try:
+            changed, previous = set_contact_status(
+                contact, form.cleaned_data['classification'], request.user,
+                reason='changed from contact list/profile',
+            )
+        except ValueError as exc:
+            messages.error(request, str(exc))
+        else:
+            if changed:
+                messages.success(
+                    request,
+                    f'Relationship status changed from {previous} to '
+                    f'{contact.get_classification_display()}.',
+                )
+            else:
+                messages.info(request, 'Relationship status was not changed.')
+    else:
+        messages.error(request, 'Choose a valid relationship status.')
+    if request.POST.get('return_to') == 'list':
+        return redirect(_safe_next(request, reverse('crm_contact_list')))
+    return redirect('crm_contact_detail', pk=contact.pk)
+
+
+def contact_activity_create(request, pk):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    form = CrmContactActivityForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        with transaction.atomic():
+            activity = form.save(commit=False)
+            activity.agent = contact.agent
+            activity.crm_contact = contact
+            activity.created_by = request.user
+            activity.completed_by = request.user
+            activity.completed_at = timezone.now()
+            if activity.completed_on is None:
+                activity.completed_on = timezone.localdate()
+            activity.save()
+            _touch_contact(activity)
+        AuditLog.record(
+            request.user, 'CRM contact activity logged', 'CRMActivity', activity.pk,
+            'Completed contact activity logged; subject and notes are not audited.',
+        )
+        messages.success(request, 'Completed activity logged for this contact.')
+        return redirect('crm_contact_detail', pk=contact.pk)
+    context = _contact_detail_context(request, contact, activity_form=form)
+    return render(request, 'crm/contact_detail.html', context)
+
+
+@require_POST
+def contact_recurrence_set(request, pk):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    form = ContactRecurrenceForm(request.POST)
+    if contact.classification != 'lead':
+        messages.error(
+            request,
+            'Recurring lead reminders can only be set while the contact status is Lead.',
+        )
+        return redirect('crm_contact_detail', pk=contact.pk)
+    if form.is_valid():
+        with transaction.atomic():
+            rule, created = ContactRecurrenceRule.objects.update_or_create(
+                contact=contact,
+                defaults={
+                    'agent': contact.agent,
+                    'interval_value': form.cleaned_data['interval_value'],
+                    'interval_unit': form.cleaned_data['interval_unit'],
+                    'next_due_date': form.cleaned_data['next_due_date'],
+                    'active': True,
+                    'created_by': request.user,
+                },
+            )
+        AuditLog.record(
+            request.user,
+            'CRM recurring reminder scheduled' if created else 'CRM recurring reminder updated',
+            'CRMContact', contact.pk,
+            'Recurring lead reminder schedule changed; private contact content is not recorded.',
+        )
+        messages.success(
+            request,
+            f'Recurring reminder set for every {rule.interval_value} '
+            f'{rule.get_interval_unit_display().lower()}.',
+        )
+        return redirect('crm_contact_detail', pk=contact.pk)
+    context = _contact_detail_context(request, contact, recurrence_form=form)
+    return render(request, 'crm/contact_detail.html', context)
+
+
+@require_POST
+def contact_recurrence_action(request, pk):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    rule = ContactRecurrenceRule.objects.filter(
+        contact=contact, agent=contact.agent,
+    ).first()
+    if rule is None:
+        messages.error(request, 'This contact has no recurring lead reminder.')
+        return redirect('crm_contact_detail', pk=contact.pk)
+    action = (request.POST.get('action') or '').strip()
+    raw_due = (request.POST.get('due_date') or '').strip()
+    due = parse_date(raw_due) if raw_due else None
+    if raw_due and due is None:
+        messages.error(request, 'Enter a valid reminder date.')
+        return redirect('crm_contact_detail', pk=contact.pk)
+    try:
+        result = process_recurrence_action(
+            rule, action, request.user, due_date=due,
+            note=(request.POST.get('note') or '').strip(),
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        if result['already_processed']:
+            messages.info(request, 'That reminder occurrence was already processed.')
+        elif action == 'completed':
+            messages.success(
+                request,
+                'Completed follow-up logged and the next reminder is scheduled.',
+            )
+        elif action == 'passed':
+            messages.success(
+                request,
+                'Reminder renewed for later. No customer interaction was logged.',
+            )
+        else:
+            messages.success(
+                request,
+                'Recurring reminder stopped and the contact status changed from Lead to Database.',
+            )
+    return redirect(_safe_next(request, reverse('crm_contact_detail', kwargs={'pk': contact.pk})))
+
+
+# -- open house log -------------------------------------------------------
+
+def open_house_list(request):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    agent = _agent_profile(request)
+    logs = OpenHouseLog.objects.filter(agent=agent).select_related(
+        'file', 'crm_contact',
+    ).order_by('-event_date', '-pk')
+    return render(request, 'crm/open_house_list.html', {
+        'logs': logs,
+        'agent': agent,
+    })
+
+
+def open_house_create(request):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    agent = _agent_profile(request)
+    form = OpenHouseLogForm(request.POST or None, agent=agent)
+    form.actor = request.user
+    duplicate_matches = []
+    if request.method == 'POST' and form.is_valid():
+        existing_contact = form.cleaned_data.get('existing_contact')
+        log = form.save(commit=False)
+        log.agent = agent
+        log.created_by = request.user
+        log.crm_contact = existing_contact
+        visitor_name = (form.cleaned_data.get('visitor_name') or '').strip()
+        email = (form.cleaned_data.get('email') or '').strip().lower()
+        phone = (form.cleaned_data.get('phone') or '').strip()
+        if existing_contact is None:
+            duplicate_matches = find_crm_duplicates(
+                agent, name=visitor_name, email=email, phone=phone,
+            )
+            if duplicate_matches and request.POST.get('confirm_duplicate_contact') != '1':
+                # Re-render with explicit duplicate review; nothing is saved yet.
+                pass
+            else:
+                with transaction.atomic():
+                    contact = CrmContact.objects.create(
+                        agent=agent,
+                        name=(visitor_name or email or phone or 'Open house visitor')[:150],
+                        email=email,
+                        phone=phone,
+                        source=form.cleaned_data.get('source') or 'open_house',
+                        classification='lead',
+                        database_level='D' if form.cleaned_data.get('source') == 'open_house' else '',
+                        created_by=request.user,
+                    )
+                    log.visitor_name = visitor_name or contact.name
+                    log.crm_contact = contact
+                    log.save()
+                    AuditLog.record(
+                        request.user, 'Open house contact created', 'CRMContact', contact.pk,
+                        'Private open house contact created; visitor details are not audited.',
+                    )
+                    AuditLog.record(
+                        request.user, 'Open house log entry created', 'OpenHouseLog', log.pk,
+                        'Private open house log created; visitor details are not audited.',
+                    )
+                messages.success(
+                    request,
+                    'Open house visitor logged and added to your private CRM as a Level D Lead.',
+                )
+                return redirect('crm_open_house_list')
+        else:
+            with transaction.atomic():
+                log.save()
+                AuditLog.record(
+                    request.user, 'Open house log entry created', 'OpenHouseLog', log.pk,
+                    'Private open house log created and linked to an existing private CRM contact; visitor details are not audited.',
+                )
+            messages.success(request, 'Open house visitor logged and linked to your CRM contact.')
+            return redirect('crm_open_house_list')
+    return render(request, 'crm/open_house_form.html', {
+        'form': form,
+        'title': 'Add Open House Log Entry',
+        'duplicate_matches': duplicate_matches,
+        'agent': agent,
+    })
+
+
+# -- explicit calendar actions --------------------------------------------
+
+def _return_ics(actions, filename):
+    response = HttpResponse(
+        build_ics(actions), content_type='text/calendar; charset=utf-8',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def level_calendar(request, level):
+    """Single button inside a level folder to prepare an optional event."""
+    response = _agent_redirect(request)
+    if response:
+        return response
+    level = (level or '').upper()
+    if level not in {'A', 'B', 'C', 'D'}:
+        messages.error(request, 'Choose a valid contact level.')
+        return redirect('crm_contact_list')
+    agent = _agent_profile(request)
+    if request.method == 'POST' and request.POST.get('confirmed') == '1':
+        form = CrmLevelCalendarForm(request.POST, level=level)
+        if form.is_valid():
+            data = form.cleaned_data
+            start_time = data.get('start_time')
+            title = data['title'].strip()
+            source_key = (
+                f'level:{level}:{title}:{data["event_date"].isoformat()}:'
+                f'{start_time.isoformat() if start_time else "all-day"}'
+            )
+            event = {
+                'source_type': 'level_event',
+                'source_key': source_key,
+                'title': title,
+                'event_date': data['event_date'],
+                'start_time': start_time,
+                'description': (data.get('description') or '').strip(),
+                'location': f'Level {level} contacts',
+            }
+            mode = request.POST.get('action') or 'ics'
+            try:
+                result = prepare_calendar_actions(
+                    request.user, [event], mode=mode, actor=request.user,
+                )
+            except CalendarActionError as exc:
+                messages.error(request, str(exc))
+                return render(request, 'crm/level_calendar_form.html', {
+                    'form': form, 'level': level, 'agent': agent,
+                    'write_available': google_write_available(request.user)[0],
+                    'write_reason': google_write_available(request.user)[1],
+                })
+            if mode == 'ics':
+                return _return_ics(result['all'], f'level-{level}-calendar.ics')
+            messages.success(
+                request,
+                f'Calendar event prepared for {title} on '
+                f'{data["event_date"]:%b {data["event_date"].day}, %Y}. '
+                'No invitations or emails were sent.',
+            )
+            return redirect('crm_contact_list')
+    form = CrmLevelCalendarForm(request.POST or None, level=level)
+    if request.method == 'POST' and form.is_valid():
+        data = form.cleaned_data
+        write_available, write_reason = google_write_available(request.user)
+        return render(request, 'crm/calendar_confirm.html', {
+            'form': form,
+            'level': level,
+            'event_title': data['title'].strip(),
+            'event_date': data['event_date'],
+            'start_time': data.get('start_time'),
+            'event_description': (data.get('description') or '').strip(),
+            'event_location': f'Level {level} contacts',
+            'source_label': f'Level {level} folder event',
+            'write_available': write_available,
+            'write_reason': write_reason,
+            'cancel_url': reverse('crm_contact_list') + f'?level={level}',
+        })
+    write_available, write_reason = google_write_available(request.user)
+    return render(request, 'crm/level_calendar_form.html', {
+        'form': form, 'level': level, 'agent': agent,
+        'write_available': write_available, 'write_reason': write_reason,
+    })
+
+
+def contact_reminder_calendar(request, pk):
+    """Confirm and optionally prepare a calendar reminder for one contact."""
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    raw_date = request.GET.get('date') or request.POST.get('event_date') or ''
+    parsed = parse_date(raw_date) if raw_date else None
+    if parsed is None:
+        parsed = contact.next_follow_up_date or timezone.localdate()
+    default_title = f'Follow up with {contact.name}'
+    if request.method == 'POST' and request.POST.get('confirmed') == '1':
+        title = (request.POST.get('title') or default_title).strip()[:150]
+        event_date = parse_date(request.POST.get('event_date') or '') or parsed
+        raw_time = (request.POST.get('start_time') or '').strip()
+        start_time = None
+        if raw_time:
+            try:
+                from datetime import time as time_cls
+                parts = [int(part) for part in raw_time.split(':')[:2]]
+                start_time = time_cls(parts[0], parts[1])
+            except (ValueError, IndexError):
+                messages.error(request, 'Enter a valid time or leave it blank.')
+                return redirect(f"{reverse('crm_contact_reminder_calendar', kwargs={'pk': contact.pk})}?date={parsed.isoformat()}")
+        source_key = (
+            f'contact_reminder:{contact.pk}:{event_date.isoformat()}:'
+            f'{start_time.isoformat() if start_time else "all-day"}'
+        )
+        event = {
+            'source_type': 'contact_reminder',
+            'source_key': source_key,
+            'title': title,
+            'event_date': event_date,
+            'start_time': start_time,
+            'description': f'Private CRM reminder for {contact.name}.',
+            'location': '',
+        }
+        mode = request.POST.get('action') or 'ics'
+        try:
+            result = prepare_calendar_actions(
+                request.user, [event], mode=mode, actor=request.user,
+            )
+        except CalendarActionError as exc:
+            messages.error(request, str(exc))
+            return redirect('crm_contact_detail', pk=contact.pk)
+        if mode == 'ics':
+            return _return_ics(result['all'], f'contact-{contact.pk}-reminder.ics')
+        messages.success(
+            request,
+            f'Calendar reminder for {contact.name} added. No message was sent to the contact.',
+        )
+        return redirect('crm_contact_detail', pk=contact.pk)
+    if request.method == 'POST':
+        title = (request.POST.get('title') or default_title).strip()[:150]
+        event_date = parse_date(request.POST.get('event_date') or '') or parsed
+        raw_time = (request.POST.get('start_time') or '').strip()
+        start_time = None
+        if raw_time:
+            try:
+                from datetime import time as time_cls
+                parts = [int(part) for part in raw_time.split(':')[:2]]
+                start_time = time_cls(parts[0], parts[1])
+            except (ValueError, IndexError):
+                messages.error(request, 'Enter a valid time or leave it blank.')
+                return redirect('crm_contact_detail', pk=contact.pk)
+    else:
+        title = default_title
+        event_date = parsed
+        start_time = None
+    write_available, write_reason = google_write_available(request.user)
+    return render(request, 'crm/calendar_confirm.html', {
+        'contact': contact,
+        'event_title': title,
+        'event_date': event_date,
+        'start_time': start_time,
+        'event_description': f'Private CRM reminder for {contact.name}.',
+        'event_location': '',
+        'source_label': 'Contact reminder',
+        'write_available': write_available,
+        'write_reason': write_reason,
+        'cancel_url': reverse('crm_contact_detail', kwargs={'pk': contact.pk}),
+        'confirm_title': 'Prepare this contact reminder for your calendar?',
+        'is_contact_reminder': True,
     })
 
 
@@ -503,9 +991,21 @@ def admin_summary(request):
     }
     if not date_error:
         context.update(admin_lead_summary(start, end))
+        contact_summary = admin_contact_lifecycle_summary(start, end)
+        context.update({
+            'contact_rows': contact_summary['rows'],
+            'contact_totals': contact_summary['totals'],
+            'contact_grand_total': contact_summary['grand_total'],
+            'contact_statuses': contact_summary['statuses'],
+        })
     else:
         context.update({
             'rows': [], 'totals': {value: 0 for value, _ in Lead.STATUS_CHOICES},
             'grand_total': 0, 'statuses': Lead.STATUS_CHOICES,
+            'flagged_total': 0,
+            'contact_rows': [],
+            'contact_totals': {value: 0 for value, _ in CrmContact._meta.get_field('classification').choices},
+            'contact_grand_total': 0,
+            'contact_statuses': CrmContact._meta.get_field('classification').choices,
         })
     return render(request, 'crm/summary.html', context)

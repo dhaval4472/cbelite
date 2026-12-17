@@ -114,6 +114,27 @@ class BusinessConfig(models.Model):
         default='one', blank=True,
     )
     posting_enabled = models.BooleanField(default=True)
+    gst_rate = models.DecimalField(
+        'GST rate', max_digits=5, decimal_places=4, default='0.0500',
+        help_text='Default GST rate used by new configurable calculation services.',
+    )
+    trust_reviewed_workflow_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            'Enables the draft expanded trust enforcement (cleared-funds payout gate etc.) '
+            'only after brokerage/accountant/lawyer review. Off by default.'
+        ),
+    )
+    cap_trigger_mode = models.CharField(
+        max_length=30,
+        default='unconfirmed',
+        choices=[
+            ('unconfirmed', 'Unconfirmed — show dates separately'),
+            ('condition_or_offer', 'Condition removal/finalized date, or offer accepted'),
+            ('billing_push', 'Date pushed to billing'),
+        ],
+        help_text='Cap period trigger precedence awaiting client confirmation.',
+    )
     rounding_policy = models.CharField(max_length=40, default='ROUND_HALF_UP to 2 decimals')
     updated_at = models.DateTimeField(auto_now=True)
 

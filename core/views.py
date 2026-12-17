@@ -3,10 +3,11 @@ from datetime import date
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.db.models import Q
-from django.http import HttpResponse, JsonResponse
+from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
+from pathlib import Path as FilePath
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.generic import TemplateView, View
@@ -15,12 +16,19 @@ from agents.models import AgentProfile
 from agents.reminders import month_event_counts, month_events
 from contacts.models import Contact
 from core.mixins import AdminRequiredMixin
+from core.models import AuditLog
 from transactions.models import TransactionFile
 from transactions.services import (
     agent_volume_report, parse_as_of, shift_month, trust_account_report,
     trust_ledger_trial_balance,
 )
 from transactions.volume_pdf import build_volume_report_pdf
+from transactions.trust_workflow import (
+    disbursements_journal, fiscal_year_bounds, late_deposits, lock_period,
+    outstanding_items, receipts_journal, stale_balances, unlock_period,
+    year_end_package,
+)
+from transactions.models import BusinessHoliday, QuickBooksReconciliation, TrustPeriodLock
 
 
 def home(request):
@@ -271,6 +279,193 @@ class TrustTrialBalancePrintView(AdminRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         context.update(_trial_balance_context(self.request))
         return context
+
+
+class TrustComplianceReportView(AdminRequiredMixin, TemplateView):
+    """Administrator-only expanded trust reports and compliance workspace.
+
+    Read-only report views; QuickBooks reconciliation uploads and period locks
+    are records only. The portal never claims to reconcile bank accounts.
+    """
+
+    template_name = 'reports/trust_compliance.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        today = timezone.localdate()
+        fy_start, fy_end = fiscal_year_bounds(today)
+        date_from_raw = (self.request.GET.get('date_from') or '').strip()
+        date_to_raw = (self.request.GET.get('date_to') or '').strip()
+        date_from = parse_date(date_from_raw) if date_from_raw else fy_start
+        date_to = parse_date(date_to_raw) if date_to_raw else fy_end
+        date_error = ''
+        if date_from_raw and date_from is None:
+            date_error = 'Enter a valid From date.'
+        if date_to_raw and date_to is None:
+            date_error = 'Enter a valid To date.'
+        if not date_error and date_from and date_to and date_from > date_to:
+            date_error = 'The From date must be on or before the To date.'
+        if date_error:
+            date_from, date_to = fy_start, fy_end
+        try:
+            stale_days = max(1, int(self.request.GET.get('stale_days') or 90))
+        except (TypeError, ValueError):
+            stale_days = 90
+        export = (self.request.GET.get('export') or '').strip()
+        if export in {'receipts', 'disbursements'}:
+            import csv
+            from django.http import HttpResponse as _HttpResponse
+            if export == 'receipts':
+                journal = receipts_journal(date_from, date_to)
+                response = _HttpResponse(content_type='text/csv')
+                response['Content-Disposition'] = 'attachment; filename="trust-receipts-journal.csv"'
+                writer = csv.writer(response)
+                writer.writerow(['Deposited', 'Receipt #', 'File', 'Payer', 'Method', 'Reference', 'Amount'])
+                for row in journal['rows']:
+                    writer.writerow([
+                        row['date'].isoformat(), row['receipt_no'] or '', row['file_number'],
+                        row['payer'], row['method'], row['reference'],
+                        f"{row['amount_cents'] / 100:.2f}",
+                    ])
+            else:
+                journal = disbursements_journal(date_from, date_to)
+                response = _HttpResponse(content_type='text/csv')
+                response['Content-Disposition'] = 'attachment; filename="trust-disbursements-journal.csv"'
+                writer = csv.writer(response)
+                writer.writerow(['Reference', 'Issued', 'File', 'Payee', 'Purpose', 'Amount', 'Gap flagged'])
+                for row in journal['rows']:
+                    writer.writerow([
+                        row['reference'], row['date'].isoformat(), row['file_number'],
+                        row['payee'], row['purpose'],
+                        f"{row['amount_cents'] / 100:.2f}",
+                        'possible gap - verify' if row['gap_before'] else '',
+                    ])
+            return response
+        context.update({
+            'date_from': date_from,
+            'date_to': date_to,
+            'date_from_value': request_value(self.request, 'date_from', date_from),
+            'date_to_value': request_value(self.request, 'date_to', date_to),
+            'date_error': date_error,
+            'stale_days': stale_days,
+            'fiscal_start': fy_start,
+            'fiscal_end': fy_end,
+            'receipts': receipts_journal(date_from, date_to),
+            'disbursements': disbursements_journal(date_from, date_to),
+            'outstanding': outstanding_items(),
+            'late_deposits': late_deposits(date_from, date_to),
+            'stale_balances': stale_balances(days=stale_days),
+            'year_end': year_end_package(fy_end),
+            'period_locks': TrustPeriodLock.objects.select_related('locked_by', 'unlocked_by')[:24],
+            'holidays': BusinessHoliday.objects.all()[:60],
+            'reconciliations': QuickBooksReconciliation.objects.select_related('uploaded_by')[:24],
+            'today': today,
+        })
+        return context
+
+
+def request_value(request, key, fallback):
+    value = (request.GET.get(key) or '').strip()
+    if value:
+        return value
+    return fallback.isoformat() if fallback else ''
+
+
+@require_POST
+def trust_period_lock_update(request):
+    if not _is_admin(request):
+        return redirect('admin_login')
+    raw = (request.POST.get('month') or '').strip()
+    month_date = parse_date(raw if len(raw) == 10 else f'{raw}-01')
+    if month_date is None:
+        messages.error(request, 'Choose a valid month to lock or unlock.')
+        return redirect('trust_compliance_report')
+    action = request.POST.get('action')
+    try:
+        if action == 'unlock':
+            unlock_period(month_date, actor=request.user, reason=request.POST.get('reason') or '')
+            messages.success(request, f'Trust period {month_date:%B %Y} unlocked.')
+        else:
+            lock_period(month_date, actor=request.user)
+            messages.success(request, f'Trust period {month_date:%B %Y} locked.')
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    return redirect('trust_compliance_report')
+
+
+@require_POST
+def quickbooks_reconciliation_save(request):
+    if not _is_admin(request):
+        return redirect('admin_login')
+    raw_month = (request.POST.get('month_end') or '').strip()
+    month_end = parse_date(raw_month if len(raw_month) == 10 else f'{raw_month}-01')
+    if month_end is None:
+        messages.error(request, 'Choose a valid month for the reconciliation.')
+        return redirect('trust_compliance_report')
+    month_end = date(month_end.year, month_end.month, 1)
+    from calendar import monthrange
+    from decimal import Decimal, InvalidOperation
+    from core.money import to_cents
+    month_end = date(month_end.year, month_end.month, monthrange(month_end.year, month_end.month)[1])
+    trust_balance = None
+    trial_balance = None
+    try:
+        if (request.POST.get('trust_account_balance') or '').strip():
+            trust_balance = to_cents(Decimal(request.POST['trust_account_balance'].strip()))
+        if (request.POST.get('trial_balance') or '').strip():
+            trial_balance = to_cents(Decimal(request.POST['trial_balance'].strip()))
+    except (InvalidOperation, ValueError):
+        messages.error(request, 'Enter valid reconciliation amounts.')
+        return redirect('trust_compliance_report')
+    upload = request.FILES.get('uploaded_file')
+    if upload is not None:
+        suffix = FilePath(upload.name).suffix.lower()
+        if suffix not in {'.pdf', '.jpg', '.jpeg', '.png'}:
+            messages.error(request, 'Trust scans must be PDF, JPG or PNG files.')
+            return redirect('trust_compliance_report')
+        if upload.size > 10 * 1024 * 1024:
+            messages.error(request, 'The reconciliation file must be 10 MB or smaller.')
+            return redirect('trust_compliance_report')
+    record, created = QuickBooksReconciliation.objects.update_or_create(
+        month_end=month_end,
+        defaults={
+            'trust_account_balance_cents': trust_balance,
+            'trial_balance_cents': trial_balance,
+            'notes': (request.POST.get('notes') or '').strip(),
+            'uploaded_by': request.user,
+        },
+    )
+    if upload is not None:
+        record.uploaded_file = upload
+        record.save(update_fields=['uploaded_file'])
+    AuditLog.record(
+        request.user, 'QuickBooks reconciliation uploaded', 'QuickBooksReconciliation',
+        record.pk, f'{month_end:%B %Y} reconciliation record saved; no automatic bank reconciliation was performed.',
+    )
+    messages.success(
+        request,
+        'QuickBooks reconciliation record saved. The portal did not connect to or reconcile the bank account automatically.',
+    )
+    return redirect('trust_compliance_report')
+
+
+def quickbooks_reconciliation_download(request, pk):
+    if not _is_admin(request):
+        return redirect('admin_login')
+    from transactions.models import QuickBooksReconciliation
+    from django.shortcuts import get_object_or_404
+    record = get_object_or_404(QuickBooksReconciliation, pk=pk)
+    if not record.uploaded_file:
+        messages.error(request, 'No reconciliation file is attached to that record.')
+        return redirect('trust_compliance_report')
+    response = FileResponse(
+        record.uploaded_file.open('rb'),
+        as_attachment=True,
+        filename=record.uploaded_file.name.rsplit('/', 1)[-1],
+    )
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 def _parse_report_date(value, fallback):

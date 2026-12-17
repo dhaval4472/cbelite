@@ -332,3 +332,16 @@
   }
   .htmx-added { animation: none; }
 }
+
+/* Reminder distinction: label + colour, never colour alone. */
+@layer components {
+  .reminder-database { @apply bg-sky-50 text-sky-800 border border-sky-200; }
+  .reminder-lead { @apply bg-amber-50 text-amber-900 border border-amber-200; }
+  .reminder-customer { @apply bg-emerald-50 text-emerald-900 border border-emerald-200; }
+  .reminder-database.badge, .reminder-lead.badge, .reminder-customer.badge { @apply border; }
+  .note-reveal-panel { display: none; }
+  .note-reveal:hover .note-reveal-panel,
+  .note-reveal:focus-within .note-reveal-panel,
+  .note-reveal[data-open="true"] .note-reveal-panel { display: block; }
+  .inline-details > summary { cursor: pointer; }
+}

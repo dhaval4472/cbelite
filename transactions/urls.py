@@ -50,6 +50,20 @@ urlpatterns = [
         '<int:pk>/trust/outside-brokerage/',
         views.trust_outside_brokerage_save, name='trust_outside_brokerage_save',
     ),
+    path('<int:pk>/trust/profile/', views.trust_profile_save, name='trust_profile_save'),
+    path('<int:pk>/trust/hold/', views.trust_hold_toggle, name='trust_hold_toggle'),
+    path(
+        '<int:pk>/trust/deposit/<int:deposit_pk>/clear/',
+        views.trust_deposit_clear, name='trust_deposit_clear',
+    ),
+    path(
+        '<int:pk>/trust/deposit/<int:deposit_pk>/reverse/',
+        views.trust_deposit_reverse, name='trust_deposit_reverse',
+    ),
+    path(
+        '<int:pk>/trust/payout/<int:payout_pk>/reverse/',
+        views.trust_payout_reverse, name='trust_payout_reverse',
+    ),
     path('<int:pk>/workspace/template/', views.workspace_apply_template, name='workspace_apply_template'),
     path('<int:pk>/workspace/tasks/add/', views.workspace_task_add, name='workspace_task_add'),
     path(

@@ -99,11 +99,15 @@
     </section>
 
     <section class="card overflow-hidden" aria-label="Transaction dates">
-      <div class="card-head bg-inset"><div><h2 class="section-title">Transaction dates</h2><p class="section-hint">Offer, condition removal and possession dates. List Date is shown for Seller and Dual files.</p></div></div>
+      <div class="card-head bg-inset"><div><h2 class="section-title">Transaction dates</h2><p class="section-hint">Offer, condition deadlines and possession dates. The original condition-removal date is kept as a general date. List Date is shown for Seller and Dual files.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
         <div data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>{% include 'components/form_field.html' with field=form.list_date %}</div>
         <div>{% include 'components/form_field.html' with field=form.offer_date %}</div>
         <div>{% include 'components/form_field.html' with field=form.condition_removal_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.mortgage_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.inspection_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.lawyer_condition_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.other_condition_date %}</div>
         <div>{% include 'components/form_field.html' with field=form.possession_date %}</div>
       </div>
     </section>

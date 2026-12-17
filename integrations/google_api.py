@@ -13,6 +13,9 @@ SCOPES = [
     'https://www.googleapis.com/auth/userinfo.email',
     'https://www.googleapis.com/auth/contacts.readonly',
     'https://www.googleapis.com/auth/calendar.readonly',
+    # Least-privilege write scope for explicit, user-confirmed event actions.
+    # Existing read-only connections are detected separately and must reconnect.
+    'https://www.googleapis.com/auth/calendar.events',
 ]
 
 
@@ -169,3 +172,11 @@ def fetch_calendar_events(credentials, calendar_id='primary', time_min=None,
             break
         params['pageToken'] = page_token
     return events
+
+
+def create_calendar_event(credentials, calendar_id, event_body):
+    """Create one event only when an explicit agent action calls this helper."""
+    service = _build('calendar', 'v3', credentials)
+    return service.events().insert(
+        calendarId=calendar_id or 'primary', body=event_body,
+    ).execute()

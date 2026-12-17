@@ -71,13 +71,28 @@ class ContactSourceSelect(forms.Select):
         return option
 
 
+class CrmContactSourceSelect(ContactSourceSelect):
+    """Carries a private CRM contact's public fields for the shared contact form.
+
+    Notes, role tags, priority level and lifecycle status are deliberately not
+    carried into the shared office contact.
+    """
+
+
 class SavedContactForm(forms.Form):
     source_contact = forms.ModelChoiceField(
-        label='Start from a saved contact (optional)',
+        label='Start from a saved office contact (optional)',
         queryset=Contact.objects.all(),
         required=False,
         empty_label='— Enter details below —',
         widget=ContactSourceSelect(attrs={'class': SELECT, 'data-contact-source': 'true'}),
+    )
+    crm_source_contact = forms.ModelChoiceField(
+        label='Start from one of your CRM contacts (optional)',
+        queryset=None,
+        required=False,
+        empty_label='— No private CRM contact selected —',
+        widget=CrmContactSourceSelect(attrs={'class': SELECT, 'data-contact-source': 'true'}),
     )
     link_mode = forms.ChoiceField(
         label='When a saved contact is selected',
@@ -85,22 +100,33 @@ class SavedContactForm(forms.Form):
         initial='new',
         choices=[
             ('new', 'Create a new contact from the details below'),
-            ('link', 'Attach the selected saved contact directly'),
+            ('link', 'Attach the selected saved office contact directly'),
+            ('link_crm', 'Attach the selected private CRM contact to this file'),
         ],
         widget=forms.RadioSelect,
     )
 
-    def __init__(self, *args, contacts=None, **kwargs):
+    def __init__(self, *args, contacts=None, crm_contacts=None, **kwargs):
         super().__init__(*args, **kwargs)
+        from crm.models import CrmContact
+        self.fields['crm_source_contact'].queryset = (
+            crm_contacts if crm_contacts is not None else CrmContact.objects.none()
+        )
         if contacts is not None:
             self.fields['source_contact'].queryset = contacts
 
     def clean(self):
         cleaned = super().clean()
-        if cleaned.get('link_mode') == 'link' and not cleaned.get('source_contact'):
+        mode = cleaned.get('link_mode')
+        if mode == 'link' and not cleaned.get('source_contact'):
             self.add_error(
                 'source_contact',
-                'Choose a saved contact to attach directly, or choose to create a new contact.',
+                'Choose a saved office contact to attach directly, or choose to create a new contact.',
+            )
+        if mode == 'link_crm' and not cleaned.get('crm_source_contact'):
+            self.add_error(
+                'crm_source_contact',
+                'Choose a private CRM contact to attach, or choose to create a new contact.',
             )
         return cleaned
 

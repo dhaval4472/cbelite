@@ -33,6 +33,7 @@ from accounts.tokens import (
 from agents.dashboard import agent_dashboard_metrics
 from agents.forms import AgentIncomeGoalForm, NotificationPreferencesForm
 from agents.models import ReminderAction
+from crm.services import contact_reminder_box
 from agents.reminders import (
     agent_action_items, home_followup_groups, month_event_counts, month_events,
     split_action_items,
@@ -791,6 +792,11 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
             }]
         context['dashboard'] = agent_dashboard_metrics(profile, today=today)
         context['goal_form'] = AgentIncomeGoalForm(profile=profile)
+        context['reminder_box'] = contact_reminder_box(profile, today=today)
+        context['contact_lifecycle_counts'] = {
+            'lead': CrmContact.objects.filter(agent=profile, classification='lead').count(),
+            'database': CrmContact.objects.filter(agent=profile, classification='database').count(),
+        }
         return context
 
 

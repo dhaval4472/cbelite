@@ -1,14 +1,20 @@
 from django.urls import path
 
 from core.views import (
-    ReportsHomeView, TrustAccountReportView, TrustTrialBalancePrintView,
-    TrustTrialBalanceView, VolumeReportPdfView, VolumeReportView,
+    ReportsHomeView, TrustAccountReportView, TrustComplianceReportView,
+    TrustTrialBalancePrintView, TrustTrialBalanceView, VolumeReportPdfView,
+    VolumeReportView, quickbooks_reconciliation_download,
+    quickbooks_reconciliation_save, trust_period_lock_update,
 )
 
 urlpatterns = [
     path('', ReportsHomeView.as_view(), name='reports_home'),
     path('trust-account/', TrustAccountReportView.as_view(), name='trust_account_report'),
     path('trial-balance/', TrustTrialBalanceView.as_view(), name='trust_trial_balance'),
+    path('trust-compliance/', TrustComplianceReportView.as_view(), name='trust_compliance_report'),
+    path('trust-compliance/period-lock/', trust_period_lock_update, name='trust_period_lock_update'),
+    path('trust-compliance/reconciliation/', quickbooks_reconciliation_save, name='quickbooks_reconciliation_save'),
+    path('trust-compliance/reconciliation/<int:pk>/download/', quickbooks_reconciliation_download, name='quickbooks_reconciliation_download'),
     path(
         'trial-balance/print/',
         TrustTrialBalancePrintView.as_view(),

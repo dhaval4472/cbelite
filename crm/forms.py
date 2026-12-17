@@ -5,7 +5,10 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from core.money import from_cents, to_cents
-from crm.models import CrmActivity, CrmContact, Lead, ROLE_TAG_CHOICES
+from crm.models import (
+    CONTACT_CLASSIFICATION_CHOICES, CrmActivity, CrmContact, Lead,
+    ROLE_TAG_CHOICES,
+)
 from transactions.services import files_for_user
 
 INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
@@ -23,8 +26,10 @@ class CrmContactForm(forms.ModelForm):
     class Meta:
         model = CrmContact
         fields = [
-            'name', 'email', 'phone', 'address', 'birthday', 'classification',
-            'database_level', 'last_contacted_at', 'next_follow_up_date', 'notes',
+            'name', 'email', 'phone', 'address', 'birthday',
+            'house_anniversary', 'marriage_anniversary', 'classification',
+            'database_level', 'source', 'referred_by', 'last_contacted_at',
+            'next_follow_up_date', 'notes',
         ]
         widgets = {
             'name': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
@@ -32,8 +37,12 @@ class CrmContactForm(forms.ModelForm):
             'phone': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'address': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'birthday': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+            'house_anniversary': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+            'marriage_anniversary': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'classification': forms.Select(attrs={'class': SELECT}),
             'database_level': forms.Select(attrs={'class': SELECT}),
+            'source': forms.Select(attrs={'class': SELECT}),
+            'referred_by': forms.Select(attrs={'class': SELECT}),
             'last_contacted_at': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'next_follow_up_date': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 5}),
@@ -44,13 +53,50 @@ class CrmContactForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
             self.initial.setdefault('role_tags', self.instance.role_tags or [])
+        if agent is None:
+            self.fields['referred_by'].queryset = CrmContact.objects.none()
+        else:
+            qs = CrmContact.objects.filter(agent=agent).order_by('name', 'pk')
+            self.fields['referred_by'].queryset = qs
+            self.fields['referred_by'].label_from_instance = (
+                lambda c: f'{c.name}' + (f' — {c.phone}' if c.phone else '')
+            )
+        self.fields['database_level'].label = 'Priority level'
+        self.fields['database_level'].help_text = (
+            'Optional A–D priority level. It is independent of relationship status.'
+        )
+        self.fields['house_anniversary'].help_text = (
+            'Optional manual date. A file possession date never overwrites this field.'
+        )
+        self.fields['marriage_anniversary'].help_text = 'Optional.'
+        self.fields['classification'].label = 'Relationship status'
+        self.fields['referred_by'].help_text = 'Optional. Choose another contact in your own CRM.'
+        self.fields['source'].required = False
+
+    def clean_classification(self):
+        value = self.cleaned_data.get('classification')
+        # Accept the old value defensively without exposing it as a status.
+        return 'lead' if value == 'prospect' else value
+
+    def clean_referred_by(self):
+        referrer = self.cleaned_data.get('referred_by')
+        if referrer is None:
+            return referrer
+        if self.agent is None or referrer.agent_id != self.agent.pk:
+            raise ValidationError('Choose a contact from your own CRM.')
+        if self.instance.pk and referrer.pk == self.instance.pk:
+            raise ValidationError('A contact cannot be their own referrer.')
+        return referrer
 
     def clean(self):
         cleaned = super().clean()
+        if self.instance.pk and cleaned.get('referred_by') and \
+                cleaned['referred_by'].pk == self.instance.pk:
+            self.add_error('referred_by', 'A contact cannot be their own referrer.')
         if cleaned.get('classification') == 'database' and not cleaned.get('database_level'):
             self.add_error('database_level', 'Choose a level for a Database contact.')
-        if cleaned.get('classification') != 'database':
-            cleaned['database_level'] = ''
+        if not cleaned.get('source'):
+            cleaned['source'] = 'personal'
         return cleaned
 
     def save(self, commit=True):
@@ -63,6 +109,75 @@ class CrmContactForm(forms.ModelForm):
             contact.save()
             self.save_m2m()
         return contact
+
+
+class ContactStatusForm(forms.Form):
+    classification = forms.ChoiceField(
+        label='Relationship status',
+        choices=CONTACT_CLASSIFICATION_CHOICES,
+        widget=forms.Select(attrs={'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs'}),
+    )
+
+
+class ContactRecurrenceForm(forms.Form):
+    interval_value = forms.IntegerField(
+        label='Every', min_value=1, max_value=365,
+        widget=forms.NumberInput(attrs={'class': INPUT, 'min': '1'}),
+    )
+    interval_unit = forms.ChoiceField(
+        label='Unit',
+        choices=[('days', 'Days'), ('weeks', 'Weeks'), ('months', 'Months')],
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    next_due_date = forms.DateField(
+        label='First / next reminder',
+        widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+    )
+
+
+class CrmContactActivityForm(forms.ModelForm):
+    """Simple completed-interaction logger from a contact profile.
+
+    The current contact is attached server-side. This form intentionally has
+    no contact/lead/file selectors and no due date.
+    """
+
+    INTERACTION_KINDS = [
+        ('call', 'Call'),
+        ('text', 'Text'),
+        ('email', 'Email'),
+        ('meeting', 'Meeting'),
+        ('note', 'Note'),
+        ('referral', 'Referral'),
+    ]
+
+    kind = forms.ChoiceField(
+        choices=INTERACTION_KINDS,
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+
+    class Meta:
+        model = CrmActivity
+        fields = ['kind', 'subject', 'notes', 'completed_on', 'is_referral']
+        widgets = {
+            'subject': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'completed_on': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+            'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 4}),
+            'is_referral': forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['completed_on'].required = True
+        self.fields['completed_on'].initial = timezone.localdate()
+        self.fields['notes'].label = 'Notes / feedback'
+        self.fields['is_referral'].label = 'Referral activity'
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('kind') == 'referral':
+            cleaned['is_referral'] = True
+        return cleaned
 
 
 class LeadForm(forms.ModelForm):
@@ -149,7 +264,7 @@ class CrmActivityForm(forms.ModelForm):
         model = CrmActivity
         fields = [
             'lead', 'kind', 'subject', 'due_date', 'completed_on',
-            'crm_contact', 'file', 'notes',
+            'crm_contact', 'file', 'notes', 'is_referral',
         ]
         widgets = {
             'lead': forms.Select(attrs={'class': SELECT}),
@@ -160,11 +275,15 @@ class CrmActivityForm(forms.ModelForm):
             'crm_contact': forms.Select(attrs={'class': SELECT}),
             'file': forms.Select(attrs={'class': SELECT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 4}),
+            'is_referral': forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
         }
 
     def __init__(self, *args, agent=None, **kwargs):
         self.agent = agent
         super().__init__(*args, **kwargs)
+        self.fields['lead'].required = False
+        self.fields['crm_contact'].required = False
+        self.fields['file'].required = False
         if agent is None:
             self.fields['lead'].queryset = Lead.objects.none()
             self.fields['crm_contact'].queryset = CrmContact.objects.none()
@@ -207,7 +326,124 @@ class CrmActivityForm(forms.ModelForm):
         if self.instance.pk is None:
             activity.agent = self.agent
             activity.created_by = getattr(self, 'actor', None)
+        if activity.kind == 'referral':
+            activity.is_referral = True
+        if activity.completed_on and not activity.completed_at:
+            activity.completed_at = timezone.now()
+            activity.completed_by = getattr(self, 'actor', None)
         if commit:
             activity.save()
             self.save_m2m()
         return activity
+
+
+class OpenHouseLogForm(forms.ModelForm):
+    """Private per-agent open-house / lead-source log entry."""
+
+    existing_contact = forms.ModelChoiceField(
+        label='Link an existing CRM contact (optional)',
+        queryset=CrmContact.objects.none(),
+        required=False,
+        empty_label='— Create / review a new contact below —',
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+
+    class Meta:
+        from crm.models import OpenHouseLog
+
+        model = OpenHouseLog
+        fields = [
+            'event_date', 'file', 'property_address', 'source', 'visitor_name',
+            'email', 'phone', 'notes',
+        ]
+        widgets = {
+            'event_date': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+            'file': forms.Select(attrs={'class': SELECT}),
+            'property_address': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'source': forms.Select(attrs={'class': SELECT}),
+            'visitor_name': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'email': forms.EmailInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'phone': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
+        }
+
+    def __init__(self, *args, agent=None, **kwargs):
+        from crm.models import OpenHouseLog
+        self.agent = agent
+        super().__init__(*args, **kwargs)
+        self.fields['event_date'].initial = timezone.localdate()
+        self.fields['event_date'].required = True
+        self.fields['visitor_name'].required = False
+        if agent is None:
+            self.fields['file'].queryset = OpenHouseLog._meta.get_field('file').related_model.objects.none()
+            self.fields['existing_contact'].queryset = CrmContact.objects.none()
+        else:
+            self.fields['file'].queryset = files_for_user(agent.user).exclude(
+                status__in=['void', 'cancelled'],
+            ).order_by('-created_at', 'file_number')
+            self.fields['existing_contact'].queryset = CrmContact.objects.filter(
+                agent=agent,
+            ).order_by('name', 'pk')
+
+    def clean_existing_contact(self):
+        contact = self.cleaned_data.get('existing_contact')
+        if contact is not None and (self.agent is None or contact.agent_id != self.agent.pk):
+            raise ValidationError('Choose a contact from your own CRM.')
+        return contact
+
+    def clean_file(self):
+        transaction_file = self.cleaned_data.get('file')
+        if transaction_file is not None and self.agent is not None:
+            if not files_for_user(self.agent.user).filter(
+                pk=transaction_file.pk,
+            ).exclude(status__in=['void', 'cancelled']).exists():
+                raise ValidationError('That file is not available to you.')
+        return transaction_file
+
+    def clean(self):
+        cleaned = super().clean()
+        existing = cleaned.get('existing_contact')
+        if not existing and not (cleaned.get('visitor_name') or '').strip() \
+                and not (cleaned.get('email') or '').strip() \
+                and not (cleaned.get('phone') or '').strip():
+            self.add_error(
+                'visitor_name',
+                'Choose an existing CRM contact or enter a visitor name, email or phone.',
+            )
+        if existing and not (cleaned.get('visitor_name') or '').strip():
+            cleaned['visitor_name'] = existing.name
+        if not cleaned.get('property_address') and cleaned.get('file'):
+            cleaned['property_address'] = cleaned['file'].address
+        return cleaned
+
+    def save(self, commit=True):
+        log = super().save(commit=False)
+        log.agent = self.agent
+        log.created_by = getattr(self, 'actor', None)
+        if commit:
+            log.save()
+        return log
+
+
+class CrmLevelCalendarForm(forms.Form):
+    title = forms.CharField(
+        label='Event title', max_length=150,
+        widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+    )
+    event_date = forms.DateField(
+        label='Date', widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+    )
+    start_time = forms.TimeField(
+        label='Time (optional)', required=False,
+        widget=forms.TimeInput(attrs={'class': INPUT, 'type': 'time'}),
+    )
+    description = forms.CharField(
+        label='Notes for the event (optional)', required=False,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
+    )
+
+    def __init__(self, *args, level=None, **kwargs):
+        self.level = level or 'A'
+        super().__init__(*args, **kwargs)
+        self.fields['title'].initial = f'Level {self.level} – Event'
+        self.fields['event_date'].initial = timezone.localdate()

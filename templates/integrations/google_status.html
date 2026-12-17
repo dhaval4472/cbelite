@@ -9,7 +9,7 @@
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Google connection</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Optional. Connect your own Google account to display your calendar read-only and import contacts into your private CRM after you review them.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Optional. Connect your own Google account to display your calendar, import contacts into your private CRM after review, and use explicit confirmed calendar actions when event write access is granted.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'calendar_events' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">calendar_month</span>Calendar</a>
@@ -77,18 +77,18 @@
     <section class="card overflow-hidden">
       <div class="card-head"><h2 class="section-title">What the portal does</h2></div>
       <div class="card-body text-sm text-ink-2 space-y-2">
-        <p><span class="font-semibold text-ink">Calendar:</span> displays your own Google Calendar read-only when you open it. Google manages the calendar and events; the portal does not store event data or create/edit events.</p>
+        <p><span class="font-semibold text-ink">Calendar:</span> displays your own Google Calendar when you open it. Events are only created after you review and confirm an explicit calendar action with the optional Calendar event permission. There is no background sync or automatic editing of existing Google events.</p>
         <p><span class="font-semibold text-ink">Contacts:</span> imports Google Contacts into your private CRM only after you review possible duplicates. Manual values are never overwritten.</p>
         <p><span class="font-semibold text-ink">Login:</span> always uses your portal username and password, never Google.</p>
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head"><h2 class="section-title">Read-only scopes</h2></div>
+      <div class="card-head"><h2 class="section-title">Permissions requested</h2></div>
       <div class="card-body">
         <ul class="text-xs text-ink-2 space-y-1 break-all">
           {% for scope in scopes %}<li>{{ scope }}</li>{% endfor %}
         </ul>
-        <p class="field-hint mt-3">The portal never sends email or changes your Google password or calendar.</p>
+        <p class="field-hint mt-3">Contacts access is read-only. Calendar event write access is the least-privilege scope used only for explicit, confirmed agent actions; existing read-only connections must reconnect to grant it. The portal never sends email or changes your Google password.</p>
       </div>
     </section>
   </div>

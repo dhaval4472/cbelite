@@ -34,7 +34,7 @@
 - Agents can opt into six-month, one-year and yearly home anniversary reminders and configure inactivity reminders. Separate transaction/condition preferences from prospect/lead/contact follow-up preferences. The agent home shows separate client and file follow-up cards, and due/overdue follow-ups also appear as bottom-right toast notifications.
 
 ## Private CRM
-- The `crm` app is private to each agent. `CrmContact` is the private per-agent contact database (separate from shared `contacts.Contact`/file contacts). Every lead, contact and activity query is filtered by `request.user.agent_profile`; enforce this on pages, POSTs, forms, imports, exports and APIs. Hiding a link is not authorization.
+- The `crm` app is private to each agent. `CrmContact` is the private per-agent contact database (separate from shared `contacts.Contact`/file contacts). Contact lifecycle statuses are Database, Lead, Customer, Closed, Cancelled; A–D priority levels are independent of status. Legacy `Lead` records are preserved and flagged where old Active/Pending mapping is ambiguous. Recurring Lead reminders and Open House logs are private to the agent. Every lead, contact, recurrence, open-house and activity query is filtered by `request.user.agent_profile`; enforce this on pages, POSTs, forms, imports, exports and APIs. Hiding a link is not authorization.
 - Administrators may see only aggregate lead counts by status, agent and date range (`crm_admin_summary`). Never expose lead names, private contact details, notes, values or activities to admin CRM pages. A linked primary CRM contact on a deal may show only its name and Buyer/Seller role to the office; never its private notes.
 - Google Contacts imports must go through the review batch (`CrmImportBatch`/`CrmImportRow`): identify duplicates, let the agent choose, and fill blank fields only. Never silently overwrite manual values or run background contact sync.
 - `AuditLog` entries for CRM changes must not contain private lead/contact/activity content. Record status changes and generic "changed" events only.
@@ -42,7 +42,7 @@
 
 ## Google integration
 - Per-agent Google OAuth lives in `integrations`. Refresh/access tokens are Fernet-encrypted at rest and must never be rendered, logged, audited or stored in plaintext.
-- Calendar is display-only: request read-only Calendar scope, fetch events when the agent opens the page and render them without storing local event data. Do not add two-way sync, auto event creation, push webhooks or a conflict queue in this release.
+- Calendar display is read-only by default; limited explicit, user-confirmed calendar actions are allowed (level-folder event, contact reminder, selected file dates) using an optional `.ics` download or least-privilege `calendar.events` write access. Existing read-only connections remain read-only until the agent reconnects and grants the optional event permission. Never auto-create events, notify/invite contacts, add two-way sync, push webhooks, background event changes or a conflict queue.
 - Google Contacts imports are explicit and reviewed: stage rows in `CrmImportBatch`/`CrmImportRow`, identify duplicates, let the agent choose import/merge-blank/skip, and never change a login email or overwrite manual CRM data. Imported contacts are private to the importing agent.
 - The import batch source field is extensible for CSV/Excel/Google Sheets, but those parsers require a separate client-approved scope. Configure OAuth credentials in the environment; never commit them.
 
@@ -74,3 +74,4 @@ Legacy username backfill: `.venv/bin/python manage.py backfill_agent_usernames`.
 - Keep templates escaped; do not use `|safe` on user input. Structured JSON passed to JavaScript belongs in Django's `json_script` output.
 - Workspace document uploads use private storage and permission-checked Django downloads only. Never expose `private_media/` through Nginx or static/media URLs. Do not log private document contents. The E-Signatures demo, signer links and certificates have been removed.
 - Keep changes small, scoped and consistent with the surrounding code. Do not overwrite unrelated user files.
+- Client-document extensions are documented in `CLIENT_DOCUMENTS_IMPLEMENTATION.md`. The reviewable cap-spec engine and strict expanded trust workflow services do not replace existing live financial posting; expanded trust reversal UI is gated by `BusinessConfig.trust_reviewed_workflow_enabled` (default off) pending accountant/lawyer review.

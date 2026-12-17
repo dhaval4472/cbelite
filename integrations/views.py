@@ -138,11 +138,12 @@ def google_callback(request):
     connection.save()
     AuditLog.record(
         request.user, 'Google account connected', 'CalendarConnection', connection.pk,
-        'Google OAuth connected read-only scopes; tokens were encrypted and not recorded.',
+        'Google OAuth connected; tokens were encrypted and not recorded. Optional Calendar event writes are used only after explicit agent confirmation.',
     )
     messages.success(
         request,
-        'Google is connected. You can view your own calendar and review a Google Contacts import.',
+        'Google is connected. You can view your own calendar, review Google Contacts imports, '
+        'and opt in to explicit calendar actions when event write access is granted.',
     )
     return redirect('google_status')
 

@@ -5,29 +5,106 @@
 {% block content %}
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
+    <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM pipeline</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private leads and activities for {{ agent.full_name }}. Other agents and administrators cannot open this list.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Private contacts, reminders and legacy leads for {{ agent.full_name }}. Other agents and administrators cannot open this list.</p>
   </div>
   <div class="flex flex-wrap gap-2">
-    <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">contacts</span>Contacts ({{ contact_count }})</a>
-    <a href="{% url 'crm_activity_add' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">event_note</span>Add Activity</a>
-    <a href="{% url 'crm_lead_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">person_add</span>Add Lead</a>
+    <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
+    <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">contacts</span>Contacts ({{ contact_count }})</a>
+    <a href="{% url 'crm_contact_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">person_add</span>Add Contact</a>
   </div>
 </header>
 
-<section class="grid grid-cols-2 xl:grid-cols-5 gap-3 mb-6" aria-label="Lead counts by status">
-  <a href="{% url 'crm_lead_list' %}?status=active" class="card p-4 hover:border-accent/40 transition-colors"><p class="text-xs text-ink-2">Active</p><p class="num text-3xl font-semibold mt-2">{{ counts.active }}</p></a>
-  <a href="{% url 'crm_lead_list' %}?status=pending" class="card p-4 hover:border-accent/40 transition-colors"><p class="text-xs text-ink-2">Pending</p><p class="num text-3xl font-semibold mt-2">{{ counts.pending }}</p></a>
-  <a href="{% url 'crm_lead_list' %}?status=closed" class="card p-4 hover:border-accent/40 transition-colors"><p class="text-xs text-ink-2">Closed</p><p class="num text-3xl font-semibold mt-2">{{ counts.closed }}</p></a>
-  <a href="{% url 'crm_lead_list' %}?status=cancelled" class="card p-4 hover:border-accent/40 transition-colors"><p class="text-xs text-ink-2">Cancelled</p><p class="num text-3xl font-semibold mt-2">{{ counts.cancelled }}</p></a>
-  <div class="card p-4 col-span-2 xl:col-span-1"><p class="text-xs text-ink-2">Open pipeline value</p><p class="num text-2xl font-semibold mt-2">{{ pipeline_value|cad_amount }}</p></div>
+<section class="grid grid-cols-2 xl:grid-cols-5 gap-3 mb-5" aria-label="Contact lifecycle">
+  {% for value, label in lifecycle_counts.items %}
+    <a href="{% url 'crm_contact_list' %}?classification={{ value }}" class="card p-4 hover:border-accent/40 transition-colors">
+      <p class="text-xs text-ink-2">{{ label }}</p><p class="num text-3xl font-semibold mt-2">{{ lifecycle_counts|get_item:value }}</p>
+    </a>
+  {% endfor %}
+</section>
+
+<section class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5" aria-label="Priority level folders">
+  {% for level, count in level_counts.items %}
+    <a href="{% url 'crm_contact_list' %}?level={{ level }}" class="card p-4 hover:border-accent/40 transition-colors flex items-center justify-between gap-3">
+      <div><p class="text-xs text-ink-2">Level {{ level }}</p><p class="num text-2xl font-semibold mt-1">{{ count }}</p></div>
+      <span class="material-symbols-outlined text-[20px] text-ink-3" aria-hidden="true">folder_open</span>
+    </a>
+  {% endfor %}
+</section>
+
+<section class="card overflow-hidden mb-5" id="reminder-box" aria-label="Contact reminders">
+  <div class="card-head">
+    <div><h2 class="section-title">Reminder box — current &amp; next 7 days</h2><p class="section-hint">Database and Lead reminders use distinct labels and colours. Birthdays and anniversaries are included in customer reminders. Actions update the contact record safely.</p></div>
+    <div class="flex flex-wrap gap-2">
+      <span class="badge reminder-database">Database · {{ reminder_box.database_count }}</span>
+      <span class="badge reminder-lead">Lead · {{ reminder_box.lead_count }}</span>
+    </div>
+  </div>
+  <div class="card-body grid lg:grid-cols-2 gap-5">
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wide text-rose-700 mb-2">Current / overdue ({{ reminder_box.current_count }})</p>
+      {% if reminder_box.current %}
+        <ul class="divide-y divide-line">
+          {% for item in reminder_box.current %}
+            <li class="py-3 first:pt-0 last:pb-0 rounded-lg px-2 {{ item.reminder_css }}" data-reminder-group="{{ item.reminder_group }}">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="badge {{ item.reminder_css }}">{{ item.reminder_group_label }}</span>
+                <span class="badge badge-neutral">{{ item.kind_label }}</span>
+                {% if item.overdue %}<span class="text-[11px] font-semibold text-rose-700">Overdue</span>{% endif %}
+                <span class="num text-[11px] text-ink-3">{{ item.due_date|date:'M j, Y' }}</span>
+              </div>
+              <p class="text-sm font-semibold mt-1">{{ item.title }}</p>
+              {% if item.detail %}<p class="text-xs text-ink-2">{{ item.detail }}</p>{% endif %}
+              <div class="flex flex-wrap items-center gap-2 mt-2">
+                <a href="{{ item.url }}" class="btn btn-secondary btn-sm">Open contact</a>
+                {% if item.kind == 'lead_recurrence' %}
+                  <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="completed"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-primary btn-sm">Completed</button></form>
+                  <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="passed"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-secondary btn-sm">Pass for later</button></form>
+                  <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="opt_out"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-secondary btn-sm text-rose-700">Opt out</button></form>
+                {% endif %}
+                {% if item.can_calendar %}<a href="{{ item.calendar_url }}" class="btn btn-ghost btn-sm">Add to calendar (optional)</a>{% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}<p class="field-hint">No current or overdue reminders.</p>{% endif %}
+    </div>
+    <div class="border-t lg:border-t-0 lg:border-l border-line pt-4 lg:pt-0 lg:pl-5">
+      <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Upcoming — next 7 days ({{ reminder_box.upcoming_count }})</p>
+      {% if reminder_box.upcoming %}
+        <ul class="divide-y divide-line">
+          {% for item in reminder_box.upcoming %}
+            <li class="py-3 first:pt-0 last:pb-0 rounded-lg px-2 {{ item.reminder_css }}" data-reminder-group="{{ item.reminder_group }}">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="badge {{ item.reminder_css }}">{{ item.reminder_group_label }}</span>
+                <span class="badge badge-neutral">{{ item.kind_label }}</span>
+                <span class="num text-[11px] text-ink-3">{{ item.due_date|date:'M j, Y' }}</span>
+              </div>
+              <p class="text-sm font-semibold mt-1">{{ item.title }}</p>
+              {% if item.detail %}<p class="text-xs text-ink-2">{{ item.detail }}</p>{% endif %}
+              <div class="flex flex-wrap items-center gap-2 mt-2">
+                <a href="{{ item.url }}" class="btn btn-secondary btn-sm">Open contact</a>
+                {% if item.kind == 'lead_recurrence' %}
+                  <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="completed"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-primary btn-sm">Completed</button></form>
+                  <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="passed"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-secondary btn-sm">Pass for later</button></form>
+                  <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="opt_out"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-secondary btn-sm text-rose-700">Opt out</button></form>
+                {% endif %}
+                {% if item.can_calendar %}<a href="{{ item.calendar_url }}" class="btn btn-ghost btn-sm">Add to calendar (optional)</a>{% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}<p class="field-hint">No reminders in the next seven days.</p>{% endif %}
+    </div>
+  </div>
 </section>
 
 <div class="grid lg:grid-cols-3 gap-5 mb-5">
   <section class="card overflow-hidden lg:col-span-2">
     <div class="card-head">
-      <div><h2 class="section-title">Overdue &amp; upcoming activities</h2><p class="section-hint">Follow-ups due today or in the next seven days, plus anything overdue.</p></div>
-      <a href="{% url 'crm_lead_list' %}" class="text-xs font-semibold text-accent hover:underline">All leads</a>
+      <div><h2 class="section-title">Overdue &amp; upcoming scheduled activities</h2><p class="section-hint">Follow-ups with due dates remain available for future tasks and reminders. Next 7 days plus overdue.</p></div>
+      <a href="{% url 'crm_lead_list' %}" class="text-xs font-semibold text-accent hover:underline">Legacy leads</a>
     </div>
     <div class="card-body space-y-4">
       <div>
@@ -38,7 +115,7 @@
               <li class="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
                 <div class="min-w-0">
                   <p class="text-sm font-semibold">{{ activity.subject }}</p>
-                  <p class="text-xs text-ink-2">{{ activity.get_kind_display }} · due {{ activity.due_date|date:'M j, Y' }}{% if activity.lead %} · <a class="text-accent hover:underline" href="{% url 'crm_lead_detail' pk=activity.lead.pk %}">{{ activity.lead.name }}</a>{% endif %}</p>
+                  <p class="text-xs text-ink-2">{{ activity.get_kind_display }} · due {{ activity.due_date|date:'M j, Y' }}{% if activity.crm_contact %} · {{ activity.crm_contact.name }}{% endif %}{% if activity.lead %} · <a class="text-accent hover:underline" href="{% url 'crm_lead_detail' pk=activity.lead.pk %}">{{ activity.lead.name }}</a>{% endif %}</p>
                 </div>
                 <button type="submit" form="activity-complete-{{ activity.pk }}" class="btn btn-secondary btn-sm shrink-0">Complete</button>
               </li>
@@ -54,7 +131,7 @@
               <li class="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
                 <div class="min-w-0">
                   <p class="text-sm font-semibold">{{ activity.subject }}</p>
-                  <p class="text-xs text-ink-2">{{ activity.get_kind_display }} · due {{ activity.due_date|date:'M j, Y' }}{% if activity.lead %} · <a class="text-accent hover:underline" href="{% url 'crm_lead_detail' pk=activity.lead.pk %}">{{ activity.lead.name }}</a>{% endif %}</p>
+                  <p class="text-xs text-ink-2">{{ activity.get_kind_display }} · due {{ activity.due_date|date:'M j, Y' }}{% if activity.crm_contact %} · {{ activity.crm_contact.name }}{% endif %}{% if activity.lead %} · <a class="text-accent hover:underline" href="{% url 'crm_lead_detail' pk=activity.lead.pk %}">{{ activity.lead.name }}</a>{% endif %}</p>
                 </div>
                 <div class="flex gap-2 shrink-0">
                   <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="btn btn-secondary btn-sm">Edit</a>
@@ -68,28 +145,53 @@
     </div>
   </section>
 
-  <section class="card overflow-hidden">
-    <div class="card-head"><div><h2 class="section-title">Recent leads</h2><p class="section-hint">Most recently updated first.</p></div></div>
-    <div class="card-body space-y-3">
-      {% for lead in recent_leads %}
-        <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="block border border-line rounded-md p-3 hover:border-accent transition-colors">
-          <div class="flex items-start justify-between gap-2">
+  <div class="space-y-5">
+    <section class="card overflow-hidden">
+      <div class="card-head"><div><h2 class="section-title">Recent contacts</h2><p class="section-hint">Open a profile to log an activity or set follow-up.</p></div></div>
+      <div class="card-body space-y-3">
+        {% for contact in recent_contacts %}
+          <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="block border border-line rounded-md p-3 hover:border-accent transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <p class="text-sm font-semibold">{{ contact.name }}</p>
+              <span class="badge {{ contact.status_badge_class }} shrink-0">{{ contact.get_classification_display }}</span>
+            </div>
+            <p class="text-xs text-ink-2 mt-1">{% if contact.database_level %}Level {{ contact.database_level }} · {% endif %}{{ contact.display_source }}</p>
+            {% if contact.next_follow_up_date %}<p class="text-xs text-ink-3 mt-1">Next follow-up {{ contact.next_follow_up_date|date:'M j, Y' }}</p>{% endif %}
+          </a>
+        {% empty %}
+          <p class="text-sm text-ink-2">No contacts yet. Use Add Contact to start your private CRM.</p>
+        {% endfor %}
+      </div>
+    </section>
+    <section class="card overflow-hidden">
+      <div class="card-head"><div><h2 class="section-title">Legacy lead pipeline</h2><p class="section-hint">Existing Lead records are preserved; their statuses are separate from contact lifecycle.</p></div></div>
+      <div class="card-body space-y-2">
+        <div class="grid grid-cols-2 gap-2">
+          {% for value, label in counts.items %}
+            <a href="{% url 'crm_lead_list' %}?status={{ value }}" class="rounded-lg border border-line p-3 hover:border-accent/40"><p class="text-xs text-ink-2">{{ label }}</p><p class="num text-xl font-semibold">{{ counts|get_item:value }}</p></a>
+          {% endfor %}
+        </div>
+        <p class="text-xs text-ink-2 mt-2">Open pipeline value: <span class="num font-semibold">{{ pipeline_value|cad_amount }}</span></p>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <a href="{% url 'crm_activity_add' %}" class="btn btn-secondary btn-sm">Schedule activity</a>
+          <a href="{% url 'crm_lead_add' %}" class="btn btn-secondary btn-sm">Add legacy lead</a>
+        </div>
+        {% for lead in recent_leads|slice:':5' %}
+          <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="block border border-line rounded-md p-2.5 hover:border-accent transition-colors">
             <p class="text-sm font-semibold">{{ lead.name }}</p>
-            <span class="badge {{ lead.status_badge_class }} shrink-0">{{ lead.get_status_display }}</span>
-          </div>
-          <p class="text-xs text-ink-2 mt-1">{{ lead.get_source_display }}{% if lead.company %} · {{ lead.company }}{% endif %}</p>
-          {% if lead.next_action_date %}<p class="text-xs text-ink-3 mt-1">Next: {{ lead.next_action|default:'Follow up' }} · {{ lead.next_action_date|date:'M j' }}</p>{% endif %}
-        </a>
-      {% empty %}
-        <p class="text-sm text-ink-2">No leads yet. Add your first lead to start a private pipeline.</p>
-      {% endfor %}
-    </div>
-  </section>
+            <p class="text-xs text-ink-2">{{ lead.get_status_display }} · {{ lead.get_source_display }}{% if lead.lifecycle_mapping_flagged %} · mapping review needed{% endif %}</p>
+          </a>
+        {% empty %}
+          <p class="field-hint">No legacy leads yet.</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
 </div>
 
 <div class="notice notice-info">
   <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
-  <span>CRM records are private to you. Administrators receive aggregate counts by status and agent only, never your lead names, contacts, notes or activities. Audit entries record status changes without copying private content.</span>
+  <span>CRM records are private to you. Administrators receive aggregate counts by status and agent only, never your contact names, notes, activities or referral details. Audit entries record status changes without copying private content.</span>
 </div>
 
 {% for activity in overdue %}<form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}</form>{% endfor %}

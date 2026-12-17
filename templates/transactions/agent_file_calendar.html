@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% block title %}Add file dates to calendar — {{ file.file_number }}{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'agent_files' %}">My Files</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'agent_file_detail' pk=file.pk %}"><span class="num">{{ file.file_number }}</span></a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Calendar dates</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-3xl mx-auto">
+  <header class="mb-6">
+    <p class="dashboard-eyebrow">Optional calendar action</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Add file dates to your calendar</h1>
+    <p class="text-sm text-ink-2 mt-1.5">{{ file.address }} · <span class="num">{{ file.file_number }}</span>. Review the title, date and file before confirming. Nothing is sent to clients or other people.</p>
+  </header>
+  {% if not events %}
+    <div class="notice notice-info mb-5"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>No possession or condition dates are entered on this file yet.</span></div>
+  {% else %}
+  <form method="post" class="space-y-5">
+    {% csrf_token %}
+    <input type="hidden" name="confirmed" value="1">
+    <section class="card overflow-hidden">
+      <div class="card-head"><div><h2 class="section-title">Select dates for your calendar</h2><p class="section-hint">Each item shows the event date, event title and relevant file before confirmation.</p></div></div>
+      <div class="card-body space-y-3">
+        {% for event in events %}
+          <label class="flex items-start gap-3 rounded-xl border border-line p-4 cursor-pointer has-[:checked]:border-accent has-[:checked]:bg-accent-soft/30">
+            <input type="checkbox" name="event_key" value="{{ event.source_key }}" class="mt-1 accent-accent" {% if event.source_key in selected_keys %}checked{% endif %}>
+            <span class="min-w-0">
+              <span class="block text-sm font-semibold">{{ event.title }}</span>
+              <span class="block text-xs text-ink-2 mt-1"><span class="num font-semibold">{{ event.event_date|date:'M j, Y' }}</span> · {{ event.kind_label }} · File {{ file.file_number }} — {{ file.address }}</span>
+            </span>
+          </label>
+        {% endfor %}
+      </div>
+    </section>
+    {% if not write_available %}
+      <div class="notice notice-info"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ write_reason }}</span></div>
+    {% endif %}
+    <div class="card p-5 flex flex-wrap items-center justify-between gap-3">
+      <a href="{% url 'agent_file_detail' pk=file.pk %}" class="btn btn-secondary">Cancel</a>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" name="action" value="ics" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>Download calendar file (.ics)</button>
+        {% if write_available %}
+          <button type="submit" name="action" value="google" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">event_available</span>Add to Google Calendar</button>
+        {% endif %}
+      </div>
+    </div>
+    <p class="field-hint">Repeated confirmation of the same date is prevented. If a date is later changed or removed in the portal, existing Google events are not changed automatically.</p>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
