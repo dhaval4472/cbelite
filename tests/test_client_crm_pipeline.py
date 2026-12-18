@@ -25,65 +25,62 @@ class CrmPipelineStatusTests(TestCase):
         )
         self.client.force_login(self.agent.user)
 
-    def test_stage_and_pipeline_stay_independent_and_sync_only_when_closed(self):
-        # Changing only the relationship stage keeps an Active/Pending pipeline.
-        response = self.client.post(
-            f'/crm/contacts/{self.contact.pk}/status/', {'classification': 'customer'},
-        )
-        self.assertEqual(response.status_code, 302)
-        self.contact.refresh_from_db()
-        self.assertEqual(self.contact.classification, 'customer')
-        self.assertEqual(self.contact.pipeline_status, 'active')
-        self.assertEqual(self.contact.database_level, 'B')
-        self.assertEqual(self.contact.role_tags, ['customer'])
+    def test_one_crm_status_drives_lifecycle_and_syncs_closed_cancelled(self):
+        # The same person record moves Contact -> Lead -> Customer with one status.
+        contact_pk = self.contact.pk
+        for status in ('database', 'lead', 'customer'):
+            response = self.client.post(
+                f'/crm/contacts/{contact_pk}/status/', {'classification': status},
+                follow=True,
+            )
+            self.assertContains(response, 'CRM Status:')
+            self.assertNotContains(response, 'Pipeline:')
+            self.contact.refresh_from_db()
+            self.assertEqual(self.contact.pk, contact_pk)
+            self.assertEqual(self.contact.classification, status)
+            self.assertEqual(self.contact.pipeline_status, 'active')
+            self.assertEqual(self.contact.database_level, 'B')
+            self.assertEqual(self.contact.role_tags, ['customer'])
+            self.assertEqual(self.contact.notes, 'PRIVATE CRM NOTE')
 
-        # Changing only the pipeline status leaves Customer in place.
+        # Closing/cancelling through CRM Status keeps the internal legacy pipeline synced.
         self.client.post(
-            f'/crm/contacts/{self.contact.pk}/status/', {'pipeline_status': 'pending'},
-        )
-        self.contact.refresh_from_db()
-        self.assertEqual(self.contact.classification, 'customer')
-        self.assertEqual(self.contact.pipeline_status, 'pending')
-
-        # Closing either field closes both.
-        self.client.post(
-            f'/crm/contacts/{self.contact.pk}/status/', {'classification': 'closed'},
+            f'/crm/contacts/{contact_pk}/status/', {'classification': 'closed'},
         )
         self.contact.refresh_from_db()
         self.assertEqual((self.contact.classification, self.contact.pipeline_status),
                          ('closed', 'closed'))
-
-        # Reopening through the pipeline moves the relationship stage to Customer.
+        # Reopening through the unified CRM Status reopens the person as Customer.
         self.client.post(
-            f'/crm/contacts/{self.contact.pk}/status/', {'pipeline_status': 'active'},
+            f'/crm/contacts/{contact_pk}/status/', {'classification': 'customer'},
         )
         self.contact.refresh_from_db()
         self.assertEqual((self.contact.classification, self.contact.pipeline_status),
                          ('customer', 'active'))
-
-        # Cancelling either field cancels both, and changing stage away reopens.
         self.client.post(
-            f'/crm/contacts/{self.contact.pk}/status/', {'pipeline_status': 'cancelled'},
+            f'/crm/contacts/{contact_pk}/status/', {'classification': 'cancelled'},
         )
         self.contact.refresh_from_db()
         self.assertEqual((self.contact.classification, self.contact.pipeline_status),
                          ('cancelled', 'cancelled'))
         self.client.post(
-            f'/crm/contacts/{self.contact.pk}/status/', {'classification': 'database'},
+            f'/crm/contacts/{contact_pk}/status/', {'classification': 'database'},
         )
         self.contact.refresh_from_db()
         self.assertEqual((self.contact.classification, self.contact.pipeline_status),
                          ('database', 'active'))
+        self.assertEqual(self.contact.database_level, 'B')
 
         # No duplicate contact is created by status changes.
         self.assertEqual(CrmContact.objects.filter(agent=self.agent).count(), 1)
         audits = AuditLog.objects.filter(
-            action='CRM contact status changed', object_id=str(self.contact.pk),
+            action='CRM contact status changed', object_id=str(contact_pk),
         )
-        self.assertGreaterEqual(audits.count(), 5)
+        self.assertGreaterEqual(audits.count(), 7)
         for audit in audits:
             self.assertNotIn('PRIVATE CRM NOTE', audit.summary)
             self.assertNotIn('Alice Buyer', audit.summary)
+            self.assertNotIn('Pipeline:', audit.summary)
 
     def test_agent_has_single_crm_sidebar_entry_and_legacy_leads_stay_accessible(self):
         legacy = Lead.objects.create(
@@ -99,7 +96,9 @@ class CrmPipelineStatusTests(TestCase):
         # Contact-first actions/navigation and search/filter access remain clear.
         self.assertContains(home, 'Add Contact')
         self.assertContains(home, 'Search contacts')
-        self.assertContains(home, '/crm/contacts/?pipeline=active')
+        self.assertContains(home, 'CRM Status')
+        self.assertContains(home, '/crm/contacts/?classification=lead')
+        self.assertNotContains(home, '?pipeline=')
         # Previous leads remain accessible without a second CRM workflow.
         self.assertNotContains(home, 'Legacy lead pipeline')
         self.assertNotContains(home, 'Add legacy lead')
@@ -131,22 +130,45 @@ class CrmPipelineStatusTests(TestCase):
         self.assertEqual(other_client.get(f'/crm/leads/{legacy.pk}/').status_code, 404)
         self.assertEqual(other_client.get(f'/crm/contacts/{self.contact.pk}/').status_code, 404)
 
-    def test_contact_edit_form_also_synchronizes_stage_and_pipeline(self):
+    def test_contact_edit_form_uses_one_status_and_preserves_historical_pipeline(self):
+        # Simulate an existing historical Pending value that has no invented mapping.
+        CrmContact.objects.filter(pk=self.contact.pk).update(pipeline_status='pending')
         payload = {
             'name': 'Alice Buyer', 'email': 'alice@example.ca', 'phone': '204-555-0111',
             'address': '', 'birthday': '', 'house_anniversary': '',
             'marriage_anniversary': '', 'classification': 'customer',
-            'pipeline_status': 'cancelled', 'database_level': 'B',
-            'source': 'personal', 'referred_by': '',
+            'database_level': 'B', 'source': 'personal', 'referred_by': '',
             'last_contacted_at': '', 'next_follow_up_date': '', 'notes': '',
         }
         response = self.client.post(f'/crm/contacts/{self.contact.pk}/edit/', payload)
         self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/')
         self.contact.refresh_from_db()
+        # Saving the unified CRM Status must not map/overwrite historical Pending.
+        self.assertEqual((self.contact.classification, self.contact.pipeline_status),
+                         ('customer', 'pending'))
+        self.assertEqual(self.contact.database_level, 'B')
+
+        response = self.client.post(
+            f'/crm/contacts/{self.contact.pk}/edit/',
+            {**payload, 'classification': 'cancelled'},
+        )
+        self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/')
+        self.contact.refresh_from_db()
         self.assertEqual((self.contact.classification, self.contact.pipeline_status),
                          ('cancelled', 'cancelled'))
+        self.assertEqual(self.contact.database_level, 'B')
 
-    def test_dashboard_and_list_share_counts_and_active_count_does_not_double_count_leads(self):
+        response = self.client.post(
+            f'/crm/contacts/{self.contact.pk}/edit/',
+            {**payload, 'classification': 'customer'},
+        )
+        self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/')
+        self.contact.refresh_from_db()
+        self.assertEqual((self.contact.classification, self.contact.pipeline_status),
+                         ('customer', 'active'))
+        self.assertEqual(self.contact.database_level, 'B')
+
+    def test_dashboard_and_list_share_crm_status_counts_without_double_counting_leads(self):
         CrmContact.objects.create(
             agent=self.agent, name='Bob Database', classification='database',
             database_level='A', pipeline_status='active',
@@ -171,24 +193,24 @@ class CrmPipelineStatusTests(TestCase):
 
         home = self.client.get('/crm/')
         self.assertEqual(home.status_code, 200)
-        self.assertEqual(home.context['active_contact_count'], 2)
-        self.assertEqual(home.context['pipeline_counts']['active'], 2)
-        self.assertEqual(home.context['pipeline_counts']['pending'], 1)
-        self.assertEqual(home.context['pipeline_counts']['closed'], 1)
         self.assertEqual(home.context['contact_total_count'], 4)
-        self.assertContains(home, 'Relationship Stage')
-        self.assertContains(home, 'Pipeline Status')
+        self.assertEqual(home.context['lifecycle_counts'], {
+            'database': 1, 'lead': 2, 'customer': 0, 'closed': 1, 'cancelled': 0,
+        })
+        self.assertEqual(home.context['level_counts']['A'], 1)
+        self.assertEqual(home.context['level_counts']['B'], 1)
+        self.assertContains(home, 'CRM Status')
         self.assertContains(home, 'A–D Labels')
+        self.assertNotContains(home, 'My CRM pipeline')
+        self.assertNotContains(home, 'Relationship Stage')
+        self.assertNotContains(home, 'Pipeline Status')
+        self.assertNotContains(home, 'aria-label="Pipeline')
         self.assertContains(home, 'aria-label="All Contacts: 4 contacts"')
         self.assertContains(home, 'aria-label="Contact: 1 contact"')
         self.assertContains(home, 'aria-label="Lead: 2 contacts"')
         self.assertContains(home, 'aria-label="Customer: 0 contacts"')
         self.assertContains(home, 'aria-label="Closed: 1 contact"')
         self.assertContains(home, 'aria-label="Cancelled: 0 contacts"')
-        self.assertContains(home, 'aria-label="Pipeline Active: 2 contacts"')
-        self.assertContains(home, 'aria-label="Pipeline Pending: 1 contact"')
-        self.assertContains(home, 'aria-label="Pipeline Closed: 1 contact"')
-        self.assertContains(home, 'aria-label="Pipeline Cancelled: 0 contacts"')
         self.assertContains(home, 'aria-label="Label A: 1 contact"')
         self.assertContains(home, 'aria-label="Label B: 1 contact"')
         self.assertContains(home, 'aria-label="Label C: 0 contacts"')
@@ -196,10 +218,6 @@ class CrmPipelineStatusTests(TestCase):
         self.assertNotContains(home, 'Active Contacts')
         self.assertNotContains(home, 'CRM contacts, not legacy leads')
         for filter_url in (
-            '/crm/contacts/?pipeline=active',
-            '/crm/contacts/?pipeline=pending',
-            '/crm/contacts/?pipeline=closed',
-            '/crm/contacts/?pipeline=cancelled',
             '/crm/contacts/?classification=database',
             '/crm/contacts/?classification=lead',
             '/crm/contacts/?classification=customer',
@@ -211,22 +229,24 @@ class CrmPipelineStatusTests(TestCase):
             '/crm/contacts/?level=D',
         ):
             self.assertContains(home, f'href="{filter_url}"')
+        self.assertNotContains(home, '?pipeline=')
         self.assertNotContains(home, 'Other Agent Secret')
 
-        listing = self.client.get('/crm/contacts/?pipeline=active')
-        self.assertEqual(listing.context['active_contact_count'], 2)
-        self.assertContains(listing, 'Alice Buyer')
-        self.assertContains(listing, 'Bob Database')
-        self.assertNotContains(listing, 'Cara Pending')
-        self.assertNotContains(listing, 'Other Agent Secret')
-        self.assertNotContains(listing, 'PRIVATE CRM NOTE')
         lead_listing = self.client.get('/crm/contacts/?classification=lead')
         self.assertContains(lead_listing, 'Alice Buyer')
         self.assertContains(lead_listing, 'Cara Pending')
         self.assertNotContains(lead_listing, 'Bob Database')
         self.assertNotContains(lead_listing, 'Dan Closed')
+        self.assertNotContains(lead_listing, 'Other Agent Secret')
+        self.assertNotContains(lead_listing, 'PRIVATE CRM NOTE')
+        self.assertNotContains(lead_listing, 'name="pipeline"')
+        self.assertEqual(lead_listing.context['filtered_contact_count'], 2)
+        # Internal historical Pending value is preserved and not displayed as a second status.
+        cara = CrmContact.objects.get(name='Cara Pending')
+        self.assertEqual(cara.pipeline_status, 'pending')
+        self.assertEqual(cara.get_classification_display(), 'Lead')
 
-        # The active count uses CRM contacts only; the legacy lead is preserved.
+        # The internal counts remain CRM-contact only; the legacy lead is preserved.
         self.assertEqual(active_contact_count(self.agent), 2)
         self.assertEqual(CrmContact.objects.filter(agent=self.agent).count(), 4)
         self.assertEqual(Lead.objects.filter(agent=self.agent).count(), 1)
@@ -242,7 +262,7 @@ class CrmPipelineStatusTests(TestCase):
         )
         self.assertEqual(self.client.get(f'/crm/contacts/{other_contact.pk}/').status_code, 404)
         self.assertEqual(self.client.post(
-            f'/crm/contacts/{other_contact.pk}/status/', {'pipeline_status': 'closed'},
+            f'/crm/contacts/{other_contact.pk}/status/', {'classification': 'closed'},
         ).status_code, 404)
         self.assertEqual(self.client.post(
             f'/crm/contacts/{other_contact.pk}/activity/',
@@ -250,6 +270,7 @@ class CrmPipelineStatusTests(TestCase):
              'completed_on': timezone.localdate().isoformat()},
         ).status_code, 404)
         other_contact.refresh_from_db()
+        self.assertEqual(other_contact.classification, 'lead')
         self.assertEqual(other_contact.pipeline_status, 'active')
         self.assertFalse(CrmActivity.objects.filter(crm_contact=other_contact).exists())
 

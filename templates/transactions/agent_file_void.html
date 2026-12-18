@@ -19,11 +19,11 @@
     <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
     <div>
       {% if linked_is_customer %}
-        <p class="font-semibold">Linked Customer: {{ linked_contact.name }}</p>
-        <p class="mt-1 text-xs">Voiding this draft ends the Customer stage. The same person continues as the ongoing stage you choose below (required); their A–D label, notes, activities, referrals and other linked files will stay unchanged.</p>
+        <p class="font-semibold">Linked Customer: {{ linked_contact.name }} (CRM Status: {{ linked_contact.get_classification_display }})</p>
+        <p class="mt-1 text-xs">Voiding this draft ends the Customer CRM Status. The same person continues as the Contact or Lead you choose below (required); their A–D label, notes, activities, referrals and other linked files will stay unchanged.</p>
       {% elif linked_contact %}
-        <p class="font-semibold">Linked CRM person: {{ linked_contact.name }} ({{ linked_contact.get_classification_display }})</p>
-        <p class="mt-1 text-xs">This file is not linked to a Customer-stage person, so voiding it will not change the linked person’s stage or any of their data.</p>
+        <p class="font-semibold">Linked CRM person: {{ linked_contact.name }} (CRM Status: {{ linked_contact.get_classification_display }})</p>
+        <p class="mt-1 text-xs">This file is linked to a person whose CRM Status is not Customer, so voiding it will not change the linked person’s CRM Status or any of their data.</p>
       {% else %}
         <p class="font-semibold">No linked CRM contact</p>
         <p class="mt-1 text-xs">No linked person record will be changed. The file will remain available in Voided Files.</p>

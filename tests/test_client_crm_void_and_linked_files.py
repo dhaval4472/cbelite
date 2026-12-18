@@ -25,7 +25,6 @@ def contact_form_payload(contact, **extra):
             contact.marriage_anniversary.isoformat() if contact.marriage_anniversary else ''
         ),
         'classification': contact.classification,
-        'pipeline_status': contact.pipeline_status,
         'database_level': contact.database_level or '',
         'source': contact.source or 'personal',
         'referred_by': contact.referred_by_id or '',

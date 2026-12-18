@@ -14,14 +14,14 @@
   <header class="mb-6">
     <p class="dashboard-eyebrow">Private CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Void {{ contact.name }}</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Stage: <span class="font-semibold text-ink">{{ contact.get_classification_display }}</span></p>
+    <p class="text-sm text-ink-2 mt-1.5">CRM Status: <span class="font-semibold text-ink">{{ contact.get_classification_display }}</span></p>
   </header>
   {% include 'components/error_summary.html' with form=form %}
   <div class="notice notice-warn mb-5" role="note">
     <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
     <div>
       {% if requires_choice %}
-        <p class="font-semibold">Ongoing person record (required)</p>
+        <p class="font-semibold">Ongoing CRM Status (required)</p>
         <p class="mt-1 text-xs">Choose Contact or Lead. History, A–D label, notes, referrals and linked files stay unchanged.</p>
       {% else %}
         <p class="font-semibold">Void this Contact</p>

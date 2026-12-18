@@ -56,10 +56,10 @@ class FileStatusReasonForm(forms.Form):
 
 
 class AgentFileVoidForm(forms.Form):
-    """Agent draft-file Void confirmation with linked-Customer stage choice."""
+    """Agent draft-file Void confirmation with linked-Customer CRM Status choice."""
 
     resulting_stage = forms.ChoiceField(
-        label='Ongoing linked person record',
+        label='Ongoing CRM Status',
         required=False,
         choices=[
             ('', 'Choose Contact or Lead'),
@@ -67,9 +67,9 @@ class AgentFileVoidForm(forms.Form):
             ('lead', 'Lead'),
         ],
         help_text=(
-            'Required when the linked person is a Customer: choose whether the same '
-            'person continues as a Contact or a Lead. Their A–D label, notes, activities, '
-            'referrals and linked files stay unchanged.'
+            'Required when the linked person has CRM Status Customer: choose whether '
+            'the same person continues as a Contact or a Lead. Their A–D label, '
+            'notes, activities, referrals and linked files stay unchanged.'
         ),
         error_messages={
             'required': 'Choose whether the ongoing linked person should become a Contact or a Lead.',
@@ -535,8 +535,7 @@ class AgentDraftFileForm(TransactionFileForm):
             if contact.voided_at is not None:
                 return f'{base} — Void Contact (existing link only)'
             return (
-                f'{base} — {contact.get_classification_display()}/'
-                f'{contact.get_pipeline_status_display()}'
+                f'{base} — CRM Status: {contact.get_classification_display()}'
                 + (f' — Label {contact.database_level}' if contact.database_level else '')
             )
 

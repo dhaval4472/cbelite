@@ -340,10 +340,13 @@ def resolve_contact_status(previous_stage, previous_pipeline, chosen_stage,
 
 def set_contact_status(contact, new_status=None, actor=None, *, reason='',
                        pipeline_status=None):
-    """Change relationship stage and/or pipeline status without touching files/leads.
+    """Change the single agent CRM Status without touching files/leads.
 
-    Returns (changed, previous_stage, previous_pipeline). Audit entries contain
-    status labels only, never contact names, notes or other private content.
+    The stored ``classification`` value is the one user-facing CRM Status.
+    ``pipeline_status`` remains accepted for internal/legacy compatibility and
+    keeps Closed/Cancelled synchronized, while historical Active/Pending values
+    are preserved without an invented mapping. Audit entries contain status
+    labels only, never contact names, notes or other private content.
     """
     stage_values = {value for value, _ in CrmContact._meta.get_field('classification').choices}
     pipeline_values = {value for value, _ in PIPELINE_STATUS_CHOICES}
@@ -368,12 +371,13 @@ def set_contact_status(contact, new_status=None, actor=None, *, reason='',
             ContactRecurrenceRule.objects.filter(
                 contact=contact, active=True,
             ).update(active=False, updated_at=timezone.now())
-        # Keep the historical relationship-status wording so existing audit
-        # readers/tests remain compatible, and add the pipeline context.
-        summary = (
-            f'Relationship status changed from {previous_stage} to {target_stage} '
-            f'(pipeline {previous_pipeline} to {target_pipeline})'
-        )
+        # Keep legacy Active/Pending context visible in the audit entry only
+        # when the internal compatibility field actually changes.
+        summary = f'CRM Status changed from {previous_stage} to {target_stage}'
+        if previous_pipeline != target_pipeline:
+            summary += (
+                f' (internal pipeline {previous_pipeline} to {target_pipeline})'
+            )
         if reason:
             summary += f' ({reason})'
         summary += '; private contact content is not recorded.'

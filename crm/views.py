@@ -28,12 +28,11 @@ from crm.models import (
     Lead, OpenHouseLog, ROLE_TAG_CHOICES,
 )
 from crm.services import (
-    active_contact_count, active_contacts, admin_contact_lifecycle_summary,
-    admin_lead_summary, contact_dashboard_counts, contact_level_counts,
-    contact_lifecycle_counts, contact_linked_file_ids, contact_pipeline_counts,
+    active_contacts, admin_contact_lifecycle_summary, admin_lead_summary,
+    contact_dashboard_counts, contact_level_counts, contact_linked_file_ids,
     contact_reminder_box, contact_timeline_activities, delete_voided_crm_contact,
-    find_crm_duplicates, overdue_activities, pipeline_counts, pipeline_value,
-    process_recurrence_action, set_contact_status, update_contact_quick_fields,
+    find_crm_duplicates, overdue_activities, pipeline_counts,
+    process_recurrence_action, update_contact_quick_fields,
     upcoming_activities, void_crm_contact,
 )
 from integrations import google_api, services as google_services
@@ -81,16 +80,14 @@ def crm_home(request):
     dashboard_counts = contact_dashboard_counts(agent)
     context = {
         'agent': agent,
-        'counts': pipeline_counts(agent),
-        'pipeline_value': pipeline_value(agent),
         'overdue': overdue_activities(agent)[:8],
         'upcoming': upcoming_activities(agent)[:8],
         'recent_leads': leads[:8],
         'contact_count': dashboard_counts['total'],
         'contact_total_count': dashboard_counts['total'],
+        # Internal legacy compatibility counts; not rendered in the CRM UI.
         'active_contact_count': dashboard_counts['pipeline']['active'],
         'pipeline_counts': dashboard_counts['pipeline'],
-        'pipeline_choices': CrmContact._meta.get_field('pipeline_status').choices,
         'classification_choices': CrmContact._meta.get_field('classification').choices,
         'recent_contacts': contacts.order_by('-updated_at', '-pk')[:6],
         'lifecycle_counts': dashboard_counts['classification'],
@@ -148,7 +145,7 @@ def lead_create(request):
             request.user, 'CRM lead created', 'CRMLead', lead.pk,
             'Private CRM lead created; lead details are not recorded in the audit log.',
         )
-        messages.success(request, 'Lead added to your private pipeline.')
+        messages.success(request, 'Historical lead added to your private CRM.')
         return redirect('crm_lead_detail', pk=lead.pk)
     return render(request, 'crm/lead_form.html', {
         'form': form, 'title': 'Add Lead', 'agent': agent,
@@ -462,14 +459,13 @@ def contact_list(request):
     agent = _agent_profile(request)
     q = (request.GET.get('q') or '').strip()
     classification = request.GET.get('classification') or request.GET.get('status', '')
-    pipeline = request.GET.get('pipeline', '')
     level = request.GET.get('level', '')
     tag = (request.GET.get('tag') or '').strip()
     sort_options = [
         ('name', 'Name A–Z'),
         ('recent', 'Recently updated'),
         ('follow_up', 'Next follow-up'),
-        ('stage', 'Relationship stage'),
+        ('stage', 'CRM Status'),
     ]
     sort = (request.GET.get('sort') or 'name').strip()
     if sort not in dict(sort_options):
@@ -481,11 +477,8 @@ def contact_list(request):
             | models.Q(phone__icontains=q) | models.Q(address__icontains=q)
         )
     status_choices = CrmContact._meta.get_field('classification').choices
-    pipeline_choices = CrmContact._meta.get_field('pipeline_status').choices
     if classification in dict(status_choices):
         contacts = contacts.filter(classification=classification)
-    if pipeline in dict(pipeline_choices):
-        contacts = contacts.filter(pipeline_status=pipeline)
     if level in {'A', 'B', 'C', 'D'}:
         contacts = contacts.filter(database_level=level)
     if sort == 'recent':
@@ -507,7 +500,6 @@ def contact_list(request):
     write_available, write_reason = google_write_available(request.user)
     dashboard_counts = contact_dashboard_counts(agent)
     lifecycle_counts = dashboard_counts['classification']
-    pipeline_counts_data = dashboard_counts['pipeline']
     level_counts = dashboard_counts['levels']
     level_choices = CrmContact._meta.get_field('database_level').choices
     classification_filter_links = [
@@ -519,16 +511,6 @@ def contact_list(request):
             'url': _contact_list_url(request, classification=value),
         }
         for value, label in status_choices
-    ]
-    pipeline_filter_links = [
-        {
-            'value': value,
-            'label': label,
-            'count': pipeline_counts_data.get(value, 0),
-            'selected': pipeline == value,
-            'url': _contact_list_url(request, pipeline=value),
-        }
-        for value, label in pipeline_choices
     ]
     level_filter_links = [
         {
@@ -554,7 +536,6 @@ def contact_list(request):
         'q': q,
         'classification': classification,
         'status': classification,
-        'pipeline': pipeline,
         'level': level,
         'tag': tag,
         'sort': sort,
@@ -564,12 +545,11 @@ def contact_list(request):
         'tag_choices': ROLE_TAG_CHOICES,
         'lifecycle_counts': lifecycle_counts,
         'contact_total_count': dashboard_counts['total'],
-        'pipeline_counts': pipeline_counts_data,
+        # Internal legacy compatibility counts; not rendered in the CRM UI.
+        'pipeline_counts': dashboard_counts['pipeline'],
         'active_contact_count': dashboard_counts['pipeline']['active'],
-        'pipeline_choices': pipeline_choices,
         'level_counts': level_counts,
         'classification_filter_links': classification_filter_links,
-        'pipeline_filter_links': pipeline_filter_links,
         'level_filter_links': level_filter_links,
         'all_classification_url': _contact_list_url(request, classification=''),
         'all_level_url': _contact_list_url(request, level=''),
@@ -631,7 +611,6 @@ def _contact_detail_context(request, contact, activity_form=None, recurrence_for
         'contact': contact,
         'status_form': ContactStatusForm(initial={
             'classification': contact.classification,
-            'pipeline_status': contact.pipeline_status,
         }),
         'can_create_file': contact.classification == 'customer',
         'recurrence_form': recurrence_form or ContactRecurrenceForm(
@@ -728,7 +707,6 @@ def contact_status_update(request, pk):
     if form.is_valid():
         quick_kwargs = {
             'classification': form.cleaned_data.get('classification') or None,
-            'pipeline_status': form.cleaned_data.get('pipeline_status') or None,
             'reason': 'changed from contact list/profile',
         }
         if 'database_level' in request.POST:
@@ -744,8 +722,7 @@ def contact_status_update(request, pk):
                 parts = []
                 if result['status_changed']:
                     parts.append(
-                        f"Stage: {contact.get_classification_display()} · "
-                        f"Pipeline: {contact.get_pipeline_status_display()}",
+                        f"CRM Status: {contact.get_classification_display()}",
                     )
                 if result['label_changed']:
                     parts.append(
@@ -757,7 +734,7 @@ def contact_status_update(request, pk):
     else:
         messages.error(
             request,
-            'Choose a valid relationship stage, pipeline status or A–D label.',
+            'Choose a valid CRM Status or A–D label.',
         )
     if request.POST.get('return_to') == 'list':
         return redirect(_safe_next(request, reverse('crm_contact_list')))
@@ -807,7 +784,7 @@ def contact_void(request, pk):
                 else:
                     messages.success(
                         request,
-                        f'{contact.name} was voided from the previous stage. The ongoing '
+                        f'{contact.name} was voided from the previous CRM Status. The ongoing '
                         f'person record is now {result["resulting_stage_label"]}; its A–D '
                         'label, notes, activities, referrals and linked files are unchanged.',
                     )

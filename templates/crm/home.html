@@ -6,8 +6,8 @@
 <header class="flex flex-wrap items-end justify-between gap-4 mb-5">
   <div>
     <p class="dashboard-eyebrow">CRM</p>
-    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM pipeline</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private to {{ agent.full_name }}</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Contacts and follow-ups — private to {{ agent.full_name }}</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
@@ -16,38 +16,23 @@
   </div>
 </header>
 
-<section class="mb-4" aria-label="Relationship Stage">
-  <div class="flex items-center gap-1.5 mb-2">
-    <h2 class="section-title">Relationship Stage</h2>
-    {% include 'components/help_tip.html' with label='About relationship stage' tip='Current relationship with this person.' %}
+<section class="mb-4" aria-label="CRM Status">
+  <div class="flex items-center gap-1.5 mb-1">
+    <h2 class="section-title">CRM Status</h2>
+    {% include 'components/help_tip.html' with label='About CRM Status' tip='Contact: in your database. Lead: initial interest or active follow-up. Customer: actively buying, selling or moving toward a transaction. Closed: reached the intended closed state. Cancelled: the opportunity did not proceed. Void is separate from Closed and Cancelled.' %}
   </div>
+  <p class="section-hint mb-2">Contact → Lead → Customer → Closed / Cancelled. Void is separate and managed on the contact profile.</p>
   <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
-    <a href="{% url 'crm_contact_list' %}" class="card p-3 hover:border-accent/40 transition-colors" aria-label="All Contacts: {{ contact_total_count }} contact{{ contact_total_count|pluralize }}">
+    <a href="{% url 'crm_contact_list' %}" class="card p-3 hover:border-accent/40 transition-colors focus:outline-none focus:ring-1 focus:ring-accent" aria-label="All Contacts: {{ contact_total_count }} contact{{ contact_total_count|pluralize }}">
       <p class="text-xs text-ink-2">All Contacts</p><p class="num text-2xl font-semibold mt-1">{{ contact_total_count }}</p>
     </a>
     {% for value, label in classification_choices %}
       {% with count=lifecycle_counts|get_item:value %}
-      <a href="{% url 'crm_contact_list' %}?classification={{ value }}" class="card p-3 hover:border-accent/40 transition-colors" aria-label="{{ label }}: {{ count }} contact{{ count|pluralize }}">
+      <a href="{% url 'crm_contact_list' %}?classification={{ value }}" class="card p-3 hover:border-accent/40 transition-colors focus:outline-none focus:ring-1 focus:ring-accent" aria-label="{{ label }}: {{ count }} contact{{ count|pluralize }}">
         <p class="text-xs text-ink-2">{{ label }}</p><p class="num text-2xl font-semibold mt-1">{{ count }}</p>
       </a>
       {% endwith %}
     {% endfor %}
-  </div>
-</section>
-
-<section class="card mb-4" aria-label="Pipeline Status">
-  <div class="card-body">
-    <div class="flex items-center gap-1.5 mb-2">
-      <h2 class="section-title">Pipeline Status</h2>
-      {% include 'components/help_tip.html' with label='About pipeline status' tip='Current progress of this contact.' %}
-    </div>
-    <nav class="flex flex-wrap gap-2" aria-label="Pipeline status filters">
-      {% for value, label in pipeline_choices %}
-        {% with count=pipeline_counts|get_item:value %}
-        <a href="{% url 'crm_contact_list' %}?pipeline={{ value }}" class="btn btn-secondary btn-sm" aria-label="Pipeline {{ label }}: {{ count }} contact{{ count|pluralize }}">{{ label }} <span class="num font-semibold">{{ count }}</span></a>
-        {% endwith %}
-      {% endfor %}
-    </nav>
   </div>
 </section>
 
@@ -197,9 +182,9 @@
           <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="block border border-line rounded-md p-3 hover:border-accent transition-colors">
             <div class="flex items-start justify-between gap-2">
               <p class="text-sm font-semibold">{{ contact.name }}</p>
-              <span class="badge {{ contact.status_badge_class }} shrink-0">{{ contact.get_classification_display }}</span>
+              <span class="badge {{ contact.status_badge_class }} shrink-0">CRM Status: {{ contact.get_classification_display }}</span>
             </div>
-            <p class="text-xs text-ink-2 mt-1">Pipeline: {{ contact.get_pipeline_status_display }}{% if contact.database_level %} · Label {{ contact.database_level }}{% endif %} · {{ contact.display_source }}</p>
+            <p class="text-xs text-ink-2 mt-1">{% if contact.database_level %}Label {{ contact.database_level }} · {% endif %}{{ contact.display_source }}</p>
             {% if contact.next_follow_up_date %}<p class="text-xs text-ink-3 mt-1">Next follow-up {{ contact.next_follow_up_date|date:'M j, Y' }}</p>{% endif %}
           </a>
         {% empty %}
@@ -220,7 +205,7 @@
   <div class="card-head">
     <div>
       <h2 class="section-title">Previous Leads</h2>
-      <p class="section-hint">Older lead records stay available here for you.</p>
+      <p class="section-hint">Historical lead records stay available here. Linked leads share their contact's profile and activity history.</p>
     </div>
     <a href="{% url 'crm_lead_list' %}" class="btn btn-secondary btn-sm">Open previous leads</a>
   </div>
@@ -228,7 +213,7 @@
     {% for lead in recent_leads|slice:':5' %}
       <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="block border border-line rounded-md p-2.5 hover:border-accent transition-colors">
         <p class="text-sm font-semibold">{{ lead.name }}</p>
-        <p class="text-xs text-ink-2">{{ lead.get_status_display }} · {{ lead.get_source_display }}</p>
+        <p class="text-xs text-ink-2">Historical lead status: {{ lead.get_status_display }} · {{ lead.get_source_display }}{% if lead.crm_contact %} · Linked to Contact: {{ lead.crm_contact.name }}{% endif %}</p>
       </a>
     {% empty %}
       <p class="field-hint">No previous leads.</p>

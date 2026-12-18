@@ -28,9 +28,9 @@
         <input type="search" name="q" id="q" value="{{ q }}" placeholder="Name, company, email or phone" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
       </div>
       <div>
-        <label class="field-label" for="status">Status</label>
+        <label class="field-label" for="status">Historical lead status</label>
         <select name="status" id="status" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-          <option value="">All statuses</option>
+          <option value="">All historical statuses</option>
           {% for value, label in status_choices %}<option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </div>
@@ -41,13 +41,13 @@
 
 <section class="card overflow-hidden">
   <div class="card-head">
-    <div><h2 class="section-title">Previous Lead Records</h2><p class="section-hint">Active {{ counts.active }} · Pending {{ counts.pending }} · Closed {{ counts.closed }} · Cancelled {{ counts.cancelled }}</p></div>
+    <div><h2 class="section-title">Previous Lead Records</h2><p class="section-hint">Historical status: Active {{ counts.active }} · Pending {{ counts.pending }} · Closed {{ counts.closed }} · Cancelled {{ counts.cancelled }}</p></div>
     <span class="badge badge-neutral">{{ leads|length }} shown</span>
   </div>
   {% if leads %}
     <div class="overflow-x-auto">
       <table class="data-table min-w-[760px]">
-        <thead><tr><th>Lead</th><th>Status</th><th>Source</th><th>Next action</th><th class="text-right">Value</th><th>Updated</th><th></th></tr></thead>
+        <thead><tr><th>Lead</th><th>Historical status</th><th>Source</th><th>Next action</th><th class="text-right">Value</th><th>Updated</th><th></th></tr></thead>
         <tbody>
           {% for lead in leads %}
             <tr>

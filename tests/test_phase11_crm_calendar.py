@@ -73,8 +73,9 @@ class ContactLifecycleTests(TestCase):
         page = self.client.get('/crm/contacts/add/')
         self.assertEqual(page.status_code, 200)
         self.assertEqual(page.context['form'].initial['classification'], 'database')
-        self.assertEqual(page.context['form'].initial['pipeline_status'], 'active')
         self.assertEqual(page.context['form'].initial['database_level'], '')
+        self.assertNotIn('pipeline_status', page.context['form'].fields)
+        self.assertContains(page, 'CRM Status')
         response = self.client.post('/crm/contacts/add/', self.contact_payload(
             name='Default Contact', email='default.contact@example.ca',
             classification='database', database_level='', role_tags=[],

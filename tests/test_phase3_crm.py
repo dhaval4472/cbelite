@@ -143,7 +143,9 @@ class LeadPrivacyTests(CrmTestBase):
             name='Pending Prospect', status='pending',
         ))
         page = self.client.get('/crm/')
-        self.assertContains(page, 'My CRM pipeline')
+        self.assertContains(page, 'My CRM')
+        self.assertContains(page, 'CRM Status')
+        self.assertNotContains(page, 'Pipeline Status')
         self.assertContains(page, 'Secret Prospect')
         self.assertContains(page, 'Pending Prospect')
         self.assertNotContains(page, 'Other Person')

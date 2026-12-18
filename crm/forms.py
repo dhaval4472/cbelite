@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from core.money import from_cents, to_cents
 from crm.models import (
-    CONTACT_CLASSIFICATION_CHOICES, PIPELINE_STATUS_CHOICES, CrmActivity,
+    CONTACT_CLASSIFICATION_CHOICES, CrmActivity,
     CrmContact, Lead, ROLE_TAG_CHOICES,
 )
 from transactions.services import files_for_user
@@ -29,7 +29,7 @@ class CrmContactForm(forms.ModelForm):
         fields = [
             'name', 'email', 'phone', 'address', 'birthday',
             'house_anniversary', 'marriage_anniversary', 'classification',
-            'pipeline_status', 'database_level', 'source', 'referred_by', 'last_contacted_at',
+            'database_level', 'source', 'referred_by', 'last_contacted_at',
             'next_follow_up_date', 'notes',
         ]
         widgets = {
@@ -41,7 +41,6 @@ class CrmContactForm(forms.ModelForm):
             'house_anniversary': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'marriage_anniversary': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'classification': forms.Select(attrs={'class': SELECT}),
-            'pipeline_status': forms.Select(attrs={'class': SELECT}),
             'database_level': forms.Select(attrs={'class': SELECT}),
             'source': forms.Select(attrs={'class': SELECT}),
             'referred_by': forms.Select(attrs={'class': SELECT}),
@@ -54,13 +53,10 @@ class CrmContactForm(forms.ModelForm):
         self.agent = agent
         super().__init__(*args, **kwargs)
         if not self.instance.pk:
-            # Ordinary Add Contact starts as Contact / Active / No Label;
-            # explicit choices and other creation paths remain unchanged.
+            # Ordinary Add Contact starts as Contact with no A-D label.
             self.initial['classification'] = 'database'
-            self.initial['pipeline_status'] = 'active'
             self.initial['database_level'] = ''
             self.fields['classification'].initial = 'database'
-            self.fields['pipeline_status'].initial = 'active'
             self.fields['database_level'].initial = ''
         if self.instance.pk:
             self.initial.setdefault('role_tags', self.instance.role_tags or [])
@@ -93,22 +89,18 @@ class CrmContactForm(forms.ModelForm):
         ]
         self.fields['database_level'].help_text = (
             'Optional A–D label, chosen by you. Leave blank if unlabelled; independent '
-            'of stage, pipeline status, reminders and linked files.'
+            'of CRM Status, reminders and linked files.'
         )
         self.fields['house_anniversary'].help_text = (
             'Optional manual date. A file possession date never overwrites this field.'
         )
         self.fields['marriage_anniversary'].help_text = 'Optional.'
-        self.fields['classification'].label = 'Relationship stage'
+        self.fields['classification'].label = 'CRM Status'
         self.fields['classification'].help_text = (
-            'Where this person is in your CRM: Contact, Lead or Customer. '
-            'Closed and Cancelled are separate end states.'
-        )
-        self.fields['pipeline_status'].label = 'Pipeline status'
-        self.fields['pipeline_status'].required = False
-        self.fields['pipeline_status'].help_text = (
-            'Follow-up state: Active, Pending, Closed or Cancelled. '
-            'Closed and Cancelled stay in sync with the relationship stage.'
+            'Contact: in your database. Lead: initial interest or active follow-up. '
+            'Customer: actively buying, selling or moving toward a transaction. '
+            'Closed: reached the intended closed state. Cancelled: the opportunity '
+            'did not proceed. Void is separate and managed from the contact profile.'
         )
         self.fields['referred_by'].help_text = 'Optional. Choose another contact in your own CRM.'
         self.fields['source'].required = False
@@ -133,30 +125,33 @@ class CrmContactForm(forms.ModelForm):
         if self.instance.pk and cleaned.get('referred_by') and \
                 cleaned['referred_by'].pk == self.instance.pk:
             self.add_error('referred_by', 'A contact cannot be their own referrer.')
-        # A–D labels are optional for every stage, including Contact (stored as
+        # A–D labels are optional for every status, including Contact (stored as
         # database). They are agent-chosen labels and never required or derived.
         if not cleaned.get('source'):
             cleaned['source'] = 'personal'
-        if not cleaned.get('pipeline_status'):
-            cleaned['pipeline_status'] = (
-                self.instance.pipeline_status if self.instance.pk else 'active'
-            )
-        if cleaned.get('classification') and cleaned.get('pipeline_status'):
+        previous_stage = self.instance.classification if self.instance.pk else 'database'
+        previous_pipeline = self.instance.pipeline_status if self.instance.pk else 'active'
+        chosen_stage = cleaned.get('classification') or previous_stage
+        if cleaned.get('classification'):
             from crm.services import resolve_contact_status
-            previous_stage = self.instance.classification if self.instance.pk else 'database'
-            previous_pipeline = self.instance.pipeline_status if self.instance.pk else 'active'
             stage, pipeline = resolve_contact_status(
-                previous_stage, previous_pipeline,
-                cleaned['classification'], cleaned['pipeline_status'],
+                previous_stage, previous_pipeline, chosen_stage, None,
             )
             cleaned['classification'] = stage
-            cleaned['pipeline_status'] = pipeline
+            self._resolved_pipeline_status = pipeline
+        else:
+            self._resolved_pipeline_status = previous_pipeline
         return cleaned
 
     def save(self, commit=True):
         contact = super().save(commit=False)
         contact.role_tags = list(self.cleaned_data.get('role_tags') or [])
-        if self.instance.pk is None:
+        resolved_pipeline = getattr(self, '_resolved_pipeline_status', None)
+        if resolved_pipeline:
+            # Keep internal historical Active/Pending values intact and keep
+            # Closed/Cancelled synchronized with the one agent-facing status.
+            contact.pipeline_status = resolved_pipeline
+        if contact.pk is None:
             contact.agent = self.agent
             contact.created_by = getattr(self, 'actor', None)
         if commit:
@@ -167,16 +162,13 @@ class CrmContactForm(forms.ModelForm):
 
 class ContactStatusForm(forms.Form):
     classification = forms.ChoiceField(
-        label='Relationship stage',
+        label='CRM Status',
         choices=CONTACT_CLASSIFICATION_CHOICES,
         required=False,
-        widget=forms.Select(attrs={'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs'}),
-    )
-    pipeline_status = forms.ChoiceField(
-        label='Pipeline status',
-        choices=PIPELINE_STATUS_CHOICES,
-        required=False,
-        widget=forms.Select(attrs={'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs'}),
+        widget=forms.Select(attrs={
+            'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs '
+                     'focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none',
+        }),
     )
     database_level = forms.ChoiceField(
         label='A–D label',
@@ -188,17 +180,20 @@ class ContactStatusForm(forms.Form):
             ('D', 'Label D'),
         ],
         required=False,
-        widget=forms.Select(attrs={'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs'}),
+        widget=forms.Select(attrs={
+            'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs '
+                     'focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none',
+        }),
     )
 
     def clean(self):
         cleaned = super().clean()
         if not any(
             field in self.data
-            for field in ('classification', 'pipeline_status', 'database_level')
+            for field in ('classification', 'database_level')
         ):
             raise ValidationError(
-                'Choose a relationship stage, pipeline status or A–D label.',
+                'Choose a CRM Status or A–D label.',
             )
         return cleaned
 
@@ -212,7 +207,7 @@ class ContactVoidForm(forms.Form):
     """
 
     resulting_stage = forms.ChoiceField(
-        label='Ongoing person record',
+        label='Ongoing CRM Status',
         required=False,
         choices=[
             ('', 'Choose Contact or Lead'),

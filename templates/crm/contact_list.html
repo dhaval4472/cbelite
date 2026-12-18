@@ -27,41 +27,34 @@
         <input type="search" name="q" id="q" value="{{ q }}" placeholder="Name, email or phone" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
       </div>
       <div>
-        <label class="field-label" for="status">Relationship Stage</label>
-        <select name="classification" id="status" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-          <option value="">All stages</option>
+        <label class="field-label" for="status">CRM Status</label>
+        <select name="classification" id="status" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+          <option value="">All CRM Statuses</option>
           {% for value, label in classification_choices %}<option value="{{ value }}" {% if classification == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </div>
       <div>
-        <label class="field-label" for="pipeline_filter">Pipeline Status</label>
-        <select name="pipeline" id="pipeline_filter" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-          <option value="">All pipeline statuses</option>
-          {% for value, label in pipeline_choices %}<option value="{{ value }}" {% if pipeline == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-      </div>
-      <div>
         <label class="field-label" for="level">A–D Label</label>
-        <select name="level" id="level" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+        <select name="level" id="level" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
           <option value="">All labels</option>
           {% for value, label in level_choices %}<option value="{{ value }}" {% if level == value %}selected{% endif %}>Label {{ value }}</option>{% endfor %}
         </select>
       </div>
       <div>
         <label class="field-label" for="tag">Role Tag</label>
-        <select name="tag" id="tag" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+        <select name="tag" id="tag" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
           <option value="">All</option>
           {% for value, label in tag_choices %}<option value="{{ value }}" {% if tag == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </div>
       <div>
         <label class="field-label" for="sort">Sort</label>
-        <select name="sort" id="sort" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+        <select name="sort" id="sort" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
           {% for value, label in sort_options %}<option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </div>
       <button type="submit" class="btn btn-secondary">Apply</button>
-      {% if q or classification or pipeline or level or tag or sort != 'name' %}
+      {% if q or classification or level or tag or sort != 'name' %}
         <a href="{{ clear_filters_url }}" class="btn btn-ghost">Clear Filters</a>
       {% endif %}
     </form>
@@ -71,27 +64,17 @@
 <section class="card mb-4" aria-label="Contact summary">
   <div class="card-body space-y-3">
     <div>
-      <div class="flex items-center gap-1.5 mb-2">
-        <h2 class="section-title">Relationship Stage</h2>
-        {% include 'components/help_tip.html' with label='About relationship stage' tip='Current relationship with this person.' %}
+      <div class="flex items-center gap-1.5 mb-1">
+        <h2 class="section-title">CRM Status</h2>
+        {% include 'components/help_tip.html' with label='About CRM Status' tip='Contact: in your database. Lead: initial interest or active follow-up. Customer: actively buying, selling or moving toward a transaction. Closed: reached the intended closed state. Cancelled: the opportunity did not proceed. Void is separate from Closed and Cancelled.' %}
       </div>
-      <div class="flex flex-wrap items-center gap-2" aria-label="Relationship stage filters">
+      <p class="section-hint mb-2">Contact → Lead → Customer → Closed / Cancelled. Each person appears once in this workflow.</p>
+      <div class="flex flex-wrap items-center gap-2" aria-label="CRM Status filters">
         <a href="{{ all_classification_url }}" class="btn btn-sm {% if not classification %}btn-primary{% else %}btn-secondary{% endif %}" {% if not classification %}aria-current="page"{% endif %} aria-label="All Contacts: {{ contact_total_count }}">All Contacts <span class="num font-semibold">{{ contact_total_count }}</span></a>
         {% for link in classification_filter_links %}
           <a href="{{ link.url }}" class="btn btn-sm {% if link.selected %}btn-primary{% else %}btn-secondary{% endif %}" {% if link.selected %}aria-current="page"{% endif %} aria-label="{{ link.label }}: {{ link.count }}">{{ link.label }} <span class="num font-semibold">{{ link.count }}</span></a>
         {% endfor %}
       </div>
-    </div>
-    <div class="border-t border-line pt-3">
-      <div class="flex items-center gap-1.5 mb-2">
-        <h2 class="section-title">Pipeline Status</h2>
-        {% include 'components/help_tip.html' with label='About pipeline status' tip='Current progress of this contact.' %}
-      </div>
-      <nav class="flex flex-wrap items-center gap-2" aria-label="Pipeline status filters">
-        {% for link in pipeline_filter_links %}
-          <a href="{{ link.url }}" class="btn btn-sm {% if link.selected %}btn-primary{% else %}btn-secondary{% endif %}" {% if link.selected %}aria-current="page"{% endif %} aria-label="Pipeline {{ link.label }}: {{ link.count }}">{{ link.label }} <span class="num font-semibold">{{ link.count }}</span></a>
-        {% endfor %}
-      </nav>
     </div>
     <div class="border-t border-line pt-3">
       <div class="flex flex-wrap items-start justify-between gap-3">
@@ -139,8 +122,7 @@
             <tr>
               <th>Contact Name</th>
               <th>Phone / Email</th>
-              <th>Relationship Stage</th>
-              <th>Pipeline Status</th>
+              <th>CRM Status</th>
               <th>A–D Label</th>
               <th>Last Contacted</th>
               <th>Next Follow-up</th>
@@ -159,7 +141,6 @@
                   {% if contact.email %}<p class="break-all">{{ contact.email }}</p>{% endif %}
                 </td>
                 <td><span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span></td>
-                <td><span class="badge {{ contact.pipeline_status_badge_class }}">{{ contact.get_pipeline_status_display }}</span></td>
                 <td>{% if contact.database_level %}<span class="badge badge-neutral">Label {{ contact.database_level }}</span>{% else %}<span class="text-xs text-ink-3">—</span>{% endif %}</td>
                 <td class="num text-xs whitespace-nowrap">{{ contact.last_contacted_at|date:'M j, Y'|default:'—' }}</td>
                 <td class="num text-xs whitespace-nowrap">{{ contact.next_follow_up_date|date:'M j, Y'|default:'—' }}</td>
@@ -189,8 +170,7 @@
             <span class="badge badge-neutral shrink-0">{% if contact.database_level %}Label {{ contact.database_level }}{% else %}No Label{% endif %}</span>
           </div>
           <div class="mt-2 flex flex-wrap gap-1.5">
-            <span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span>
-            <span class="badge {{ contact.pipeline_status_badge_class }}">{{ contact.get_pipeline_status_display }}</span>
+            <span class="badge {{ contact.status_badge_class }}">CRM Status: {{ contact.get_classification_display }}</span>
           </div>
           <div class="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Phone</span><span>{{ contact.phone|default:'—' }}</span></div>
@@ -227,23 +207,19 @@
               <input type="hidden" name="return_to" value="list">
               <input type="hidden" name="next" value="{{ request.get_full_path }}">
               <div>
-                <label class="field-label" for="quick-stage-{{ contact.pk }}">Change Relationship Stage</label>
-                <select name="classification" id="quick-stage-{{ contact.pk }}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+                <label class="field-label" for="quick-status-{{ contact.pk }}">Change CRM Status</label>
+                <select name="classification" id="quick-status-{{ contact.pk }}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
                   {% for value, label in classification_choices %}<option value="{{ value }}" {% if contact.classification == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
                 </select>
-              </div>
-              <div>
-                <label class="field-label" for="quick-pipeline-{{ contact.pk }}">Change Pipeline Status</label>
-                <select name="pipeline_status" id="quick-pipeline-{{ contact.pk }}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-                  {% for value, label in pipeline_choices %}<option value="{{ value }}" {% if contact.pipeline_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
-                </select>
+                <p class="field-hint">Contact → Lead → Customer → Closed / Cancelled. Void is separate.</p>
               </div>
               <div>
                 <label class="field-label" for="quick-label-{{ contact.pk }}">Change A–D Label</label>
-                <select name="database_level" id="quick-label-{{ contact.pk }}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+                <select name="database_level" id="quick-label-{{ contact.pk }}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
                   <option value="" {% if not contact.database_level %}selected{% endif %}>No Label</option>
                   {% for value, label in level_choices %}<option value="{{ value }}" {% if contact.database_level == value %}selected{% endif %}>Label {{ value }}</option>{% endfor %}
                 </select>
+                <p class="field-hint">Optional and independent of CRM Status.</p>
               </div>
               <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
                 <button type="button" class="btn btn-secondary btn-sm" data-dialog-close>Cancel</button>
