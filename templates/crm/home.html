@@ -34,12 +34,12 @@
     </a>
   {% endfor %}
 </section>
-<p class="text-xs text-ink-3 mb-5">Relationship stage (Contact / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are two separate saved fields. Closed and Cancelled stay synchronized across both controls; reopening a Closed/Cancelled contact sets the other control to Active/Customer. A–D labels are optional, agent-chosen and independent of stage/void actions. The active count uses CRM contacts only; existing legacy Lead records are kept separately below and are not added again, so one person is not double-counted.</p>
+<p class="text-xs text-ink-3 mb-5">Relationship stage (Contact / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are two separate saved fields. Closed and Cancelled stay synchronized across both controls; reopening a Closed/Cancelled contact sets the other control to Active/Customer. Optional A–D labels are chosen by you and independent of stage, linked files and void actions. The active count uses CRM contacts only; existing legacy Lead records are kept separately below and are not added again, so one person is not double-counted.</p>
 
-<section class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5" aria-label="Priority level folders">
+<section class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5" aria-label="A–D label folders">
   {% for level, count in level_counts.items %}
     <a href="{% url 'crm_contact_list' %}?level={{ level }}" class="card p-4 hover:border-accent/40 transition-colors flex items-center justify-between gap-3">
-      <div><p class="text-xs text-ink-2">Level {{ level }}</p><p class="num text-2xl font-semibold mt-1">{{ count }}</p></div>
+      <div><p class="text-xs text-ink-2">Label {{ level }}</p><p class="num text-2xl font-semibold mt-1">{{ count }}</p></div>
       <span class="material-symbols-outlined text-[20px] text-ink-3" aria-hidden="true">folder_open</span>
     </a>
   {% endfor %}
@@ -132,7 +132,11 @@
                   <p class="text-sm font-semibold">{{ activity.subject }}</p>
                   <p class="text-xs text-ink-2">{{ activity.get_kind_display }} · due {{ activity.due_date|date:'M j, Y' }}{% if activity.crm_contact %} · {{ activity.crm_contact.name }}{% endif %}{% if activity.lead %} · <a class="text-accent hover:underline" href="{% url 'crm_lead_detail' pk=activity.lead.pk %}">{{ activity.lead.name }}</a>{% endif %}</p>
                 </div>
-                <button type="submit" form="activity-complete-{{ activity.pk }}" class="btn btn-secondary btn-sm shrink-0">Complete</button>
+                {% if activity.is_read_only_history %}
+                  <span class="text-xs font-semibold text-ink-3 shrink-0">Read-only history</span>
+                {% else %}
+                  <button type="submit" form="activity-complete-{{ activity.pk }}" class="btn btn-secondary btn-sm shrink-0">Complete</button>
+                {% endif %}
               </li>
             {% endfor %}
           </ul>
@@ -149,8 +153,12 @@
                   <p class="text-xs text-ink-2">{{ activity.get_kind_display }} · due {{ activity.due_date|date:'M j, Y' }}{% if activity.crm_contact %} · {{ activity.crm_contact.name }}{% endif %}{% if activity.lead %} · <a class="text-accent hover:underline" href="{% url 'crm_lead_detail' pk=activity.lead.pk %}">{{ activity.lead.name }}</a>{% endif %}</p>
                 </div>
                 <div class="flex gap-2 shrink-0">
-                  <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="btn btn-secondary btn-sm">Edit</a>
-                  <button type="submit" form="activity-complete-{{ activity.pk }}" class="btn btn-primary btn-sm">Complete</button>
+                  {% if activity.is_read_only_history %}
+                    <span class="text-xs font-semibold text-ink-3">Read-only history</span>
+                  {% else %}
+                    <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="btn btn-secondary btn-sm">Edit</a>
+                    <button type="submit" form="activity-complete-{{ activity.pk }}" class="btn btn-primary btn-sm">Complete</button>
+                  {% endif %}
                 </div>
               </li>
             {% endfor %}
@@ -170,7 +178,7 @@
               <p class="text-sm font-semibold">{{ contact.name }}</p>
               <span class="badge {{ contact.status_badge_class }} shrink-0">{{ contact.get_classification_display }}</span>
             </div>
-            <p class="text-xs text-ink-2 mt-1">Pipeline: {{ contact.get_pipeline_status_display }}{% if contact.database_level %} · Level {{ contact.database_level }}{% endif %} · {{ contact.display_source }}</p>
+            <p class="text-xs text-ink-2 mt-1">Pipeline: {{ contact.get_pipeline_status_display }}{% if contact.database_level %} · Label {{ contact.database_level }}{% endif %} · {{ contact.display_source }}</p>
             {% if contact.next_follow_up_date %}<p class="text-xs text-ink-3 mt-1">Next follow-up {{ contact.next_follow_up_date|date:'M j, Y' }}</p>{% endif %}
           </a>
         {% empty %}
@@ -179,7 +187,7 @@
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head"><div><h2 class="section-title">Contact list &amp; search</h2><p class="section-hint">Open your full contact list to filter by relationship stage, pipeline status, priority level, role tag, name, email or phone.</p></div></div>
+      <div class="card-head"><div><h2 class="section-title">Contact list &amp; search</h2><p class="section-hint">Open your full contact list to filter by relationship stage, pipeline status, A–D label, role tag, name, email or phone.</p></div></div>
       <div class="card-body">
         <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary btn-block"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">search</span>Search &amp; filter contacts</a>
       </div>
@@ -213,6 +221,6 @@
   <span>CRM records are private to you. Administrators receive aggregate counts by status and agent only, never your contact names, notes, activities or referral details. Audit entries record status changes without copying private content.</span>
 </div>
 
-{% for activity in overdue %}<form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}</form>{% endfor %}
-{% for activity in upcoming %}<form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}</form>{% endfor %}
+{% for activity in overdue %}{% if not activity.is_read_only_history %}<form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}</form>{% endif %}{% endfor %}
+{% for activity in upcoming %}{% if not activity.is_read_only_history %}<form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}</form>{% endif %}{% endfor %}
 {% endblock %}

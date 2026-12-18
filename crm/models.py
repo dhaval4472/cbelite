@@ -452,6 +452,18 @@ class CrmActivity(models.Model):
     def timeline_date(self):
         return self.completed_on or self.due_date or self.created_at.date()
 
+    @property
+    def is_read_only_history(self):
+        """True when this activity belongs to a voided/deleted CRM Contact.
+
+        Historical activity on an inactive Contact stays linked and visible but
+        cannot be edited, completed or reopened.
+        """
+        if not self.crm_contact_id:
+            return False
+        contact = self.crm_contact
+        return contact.voided_at is not None or contact.archived_at is not None
+
 
 class ContactRecurrenceRule(models.Model):
     """Recurring follow-up schedule for one private CRM contact in Lead status."""

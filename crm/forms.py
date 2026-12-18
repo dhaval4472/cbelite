@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.utils import timezone
 
 from core.money import from_cents, to_cents
@@ -57,17 +58,34 @@ class CrmContactForm(forms.ModelForm):
         if agent is None:
             self.fields['referred_by'].queryset = CrmContact.objects.none()
         else:
-            qs = CrmContact.objects.filter(
-                agent=agent, archived_at__isnull=True, voided_at__isnull=True,
-            ).order_by('name', 'pk')
+            qs = CrmContact.objects.filter(agent=agent)
+            active_filter = Q(archived_at__isnull=True, voided_at__isnull=True)
+            if self.instance.pk and self.instance.referred_by_id:
+                # Retain an existing referral link if the referrer was later
+                # voided/deleted instead of silently clearing it on save.
+                qs = qs.filter(Q(pk=self.instance.referred_by_id) | active_filter)
+            else:
+                qs = qs.filter(active_filter)
+            qs = qs.order_by('name', 'pk')
             self.fields['referred_by'].queryset = qs
             self.fields['referred_by'].label_from_instance = (
-                lambda c: f'{c.name}' + (f' — {c.phone}' if c.phone else '')
+                lambda c: f'{c.name}'
+                + (f' — {c.phone}' if c.phone else '')
+                + (' (voided)' if c.voided_at else '')
+                + (' (deleted)' if c.archived_at else '')
             )
-        self.fields['database_level'].label = 'A–D label (priority level)'
+        self.fields['database_level'].label = 'A–D label (optional)'
+        self.fields['database_level'].choices = [
+            ('', 'No A–D label'),
+            ('A', 'Label A'),
+            ('B', 'Label B'),
+            ('C', 'Label C'),
+            ('D', 'Label D'),
+        ]
         self.fields['database_level'].help_text = (
-            'Optional A–D label chosen by you. May be left blank. It is independent '
-            'of relationship stage, pipeline status, reminders, linked files and void actions.'
+            'Optional A–D label, chosen by you. May be left blank and stays with the '
+            'person when their stage changes, a file is voided or a Contact is voided. '
+            'It is independent of relationship stage, pipeline status, reminders and linked files.'
         )
         self.fields['house_anniversary'].help_text = (
             'Optional manual date. A file possession date never overwrites this field.'
@@ -165,24 +183,37 @@ class ContactVoidForm(forms.Form):
     """
 
     resulting_stage = forms.ChoiceField(
-        label='Ongoing person record should be',
+        label='Ongoing person record',
         required=False,
         choices=[
-            ('', '---------'),
+            ('', 'Choose Contact or Lead'),
             ('contact', 'Contact'),
             ('lead', 'Lead'),
         ],
+        help_text=(
+            'Required when voiding a Lead or Customer: choose whether the same person '
+            'continues as a Contact or a Lead. Their A–D label, notes, activities, '
+            'referrals and linked files stay unchanged.'
+        ),
+        error_messages={
+            'required': 'Choose whether the ongoing person record should be a Contact or a Lead.',
+        },
         widget=forms.Select(attrs={'class': SELECT}),
     )
     reason = forms.CharField(
         label='Reason (optional)',
         required=False,
         max_length=1000,
+        help_text='Private note saved on this CRM record and shown only to you.',
         widget=forms.Textarea(attrs={
             'class': TEXTAREA, 'rows': 3, 'autocomplete': 'off',
-            'placeholder': 'Optional note for the void audit record.',
+            'placeholder': 'Optional private note about this void.',
         }),
     )
+
+    def __init__(self, *args, require_choice=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['resulting_stage'].required = bool(require_choice)
 
     def clean_resulting_stage(self):
         value = (self.cleaned_data.get('resulting_stage') or '').strip().lower()
@@ -293,9 +324,18 @@ class LeadForm(forms.ModelForm):
             return
         files = files_for_user(agent.user).filter(review_status='approved')
         self.fields['file'].queryset = files
-        self.fields['crm_contact'].queryset = CrmContact.objects.filter(
-            agent=agent, archived_at__isnull=True, voided_at__isnull=True,
-        ).order_by('name', 'pk')
+        contact_qs = CrmContact.objects.filter(agent=agent)
+        active_contacts_q = Q(archived_at__isnull=True, voided_at__isnull=True)
+        if self.instance.pk and self.instance.crm_contact_id:
+            # Keep an existing linked Contact selectable so voiding/archiving
+            # that Contact never silently detaches legacy lead history on save.
+            contact_qs = contact_qs.filter(
+                Q(pk=self.instance.crm_contact_id) | active_contacts_q,
+            )
+        else:
+            contact_qs = contact_qs.filter(active_contacts_q)
+        self.fields['crm_contact'].queryset = contact_qs.order_by('name', 'pk')
+        self.fields['crm_contact'].label_from_instance = _crm_contact_option_label
         if self.instance.pk and self.instance.value_cents is not None:
             self.initial.setdefault('value', from_cents(self.instance.value_cents))
 
@@ -333,6 +373,14 @@ class LeadForm(forms.ModelForm):
         return lead
 
 
+def _crm_contact_option_label(contact):
+    if contact.voided_at is not None:
+        return f'{contact.name} — voided Contact (read-only history)'
+    if contact.archived_at is not None:
+        return f'{contact.name} — deleted Contact (read-only history)'
+    return contact.name
+
+
 class CrmActivityForm(forms.ModelForm):
     class Meta:
         model = CrmActivity
@@ -367,9 +415,18 @@ class CrmActivityForm(forms.ModelForm):
         files = files_for_user(agent.user).filter(review_status='approved')
         self.fields['lead'].queryset = leads
         self.fields['file'].queryset = files
-        self.fields['crm_contact'].queryset = CrmContact.objects.filter(
-            agent=agent, archived_at__isnull=True, voided_at__isnull=True,
-        ).order_by('name', 'pk')
+        contact_qs = CrmContact.objects.filter(agent=agent)
+        active_contacts_q = Q(archived_at__isnull=True, voided_at__isnull=True)
+        if self.instance.pk and self.instance.crm_contact_id:
+            # Keep the existing association selectable even if that Contact was
+            # later voided/deleted; never silently detach history on save.
+            contact_qs = contact_qs.filter(
+                Q(pk=self.instance.crm_contact_id) | active_contacts_q,
+            )
+        else:
+            contact_qs = contact_qs.filter(active_contacts_q)
+        self.fields['crm_contact'].queryset = contact_qs.order_by('name', 'pk')
+        self.fields['crm_contact'].label_from_instance = _crm_contact_option_label
         if self.instance.pk:
             self.initial.setdefault('lead', self.instance.lead_id)
             self.initial.setdefault('crm_contact', self.instance.crm_contact_id)

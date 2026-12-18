@@ -7,6 +7,7 @@ lists for dashboards and the daily email command.
 from calendar import monthrange
 from datetime import date, timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from agents.models import AgentProfile, ReminderAction
@@ -411,6 +412,10 @@ def agent_action_items(agent, today=None, horizon_days=60):
     if agent.notify_lead_followups:
         for activity in CrmActivity.objects.filter(
             agent=agent, completed_on__isnull=True, due_date__isnull=False,
+        ).filter(
+            # Read-only history on voided/archived Contacts is not an action.
+            Q(crm_contact__isnull=True)
+            | Q(crm_contact__voided_at__isnull=True, crm_contact__archived_at__isnull=True)
         ).select_related('lead', 'crm_contact', 'file'):
             if activity.due_date > horizon:
                 continue

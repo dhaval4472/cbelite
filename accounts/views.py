@@ -651,6 +651,13 @@ def agent_reminder_action(request):
             if activity is None:
                 messages.error(request, 'That activity is no longer available.')
                 return redirect('agent_home')
+            if activity.is_read_only_history:
+                messages.error(
+                    request,
+                    'This activity belongs to the read-only history of a voided '
+                    'or deleted Contact and cannot be changed.',
+                )
+                return redirect('agent_home')
             if action == 'complete':
                 activity.completed_on = today
                 activity.save(update_fields=['completed_on', 'updated_at'])

@@ -11,7 +11,7 @@
   <div>
     <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM contacts</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private to you. Relationship stage (Contact / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are separate saved fields; Closed and Cancelled stay synchronized across both controls, and reopening sets the other control to Active/Customer. A–D labels (optional, chosen by you) and role tags are independent.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Private to you. Relationship stage (Contact / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are separate saved fields; Closed and Cancelled stay synchronized across both controls, and reopening sets the other control to Active/Customer. Optional A–D labels are chosen by you and independent of stage, pipeline status and role tags.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
@@ -40,17 +40,17 @@
   {% endfor %}
 </section>
 
-<section class="card mb-5" aria-label="Level folders">
+<section class="card mb-5" aria-label="A–D label folders">
   <div class="card-body">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 class="section-title">Priority level folders</h2>
-        <p class="section-hint">Optional A–D labels chosen by you: A highest priority · B high priority · C closer relationship · D newly met. Leave blank if unlabelled; labels stay unchanged when a person changes stage or is voided.</p>
+        <h2 class="section-title">A–D label folders</h2>
+        <p class="section-hint">Optional A–D label, chosen by you. Leave blank if unlabelled; labels stay unchanged when a person changes stage or is voided.</p>
       </div>
-      <nav class="flex flex-wrap gap-2" aria-label="Contact level folders">
-        <a href="{% url 'crm_contact_list' %}{% if classification %}?classification={{ classification }}{% endif %}" class="btn btn-sm {% if not level %}btn-primary{% else %}btn-secondary{% endif %}">All levels</a>
+      <nav class="flex flex-wrap gap-2" aria-label="Contact A–D label folders">
+        <a href="{% url 'crm_contact_list' %}{% if classification %}?classification={{ classification }}{% endif %}" class="btn btn-sm {% if not level %}btn-primary{% else %}btn-secondary{% endif %}">All labels</a>
         {% for value, label in level_choices %}
-          <a href="?level={{ value }}{% if classification %}&amp;classification={{ classification }}{% endif %}" class="btn btn-sm {% if level == value %}btn-primary{% else %}btn-secondary{% endif %}" {% if level == value %}aria-current="page"{% endif %}>{{ label }} ({{ level_counts|get_item:value }})</a>
+          <a href="?level={{ value }}{% if classification %}&amp;classification={{ classification }}{% endif %}" class="btn btn-sm {% if level == value %}btn-primary{% else %}btn-secondary{% endif %}" {% if level == value %}aria-current="page"{% endif %}>Label {{ value }} ({{ level_counts|get_item:value }})</a>
         {% endfor %}
       </nav>
     </div>
@@ -88,10 +88,10 @@
         </select>
       </div>
       <div>
-        <label class="field-label" for="level">Priority level</label>
+        <label class="field-label" for="level">A–D label</label>
         <select name="level" id="level" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-          <option value="">All levels</option>
-          {% for value, label in level_choices %}<option value="{{ value }}" {% if level == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          <option value="">All A–D labels</option>
+          {% for value, label in level_choices %}<option value="{{ value }}" {% if level == value %}selected{% endif %}>Label {{ value }}</option>{% endfor %}
         </select>
       </div>
       <div>
@@ -118,7 +118,7 @@
   {% if contacts %}
     <div class="overflow-x-auto">
       <table class="data-table min-w-[980px]">
-        <thead><tr><th>Contact</th><th>Stage / pipeline</th><th>Level</th><th>Roles</th><th>Last contacted / next follow-up</th><th>Change status</th><th>Quick actions</th></tr></thead>
+        <thead><tr><th>Contact</th><th>Stage / pipeline</th><th>A–D label</th><th>Roles</th><th>Last contacted / next follow-up</th><th>Change status</th><th>Quick actions</th></tr></thead>
         <tbody>
           {% for contact in contacts %}
             <tr data-row-href="{% url 'crm_contact_detail' pk=contact.pk %}" tabindex="0" role="link" aria-label="Open {{ contact.name }}" class="cursor-pointer">
@@ -128,7 +128,7 @@
                 {% if contact.email or contact.phone %}<p class="text-[11px] text-ink-3">{{ contact.email|default:contact.phone }}</p>{% endif %}
               </td>
               <td><span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span><p class="text-[11px] text-ink-3 mt-1">Pipeline: <span class="badge {{ contact.pipeline_status_badge_class }}">{{ contact.get_pipeline_status_display }}</span></p></td>
-              <td>{% if contact.database_level %}<span class="badge badge-neutral">Level {{ contact.database_level }}</span>{% else %}<span class="text-xs text-ink-3">—</span>{% endif %}</td>
+              <td>{% if contact.database_level %}<span class="badge badge-neutral">Label {{ contact.database_level }}</span>{% else %}<span class="text-xs text-ink-3">—</span>{% endif %}</td>
               <td class="text-xs text-ink-2">{{ contact.roles_display|default:'—' }}</td>
               <td class="text-xs">
                 <details class="inline-details" data-no-row-link>
@@ -184,7 +184,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2 border border-line rounded-md p-3">
         <div>
           <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="text-sm font-semibold text-accent hover:underline">{{ contact.name }}</a>
-          <p class="text-xs text-ink-2">Voided Contact{% if contact.database_level %} · Level {{ contact.database_level }}{% endif %}{% if contact.void_reason %} · {{ contact.void_reason }}{% endif %}</p>
+          <p class="text-xs text-ink-2">Voided Contact{% if contact.database_level %} · Label {{ contact.database_level }}{% endif %}{% if contact.void_reason %} · {{ contact.void_reason }}{% endif %}</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="btn btn-secondary btn-sm">Open profile</a>

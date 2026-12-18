@@ -14,20 +14,20 @@
   <header class="mb-6">
     <p class="dashboard-eyebrow">Private CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Void {{ contact.name }}</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Current stage: <span class="font-semibold text-ink">{{ contact.get_classification_display }}</span>. Voiding preserves the person record, notes, activities, referrals, A–D label and linked files; it is separate from Closed and Cancelled.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Current stage: <span class="font-semibold text-ink">{{ contact.get_classification_display }}</span>. Voiding is separate from Closed and Cancelled and preserves the person record, notes, activities, referrals, A–D label and linked files.</p>
   </header>
   {% include 'components/error_summary.html' with form=form %}
   <div class="notice notice-warn mb-5" role="note">
     <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
     <div>
       {% if requires_choice %}
-        <p class="font-semibold">Choose the ongoing person record</p>
-        <p class="mt-1 text-xs">After voiding this {{ contact.get_classification_display }}, the person stays in your CRM as either a Contact or a Lead. Their A–D label, notes, activities, referrals and linked files stay unchanged.</p>
+        <p class="font-semibold">Choose what happens to the ongoing person record (required)</p>
+        <p class="mt-1 text-xs">Voiding ends the current {{ contact.get_classification_display }} stage. The same person continues in your CRM as either a Contact or a Lead — choose the ongoing stage below. No duplicate person is created. Their A–D label, notes, activities, referrals and linked files stay unchanged.</p>
       {% else %}
         <p class="font-semibold">Void this Contact</p>
-        <p class="mt-1 text-xs">This marks the Contact as Void so it can be deleted later if appropriate. Its A–D label, notes, activities, referrals and linked files stay unchanged.</p>
+        <p class="mt-1 text-xs">This marks the Contact as Void, separate from Closed and Cancelled. It stays readable for history and can be deleted later from its profile if appropriate. Its A–D label, notes, activities, referrals and linked files stay unchanged.</p>
       {% endif %}
-      {% if linked_file_count %}<p class="mt-1 text-xs">This contact is linked to {{ linked_file_count }} transaction file(s); those files will not be changed.</p>{% endif %}
+      {% if linked_file_count %}<p class="mt-1 text-xs">This contact is linked to {{ linked_file_count }} transaction file(s); those files will not be changed or deleted.</p>{% endif %}
     </div>
   </div>
   <form method="post" class="card p-6 space-y-5">

@@ -21,7 +21,7 @@
       <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
       <div>
         <p class="font-semibold">This contact is linked to {{ linked_file_count }} transaction file(s).</p>
-        <p class="mt-1 text-xs">Linked files are not changed by contact deletion. Deletion is currently blocked with this warning because the brokerage has not confirmed whether linked files should block deletion or only require a warning.</p>
+        <p class="mt-1 text-xs">Deletion is unavailable while linked transaction files exist. No linked file or contact data has been changed.</p>
         {% if linked_files %}
           <ul class="mt-2 text-xs list-disc ml-4 space-y-1">
             {% for file in linked_files %}<li><a href="{% url 'agent_file_detail' pk=file.pk %}" class="font-semibold text-accent hover:underline">{{ file.file_number }}</a> — {{ file.address }} ({{ file.get_review_status_display }}, {{ file.get_status_display }})</li>{% endfor %}

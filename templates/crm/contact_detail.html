@@ -14,7 +14,7 @@
       <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ contact.name }}</h1>
       <span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span>
       <span class="badge {{ contact.pipeline_status_badge_class }}">Pipeline: {{ contact.get_pipeline_status_display }}</span>
-      {% if contact.database_level %}<span class="badge badge-neutral">Level {{ contact.database_level }}</span>{% endif %}
+      {% if contact.database_level %}<span class="badge badge-neutral">Label {{ contact.database_level }}</span>{% endif %}
     </div>
     {% if contact.voided_at %}<span class="badge badge-void">Voided Contact</span>{% endif %}
     {% if contact.archived_at %}<span class="badge badge-neutral">Deleted — history retained</span>{% endif %}
@@ -53,8 +53,8 @@
 
 <div class="grid lg:grid-cols-3 gap-5">
   <div class="lg:col-span-2 space-y-5">
-    <section class="card overflow-hidden" aria-label="Relationship status and priority">
-      <div class="card-head"><div><h2 class="section-title">Relationship stage, pipeline status &amp; priority</h2><p class="section-hint">Relationship stage and pipeline status are separate saved controls. Changing either to Closed or Cancelled synchronizes both; reopening sets the other to Active/Customer. A–D label is optional, agent-chosen and independent; status changes or void actions never change it. Status changes never change a transaction file.</p></div></div>
+    <section class="card overflow-hidden" aria-label="Relationship status and A–D label">
+      <div class="card-head"><div><h2 class="section-title">Relationship stage, pipeline status &amp; A–D label</h2><p class="section-hint">Relationship stage and pipeline status are separate saved controls. Changing either to Closed or Cancelled synchronizes both; reopening sets the other to Active/Customer. Optional A–D label is chosen by you and independent; status changes or void actions never change it. Status changes never change a transaction file.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-5">
         {% if not contact.voided_at and not contact.archived_at %}
         <form method="post" action="{% url 'crm_contact_status' pk=contact.pk %}" class="space-y-2">
@@ -73,9 +73,13 @@
           <p class="text-xs text-ink-2">Status is read-only for a voided or deleted Contact. History is preserved.</p>
         {% endif %}
         <div>
-          <p class="field-label">Current priority</p>
-          <p class="mt-2 text-sm font-semibold">{% if contact.database_level %}Level {{ contact.database_level }}{% else %}No level assigned{% endif %}</p>
-          <p class="field-hint mt-1">Change the level in Edit Contact. Levels A–D are available for every lifecycle status.</p>
+          <p class="field-label">A–D label</p>
+          <p class="mt-2 text-sm font-semibold">{% if contact.database_level %}Label {{ contact.database_level }}{% else %}No A–D label{% endif %}</p>
+          {% if contact.voided_at or contact.archived_at %}
+            <p class="field-hint mt-1">This Contact is read-only, so its A–D label cannot be changed here.</p>
+          {% else %}
+            <p class="field-hint mt-1">Optional A–D label, chosen by you. Change it in Edit Contact; labels are available for every lifecycle stage.</p>
+          {% endif %}
         </div>
       </div>
     </section>
@@ -126,7 +130,7 @@
     {% endif %}
 
     <section class="card overflow-hidden" aria-label="Activity history">
-      <div class="card-head"><div><h2 class="section-title">Activity history</h2><p class="section-hint">Private CRM activities linked to this contact. Notes are revealed on hover/focus or by click/tap.</p></div><span class="badge badge-neutral">{{ activities|length }} item{{ activities|length|pluralize }}</span></div>
+      <div class="card-head"><div><h2 class="section-title">Activity history</h2><p class="section-hint">{% if contact.voided_at or contact.archived_at %}Read-only history for this {% if contact.archived_at %}deleted{% else %}voided{% endif %} Contact. Activities stay linked and cannot be edited, completed or reopened.{% else %}Private CRM activities linked to this contact. Notes are revealed on hover/focus or by click/tap.{% endif %}</p></div><span class="badge badge-neutral">{{ activities|length }} item{{ activities|length|pluralize }}</span></div>
       <div class="card-body">
         {% if activities %}
           <ul class="divide-y divide-line">
@@ -146,7 +150,11 @@
                     </div>
                   {% endif %}
                 </div>
-                <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="text-xs font-semibold text-accent hover:underline shrink-0">Edit</a>
+                {% if activity.is_read_only_history %}
+                  <span class="text-xs font-semibold text-ink-3 shrink-0">Read-only</span>
+                {% else %}
+                  <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="text-xs font-semibold text-accent hover:underline shrink-0">Edit</a>
+                {% endif %}
               </li>
             {% endfor %}
           </ul>
@@ -156,6 +164,14 @@
   </div>
 
   <div class="space-y-5">
+    {% if contact.voided_at or contact.archived_at %}
+    <section class="card overflow-hidden" aria-label="Read-only reminders">
+      <div class="card-head"><h2 class="section-title">Reminders</h2></div>
+      <div class="card-body">
+        <p class="text-xs text-ink-2">Recurring lead reminders and calendar actions are disabled while this Contact is {% if contact.archived_at %}deleted{% else %}voided{% endif %}. Existing reminder history is preserved and remains visible to you.</p>
+      </div>
+    </section>
+    {% else %}
     {% if contact.classification == 'lead' %}
     <section class="card overflow-hidden" aria-label="Recurring lead reminder">
       <div class="card-head"><div><h2 class="section-title">Recurring reminder</h2><p class="section-hint">Set an automatic lead follow-up every N days, weeks or months.</p></div></div>
@@ -214,13 +230,14 @@
         {% if not calendar_write_available %}<p class="field-hint mt-2">{{ calendar_write_reason }}</p>{% endif %}
       </div>
     </section>
+    {% endif %}
 
     {% if referrals %}
     <section class="card overflow-hidden">
       <div class="card-head"><h2 class="section-title">Referred contacts</h2></div>
       <div class="card-body space-y-2">
         {% for referral in referrals %}
-          <a href="{% url 'crm_contact_detail' pk=referral.pk %}" class="block border border-line rounded-md p-3 hover:border-accent"><p class="text-sm font-semibold">{{ referral.name }}</p><p class="text-xs text-ink-2">{{ referral.get_classification_display }}{% if referral.database_level %} · Level {{ referral.database_level }}{% endif %}</p></a>
+          <a href="{% url 'crm_contact_detail' pk=referral.pk %}" class="block border border-line rounded-md p-3 hover:border-accent"><p class="text-sm font-semibold">{{ referral.name }}</p><p class="text-xs text-ink-2">{{ referral.get_classification_display }}{% if referral.database_level %} · Label {{ referral.database_level }}{% endif %}</p></a>
         {% endfor %}
       </div>
     </section>

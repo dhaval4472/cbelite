@@ -20,7 +20,7 @@
     <div>
       {% if linked_is_customer %}
         <p class="font-semibold">Linked Customer: {{ linked_contact.name }}</p>
-        <p class="mt-1 text-xs">Choose whether the ongoing person record should become a Contact or a Lead. The contact’s A–D label, notes, activities, referrals and other linked files will stay unchanged.</p>
+        <p class="mt-1 text-xs">Voiding this draft ends the Customer stage. The same person continues as the ongoing stage you choose below (required); their A–D label, notes, activities, referrals and other linked files will stay unchanged.</p>
       {% elif linked_contact %}
         <p class="font-semibold">Linked CRM person: {{ linked_contact.name }} ({{ linked_contact.get_classification_display }})</p>
         <p class="mt-1 text-xs">This file is not linked to a Customer-stage person, so voiding it will not change the linked person’s stage or any of their data.</p>

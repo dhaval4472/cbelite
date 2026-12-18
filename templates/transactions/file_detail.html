@@ -103,7 +103,7 @@
     <div>
       <p class="font-semibold">This file is Void and retained for history.</p>
       {% if file.status_reason %}<p class="mt-1"><span class="font-semibold">Reason:</span> {{ file.status_reason }}</p>{% endif %}
-      {% if file.status_changed_at %}<p class="mt-1 text-[11px]">{{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} · {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</p>{% endif %}
+      {% if file.status_changed_at %}<p class="mt-1 text-[11px]">Voided {{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} by {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</p>{% endif %}
       {% if agent_owned_voided_file %}<p class="mt-1 text-xs"><a href="{% url 'agent_voided_files' %}" class="font-semibold text-accent hover:underline">View Voided Files</a></p>{% endif %}
     </div>
   </div>
@@ -207,7 +207,11 @@
         <h2 class="section-title">File review conversation</h2>
         <p class="section-hint">Office review messages and correction requests for authorized participants. Office-only Internal Comments and commission notes are separate and never shown here.</p>
       </div>
-      <a href="#review-composer" class="btn btn-secondary btn-sm">Reply / message</a>
+      {% if can_reply_review %}
+        <a href="#review-composer" class="btn btn-secondary btn-sm">Reply / message</a>
+      {% elif not read_only and file.is_agent_created and not is_void and not is_cancelled %}
+        <a href="#review-composer" class="btn btn-secondary btn-sm">Reply / message</a>
+      {% endif %}
     </div>
     <div class="card-body space-y-3">
       {% for comment in review_comments %}

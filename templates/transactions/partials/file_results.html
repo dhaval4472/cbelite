@@ -13,6 +13,7 @@
         <thead>
           <tr>
             <th>File Number</th><th>Property Address</th>{% if has_date_filter %}<th>{{ date_field_label }}</th>{% endif %}<th>Assigned Agent</th>
+            {% if show_voided and not is_admin_view %}<th>Linked Contact</th>{% endif %}
             <th>Status</th>{% if show_review_status %}<th>Review</th>{% endif %}<th>Type</th><th>Representation</th>
           </tr>
         </thead>
@@ -23,9 +24,12 @@
                 aria-label="Open file {{ file.file_number }}, {{ file.address }}"
                 class="cursor-pointer">
               <td class="num font-semibold text-accent whitespace-nowrap">{{ file.file_number }}</td>
-              <td><span class="font-semibold">{{ file.address }}</span><span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span>{% if show_voided and file.status_reason %}<span class="block text-xs text-rose-700 mt-1">Reason: {{ file.status_reason }}</span>{% endif %}</td>
+              <td><span class="font-semibold">{{ file.address }}</span><span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span>{% if show_voided and file.status_reason %}<span class="block text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</span>{% endif %}</td>
               {% if has_date_filter %}<td class="num whitespace-nowrap">{{ file|field_value:date_field|date:"M j, Y"|default:"—" }}</td>{% endif %}
               <td>{{ file.assigned_agents_label }}</td>
+              {% if show_voided and not is_admin_view %}
+                <td>{% if file.primary_crm_contact %}{{ file.primary_crm_contact.name }}{% if file.primary_crm_contact_role %} <span class="block text-xs text-ink-3">{{ file.get_primary_crm_contact_role_display }}</span>{% endif %}{% else %}—{% endif %}</td>
+              {% endif %}
               <td>{% include 'components/status_badge.html' with status=file.status %}</td>
               {% if show_review_status %}<td>{% include 'components/review_status_badge.html' with review_status=file.review_status %}</td>{% endif %}
               <td>{{ file.get_type_display }}</td>
@@ -47,12 +51,15 @@
             <div class="min-w-0">
               <p class="font-semibold text-[15px] leading-snug">{{ file.address }}</p>
               <p class="num text-[11px] text-ink-3 mt-0.5">{{ file.file_number }}</p>
-              {% if show_voided and file.status_reason %}<p class="text-xs text-rose-700 mt-1">Reason: {{ file.status_reason }}</p>{% endif %}
+              {% if show_voided and file.status_reason %}<p class="text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</p>{% endif %}
             </div>
             {% include 'components/status_badge.html' with status=file.status %}
           </div>
           <div class="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent</span><span class="font-medium">{{ file.assigned_agents_label }}</span></div>
+            {% if show_voided and not is_admin_view %}
+              <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Linked Contact</span><span class="font-medium">{% if file.primary_crm_contact %}{{ file.primary_crm_contact.name }}{% if file.primary_crm_contact_role %} · {{ file.get_primary_crm_contact_role_display }}{% endif %}{% else %}—{% endif %}</span></div>
+            {% endif %}
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Type</span><span class="font-medium">{{ file.get_type_display }}</span></div>
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Representation</span><span class="font-medium">{{ file.get_representation_display }}</span></div>
             {% if show_review_status %}

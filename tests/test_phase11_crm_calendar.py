@@ -59,7 +59,7 @@ class ContactLifecycleTests(TestCase):
         self.assertEqual(contact.role_tags, ['customer', 'lawyer'])
         page = self.client.get(f'/crm/contacts/{contact.pk}/')
         self.assertContains(page, 'Marriage anniversary')
-        self.assertContains(page, 'Level B')
+        self.assertContains(page, 'Label B')
 
         response = self.client.post('/crm/contacts/add/', self.contact_payload(
             name='Customer With Level', email='customer@example.ca',
@@ -152,7 +152,10 @@ class ContactLifecycleTests(TestCase):
         self.client.post('/crm/contacts/add/', self.contact_payload())
         page = self.client.get('/crm/contacts/?level=B')
         self.assertContains(page, 'Dhaval Contact')
-        self.assertContains(page, 'Priority level folders')
+        self.assertContains(page, 'A–D label folders')
+        self.assertContains(page, 'Optional A–D label, chosen by you')
+        self.assertNotContains(page, 'highest priority')
+        self.assertNotContains(page, 'newly met')
         self.assertContains(page, 'Prepare level calendar event')
         self.assertContains(page, 'data-row-href="/crm/contacts/')
         self.assertNotContains(page, '>Open</a>')
@@ -606,7 +609,8 @@ class OpenHouseLogTests(TestCase):
         self.assertEqual(contact.agent, self.agent)
         self.assertEqual(contact.source, 'open_house')
         self.assertEqual(contact.classification, 'lead')
-        self.assertEqual(contact.database_level, 'D')
+        # A–D labels are agent-chosen only; open house creation assigns none.
+        self.assertEqual(contact.database_level, '')
         page = self.client.get('/crm/open-houses/')
         self.assertContains(page, 'New Visitor')
 

@@ -253,7 +253,7 @@ class AgentVoidedFileListView(AgentRequiredMixin, ListView):
             created_by=self.request.user, status='void',
         ).select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
-            'created_by', 'reviewed_by',
+            'created_by', 'reviewed_by', 'primary_crm_contact',
         ).order_by('-status_changed_at', '-pk')
 
     def get_context_data(self, **kwargs):
@@ -865,43 +865,37 @@ def agent_file_void(request, pk):
         and linked_contact.archived_at is None
     )
     if request.method == 'POST':
-        form = AgentFileVoidForm(request.POST)
+        form = AgentFileVoidForm(request.POST, require_choice=linked_is_customer)
         if form.is_valid():
-            if linked_is_customer and not form.cleaned_data.get('resulting_stage'):
-                form.add_error(
-                    'resulting_stage',
-                    'Choose whether the linked Customer should become a Contact or a Lead.',
+            try:
+                result = void_agent_draft_file(
+                    transaction_file, actor=request.user,
+                    reason=form.cleaned_data.get('reason') or '',
+                    resulting_stage=form.cleaned_data.get('resulting_stage') or '',
                 )
+            except (ValueError, PermissionError) as exc:
+                form.add_error(None, str(exc))
             else:
-                try:
-                    result = void_agent_draft_file(
-                        transaction_file, actor=request.user,
-                        reason=form.cleaned_data.get('reason') or '',
-                        resulting_stage=form.cleaned_data.get('resulting_stage') or '',
+                if result['already_voided']:
+                    messages.info(
+                        request,
+                        'This file was already Void. No duplicate void action was recorded.',
                     )
-                except (ValueError, PermissionError) as exc:
-                    form.add_error(None, str(exc))
-                else:
-                    if result['already_voided']:
-                        messages.info(
-                            request,
-                            'This file was already Void. No duplicate void action was recorded.',
-                        )
-                        return redirect('agent_file_detail', pk=transaction_file.pk)
-                    message = (
-                        f'File {transaction_file.file_number} is now Void. Its data and '
-                        'history remain available in Voided Files.'
-                    )
-                    if result['resulting_stage_label']:
-                        message += (
-                            f' Linked person record is now {result["resulting_stage_label"]}; '
-                            'A–D label, notes, activities, referrals and linked files were preserved.'
-                        )
-                    message += ' No financial or trust records were changed.'
-                    messages.success(request, message)
                     return redirect('agent_file_detail', pk=transaction_file.pk)
+                message = (
+                    f'File {transaction_file.file_number} is now Void. Its data and '
+                    'history remain available in Voided Files.'
+                )
+                if result['resulting_stage_label']:
+                    message += (
+                        f' Linked person record is now {result["resulting_stage_label"]}; '
+                        'A–D label, notes, activities, referrals and linked files were preserved.'
+                    )
+                message += ' No financial or trust records were changed.'
+                messages.success(request, message)
+                return redirect('agent_file_detail', pk=transaction_file.pk)
     else:
-        form = AgentFileVoidForm()
+        form = AgentFileVoidForm(require_choice=linked_is_customer)
     return render(request, 'transactions/agent_file_void.html', {
         'file': transaction_file,
         'form': form,

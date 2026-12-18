@@ -59,13 +59,21 @@ class AgentFileVoidForm(forms.Form):
     """Agent draft-file Void confirmation with linked-Customer stage choice."""
 
     resulting_stage = forms.ChoiceField(
-        label='Ongoing linked person record should be',
+        label='Ongoing linked person record',
         required=False,
         choices=[
-            ('', '---------'),
+            ('', 'Choose Contact or Lead'),
             ('contact', 'Contact'),
             ('lead', 'Lead'),
         ],
+        help_text=(
+            'Required when the linked person is a Customer: choose whether the same '
+            'person continues as a Contact or a Lead. Their A–D label, notes, activities, '
+            'referrals and linked files stay unchanged.'
+        ),
+        error_messages={
+            'required': 'Choose whether the ongoing linked person should become a Contact or a Lead.',
+        },
         widget=forms.Select(attrs={'class': SELECT}),
     )
     reason = forms.CharField(
@@ -74,9 +82,13 @@ class AgentFileVoidForm(forms.Form):
         max_length=1000,
         widget=forms.Textarea(attrs={
             'class': TEXTAREA, 'rows': 3, 'autocomplete': 'off',
-            'placeholder': 'Optional note for the void audit record.',
+            'placeholder': 'Optional note about why this draft is void.',
         }),
     )
+
+    def __init__(self, *args, require_choice=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['resulting_stage'].required = bool(require_choice)
 
     def clean_resulting_stage(self):
         value = (self.cleaned_data.get('resulting_stage') or '').strip().lower()
@@ -518,7 +530,7 @@ class AgentDraftFileForm(TransactionFileForm):
         self.fields['primary_crm_contact'].label_from_instance = lambda c: (
             f'{c.name} — {c.email or c.phone or "no email/phone"} — '
             f'{c.get_classification_display()}/{c.get_pipeline_status_display()}'
-            + (f' — Level {c.database_level}' if c.database_level else '')
+            + (f' — Label {c.database_level}' if c.database_level else '')
         )
         # Set the widget before assigning the queryset: ModelChoiceField's
         # queryset setter refreshes widget.choices on the current widget.

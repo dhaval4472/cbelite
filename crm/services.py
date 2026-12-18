@@ -7,7 +7,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
 from agents.models import AgentProfile
@@ -36,6 +36,18 @@ def activity_queryset(agent):
     return CrmActivity.objects.filter(agent=agent)
 
 
+def actionable_activities(agent):
+    """Open CRM activities that can still be changed by the agent.
+
+    Activities linked to a voided or archived CRM Contact are read-only history
+    and must not appear as overdue/upcoming actions that cannot be completed.
+    """
+    return activity_queryset(agent).filter(
+        Q(crm_contact__isnull=True)
+        | Q(crm_contact__voided_at__isnull=True, crm_contact__archived_at__isnull=True)
+    )
+
+
 def pipeline_counts(agent):
     counts = {value: 0 for value, _ in Lead.STATUS_CHOICES}
     rows = lead_queryset(agent).values('status').annotate(total=Count('pk'))
@@ -52,17 +64,17 @@ def pipeline_value(agent):
 
 def overdue_activities(agent, today=None):
     today = today or timezone.localdate()
-    return activity_queryset(agent).filter(
+    return actionable_activities(agent).filter(
         completed_on__isnull=True, due_date__lt=today,
-    ).select_related('lead', 'contact', 'file').order_by('due_date', 'pk')
+    ).select_related('lead', 'contact', 'crm_contact', 'file').order_by('due_date', 'pk')
 
 
 def upcoming_activities(agent, days=7, today=None):
     today = today or timezone.localdate()
     end = today + timedelta(days=days)
-    return activity_queryset(agent).filter(
+    return actionable_activities(agent).filter(
         completed_on__isnull=True, due_date__gte=today, due_date__lte=end,
-    ).select_related('lead', 'contact', 'file').order_by('due_date', 'pk')
+    ).select_related('lead', 'contact', 'crm_contact', 'file').order_by('due_date', 'pk')
 
 
 def contact_pipeline_counts(agent):
@@ -375,11 +387,9 @@ def void_crm_contact(contact, actor, *, resulting_stage='', reason=''):
             ])
             summary = (
                 'Contact voided (stored stage database); A–D label, notes, '
-                'activities, referrals and linked files preserved.'
+                'activities, referrals and linked files preserved. '
+                'Private contact content and reason are not recorded.'
             )
-            if reason:
-                summary += f' Reason: {reason}'
-            summary += ' Private contact content is not recorded.'
             AuditLog.record(
                 actor, 'CRM contact voided', 'CRMContact', contact.pk, summary,
             )
@@ -413,11 +423,9 @@ def void_crm_contact(contact, actor, *, resulting_stage='', reason=''):
         target_label = 'Contact' if target == 'database' else 'Lead'
         summary = (
             f'Voided {stage} stage; ongoing person record set to {target_label}. '
-            'A–D label, notes, activities, referrals and linked files preserved.'
+            'A–D label, notes, activities, referrals and linked files preserved. '
+            'Private contact content and reason are not recorded.'
         )
-        if reason:
-            summary += f' Reason: {reason}'
-        summary += ' Private contact content is not recorded.'
         AuditLog.record(
             actor, 'CRM contact voided', 'CRMContact', contact.pk, summary,
         )
@@ -444,8 +452,8 @@ def delete_voided_crm_contact(contact, actor):
     if linked_ids:
         raise ValueError(
             f'This contact is linked to {len(linked_ids)} transaction file(s). '
-            'Deletion is blocked pending confirmation of whether linked files '
-            'block deletion or only require a warning. No data was changed.'
+            'Deletion is unavailable while linked files exist. '
+            'No linked file or contact data was changed.'
         )
     with transaction.atomic():
         contact.archived_at = timezone.now()
@@ -672,7 +680,7 @@ def contact_reminder_box(agent, today=None, days=7):
                 contact=contact,
                 detail=(
                     f'Next follow-up · {contact.contact_status_label} contact'
-                    + (f' · Level {contact.database_level}' if contact.database_level else '')
+                    + (f' · Label {contact.database_level}' if contact.database_level else '')
                 ),
                 url=base_url,
                 source_type='contact_followup',

@@ -230,7 +230,10 @@ def activity_create(request):
             initial['lead'] = lead
     contact_id = request.GET.get('crm_contact') or request.POST.get('crm_contact')
     if contact_id:
-        contact = CrmContact.objects.filter(pk=contact_id, agent=agent).first()
+        contact = CrmContact.objects.filter(
+            pk=contact_id, agent=agent,
+            voided_at__isnull=True, archived_at__isnull=True,
+        ).first()
         if contact is not None:
             initial['crm_contact'] = contact
     form = CrmActivityForm(
@@ -264,11 +267,28 @@ def _owned_activity(request, pk):
     )
 
 
+def _read_only_activity_redirect(request, activity, action_label):
+    """Block mutations to activity history linked to an inactive Contact."""
+    if not activity.is_read_only_history:
+        return None
+    contact = activity.crm_contact
+    state = 'deleted' if contact.archived_at is not None else 'voided'
+    messages.error(
+        request,
+        f'This activity belongs to the read-only history of a {state} Contact '
+        f'and cannot be {action_label}. No changes were saved.',
+    )
+    return redirect('crm_contact_detail', pk=contact.pk)
+
+
 def activity_edit(request, pk):
     response = _agent_redirect(request)
     if response:
         return response
     activity = _owned_activity(request, pk)
+    blocked = _read_only_activity_redirect(request, activity, 'edited')
+    if blocked:
+        return blocked
     form = CrmActivityForm(
         request.POST or None, instance=activity, agent=activity.agent,
     )
@@ -300,6 +320,9 @@ def activity_complete(request, pk):
     if not request.user.is_authenticated or request.user.role != 'agent':
         return redirect('agent_login' if not request.user.is_authenticated else 'home')
     activity = _owned_activity(request, pk)
+    blocked = _read_only_activity_redirect(request, activity, 'completed')
+    if blocked:
+        return blocked
     if activity.completed_on is None:
         activity.completed_on = timezone.localdate()
         activity.completed_by = request.user
@@ -323,6 +346,9 @@ def activity_reopen(request, pk):
     if not request.user.is_authenticated or request.user.role != 'agent':
         return redirect('agent_login' if not request.user.is_authenticated else 'home')
     activity = _owned_activity(request, pk)
+    blocked = _read_only_activity_redirect(request, activity, 'reopened')
+    if blocked:
+        return blocked
     if activity.completed_on is not None:
         activity.completed_on = None
         activity.completed_by = None
@@ -472,7 +498,7 @@ def _contact_authorized_files(user, contact, limit=10):
 
 def _contact_detail_context(request, contact, activity_form=None, recurrence_form=None):
     activities = contact.activities.select_related(
-        'lead', 'file', 'completed_by',
+        'lead', 'crm_contact', 'file', 'completed_by',
     ).order_by('completed_on', 'due_date', '-created_at', '-pk')
     return {
         'contact': contact,
@@ -616,7 +642,7 @@ def contact_void(request, pk):
     requires_choice = contact.classification in {'lead', 'customer'}
     linked_file_count = len(contact_linked_file_ids(contact))
     if request.method == 'POST':
-        form = ContactVoidForm(request.POST)
+        form = ContactVoidForm(request.POST, require_choice=requires_choice)
         if form.is_valid():
             try:
                 result = void_crm_contact(
@@ -643,7 +669,7 @@ def contact_void(request, pk):
                     )
                 return redirect('crm_contact_detail', pk=contact.pk)
     else:
-        form = ContactVoidForm()
+        form = ContactVoidForm(require_choice=requires_choice)
     return render(request, 'crm/contact_void.html', {
         'contact': contact,
         'form': form,
@@ -883,7 +909,7 @@ def open_house_create(request):
                         phone=phone,
                         source=form.cleaned_data.get('source') or 'open_house',
                         classification='lead',
-                        database_level='D' if form.cleaned_data.get('source') == 'open_house' else '',
+                        database_level='',
                         created_by=request.user,
                     )
                     log.visitor_name = visitor_name or contact.name
@@ -899,7 +925,8 @@ def open_house_create(request):
                     )
                 messages.success(
                     request,
-                    'Open house visitor logged and added to your private CRM as a Level D Lead.',
+                    'Open house visitor logged and added to your private CRM as a Lead. '
+                    'No A–D label was assigned automatically.',
                 )
                 return redirect('crm_open_house_list')
         else:
