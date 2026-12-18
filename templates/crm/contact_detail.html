@@ -13,6 +13,7 @@
     <div class="flex flex-wrap items-center gap-2">
       <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ contact.name }}</h1>
       <span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span>
+      <span class="badge {{ contact.pipeline_status_badge_class }}">Pipeline: {{ contact.get_pipeline_status_display }}</span>
       {% if contact.database_level %}<span class="badge badge-neutral">Level {{ contact.database_level }}</span>{% endif %}
     </div>
     <p class="text-sm text-ink-2 mt-1.5">{{ contact.roles_display|default:'No role tags' }}{% if contact.source %} · {{ contact.display_source }}{% endif %}</p>
@@ -22,6 +23,8 @@
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary">All contacts</a>
+    <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.path|urlencode }}" class="btn btn-secondary">Log activity</a>
+    {% if can_create_file %}<a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary">Create File</a>{% endif %}
     <a href="{% url 'crm_contact_edit' pk=contact.pk %}" class="btn btn-primary">Edit Contact</a>
   </div>
 </header>
@@ -33,9 +36,13 @@
       <div class="card-body grid md:grid-cols-2 gap-5">
         <form method="post" action="{% url 'crm_contact_status' pk=contact.pk %}" class="space-y-2">
           {% csrf_token %}
-          <label class="field-label" for="profile-status">Relationship status</label>
+          <label class="field-label" for="profile-status">Relationship stage</label>
           <select name="classification" id="profile-status" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm w-full">
             {% for value, label in status_form.fields.classification.choices %}<option value="{{ value }}" {% if contact.classification == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          <label class="field-label" for="profile-pipeline">Pipeline status</label>
+          <select name="pipeline_status" id="profile-pipeline" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm w-full">
+            {% for value, label in status_form.fields.pipeline_status.choices %}<option value="{{ value }}" {% if contact.pipeline_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
           <button type="submit" class="btn btn-secondary btn-sm">Update status</button>
         </form>

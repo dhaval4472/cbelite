@@ -1,0 +1,35 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'crm_contact_list' %}">CRM Contacts</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'crm_contact_detail' pk=contact.pk %}">{{ contact.name }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Log activity</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <header class="mb-6">
+    <p class="dashboard-eyebrow">Quick follow-up</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Log activity — {{ contact.name }}</h1>
+    <p class="text-sm text-ink-2 mt-1.5">The selected contact is attached automatically. Completed date defaults to today ({{ "now"|date:"M j, Y" }}) and can be corrected. No message is sent to the contact.</p>
+  </header>
+  {% include 'components/error_summary.html' with form=form %}
+  <form method="post" class="card p-6 space-y-5">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <input type="hidden" name="return_to" value="{{ request.GET.return_to|default:'' }}">
+    <div class="grid md:grid-cols-2 gap-x-6 gap-y-5">
+      <div>{% include 'components/form_field.html' with field=form.kind %}</div>
+      <div>{% include 'components/form_field.html' with field=form.completed_on %}</div>
+      <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.subject %}</div>
+      <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.notes %}</div>
+      <div class="md:col-span-2"><label class="flex items-center gap-2 text-sm">{{ form.is_referral }} <span>{{ form.is_referral.label }}</span></label></div>
+    </div>
+    <div class="flex flex-wrap justify-end gap-2">
+      <a href="{{ next }}" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save activity</span></button>
+    </div>
+  </form>
+</div>
+{% endblock %}

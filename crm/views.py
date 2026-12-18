@@ -27,8 +27,9 @@ from crm.models import (
     Lead, OpenHouseLog, ROLE_TAG_CHOICES,
 )
 from crm.services import (
-    admin_contact_lifecycle_summary, admin_lead_summary, contact_level_counts,
-    contact_lifecycle_counts, contact_reminder_box, find_crm_duplicates,
+    active_contact_count, admin_contact_lifecycle_summary, admin_lead_summary,
+    contact_level_counts, contact_lifecycle_counts, contact_pipeline_counts,
+    contact_reminder_box, find_crm_duplicates,
     overdue_activities, pipeline_counts, pipeline_value, process_recurrence_action,
     set_contact_status, upcoming_activities,
 )
@@ -80,6 +81,8 @@ def crm_home(request):
         'upcoming': upcoming_activities(agent)[:8],
         'recent_leads': leads[:8],
         'contact_count': contacts.count(),
+        'active_contact_count': active_contact_count(agent),
+        'pipeline_counts': contact_pipeline_counts(agent),
         'recent_contacts': contacts.order_by('-updated_at', '-pk')[:6],
         'lifecycle_counts': contact_lifecycle_counts(agent),
         'level_counts': contact_level_counts(agent),
@@ -348,6 +351,7 @@ def contact_list(request):
     agent = _agent_profile(request)
     q = (request.GET.get('q') or '').strip()
     classification = request.GET.get('classification') or request.GET.get('status', '')
+    pipeline = request.GET.get('pipeline', '')
     level = request.GET.get('level', '')
     tag = request.GET.get('tag', '')
     contacts = CrmContact.objects.filter(agent=agent).select_related('referred_by')
@@ -359,6 +363,8 @@ def contact_list(request):
     status_choices = CrmContact._meta.get_field('classification').choices
     if classification in dict(status_choices):
         contacts = contacts.filter(classification=classification)
+    if pipeline in dict(CrmContact._meta.get_field('pipeline_status').choices):
+        contacts = contacts.filter(pipeline_status=pipeline)
     if level in {'A', 'B', 'C', 'D'}:
         contacts = contacts.filter(database_level=level)
     contacts = contacts.order_by('name', 'pk')
@@ -372,14 +378,18 @@ def contact_list(request):
         'q': q,
         'classification': classification,
         'status': classification,
+        'pipeline': pipeline,
         'level': level,
         'tag': tag,
         'classification_choices': status_choices,
         'level_choices': CrmContact._meta.get_field('database_level').choices,
         'tag_choices': ROLE_TAG_CHOICES,
         'lifecycle_counts': contact_lifecycle_counts(agent),
+        'pipeline_counts': contact_pipeline_counts(agent),
+        'active_contact_count': active_contact_count(agent),
+        'pipeline_choices': CrmContact._meta.get_field('pipeline_status').choices,
         'level_counts': contact_level_counts(agent),
-        'status_form': ContactStatusForm(initial={'classification': classification}) if False else ContactStatusForm(),
+        'status_form': ContactStatusForm(),
         'google_connection': getattr(request.user, 'calendar_connection', None),
         'calendar_write_available': write_available,
         'calendar_write_reason': write_reason,
@@ -414,7 +424,11 @@ def _contact_detail_context(request, contact, activity_form=None, recurrence_for
     ).order_by('completed_on', 'due_date', '-created_at', '-pk')
     return {
         'contact': contact,
-        'status_form': ContactStatusForm(initial={'classification': contact.classification}),
+        'status_form': ContactStatusForm(initial={
+            'classification': contact.classification,
+            'pipeline_status': contact.pipeline_status,
+        }),
+        'can_create_file': contact.classification == 'customer' or contact.pipeline_status == 'active',
         'recurrence_form': recurrence_form or ContactRecurrenceForm(
             initial={
                 'interval_value': getattr(contact.recurrence_rule, 'interval_value', 1)
@@ -491,8 +505,9 @@ def contact_status_update(request, pk):
     form = ContactStatusForm(request.POST)
     if form.is_valid():
         try:
-            changed, previous = set_contact_status(
-                contact, form.cleaned_data['classification'], request.user,
+            changed, previous, previous_pipeline = set_contact_status(
+                contact, form.cleaned_data.get('classification') or None, request.user,
+                pipeline_status=form.cleaned_data.get('pipeline_status') or None,
                 reason='changed from contact list/profile',
             )
         except ValueError as exc:
@@ -501,13 +516,13 @@ def contact_status_update(request, pk):
             if changed:
                 messages.success(
                     request,
-                    f'Relationship status changed from {previous} to '
-                    f'{contact.get_classification_display()}.',
+                    f'Status changed: {previous} / {previous_pipeline} → '
+                    f'{contact.get_classification_display()} / {contact.get_pipeline_status_display()}.',
                 )
             else:
-                messages.info(request, 'Relationship status was not changed.')
+                messages.info(request, 'Status was not changed.')
     else:
-        messages.error(request, 'Choose a valid relationship status.')
+        messages.error(request, 'Choose a valid relationship stage or pipeline status.')
     if request.POST.get('return_to') == 'list':
         return redirect(_safe_next(request, reverse('crm_contact_list')))
     return redirect('crm_contact_detail', pk=contact.pk)
@@ -536,7 +551,16 @@ def contact_activity_create(request, pk):
             'Completed contact activity logged; subject and notes are not audited.',
         )
         messages.success(request, 'Completed activity logged for this contact.')
+        if request.POST.get('return_to') == 'list':
+            return redirect(_safe_next(request, reverse('crm_contact_list')))
         return redirect('crm_contact_detail', pk=contact.pk)
+    if request.method == 'GET':
+        return render(request, 'crm/contact_activity_form.html', {
+            'contact': contact,
+            'form': form,
+            'title': f'Log activity — {contact.name}',
+            'next': _safe_next(request, reverse('crm_contact_list')),
+        })
     context = _contact_detail_context(request, contact, activity_form=form)
     return render(request, 'crm/contact_detail.html', context)
 

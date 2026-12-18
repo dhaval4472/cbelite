@@ -25,6 +25,12 @@ CONTACT_SOURCE_CHOICES = [
     ('google_contacts', 'Google Contacts'),
     ('other', 'Other'),
 ]
+PIPELINE_STATUS_CHOICES = [
+    ('active', 'Active'),
+    ('pending', 'Pending'),
+    ('closed', 'Closed'),
+    ('cancelled', 'Cancelled'),
+]
 DATABASE_LEVEL_CHOICES = [
     ('A', 'Level A'),
     ('B', 'Level B'),
@@ -65,7 +71,12 @@ class CrmContact(models.Model):
     next_follow_up_date = models.DateField(null=True, blank=True)
     classification = models.CharField(
         max_length=20, choices=CONTACT_CLASSIFICATION_CHOICES, default='lead',
-        verbose_name='Relationship status',
+        verbose_name='Relationship stage',
+    )
+    pipeline_status = models.CharField(
+        max_length=20, choices=PIPELINE_STATUS_CHOICES, default='active',
+        verbose_name='Pipeline status',
+        help_text='Active/Pending/Closed/Cancelled pipeline state, synchronized with the CRM contact pipeline.',
     )
     # Point-in-time copy of the old classification value, populated by the
     # Prospect -> Lead migration so original data is never silently lost.
@@ -101,6 +112,7 @@ class CrmContact(models.Model):
         indexes = [
             models.Index(fields=['agent', 'name']),
             models.Index(fields=['agent', 'classification']),
+            models.Index(fields=['agent', 'pipeline_status']),
         ]
 
     def __str__(self):
@@ -123,6 +135,17 @@ class CrmContact(models.Model):
         if self.classification == 'prospect':
             # Defensive compatibility for old code paths; new choices use Lead.
             self.classification = 'lead'
+        # Keep the two explicit fields consistent without deleting either
+        # concept. Closed/Cancelled wins on either dimension; otherwise the
+        # relationship stage stays independent of Active/Pending pipeline.
+        if self.classification == 'cancelled' or self.pipeline_status == 'cancelled':
+            self.classification = 'cancelled'
+            self.pipeline_status = 'cancelled'
+        elif self.classification == 'closed' or self.pipeline_status == 'closed':
+            self.classification = 'closed'
+            self.pipeline_status = 'closed'
+        elif self.pipeline_status not in {'active', 'pending'}:
+            self.pipeline_status = 'active'
         super().save(*args, **kwargs)
 
     @property
@@ -138,6 +161,15 @@ class CrmContact(models.Model):
             'closed': 'badge-sold',
             'cancelled': 'badge-void',
         }.get(self.classification, 'badge-neutral')
+
+    @property
+    def pipeline_status_badge_class(self):
+        return {
+            'active': 'badge-active',
+            'pending': 'badge-pending',
+            'closed': 'badge-sold',
+            'cancelled': 'badge-void',
+        }.get(self.pipeline_status, 'badge-neutral')
 
     @property
     def display_source(self):

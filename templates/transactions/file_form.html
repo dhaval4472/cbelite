@@ -57,7 +57,9 @@
         {% endif %}
         <div>{% include 'components/form_field.html' with field=form.status %}</div>
         <div>{% include 'components/form_field.html' with field=form.type %}</div>
+        <div>{% include 'components/form_field.html' with field=form.deal_type %}</div>
         <div>{% include 'components/form_field.html' with field=form.mls_no %}</div>
+        <div>{% include 'components/form_field.html' with field=form.other_condition_text %}</div>
         <div>
           <label class="field-label" for="{{ form.address.id_for_label }}">{{ form.address.label }}</label>
           {% url 'address_suggestions' as address_suggestions_url %}
@@ -122,6 +124,11 @@
         <div class="border-t border-line pt-5 grid md:grid-cols-2 gap-x-6 gap-y-5" data-agent-pair{% if form.representation.value != 'dual' or form.dual_agent_mode.value != 'different' %} hidden{% endif %}>
           {% include 'transactions/partials/agent_picker.html' with field=form.buyer_agent search_id='buyer-agent-search' label='Buyer-side Agent' hint='CB Elite agent representing the buyer side.' %}
           {% include 'transactions/partials/agent_picker.html' with field=form.seller_agent search_id='seller-agent-search' label='Seller-side Agent' hint='CB Elite agent representing the seller side.' %}
+        </div>
+        <div class="border-t border-line pt-5 grid md:grid-cols-2 gap-x-6 gap-y-5">
+          <div>{% include 'components/form_field.html' with field=form.buyer_co_agents %}</div>
+          <div>{% include 'components/form_field.html' with field=form.seller_co_agents %}</div>
+          <p class="field-hint md:col-span-2">Optional co-assigned agents on the same side, for example two buyer-side agents. Each assigned agent can see this file and permitted file information only — never another agent's private CRM.</p>
         </div>
       </div>
     </section>

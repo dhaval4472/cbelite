@@ -16,13 +16,25 @@
   </div>
 </header>
 
-<section class="grid grid-cols-2 xl:grid-cols-5 gap-3 mb-5" aria-label="Contact lifecycle">
+<section class="grid grid-cols-2 xl:grid-cols-6 gap-3 mb-3" aria-label="CRM active contacts and pipeline">
+  <a href="{% url 'crm_contact_list' %}?pipeline=active" class="card p-4 border-accent/40 hover:border-accent transition-colors">
+    <p class="text-xs text-ink-2">Active contacts</p><p class="num text-3xl font-semibold mt-2">{{ active_contact_count }}</p>
+    <p class="text-[10px] text-ink-3 mt-1">CRM contacts, not legacy leads</p>
+  </a>
+  {% for value, label in pipeline_counts.items %}
+    <a href="{% url 'crm_contact_list' %}?pipeline={{ value }}" class="card p-4 hover:border-accent/40 transition-colors">
+      <p class="text-xs text-ink-2">Pipeline · {{ label }}</p><p class="num text-3xl font-semibold mt-2">{{ pipeline_counts|get_item:value }}</p>
+    </a>
+  {% endfor %}
+</section>
+<section class="grid grid-cols-2 xl:grid-cols-5 gap-3 mb-2" aria-label="Contact relationship stages">
   {% for value, label in lifecycle_counts.items %}
     <a href="{% url 'crm_contact_list' %}?classification={{ value }}" class="card p-4 hover:border-accent/40 transition-colors">
       <p class="text-xs text-ink-2">{{ label }}</p><p class="num text-3xl font-semibold mt-2">{{ lifecycle_counts|get_item:value }}</p>
     </a>
   {% endfor %}
 </section>
+<p class="text-xs text-ink-3 mb-5">Relationship stage (Database / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are separate saved fields. The active count uses CRM contacts only; legacy Lead records are shown separately below and are not added again, so one person is not double-counted.</p>
 
 <section class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5" aria-label="Priority level folders">
   {% for level, count in level_counts.items %}
@@ -155,7 +167,7 @@
               <p class="text-sm font-semibold">{{ contact.name }}</p>
               <span class="badge {{ contact.status_badge_class }} shrink-0">{{ contact.get_classification_display }}</span>
             </div>
-            <p class="text-xs text-ink-2 mt-1">{% if contact.database_level %}Level {{ contact.database_level }} · {% endif %}{{ contact.display_source }}</p>
+            <p class="text-xs text-ink-2 mt-1">Pipeline: {{ contact.get_pipeline_status_display }}{% if contact.database_level %} · Level {{ contact.database_level }}{% endif %} · {{ contact.display_source }}</p>
             {% if contact.next_follow_up_date %}<p class="text-xs text-ink-3 mt-1">Next follow-up {{ contact.next_follow_up_date|date:'M j, Y' }}</p>{% endif %}
           </a>
         {% empty %}

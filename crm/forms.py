@@ -6,8 +6,8 @@ from django.utils import timezone
 
 from core.money import from_cents, to_cents
 from crm.models import (
-    CONTACT_CLASSIFICATION_CHOICES, CrmActivity, CrmContact, Lead,
-    ROLE_TAG_CHOICES,
+    CONTACT_CLASSIFICATION_CHOICES, PIPELINE_STATUS_CHOICES, CrmActivity,
+    CrmContact, Lead, ROLE_TAG_CHOICES,
 )
 from transactions.services import files_for_user
 
@@ -28,7 +28,7 @@ class CrmContactForm(forms.ModelForm):
         fields = [
             'name', 'email', 'phone', 'address', 'birthday',
             'house_anniversary', 'marriage_anniversary', 'classification',
-            'database_level', 'source', 'referred_by', 'last_contacted_at',
+            'pipeline_status', 'database_level', 'source', 'referred_by', 'last_contacted_at',
             'next_follow_up_date', 'notes',
         ]
         widgets = {
@@ -40,6 +40,7 @@ class CrmContactForm(forms.ModelForm):
             'house_anniversary': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'marriage_anniversary': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'classification': forms.Select(attrs={'class': SELECT}),
+            'pipeline_status': forms.Select(attrs={'class': SELECT}),
             'database_level': forms.Select(attrs={'class': SELECT}),
             'source': forms.Select(attrs={'class': SELECT}),
             'referred_by': forms.Select(attrs={'class': SELECT}),
@@ -69,7 +70,13 @@ class CrmContactForm(forms.ModelForm):
             'Optional manual date. A file possession date never overwrites this field.'
         )
         self.fields['marriage_anniversary'].help_text = 'Optional.'
-        self.fields['classification'].label = 'Relationship status'
+        self.fields['classification'].label = 'Relationship stage'
+        self.fields['pipeline_status'].label = 'Pipeline status'
+        self.fields['pipeline_status'].required = False
+        self.fields['pipeline_status'].help_text = (
+            'Active / Pending / Closed / Cancelled stage used by the CRM dashboard. '
+            'Closed and Cancelled stay synchronized with the relationship stage.'
+        )
         self.fields['referred_by'].help_text = 'Optional. Choose another contact in your own CRM.'
         self.fields['source'].required = False
 
@@ -97,6 +104,20 @@ class CrmContactForm(forms.ModelForm):
             self.add_error('database_level', 'Choose a level for a Database contact.')
         if not cleaned.get('source'):
             cleaned['source'] = 'personal'
+        if not cleaned.get('pipeline_status'):
+            cleaned['pipeline_status'] = (
+                self.instance.pipeline_status if self.instance.pk else 'active'
+            )
+        if cleaned.get('classification') and cleaned.get('pipeline_status'):
+            from crm.services import resolve_contact_status
+            previous_stage = self.instance.classification if self.instance.pk else 'lead'
+            previous_pipeline = self.instance.pipeline_status if self.instance.pk else 'active'
+            stage, pipeline = resolve_contact_status(
+                previous_stage, previous_pipeline,
+                cleaned['classification'], cleaned['pipeline_status'],
+            )
+            cleaned['classification'] = stage
+            cleaned['pipeline_status'] = pipeline
         return cleaned
 
     def save(self, commit=True):
@@ -113,10 +134,23 @@ class CrmContactForm(forms.ModelForm):
 
 class ContactStatusForm(forms.Form):
     classification = forms.ChoiceField(
-        label='Relationship status',
+        label='Relationship stage',
         choices=CONTACT_CLASSIFICATION_CHOICES,
+        required=False,
         widget=forms.Select(attrs={'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs'}),
     )
+    pipeline_status = forms.ChoiceField(
+        label='Pipeline status',
+        choices=PIPELINE_STATUS_CHOICES,
+        required=False,
+        widget=forms.Select(attrs={'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs'}),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        if not cleaned.get('classification') and not cleaned.get('pipeline_status'):
+            raise ValidationError('Choose a relationship stage or pipeline status.')
+        return cleaned
 
 
 class ContactRecurrenceForm(forms.Form):

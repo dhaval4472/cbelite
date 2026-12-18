@@ -58,7 +58,7 @@ def trust_profile_for(transaction_file):
         file=transaction_file,
         defaults={
             'side': transaction_file.representation,
-            'deal_type': 'resale',
+            'deal_type': transaction_file.deal_type or 'resale',
             'status': 'open',
         },
     )

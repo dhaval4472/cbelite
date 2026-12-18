@@ -30,6 +30,9 @@
       {% if file.review_status != 'approved' %}
         {% include 'components/review_status_badge.html' with review_status=file.review_status %}
       {% endif %}
+      {% if file.is_completed %}
+        <span class="badge badge-active">Completed / 100%</span>
+      {% endif %}
       <span class="inline-flex items-center gap-1 text-xs text-ink-2">
         <span class="font-semibold">Sale Price:</span>
         <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>
@@ -52,11 +55,8 @@
           <span class="material-symbols-outlined text-[14px]">lock</span>Billing locked
         </span>
       {% endif %}
-      {% if file.is_agent_created and file.review_status == 'under_review' %}
-        <form method="post" action="{% url 'file_approve' pk=file.pk %}">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-primary" data-confirm="Approve this agent-created file? It will appear in the main Files list, and its transaction status will not change." data-confirm-label="Approve file"><span class="material-symbols-outlined text-[18px]">task_alt</span>Approve File</button>
-        </form>
+      {% if file.is_agent_created and file.review_status == 'under_review' and file.status == 'pending' %}
+        <a href="{% url 'file_review_finalize' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">task_alt</span>Review &amp; Finalize for Billing</a>
       {% endif %}
       {% if file.status == 'pending' and file.review_status == 'approved' %}
         <form method="post" action="{% url 'file_finalize' pk=file.pk %}">
@@ -64,10 +64,10 @@
           <button type="submit" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">task_alt</span>Finalize for Billing</button>
         </form>
       {% endif %}
-      {% if not is_void and not is_cancelled %}
+      {% if not is_void and not is_cancelled and not file.is_completed %}
         <a href="{% url 'file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit File</a>
       {% endif %}
-      {% if file.review_status == 'approved' and not is_void and not is_cancelled %}
+      {% if file.review_status == 'approved' and not is_void and not is_cancelled and not file.is_completed %}
         <a href="?tab=details&amp;void=1" data-modal-link class="btn btn-secondary text-rose-700"><span class="material-symbols-outlined text-[18px]">block</span>Void File</a>
         <a href="?tab=details&amp;cancel=1" data-modal-link class="btn btn-secondary text-amber-700"><span class="material-symbols-outlined text-[18px]">cancel</span>Cancel File</a>
       {% endif %}
@@ -197,19 +197,65 @@
   </div>
 {% endif %}
 
-{% if file.is_agent_created and review_comments %}
-  <section class="card overflow-hidden mb-4">
-    <div class="card-head"><div><h2 class="section-title">Office review history</h2><p class="section-hint">Comments and correction requests are append-only.</p></div></div>
+{% if review_comments or file.is_agent_created %}
+  <section class="card overflow-hidden mb-4" id="review-conversation" aria-label="File review conversation">
+    <div class="card-head">
+      <div>
+        <h2 class="section-title">File review conversation</h2>
+        <p class="section-hint">Office review messages and correction requests for authorized participants. Office-only Internal Comments and commission notes are separate and never shown here.</p>
+      </div>
+      <a href="#review-composer" class="btn btn-secondary btn-sm">Reply / message</a>
+    </div>
     <div class="card-body space-y-3">
       {% for comment in review_comments %}
-        <div class="border border-line rounded-md p-3 {% if comment.is_correction_request %}bg-amber-50{% endif %}">
+        <article class="rounded-xl border p-4 {% if comment.is_correction_request and not comment.is_resolved %}border-amber-300 bg-amber-50{% else %}border-line bg-white{% endif %}" data-review-comment="{{ comment.pk }}">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <p class="text-sm font-semibold">{% if comment.is_correction_request %}Corrections requested{% else %}Office comment{% endif %}</p>
-            <p class="text-[11px] text-ink-3">{{ comment.reviewer_name }} · {{ comment.created_at|date:'M j, Y g:i a' }}</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-sm font-semibold">{{ comment.reviewer_name }}</p>
+              <span class="badge badge-neutral">{{ comment.author_role_label }}</span>
+              {% if comment.is_correction_request %}<span class="badge badge-pending">Corrections requested</span>{% endif %}
+              {% if comment.is_resolved %}
+                <span class="badge badge-active">Addressed</span>
+              {% else %}
+                <span class="badge badge-pending">Needs attention</span>
+              {% endif %}
+            </div>
+            <p class="text-[11px] text-ink-3">{{ comment.created_at|date:'M j, Y g:i a' }}</p>
           </div>
           <p class="text-sm mt-2 whitespace-pre-line">{{ comment.body }}</p>
-        </div>
+          {% if comment.is_resolved and comment.resolved_at %}
+            <p class="text-[11px] text-ink-3 mt-2">Marked addressed {{ comment.resolved_at|date:'M j, Y g:i a' }}{% if comment.resolved_by %} by {{ comment.resolved_by.get_full_name|default:comment.resolved_by.username }}{% endif %}</p>
+          {% endif %}
+          {% if not read_only and not comment.is_resolved %}
+            <form method="post" action="{% url 'file_review_comment_resolve' pk=file.pk comment_pk=comment.pk %}" class="mt-2">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-secondary btn-sm">Mark addressed</button>
+            </form>
+          {% endif %}
+        </article>
+      {% empty %}
+        <p class="field-hint">No review conversation messages yet.</p>
       {% endfor %}
+
+      {% if read_only and can_reply_review %}
+        <form method="post" action="{% url 'file_review_reply' pk=file.pk %}" class="border-t border-line pt-4 space-y-2" id="review-composer">
+          {% csrf_token %}
+          <label class="field-label" for="agent-review-reply">Reply to the office</label>
+          <textarea id="agent-review-reply" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Add your response to the review conversation." required></textarea>
+          <div class="flex justify-end"><button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Send reply</span></button></div>
+        </form>
+      {% elif not read_only and file.is_agent_created and not is_void and not is_cancelled %}
+        <form method="post" action="{% url 'file_review_comment' pk=file.pk %}" class="border-t border-line pt-4 space-y-3" id="review-composer">
+          {% csrf_token %}
+          <label class="field-label" for="office-review-message">Office review message</label>
+          <textarea id="office-review-message" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Write a message for the assigned agent(s)." required></textarea>
+          {% if file.review_status == 'under_review' %}
+            <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="request_corrections" value="1" class="mt-0.5 accent-accent"><span>Request corrections — returns this file to the agent for editing and resubmission. Leave unchecked for a review message only.</span></label>
+          {% endif %}
+          <div class="flex justify-end"><button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Send message</span></button></div>
+        </form>
+      {% endif %}
+
       {% if submission_actions %}
         <div class="border-t border-line pt-3 mt-3">
           <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Submission history</p>
@@ -222,28 +268,6 @@
       {% endif %}
     </div>
   </section>
-{% endif %}
-
-{% if not read_only and file.is_agent_created %}
-  {% if file.review_status == 'under_review' or file.review_status == 'corrections_requested' %}
-  <section class="card overflow-hidden mb-4">
-    <div class="card-head"><div><h2 class="section-title">Office review actions</h2><p class="section-hint">Add a comment{% if file.review_status == 'under_review' %} or return the file to the agent for corrections{% endif %}. Approval remains a separate action.</p></div></div>
-    <div class="card-body grid md:grid-cols-2 gap-4">
-      <form method="post" action="{% url 'file_review_comment' pk=file.pk %}" class="space-y-2">{% csrf_token %}
-        <label class="field-label" for="review_comment">Office comment</label>
-        <textarea id="review_comment" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Add a note visible to the agent."></textarea>
-        <button type="submit" class="btn btn-secondary">Add comment</button>
-      </form>
-      {% if file.review_status == 'under_review' %}
-      <form method="post" action="{% url 'file_request_corrections' pk=file.pk %}" class="space-y-2">{% csrf_token %}
-        <label class="field-label" for="correction_comment">Corrections needed</label>
-        <textarea id="correction_comment" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Explain what the agent needs to correct."></textarea>
-        <button type="submit" class="btn btn-primary" data-confirm="Return this file to the agent for corrections? It becomes editable and leaves the under-review state.">Request corrections</button>
-      </form>
-      {% endif %}
-    </div>
-  </section>
-  {% endif %}
 {% endif %}
 
 <nav class="tabs" aria-label="File sections">
@@ -282,8 +306,10 @@
           <div class="detail-row"><dt>Assigned Agent(s)</dt><dd class="detail-value">{{ file.assigned_agents_label }}{% if file.representation == 'dual' and file.dual_agent_mode == 'different' %}<span class="block text-[11px] text-ink-3">{{ file.get_dual_agent_mode_display }}</span>{% endif %}</dd></div>
           <div class="detail-row"><dt>Listing Type</dt><dd class="detail-value">{{ file.get_representation_display }} <span class="text-[10px] text-ink-3">(provisional mapping)</span></dd></div>
           <div class="detail-row"><dt>Property Type</dt><dd class="detail-value">{{ file.get_type_display }}</dd></div>
-          {% if not read_only or file.is_finalized %}
-            <div class="detail-row md:col-span-2"><dt>Internal Comments</dt><dd class="detail-value whitespace-pre-wrap">{{ file.comments|display_or_default }}</dd></div>
+          <div class="detail-row"><dt>Deal type (New / Resale)</dt><dd class="detail-value">{{ file.get_deal_type_display }}{% if file.deal_type_review_flagged %}<span class="badge badge-pending ml-2">Needs review</span>{% endif %}</dd></div>
+          {% if not read_only %}
+            <div class="detail-row md:col-span-2"><dt>Internal Comments (office only)</dt><dd class="detail-value whitespace-pre-wrap">{{ file.comments|display_or_default }}</dd></div>
+            <div class="detail-row md:col-span-2"><dt>Commission note (office only — never affects calculations)</dt><dd class="detail-value whitespace-pre-wrap">{{ file.commission_note|display_or_default }}</dd></div>
           {% endif %}
           <div class="detail-row"><dt>Sale Price</dt><dd class="detail-value num">{{ file.sale_price_cents|cad_cents }}</dd></div>
           <div class="detail-row"><dt>List Price</dt><dd class="detail-value num">{{ file.list_price_cents|cad_cents }}</dd></div>
@@ -315,13 +341,104 @@
             <div class="detail-row"><dt>Mortgage approval condition</dt><dd class="detail-value">{{ file.mortgage_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
             <div class="detail-row"><dt>Home inspection condition</dt><dd class="detail-value">{{ file.inspection_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
             <div class="detail-row"><dt>Lawyer's approval condition</dt><dd class="detail-value">{{ file.lawyer_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
-            <div class="detail-row"><dt>Other condition</dt><dd class="detail-value">{{ file.other_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
+            <div class="detail-row"><dt>Other condition{% if file.other_condition_text %} — {{ file.other_condition_text }}{% endif %}</dt><dd class="detail-value">{{ file.other_condition_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
             <div class="detail-row"><dt>General condition removal (existing)</dt><dd class="detail-value">{{ file.condition_removal_date|date:'M j, Y'|default:'Not entered' }}</dd></div>
             <div class="detail-row"><dt>Pushed to billing</dt><dd class="detail-value">{{ file.billing_pushed_on|date:'M j, Y'|default:'Not recorded' }}</dd></div>
           </dl>
         </div>
+        <div class="mt-5 border-t border-line pt-4" aria-label="Additional file conditions">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Additional condition records</h3>
+              <p class="field-hint">Supports multiple conditions and multiple items of the same type. Existing general and category dates above remain preserved.</p>
+            </div>
+          </div>
+          {% if file_conditions %}
+            <ul class="mt-3 divide-y divide-line">
+              {% for condition in file_conditions %}
+                <li class="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2">
+                  <div><p class="text-sm font-semibold">{{ condition.display_name }}</p><p class="text-xs text-ink-2"><span class="num">{{ condition.deadline|date:'M j, Y' }}</span>{% if condition.notes %} · {{ condition.notes }}{% endif %}</p></div>
+                  {% if can_edit_conditions %}
+                    <form method="post" action="{% url 'file_condition_delete' pk=file.pk condition_pk=condition.pk %}">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this condition record?">Remove</button></form>
+                  {% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}<p class="field-hint mt-2">No additional condition rows.</p>{% endif %}
+          {% if can_edit_conditions and condition_form %}
+            <form method="post" action="{% url 'file_condition_add' pk=file.pk %}" class="mt-4 grid md:grid-cols-4 gap-3 items-end border-t border-line pt-4">
+              {% csrf_token %}
+              <div>{% include 'components/form_field.html' with field=condition_form.condition_type %}</div>
+              <div>{% include 'components/form_field.html' with field=condition_form.custom_label %}</div>
+              <div>{% include 'components/form_field.html' with field=condition_form.deadline %}</div>
+              <div>{% include 'components/form_field.html' with field=condition_form.notes %}</div>
+              <div class="md:col-span-4 flex justify-end"><button type="submit" class="btn btn-secondary btn-sm">Add condition</button></div>
+            </form>
+          {% endif %}
+        </div>
+        {% if not read_only %}
+        <div class="mt-5 border-t border-line pt-4" aria-label="Office payout and completion">
+          <div class="grid lg:grid-cols-2 gap-5">
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div><h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Agent payout Push (office only)</h3><p class="field-hint">Records the actual payout breakdown/date. Does not transfer funds, issue cheques or post trust entries.</p></div>
+                <a href="{% url 'file_payout_push' pk=file.pk %}" class="btn btn-secondary btn-sm">Preview &amp; Push Payout</a>
+              </div>
+              {% if posted_agent_payouts %}
+                <ul class="mt-3 divide-y divide-line text-xs">
+                  {% for payout in posted_agent_payouts %}
+                    <li class="py-2 flex flex-wrap items-start justify-between gap-2">
+                      <span><span class="font-semibold">{{ payout.agent.full_name }}</span> · {{ payout.get_kind_display }} · {{ payout.payout_date|date:'M j, Y' }} · {{ payout.get_payment_method_display }}{% if payout.reference %} · {{ payout.reference }}{% endif %}{% if payout.notes %}<span class="block text-ink-3">{{ payout.notes }}</span>{% endif %}</span>
+                      <span class="num font-semibold {% if payout.net_payout_cents < 0 %}text-rose-700{% endif %}">{% if payout.kind == 'adjustment' %}{{ payout.net_payout_cents|money_signed }}{% else %}{{ payout.net_payout_cents|money }}{% endif %}</span>
+                    </li>
+                  {% endfor %}
+                </ul>
+              {% else %}<p class="field-hint mt-2">No payout Push recorded yet.</p>{% endif %}
+            </div>
+            <div>
+              <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Completion / 100%</h3>
+              {% if file.is_completed %}
+                <p class="mt-2 text-sm font-semibold text-emerald-700">Completed / 100%</p>
+                <p class="text-xs text-ink-2">{{ file.completed_at|date:'M j, Y g:i a' }}{% if file.completed_by %} by {{ file.completed_by.get_full_name|default:file.completed_by.username }}{% endif %}</p>
+                <form method="post" action="{% url 'file_reopen_completion' pk=file.pk %}" class="mt-3 flex flex-wrap items-end gap-2">
+                  {% csrf_token %}
+                  <div class="flex-1 min-w-[200px]"><label class="field-label" for="reopen_reason">Reopen reason (required, audited)</label><input id="reopen_reason" name="reason" required class="w-full h-9 px-2 rounded-md border border-line-strong text-xs"></div>
+                  <button type="submit" class="btn btn-secondary btn-sm text-amber-700">Reopen completion</button>
+                </form>
+              {% else %}
+                {% if completion_blockers %}
+                  <ul class="mt-2 text-xs text-amber-800 list-disc ml-4 space-y-1">{% for blocker in completion_blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
+                {% endif %}
+                <form method="post" action="{% url 'file_complete' pk=file.pk %}" class="mt-3">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-primary btn-sm" {% if completion_blockers %}disabled title="Resolve completion blockers first"{% endif %}>Done — Complete / 100%</button>
+                </form>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+        {% endif %}
     </div>
   </section>
+
+  {% if review_finalize_mode and review_finalize_form %}
+    <section class="card overflow-hidden mt-5" aria-label="Review and finalize for billing">
+      <div class="card-head"><div><h2 class="section-title">Review &amp; Finalize for Billing</h2><p class="section-hint">Review the office fields, then move this submitted file into Approved + Finalized for Billing in one atomic action. No cap, trust or payment entry is created automatically.</p></div></div>
+      <div class="card-body">
+        {% include 'components/error_summary.html' with form=review_finalize_form %}
+        <form method="post" action="{% url 'file_review_finalize' pk=file.pk %}" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+          {% csrf_token %}
+          {% for field in review_finalize_form %}
+            <div class="{% if field.name == 'comments' or field.name == 'commission_note' %}md:col-span-2{% endif %}">{% include 'components/form_field.html' with field=field %}</div>
+          {% endfor %}
+          <div class="md:col-span-2 flex justify-end gap-2 border-t border-line pt-3">
+            <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary" data-confirm="Approve this review and finalize the file for billing? Agents will no longer be able to edit deal amounts, dates or assignments.">Approve &amp; Finalize for Billing</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  {% endif %}
 
   {% if details_editing and details_form %}
     <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=details" aria-labelledby="details-dialog-title">
@@ -347,7 +464,8 @@
             <div>{% include 'components/form_field.html' with field=details_form.payout_date %}</div>
             <div>{% include 'components/form_field.html' with field=details_form.billing_pushed_on %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=details_form.comments %}</div>
-            <p class="md:col-span-2 field-hint">Expected Agent Payout is stored as a money amount and is separate from Payout Date.</p>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=details_form.commission_note %}</div>
+            <p class="md:col-span-2 field-hint">Expected Agent Payout is stored as a money amount and is separate from Payout Date. Commission note is office-only and never affects calculations.</p>
           </form>
         </div>
         <div class="app-dialog-foot">
@@ -356,6 +474,60 @@
         </div>
       </div>
     </dialog>
+  {% endif %}
+
+  {% if not read_only and allocation_plan %}
+  <section class="card overflow-hidden mt-5" aria-label="Multiple agent commission allocation">
+    <div class="card-head"><div><h2 class="section-title">Co-assigned agent allocation (proposed — confirmation pending)</h2><p class="section-hint">Multiple agents on one side never duplicate the full side commission. Record an explicit percentage or fixed allocation; final posting rule still needs Jay/accountant confirmation.</p></div></div>
+    <div class="card-body space-y-4">
+      {% for side_name, side_plan in allocation_plan.sides.items %}
+        {% if side_plan.agents|length > 1 %}
+          <div class="rounded-xl border border-line p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-sm font-semibold">{{ side_name|capfirst }} side — {{ side_plan.agents|length }} agents</p>
+              <p class="text-xs num">Saved side commission before GST: {% if side_plan.available_before_gst_cents is not None %}{{ side_plan.available_before_gst_cents|money }}{% else %}Not complete{% endif %}</p>
+            </div>
+            {% if side_plan.errors %}<ul class="mt-2 text-xs text-rose-700 list-disc ml-4">{% for error in side_plan.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+            <div class="overflow-x-auto mt-3">
+              <table class="data-table min-w-[620px]">
+                <thead><tr><th>Agent</th><th>Rule</th><th class="cell-amount">Allocated before GST</th><th>Add / update proposed allocation</th></tr></thead>
+                <tbody>
+                  {% for row in side_plan.allocations %}
+                    <tr>
+                      <td class="font-semibold">{{ row.agent.full_name }}</td>
+                      <td class="text-xs">{{ row.allocation_type }}{% if row.percentage is not None %} · {{ row.percentage }}%{% endif %}{% if row.fixed_amount_cents is not None %} · {{ row.fixed_amount_cents|money }}{% endif %}</td>
+                      <td class="cell-amount num">{% if row.allocated_before_gst_cents is not None %}{{ row.allocated_before_gst_cents|money }}{% else %}—{% endif %}</td>
+                      <td>
+                        <form method="post" action="{% url 'file_allocation_save' pk=file.pk %}" class="flex flex-wrap items-end gap-2">
+                          {% csrf_token %}
+                          <input type="hidden" name="agent" value="{{ row.agent.pk }}">
+                          <input type="hidden" name="side" value="{{ side_name }}">
+                          <select name="allocation_type" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Allocation type"><option value="percentage" {% if row.allocation and row.allocation.allocation_type == 'percentage' %}selected{% endif %}>Percentage</option><option value="fixed" {% if row.allocation and row.allocation.allocation_type == 'fixed' %}selected{% endif %}>Fixed</option></select>
+                          <input type="text" name="percentage" inputmode="decimal" placeholder="%" value="{% if row.percentage is not None %}{{ row.percentage }}{% endif %}" class="h-8 w-20 px-2 rounded border border-line-strong text-xs" aria-label="Percentage">
+                          <input type="text" name="fixed_amount" inputmode="decimal" placeholder="$ fixed" class="h-8 w-24 px-2 rounded border border-line-strong text-xs" aria-label="Fixed amount">
+                          <input type="text" name="notes" placeholder="Notes" class="h-8 w-28 px-2 rounded border border-line-strong text-xs" aria-label="Allocation notes">
+                          <button type="submit" class="btn btn-secondary btn-sm">Save</button>
+                        </form>
+                      </td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <p class="field-hint mt-2">Allocated total: <span class="num">{{ side_plan.total_allocated_before_gst_cents|money }}</span>. Totals exceeding the saved side commission are blocked server-side.</p>
+          </div>
+        {% endif %}
+      {% endfor %}
+      {% if not allocation_plan.multi_agent_side %}<p class="field-hint">Single-agent sides use the existing billing plan. Allocations are only needed for multiple agents assigned to the same side.</p>{% endif %}
+      {% if split_waivers %}
+        <div class="rounded-xl border border-line p-3 text-xs">
+          <p class="font-semibold">Active split waivers</p>
+          {% for waiver in split_waivers %}<p class="mt-1">{{ waiver.side|capfirst }} side · {{ waiver.agent.full_name }} · reason: {{ waiver.reason }} · by {{ waiver.created_by.get_full_name|default:waiver.created_by.username }} · {{ waiver.created_at|date:'M j, Y g:i a' }}</p>{% endfor %}
+          <p class="field-hint mt-1">Waiver sets the office split to zero in preview. GST calculation is unchanged; cap contribution treatment requires confirmation and automatic cap posting is paused.</p>
+        </div>
+      {% endif %}
+    </div>
+  </section>
   {% endif %}
 
   {% if not is_void %}

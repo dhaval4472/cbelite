@@ -9,12 +9,17 @@ from agents.models import AgentProfile
 from billing.forms import BillingSideForm, MonthlyDueDeductionForm
 from billing.models import BillingSide
 from billing.services import (
-    agent_sides, apply_file_cap_charge, billing_accessible, billing_preview_sides,
-    billing_sides_summary, billing_totals_summary, calculate_side_values,
-    cap_posted, clear_monthly_due_deduction, ensure_billing_sides,
-    office_breakdown_summary, office_breakdowns, refresh_file_commission,
-    represented_sides, set_monthly_due_deduction, side_completion_reason,
+    active_split_waivers, agent_sides, apply_file_cap_charge, billing_accessible,
+    billing_preview_sides, billing_sides_summary, billing_totals_summary,
+    calculate_side_values, cap_posted, clear_monthly_due_deduction,
+    ensure_billing_sides, office_breakdown_summary, office_breakdowns,
+    refresh_file_commission, represented_sides, set_monthly_due_deduction,
+    side_completion_reason,
 )
+from transactions.operations import (
+    create_split_waiver, remove_split_waiver,
+)
+from transactions.services import side_agent_lists
 from core.models import AuditLog
 from core.money import to_cents
 from transactions.models import TransactionFile
@@ -26,6 +31,9 @@ def billing_edit(request, pk):
     file = get_object_or_404(TransactionFile.objects.select_related('agent__user'), pk=pk)
     if not billing_accessible(file):
         messages.error(request, 'Billing opens after this file is finalized.')
+        return redirect(f'{file.get_absolute_url()}?tab=details')
+    if file.is_completed:
+        messages.error(request, 'This file is Completed / 100%. Reopen completion with a reason before changing billing.')
         return redirect(f'{file.get_absolute_url()}?tab=details')
     ensure_billing_sides(file)
     represented = represented_sides(file)
@@ -73,6 +81,11 @@ def billing_edit(request, pk):
         'office_breakdowns': office_breakdowns(file),
         'billing_incomplete_reason': side_completion_reason(),
         'cap_posted': cap_posted(file),
+        'waivers': file.split_waivers.filter(active=True).select_related('agent', 'created_by'),
+        'waiver_agents_by_side': {
+            side: side_agent_lists(file).get(side, []) for side in ('buyer', 'seller')
+        },
+        'deal_type_label': file.get_deal_type_display(),
     })
 
 
@@ -119,6 +132,54 @@ def billing_deduction_update(request, pk, agent_pk):
         messages.error(request, 'Enter a valid deduction amount and a comment.')
 
     return redirect(f'{file.get_absolute_url()}?tab=billing&deduction_edit={agent.pk}')
+
+
+@require_POST
+def billing_waiver_add(request, pk):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    if not billing_accessible(file) or file.is_completed:
+        messages.error(request, 'A split waiver can only be set on an open finalized billing file.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
+    side = (request.POST.get('side') or '').strip()
+    agent_id = request.POST.get('agent') or ''
+    agent = AgentProfile.objects.filter(pk=agent_id).first() if str(agent_id).isdigit() else None
+    if agent is None:
+        messages.error(request, 'Choose an assigned agent for the waiver.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
+    try:
+        create_split_waiver(
+            file, side=side, agent=agent,
+            reason=request.POST.get('reason') or '', actor=request.user,
+        )
+    except (ValueError, PermissionError) as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(
+            request,
+            f'Split waiver saved for {agent.full_name} ({side} side). Office split is zero in preview; '
+            'GST/cap treatment remains pending confirmation.',
+        )
+    return redirect(f'{file.get_absolute_url()}?tab=billing')
+
+
+@require_POST
+def billing_waiver_remove(request, pk, waiver_pk):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    if file.is_completed:
+        messages.error(request, 'Completed files cannot have waivers changed without reopening completion.')
+        return redirect(f'{file.get_absolute_url()}?tab=details')
+    waiver = get_object_or_404(file.split_waivers, pk=waiver_pk, active=True)
+    try:
+        remove_split_waiver(waiver, actor=request.user)
+    except (ValueError, PermissionError) as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, 'Split waiver removed.')
+    return redirect(f'{file.get_absolute_url()}?tab=billing')
 
 
 @require_POST

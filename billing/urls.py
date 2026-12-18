@@ -6,6 +6,8 @@ from billing import views
 urlpatterns = [
     path('edit/', views.billing_edit, name='billing_edit'),
     path('preview/', views.billing_preview, name='billing_preview'),
+    path('waivers/add/', views.billing_waiver_add, name='billing_waiver_add'),
+    path('waivers/<int:waiver_pk>/remove/', views.billing_waiver_remove, name='billing_waiver_remove'),
     path(
         'deduction/<int:agent_pk>/', views.billing_deduction_update,
         name='billing_deduction_update',

@@ -52,15 +52,23 @@ def cap_posted(transaction_file) -> bool:
     )
 
 
+def active_split_waivers(transaction_file, agent=None):
+    from transactions.models import SplitWaiver
+    query = SplitWaiver.objects.filter(file=transaction_file, active=True)
+    if agent is not None:
+        query = query.filter(agent=agent)
+    return set(query.values_list('side', flat=True))
+
+
 def finalization_cap_contribution(transaction_file, breakdown: dict) -> Decimal:
     """Percentage charge to post when a finalized file is closed.
 
-    Only Split plans accumulate cap charges. The after-cap fee is a separate
-    transaction fee and is deliberately excluded, as are fixed-plan fees.
-    The agent inside the breakdown controls which plan and cap apply.
+    Only Split plans accumulate cap charges. A recorded split waiver pauses
+    automatic cap posting because GST/cap treatment is pending brokerage
+    confirmation; no historical cap entry is rewritten.
     """
     agent = breakdown['agent']
-    if agent.plan != 'split':
+    if agent.plan != 'split' or active_split_waivers(transaction_file, agent):
         return Decimal('0.00')
     preview = cap_preview(agent, breakdown['commission'])
     return round_money(preview['contribution'])
@@ -452,29 +460,43 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
         represented = set(mapping.get(agent, []))
 
     commission_cents = 0
+    chargeable_commission_cents = 0
     incomplete_sides = []
+    waived_sides = active_split_waivers(transaction_file, agent) if transaction_file.pk else set()
     for side_name in ('buyer', 'seller'):
         if side_name not in represented:
             continue
         values = sides.get(side_name, {}).get('values', {})
         if values.get('state') == 'draft' and values.get('total_cents') is not None:
             commission_cents += values['total_cents']
+            if side_name not in waived_sides:
+                chargeable_commission_cents += values['total_cents']
         else:
             incomplete_sides.append(side_name)
 
     accumulated = effective_cap_accumulated(agent)
     annual_cap = agent.annual_cap_cents
     after_cap = agent.fee_after_cap_cents
-    if agent.plan == 'fixed':
+    represented_waived = bool(represented) and represented.issubset(waived_sides)
+    waived_cents = commission_cents - chargeable_commission_cents
+    if represented_waived:
+        plan_label = 'Fixed plan' if agent.plan == 'fixed' else 'Split plan'
+        split_percentage = None if agent.plan == 'fixed' else agent.split_percentage
+        split_cents = 0
+        projected_cap_cents = accumulated
+        cap_status = 'waived'
+    elif agent.plan == 'fixed':
         plan_label = 'Fixed plan'
         split_percentage = None
+        # Fixed fee is not duplicated per side; waiver of one side only
+        # affects the chargeable amount if all represented sides are waived.
         split_cents = agent.fixed_fee_cents
         projected_cap_cents = accumulated
         cap_status = 'fixed'
     else:
         plan_label = 'Split plan'
         split_percentage = agent.split_percentage
-        charge_cents = to_cents(apply_percentage(from_cents(commission_cents), split_percentage))
+        charge_cents = to_cents(apply_percentage(from_cents(chargeable_commission_cents), split_percentage))
         room = max(0, annual_cap - accumulated)
         if accumulated >= annual_cap:
             split_cents = after_cap
@@ -532,7 +554,17 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
         ),
         'cap_status': cap_status,
         'cap_posted': cap_posted_for_agent(transaction_file, agent),
-        'note': 'Cap figures are recorded when a finalized file has a complete billing draft.',
+        'waived_sides': sorted(waived_sides),
+        'waived_cents': waived_cents,
+        'waiver_applied': bool(waived_sides),
+        'cap_treatment_pending': bool(waived_sides),
+        'note': (
+            'Split waiver applied: office split set to zero. GST calculation is unchanged; '
+            'cap contribution treatment remains pending brokerage confirmation and automatic '
+            'cap posting is paused.'
+            if waived_sides else
+            'Cap figures are recorded when a finalized file has a complete billing draft.'
+        ),
     }
 
 
@@ -729,6 +761,10 @@ def apply_file_cap_charge(transaction_file, breakdown=None, actor=None) -> dict:
             already = True
             already_labels.append(agent.full_name)
             continue
+        if active_split_waivers(transaction_file, agent):
+            waiting = True
+            waiting_labels.append(f'{agent.full_name} (split waiver — cap treatment confirmation needed)')
+            continue
 
         contribution = finalization_cap_contribution(transaction_file, item)
         try:
@@ -775,6 +811,8 @@ def apply_file_cap_charge(transaction_file, breakdown=None, actor=None) -> dict:
         message = ' Already recorded against the cap: ' + ', '.join(already_labels) + '.'
     elif waiting:
         message = ' Complete the represented billing side(s) to add the cap charge.'
+        if waiting_labels:
+            message += ' Waiting for: ' + ', '.join(waiting_labels) + '.'
     else:
         message = ''
     return {'posted': posted_any or (already and not waiting), 'contribution': total, 'message': message}

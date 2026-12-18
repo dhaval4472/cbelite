@@ -1,8 +1,10 @@
 import re
+from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from django.utils import timezone
 
 from agents.models import AgentProfile, FileCapPosting
 from accounts.models import User
@@ -10,9 +12,9 @@ from company.models import Office, Role
 from contacts.models import Contact, FileContact
 from core.money import from_cents, to_cents
 from transactions.models import (
-    OutsideBrokeragePayment, TaskTemplate, TaskTemplateItem, TransactionFile,
-    TrustBalancePayment, TrustDeposit, TrustFileProfile, TrustPayout,
-    WorkspaceDocument,
+    FileAgentAllocation, FileCondition, OutsideBrokeragePayment, TaskTemplate,
+    TaskTemplateItem, TransactionFile, TrustBalancePayment, TrustDeposit,
+    TrustFileProfile, TrustPayout, WorkspaceDocument,
 )
 
 INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
@@ -110,16 +112,28 @@ class TransactionFileForm(forms.ModelForm):
         label='List Price', max_digits=14, decimal_places=2, required=False,
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
     )
+    buyer_co_agents = forms.ModelMultipleChoiceField(
+        label='Additional buyer-side agents',
+        queryset=AgentProfile.objects.none(), required=False,
+        widget=forms.SelectMultiple(attrs={'class': SELECT, 'size': '5'}),
+        help_text='Optional co-assigned buyer-side agents. Each can access this file only.',
+    )
+    seller_co_agents = forms.ModelMultipleChoiceField(
+        label='Additional seller-side agents',
+        queryset=AgentProfile.objects.none(), required=False,
+        widget=forms.SelectMultiple(attrs={'class': SELECT, 'size': '5'}),
+        help_text='Optional co-assigned seller-side agents. Each can access this file only.',
+    )
 
     class Meta:
         model = TransactionFile
         fields = [
             'agent', 'dual_agent_mode', 'buyer_agent', 'seller_agent',
-            'status', 'type', 'mls_no', 'address', 'city', 'postal_code',
+            'status', 'type', 'deal_type', 'mls_no', 'address', 'city', 'postal_code',
             'representation',
             'offer_date', 'condition_removal_date',
             'mortgage_condition_date', 'inspection_condition_date',
-            'lawyer_condition_date', 'other_condition_date',
+            'lawyer_condition_date', 'other_condition_date', 'other_condition_text',
             'possession_date', 'list_date', 'date_cheque_received',
             'date_cheque_deposited', 'comments',
         ]
@@ -130,6 +144,8 @@ class TransactionFileForm(forms.ModelForm):
         widgets = {
             'status': forms.Select(attrs={'class': SELECT}),
             'type': forms.Select(attrs={'class': SELECT}),
+            'deal_type': forms.Select(attrs={'class': SELECT}),
+            'other_condition_text': forms.TextInput(attrs={'class': INPUT, 'placeholder': 'Required name when Other condition is used'}),
             'mls_no': forms.TextInput(attrs={'class': INPUT}),
             'address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
             'city': forms.TextInput(attrs={'class': INPUT}),
@@ -152,6 +168,10 @@ class TransactionFileForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if 'dual_agent_mode' in self.fields:
             self.fields['dual_agent_mode'].required = False
+        if 'deal_type' in self.fields:
+            # Backwards compatible with older form posts that omit deal type;
+            # default new files to Resale and keep existing saved value on edit.
+            self.fields['deal_type'].required = False
         if 'status' in self.fields:
             # Void and Cancel are dedicated, reason-required actions, never
             # silent choices in the general file form.
@@ -164,6 +184,29 @@ class TransactionFileForm(forms.ModelForm):
         if self.instance and self.instance.pk:
             self.fields.pop('file_number', None)
         self._restrict_agent_choices()
+        co_queryset = AgentProfile.objects.select_related('user').filter(
+            status='active', user__is_active=True,
+        ).order_by('last_name', 'first_name', 'pk')
+        if self.instance and self.instance.pk:
+            current_co_ids = set(self.instance.agent_assignments.values_list('agent_id', flat=True))
+            co_queryset = AgentProfile.objects.select_related('user').filter(
+                Q(status='active', user__is_active=True) | Q(pk__in=current_co_ids),
+            ).order_by('last_name', 'first_name', 'pk')
+            if 'buyer_co_agents' in self.fields:
+                self.initial['buyer_co_agents'] = self.instance.agent_assignments.filter(
+                    side='buyer',
+                ).exclude(
+                    agent_id__in=[pk for pk in (self.instance.buyer_agent_id, self.instance.agent_id) if pk],
+                ).values_list('agent_id', flat=True)
+            if 'seller_co_agents' in self.fields:
+                self.initial['seller_co_agents'] = self.instance.agent_assignments.filter(
+                    side='seller',
+                ).exclude(
+                    agent_id__in=[pk for pk in (self.instance.seller_agent_id, self.instance.agent_id) if pk],
+                ).values_list('agent_id', flat=True)
+        for name in ('buyer_co_agents', 'seller_co_agents'):
+            if name in self.fields:
+                self.fields[name].queryset = co_queryset
         if self.instance and self.instance.pk:
             if (
                 self.instance.trust_balance_cents is not None
@@ -225,6 +268,10 @@ class TransactionFileForm(forms.ModelForm):
         buyer_agent = cleaned.get('buyer_agent')
         seller_agent = cleaned.get('seller_agent')
 
+        if not cleaned.get('deal_type'):
+            cleaned['deal_type'] = (
+                self.instance.deal_type if self.instance.pk else 'resale'
+            )
         if representation == 'buyer':
             if agent is None:
                 self.add_error('agent', 'Select the agent assigned to this Buyer file.')
@@ -278,7 +325,78 @@ class TransactionFileForm(forms.ModelForm):
         if self.instance.pk and 'comments' not in self.data:
             cleaned['comments'] = self.initial.get('comments', self.instance.comments)
         self._block_posted_agent_changes(cleaned)
+        self._validate_co_agent_changes(cleaned)
         return cleaned
+
+    def _validate_co_agent_changes(self, cleaned):
+        """Freeze only sides whose cap or payout history has already posted."""
+        if not self.instance.pk:
+            return
+        existing_rows = list(self.instance.agent_assignments.values_list('agent_id', 'side'))
+        if not existing_rows:
+            return
+        existing_by_side = {
+            'buyer': {agent_id for agent_id, side in existing_rows if side == 'buyer'},
+            'seller': {agent_id for agent_id, side in existing_rows if side == 'seller'},
+        }
+        buyer_agents, seller_agents = self.side_assignment_agents(cleaned)
+        desired_by_side = {
+            'buyer': {agent.pk for agent in buyer_agents},
+            'seller': {agent.pk for agent in seller_agents},
+        }
+        posted_cap_agent_ids = set(
+            FileCapPosting.objects.filter(file=self.instance).values_list(
+                'agent_id', flat=True,
+            )
+        )
+        has_payout = self.instance.agent_payouts.filter(kind='payout').exists()
+        for side_name in ('buyer', 'seller'):
+            old_ids = existing_by_side[side_name]
+            new_ids = desired_by_side[side_name]
+            if old_ids == new_ids or not old_ids:
+                continue
+            affected_ids = old_ids | new_ids
+            if has_payout:
+                self.add_error(
+                    None,
+                    'Agent assignments for this file cannot be changed after a payout Push. '
+                    'Keep the historical assignment; contact the office administrator for a reviewed correction.',
+                )
+                break
+            if posted_cap_agent_ids & old_ids:
+                self.add_error(
+                    None,
+                    f'The {side_name} side has posted cap history. Keep its assigned agent(s); '
+                    'money corrections are still allowed, or use a reviewed office correction.',
+                )
+                break
+
+    def side_assignment_agents(self, cleaned=None):
+        """Return explicit buyer/seller agent lists for assignment sync."""
+        cleaned = cleaned or getattr(self, 'cleaned_data', {}) or {}
+        representation = cleaned.get('representation') or self.instance.representation
+        mode = cleaned.get('dual_agent_mode') or self.instance.dual_agent_mode or 'same'
+        agent = cleaned.get('agent') or self.instance.agent
+        buyer_agent = cleaned.get('buyer_agent') or self.instance.buyer_agent
+        seller_agent = cleaned.get('seller_agent') or self.instance.seller_agent
+        buyer_co = list(cleaned.get('buyer_co_agents') or [])
+        seller_co = list(cleaned.get('seller_co_agents') or [])
+
+        def unique(items):
+            result = []
+            for item in items:
+                if item is not None and item not in result:
+                    result.append(item)
+            return result
+
+        if representation == 'buyer':
+            return unique([agent] + buyer_co), []
+        if representation == 'seller':
+            return [], unique([agent] + seller_co)
+        if representation == 'dual' and mode == 'different':
+            return unique([buyer_agent] + buyer_co), unique([seller_agent] + seller_co)
+        primary = agent or buyer_agent or seller_agent
+        return unique([primary] + buyer_co), unique([primary] + seller_co)
 
     def _block_posted_agent_changes(self, cleaned):
         """Keep cap postings immutable: a posted side cannot change agent.
@@ -343,12 +461,12 @@ class AgentDraftFileForm(TransactionFileForm):
 
     class Meta(TransactionFileForm.Meta):
         fields = [
-            'agent', 'type', 'mls_no', 'address', 'city', 'postal_code',
+            'agent', 'type', 'deal_type', 'mls_no', 'address', 'city', 'postal_code',
             'representation', 'primary_crm_contact', 'primary_crm_contact_role',
             'offer_date', 'condition_removal_date',
             'mortgage_condition_date', 'inspection_condition_date',
-            'lawyer_condition_date', 'other_condition_date',
-            'possession_date', 'list_date',
+            'lawyer_condition_date', 'other_condition_date', 'other_condition_text',
+            'possession_date', 'list_date', 'sale_price',
         ]
 
     def __init__(self, *args, agent, **kwargs):
@@ -360,19 +478,38 @@ class AgentDraftFileForm(TransactionFileForm):
         self.fields['agent'].widget = forms.HiddenInput()
         from crm.models import CrmContact
 
-        self.fields['primary_crm_contact'].queryset = CrmContact.objects.filter(
-            agent=agent,
-        ).order_by('name', 'pk')
-        self.fields['primary_crm_contact'].widget = forms.Select(attrs={'class': SELECT})
         self.fields['primary_crm_contact_role'].widget = forms.Select(
             attrs={'class': SELECT},
         )
         self.fields['primary_crm_contact'].label = 'Primary CRM contact'
+        self.fields['primary_crm_contact'].help_text = (
+            'Search your own private CRM contacts by name, email or phone. '
+            'Other agents’ contacts are not available.'
+        )
+        self.fields['primary_crm_contact'].label_from_instance = lambda c: (
+            f'{c.name} — {c.email or c.phone or "no email/phone"} — '
+            f'{c.get_classification_display()}/{c.get_pipeline_status_display()}'
+            + (f' — Level {c.database_level}' if c.database_level else '')
+        )
+        # Set the widget before assigning the queryset: ModelChoiceField's
+        # queryset setter refreshes widget.choices on the current widget.
+        self.fields['primary_crm_contact'].widget = forms.Select(
+            attrs={'class': SELECT, 'data-primary-contact-select': 'true'},
+        )
+        self.fields['primary_crm_contact'].queryset = CrmContact.objects.filter(
+            agent=agent,
+        ).order_by('name', 'pk')
         self.fields['primary_crm_contact_role'].label = 'Primary contact is the'
+        self.fields['primary_crm_contact_role'].widget = forms.Select(
+            attrs={'class': SELECT},
+        )
+        self.fields['deal_type'].label = 'Deal type (New / Resale)'
+        self.fields['other_condition_text'].label = 'Other condition name / details'
         for name in (
             'file_number', 'status', 'dual_agent_mode', 'buyer_agent',
             'seller_agent', 'cheque_amount', 'date_cheque_received',
-            'date_cheque_deposited',
+            'date_cheque_deposited', 'buyer_co_agents', 'seller_co_agents',
+            'comments', 'commission_note',
         ):
             self.fields.pop(name, None)
 
@@ -429,7 +566,7 @@ class FileDetailsForm(forms.ModelForm):
         fields = [
             'sale_price', 'list_price', 'expected_agent_payout',
             'pending_date', 'close_date', 'payout_date', 'billing_pushed_on',
-            'comments',
+            'comments', 'commission_note',
         ]
         labels = {
             'pending_date': 'Pending Date',
@@ -438,6 +575,7 @@ class FileDetailsForm(forms.ModelForm):
         }
         widgets = {
             'comments': forms.Textarea(attrs={'class': 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none', 'rows': 4}),
+            'commission_note': forms.Textarea(attrs={'class': 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none', 'rows': 3}),
             'pending_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'close_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'payout_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
@@ -465,6 +603,13 @@ class FileDetailsForm(forms.ModelForm):
                 'close_date',
                 'Close Date cannot be earlier than the Pending Date.',
             )
+        if self.instance.pk and self.instance.is_payout_locked:
+            new_payout_date = cleaned.get('payout_date')
+            if new_payout_date != self.instance.payout_date:
+                self.add_error(
+                    'payout_date',
+                    'The payout date is locked after a payout Push. Use an audited payout correction instead.',
+                )
         self.instance.sale_price_cents = (
             to_cents(cleaned['sale_price']) if cleaned.get('sale_price') is not None else None
         )
@@ -1051,3 +1196,149 @@ class TrustFileProfileForm(forms.ModelForm):
             'other_brokerage': forms.TextInput(attrs={'class': INPUT}),
             'hold_reason': forms.TextInput(attrs={'class': INPUT}),
         }
+
+
+class FileConditionForm(forms.ModelForm):
+    """Add/update an individual file condition row (supports multiple rows)."""
+
+    class Meta:
+        model = FileCondition
+        fields = ['condition_type', 'custom_label', 'deadline', 'notes']
+        widgets = {
+            'condition_type': forms.Select(attrs={'class': SELECT}),
+            'custom_label': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'deadline': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'notes': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+        }
+        labels = {
+            'custom_label': 'Other condition name / custom text',
+            'deadline': 'Condition satisfaction deadline',
+        }
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('condition_type') == 'other' and not (cleaned.get('custom_label') or '').strip():
+            self.add_error('custom_label', 'Enter the custom condition name when type is Other.')
+        return cleaned
+
+
+class ReviewFinalizeForm(forms.ModelForm):
+    """Office review + Finalize for Billing in one atomic action."""
+
+    sale_price = forms.DecimalField(
+        label='Sale Price', max_digits=14, decimal_places=2, required=True,
+        min_value=Decimal('0.01'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
+    )
+    expected_agent_payout = forms.DecimalField(
+        label='Expected Agent Payout', max_digits=14, decimal_places=2, required=False,
+        min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+
+    class Meta:
+        model = TransactionFile
+        fields = [
+            'sale_price', 'expected_agent_payout', 'pending_date', 'close_date',
+            'payout_date', 'comments', 'commission_note', 'deal_type',
+        ]
+        widgets = {
+            'pending_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'close_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'payout_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'deal_type': forms.Select(attrs={'class': SELECT}),
+            'comments': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
+            'commission_note': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
+        }
+        labels = {
+            'comments': 'Internal Comments (office only)',
+            'commission_note': 'Commission note (office only, not used in calculations)',
+            'deal_type': 'Deal type (New / Resale)',
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            if self.instance.sale_price_cents is not None:
+                self.fields['sale_price'].initial = from_cents(self.instance.sale_price_cents)
+            if self.instance.expected_agent_payout_cents is not None:
+                self.fields['expected_agent_payout'].initial = from_cents(
+                    self.instance.expected_agent_payout_cents
+                )
+
+    def clean(self):
+        cleaned = super().clean()
+        pending = cleaned.get('pending_date')
+        close = cleaned.get('close_date')
+        if pending and close and close < pending:
+            self.add_error('close_date', 'Close Date cannot be earlier than the Pending Date.')
+        sale = cleaned.get('sale_price')
+        if sale is not None and sale <= 0:
+            self.add_error('sale_price', 'Enter a sale price greater than zero.')
+        self.instance.sale_price_cents = to_cents(sale) if sale is not None else None
+        payout = cleaned.get('expected_agent_payout')
+        self.instance.expected_agent_payout_cents = (
+            to_cents(payout) if payout is not None else None
+        )
+        return cleaned
+
+
+class PayoutPushForm(forms.Form):
+    payout_date = forms.DateField(
+        label='Actual payout date', required=True,
+        widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+    )
+    payment_method = forms.ChoiceField(
+        label='Payment method', required=True,
+        choices=[
+            ('e_transfer', 'E-transfer'),
+            ('cheque', 'Cheque'),
+            ('direct_deposit', 'Direct deposit'),
+            ('other', 'Other'),
+        ],
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    reference = forms.CharField(
+        label='Payment reference / cheque number', max_length=120,
+        required=False,
+        widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+    )
+    notes = forms.CharField(
+        label='Notes', required=False,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
+    )
+    confirm = forms.BooleanField(
+        label='I confirm these funds were actually sent/paid on this date and this records the payout — it does not transfer money.',
+        required=True,
+        widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['payout_date'].initial = timezone.localdate()
+
+    def clean_payout_date(self):
+        value = self.cleaned_data['payout_date']
+        if value > timezone.localdate():
+            raise ValidationError('Payout date cannot be in the future. Confirm when funds were actually sent.')
+        return value
+
+
+class PayoutCorrectionForm(forms.Form):
+    adjustment_date = forms.DateField(
+        label='Correction date', required=True,
+        widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+    )
+    amount = forms.DecimalField(
+        label='Correction amount (negative credits the agent)', max_digits=14,
+        decimal_places=2, required=True,
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01'}),
+    )
+    reason = forms.CharField(
+        label='Reason (required, audited)', max_length=500, required=True,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+    )
+    reference = forms.CharField(
+        label='Reference (optional)', max_length=120, required=False,
+        widget=forms.TextInput(attrs={'class': INPUT}),
+    )

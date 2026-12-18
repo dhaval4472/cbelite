@@ -25,9 +25,35 @@
   <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
   <div>
     <p class="font-semibold">Paid/closed definition needs brokerage confirmation.</p>
-    <p class="mt-1 text-xs">The client documents say “paid/closed files”. It is not confirmed whether that means both paid and closed or either, nor which date controls inclusion. The first table below shows admin-recorded Sold files by Close Date as a <strong>provisional closed-file basis</strong>; it is not labelled final paid GST. The second table shows forecast GST for possession-year files pushed to billing, which is not money received or paid.</p>
+    <p class="mt-1 text-xs">The client documents say “paid/closed files”. It is not confirmed whether that means both paid and closed or either, nor which date controls inclusion. The first table shows only office-confirmed, posted Payout Push records by actual payout date as the <strong>proposed payout-date basis</strong> — still awaiting brokerage confirmation before being labelled final paid GST. The second table shows admin-recorded Sold files by Close Date as a <strong>provisional closed-file basis</strong>. The last table shows forecast GST for possession-year files pushed to billing, which is not money received or paid.</p>
   </div>
 </div>
+
+<section class="card overflow-hidden mb-5" aria-label="Posted payout basis GST">
+  <div class="card-head"><div><h2 class="section-title">Posted payout records — proposed payout-date basis (not yet confirmed)</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }} · Actual payout date basis · {{ payout_count }} posted record{{ payout_count|pluralize }} · Only immutable office-confirmed AgentPayout Push rows; excludes forecasts and pending amounts.</p></div></div>
+  {% if payout_rows %}
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[820px]">
+        <thead><tr><th>Payout date</th><th>Record</th><th>File</th><th>Property</th><th class="cell-amount">Commission before GST</th><th class="cell-amount">GST</th><th class="cell-amount">Total incl. GST</th><th class="cell-amount">Net payout recorded</th></tr></thead>
+        <tbody>
+          {% for row in payout_rows %}
+            <tr>
+              <td class="num">{{ row.date|date:'M j, Y' }}</td>
+              <td class="text-xs">{{ row.kind_label }}</td>
+              <td><a href="{% url 'agent_file_detail' pk=row.file.pk %}" class="num font-semibold text-accent hover:underline">{{ row.file_number }}</a></td>
+              <td>{{ row.address }}</td>
+              <td class="cell-amount num">{{ row.commission_cents|money }}</td>
+              <td class="cell-amount num">{{ row.gst_cents|money }}</td>
+              <td class="cell-amount num">{{ row.total_cents|money }}</td>
+              <td class="cell-amount num font-semibold">{{ row.net_payout_cents|money_signed }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr class="bg-inset font-semibold"><td colspan="4">Posted payout-date total (proposed basis pending confirmation; adjustments shown signed)</td><td class="cell-amount num">{{ payout_totals.commission_cents|money }}</td><td class="cell-amount num">{{ payout_totals.gst_cents|money }}</td><td class="cell-amount num">{{ payout_totals.total_cents|money }}</td><td></td></tr></tfoot>
+      </table>
+    </div>
+  {% else %}<div class="card-body"><p class="field-hint">No posted AgentPayout Push records with an actual payout date in this period.</p></div>{% endif %}
+</section>
 
 <section class="card overflow-hidden mb-5" aria-label="Closed files GST">
   <div class="card-head"><div><h2 class="section-title">Closed / Sold files — provisional GST basis</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }} · Close Date basis · {{ closed_count }} file{{ closed_count|pluralize }} · Confirm paid/closed inclusion rule before treating as final paid GST.</p></div></div>

@@ -33,6 +33,7 @@
       <div class="card-head bg-inset"><div><h2 class="section-title">Lifecycle, level &amp; referrals</h2><p class="section-hint">Priority level A–D can be assigned to any status. Status changes never change a transaction file.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
         <div>{% include 'components/form_field.html' with field=form.classification %}</div>
+        <div>{% include 'components/form_field.html' with field=form.pipeline_status %}</div>
         <div>{% include 'components/form_field.html' with field=form.database_level %}</div>
         <div>{% include 'components/form_field.html' with field=form.source %}</div>
         <div>{% include 'components/form_field.html' with field=form.referred_by %}</div>

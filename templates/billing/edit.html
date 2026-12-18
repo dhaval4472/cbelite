@@ -9,7 +9,7 @@
 {% block content %}
 <header class="mb-6">
   <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Billing — {{ file.address }}</h1>
-  <p class="text-sm text-ink-2 mt-1.5">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span></p>
+  <p class="text-sm text-ink-2 mt-1.5">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span> · Deal type: <span class="font-semibold text-ink">{{ deal_type_label }}</span></p>
   <p class="text-sm text-ink-2 mt-1.5">Enter each side's commission. Totals and the office breakdown update as you type; save to record the draft.</p>
 </header>
 
@@ -93,4 +93,40 @@
     <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Billing Draft</span></button>
   </div>
 </form>
+
+<section class="card overflow-hidden mt-5" aria-label="Office split waiver">
+  <div class="card-head"><div><h2 class="section-title">Office-only split waiver</h2><p class="section-hint">Set a represented side/agent charge to zero with a required reason. This does not alter the agent's plan or any other file. GST calculation stays unchanged; cap contribution treatment requires brokerage confirmation and automatic cap posting is paused while a waiver exists. Already-posted charges require a reviewed adjustment instead.</p></div></div>
+  <div class="card-body space-y-4">
+    {% if waivers %}
+      <ul class="divide-y divide-line text-xs">
+        {% for waiver in waivers %}
+          <li class="py-2 flex flex-wrap items-center justify-between gap-2">
+            <span><span class="font-semibold">{{ waiver.side|capfirst }} side · {{ waiver.agent.full_name }}</span> · reason: {{ waiver.reason }} · {{ waiver.created_by.get_full_name|default:waiver.created_by.username|default:'Office' }} · {{ waiver.created_at|date:'M j, Y g:i a' }}</span>
+            <form method="post" action="{% url 'billing_waiver_remove' pk=file.pk waiver_pk=waiver.pk %}">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this split waiver?">Remove</button></form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    <form method="post" action="{% url 'billing_waiver_add' pk=file.pk %}" class="grid md:grid-cols-4 gap-3 items-end">
+      {% csrf_token %}
+      <div>
+        <label class="field-label" for="waiver-side">Side</label>
+        <select name="side" id="waiver-side" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm"><option value="buyer">Buyer side</option><option value="seller">Seller side</option></select>
+      </div>
+      <div>
+        <label class="field-label" for="waiver-agent">Assigned agent</label>
+        <select name="agent" id="waiver-agent" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+          <option value="">Choose an agent</option>
+          {% for side_name, agents in waiver_agents_by_side.items %}{% for agent in agents %}<option value="{{ agent.pk }}">{{ side_name|capfirst }} — {{ agent.full_name }}</option>{% endfor %}{% endfor %}
+        </select>
+      </div>
+      <div class="md:col-span-2"><label class="field-label" for="waiver-reason">Reason (required, audited)</label><input id="waiver-reason" name="reason" required class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" placeholder="Why this side charge is waived"></div>
+      <div class="md:col-span-4 flex flex-wrap items-center justify-between gap-2">
+        <p class="field-hint">Preview: current office breakdown above stays deterministic. Waiving sets that side/agent office split to $0.00; GST remains on the commission; cap posting is paused pending confirmation.</p>
+        <button type="submit" class="btn btn-secondary" data-confirm="Record this split waiver? It will be audited with your name and reason.">Save split waiver</button>
+      </div>
+    </form>
+  </div>
+</section>
 {% endblock %}
+

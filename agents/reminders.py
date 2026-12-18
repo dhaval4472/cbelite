@@ -361,22 +361,45 @@ def agent_action_items(agent, today=None, horizon_days=60):
                 due = getattr(transaction_file, field_name, None)
                 if due is None or due > horizon:
                     continue
+                display_label = label
+                if field_name == 'other_condition_date':
+                    custom = (getattr(transaction_file, 'other_condition_text', '') or '').strip()
+                    if custom:
+                        display_label = custom
                 if field_name == 'condition_removal_date':
                     key = f'condition:{transaction_file.pk}:{due.isoformat()}'
                     title = f'Condition removal — {transaction_file.address}'
                 else:
                     key = f'condition:{transaction_file.pk}:{short_name}:{due.isoformat()}'
-                    title = f'{label} — {transaction_file.address}'
+                    title = f'{display_label} — {transaction_file.address}'
                 items[key] = _action_item(
                     EVENT_CONDITION, key, title, due,
                     detail=(
                         f'File {transaction_file.file_number}; confirm the '
-                        f'{label.lower()} deadline/status.'
+                        f'{display_label.lower()} deadline/status.'
                     ),
                     url=f'/my-files/{transaction_file.pk}/',
                     source_type='file_condition',
                     source_id=transaction_file.pk,
                     condition_field=field_name,
+                    condition_label=display_label,
+                )
+            for condition in transaction_file.conditions.all():
+                due = condition.deadline
+                if due is None or due > horizon:
+                    continue
+                key = f'file_condition:{transaction_file.pk}:{condition.pk}:{due.isoformat()}'
+                items[key] = _action_item(
+                    EVENT_CONDITION, key,
+                    f'{condition.display_name} — {transaction_file.address}',
+                    due,
+                    detail=f'File {transaction_file.file_number}; condition deadline.',
+                    url=f'/my-files/{transaction_file.pk}/',
+                    source_type='file_condition',
+                    source_id=transaction_file.pk,
+                    condition_field='file_condition',
+                    condition_id=condition.pk,
+                    condition_label=condition.display_name,
                 )
 
     if agent.notify_lead_followups:
@@ -649,12 +672,17 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
                 for item in file_items
             ):
                 continue
+            display_label = label
+            if field == 'other_condition_date':
+                custom = (getattr(transaction_file, 'other_condition_text', '') or '').strip()
+                if custom:
+                    display_label = custom
             key = f'file_{kind_key}:{transaction_file.pk}:{due.isoformat()}'
             file_items.append({
                 'kind': 'condition' if field in {name for name, _, _ in CONDITION_DATE_FIELDS} else kind_key,
-                'kind_label': label,
+                'kind_label': display_label,
                 'key': key,
-                'title': f'{label} — {transaction_file.address}',
+                'title': f'{display_label} — {transaction_file.address}',
                 'detail': f'File {transaction_file.file_number}',
                 'due_date': due,
                 'url': f'/my-files/{transaction_file.pk}/',
@@ -662,6 +690,27 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
                 'postponed': False,
                 'condition_field': field,
             })
+        if agent.notify_condition_reminders:
+            for condition in transaction_file.conditions.all():
+                due = condition.deadline
+                if due is None or due > horizon or due < earliest:
+                    continue
+                key = f'file_condition:{transaction_file.pk}:{condition.pk}:{due.isoformat()}'
+                if any(item.get('key') == key for item in file_items):
+                    continue
+                file_items.append({
+                    'kind': 'condition',
+                    'kind_label': condition.display_name,
+                    'key': key,
+                    'title': f'{condition.display_name} — {transaction_file.address}',
+                    'detail': f'File {transaction_file.file_number}',
+                    'due_date': due,
+                    'url': f'/my-files/{transaction_file.pk}/',
+                    'overdue': due < today,
+                    'postponed': False,
+                    'condition_field': 'file_condition',
+                    'condition_id': condition.pk,
+                })
 
     from transactions.models import WorkspaceTask
 

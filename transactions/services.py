@@ -65,12 +65,7 @@ def duplicate_address_matches(address, city='', postal_code='', exclude_pk=None)
     return matches
 
 
-def side_agents(transaction_file) -> dict:
-    """The CB Elite agent earning each represented side.
-
-    Older rows only have ``agent``; the per-side fields are populated on save
-    and backfilled by migration, but the fallback keeps legacy data readable.
-    """
+def _legacy_side_agent_map(transaction_file) -> dict:
     fallback = transaction_file.buyer_agent or transaction_file.seller_agent or transaction_file.agent
     if transaction_file.representation == 'dual':
         if transaction_file.dual_agent_mode == 'different':
@@ -86,8 +81,62 @@ def side_agents(transaction_file) -> dict:
     return {}
 
 
+def side_agent_lists(transaction_file) -> dict:
+    """All assigned agents per represented side, buyer first.
+
+    New ``FileAgentAssignment`` rows are authoritative when present; legacy
+    single-agent fields are the safe fallback for old rows/tests.
+    """
+    assignments = list(transaction_file.agent_assignments.select_related('agent').all()) \
+        if getattr(transaction_file, 'pk', None) else []
+    by_side = {'buyer': [], 'seller': []}
+    if assignments:
+        for assignment in assignments:
+            if assignment.side in by_side and assignment.agent not in by_side[assignment.side]:
+                by_side[assignment.side].append(assignment.agent)
+        # Keep only represented sides populated and prefer the primary/legacy
+        # agent first so existing billing calculations remain deterministic.
+        if transaction_file.representation == 'buyer':
+            by_side['seller'] = []
+        elif transaction_file.representation == 'seller':
+            by_side['buyer'] = []
+        preferences = {
+            'buyer': transaction_file.buyer_agent or transaction_file.agent,
+            'seller': transaction_file.seller_agent or transaction_file.agent,
+        }
+        for side_name, preferred in preferences.items():
+            agents = by_side[side_name]
+            if preferred is not None and preferred in agents:
+                agents.remove(preferred)
+                agents.insert(0, preferred)
+        return by_side
+    legacy = _legacy_side_agent_map(transaction_file)
+    for side_name, agent in legacy.items():
+        if agent is not None and side_name in by_side:
+            by_side[side_name].append(agent)
+    return by_side
+
+
+def side_agents(transaction_file) -> dict:
+    """Primary CB Elite agent earning each represented side.
+
+    Backwards-compatible single-agent map used by legacy billing totals. Use
+    ``side_agent_lists`` for co-assigned agents and allocations.
+    """
+    side_lists = side_agent_lists(transaction_file)
+    return {
+        side_name: agents[0]
+        for side_name, agents in side_lists.items()
+        if agents
+    }
+
+
 def file_accessible_by(transaction_file, user) -> bool:
-    """Object-level access: admins see everything, agents only their files."""
+    """Object-level access: admins see all; agents only assigned files.
+
+    Co-assignment grants access to the assigned file only, never to another
+    agent's private CRM. Works without extra queries for direct legacy rows.
+    """
     if user is None or not getattr(user, 'is_authenticated', False):
         return False
     role = getattr(user, 'role', None)
@@ -95,25 +144,24 @@ def file_accessible_by(transaction_file, user) -> bool:
         return True
     if role != 'agent':
         return False
-    return (
-        transaction_file.agent.user_id == user.pk
-        or (
-            transaction_file.buyer_agent is not None
-            and transaction_file.buyer_agent.user_id == user.pk
-        )
-        or (
-            transaction_file.seller_agent is not None
-            and transaction_file.seller_agent.user_id == user.pk
-        )
-    )
+    if transaction_file.agent.user_id == user.pk:
+        return True
+    if transaction_file.buyer_agent is not None and transaction_file.buyer_agent.user_id == user.pk:
+        return True
+    if transaction_file.seller_agent is not None and transaction_file.seller_agent.user_id == user.pk:
+        return True
+    if getattr(transaction_file, 'pk', None):
+        return transaction_file.agent_assignments.filter(agent__user=user).exists()
+    return False
 
 
 def assigned_agents(transaction_file) -> list:
-    """Ordered unique agents represented on the file (buyer side first)."""
+    """Ordered unique agents assigned to the file (buyer side first)."""
     ordered = []
-    for agent in side_agents(transaction_file).values():
-        if agent is not None and agent not in ordered:
-            ordered.append(agent)
+    for agents in side_agent_lists(transaction_file).values():
+        for agent in agents:
+            if agent is not None and agent not in ordered:
+                ordered.append(agent)
     return ordered
 
 
@@ -122,6 +170,7 @@ def files_for_agent(agent):
 
     return TransactionFile.objects.filter(
         Q(agent=agent) | Q(buyer_agent=agent) | Q(seller_agent=agent)
+        | Q(agent_assignments__agent=agent)
     ).distinct()
 
 
@@ -130,6 +179,7 @@ def files_for_user(user):
 
     return TransactionFile.objects.filter(
         Q(agent__user=user) | Q(buyer_agent__user=user) | Q(seller_agent__user=user)
+        | Q(agent_assignments__agent__user=user)
     ).exclude(status='void').distinct()
 
 
@@ -1027,7 +1077,12 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
         else:
             rows = all_rows
             closing_cents = rows[-1]['balance_cents'] if rows else 0
-        if rows:
+        # In a date-filtered ledger, include files that carry an opening
+        # balance into the range even when there was no activity inside it.
+        # Otherwise the ledger closing total silently omits dormant files and
+        # disagrees with the Trial Balance as of the same end date.
+        has_carry_forward = date_filtered and bool(opening_cents or closing_cents)
+        if rows or has_carry_forward:
             groups.append({
                 'file': transaction_file,
                 'trade_number': transaction_file.file_number,
@@ -1038,7 +1093,8 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
                 'opening_cents': opening_cents,
                 'balance_cents': closing_cents,
                 'closing_cents': closing_cents,
-                'last_date': rows[-1]['date'],
+                'carried_forward_only': has_carry_forward and not rows,
+                'last_date': rows[-1]['date'] if rows else date.min,
             })
         pending_cents = pending_trust_amount_cents(transaction_file)
         if pending_cents > 0:
@@ -1191,20 +1247,43 @@ def file_calendar_date_events(transaction_file) -> list:
         value = getattr(transaction_file, field_name, None)
         if value is None:
             continue
+        display_label = label
+        display_prefix = title_prefix
+        if field_name == 'other_condition_date':
+            custom = (getattr(transaction_file, 'other_condition_text', '') or '').strip()
+            if custom:
+                display_label = custom
+                display_prefix = custom
         events.append({
             'kind': field_name,
-            'kind_label': label,
+            'kind_label': display_label,
             'source_type': 'file_date',
             'source_key': f'file_date:{transaction_file.pk}:{field_name}:{value.isoformat()}',
-            'title': f'{title_prefix} – {transaction_file.address}',
+            'title': f'{display_prefix} – {transaction_file.address}',
             'event_date': value,
             'start_time': None,
             'description': (
-                f'{label} for file {transaction_file.file_number} — '
+                f'{display_label} for file {transaction_file.file_number} — '
                 f'{transaction_file.address}. Prepared from the portal; no two-way sync.'
             ),
             'location': transaction_file.address,
         })
+    if getattr(transaction_file, 'pk', None):
+        for condition in transaction_file.conditions.all():
+            events.append({
+                'kind': f'condition_{condition.pk}',
+                'kind_label': condition.display_name,
+                'source_type': 'file_condition',
+                'source_key': f'file_condition:{transaction_file.pk}:{condition.pk}:{condition.deadline.isoformat()}',
+                'title': f'{condition.display_name} – {transaction_file.address}',
+                'event_date': condition.deadline,
+                'start_time': None,
+                'description': (
+                    f'{condition.display_name} for file {transaction_file.file_number} — '
+                    f'{transaction_file.address}. Prepared from the portal; no two-way sync.'
+                ),
+                'location': transaction_file.address,
+            })
     if transaction_file.possession_date:
         value = transaction_file.possession_date
         events.append({

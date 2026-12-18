@@ -11,7 +11,7 @@
   <div>
     <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM contacts</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private to you. Manage each person through one relationship lifecycle — Database, Lead, Customer, Closed or Cancelled — with an optional A–D priority level.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Private to you. Relationship stage (Database / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are saved together in one CRM list; priority A–D and role tags are independent.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
@@ -19,7 +19,17 @@
   </div>
 </header>
 
-<section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-5" aria-label="Contact lifecycle folders">
+<section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-3" aria-label="CRM pipeline folders">
+  <a href="{% url 'crm_contact_list' %}{% if classification %}?classification={{ classification }}{% endif %}" class="card p-4 hover:border-accent/40 transition-colors">
+    <p class="text-xs text-ink-3">Active contacts (pipeline)</p><p class="num text-2xl font-semibold mt-1">{{ active_contact_count }}</p>
+  </a>
+  {% for value, label in pipeline_choices %}
+    <a href="?pipeline={{ value }}{% if classification %}&amp;classification={{ classification }}{% endif %}{% if level %}&amp;level={{ level }}{% endif %}" class="card p-4 hover:border-accent/40 transition-colors {% if pipeline == value %}ring-2 ring-accent/30{% endif %}">
+      <p class="text-xs text-ink-3">Pipeline · {{ label }}</p><p class="num text-2xl font-semibold mt-1">{{ pipeline_counts|get_item:value }}</p>
+    </a>
+  {% endfor %}
+</section>
+<section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-5" aria-label="Contact relationship stage folders">
   <a href="{% url 'crm_contact_list' %}{% if level %}?level={{ level }}{% endif %}" class="card p-4 hover:border-accent/40 transition-colors {% if not classification %}ring-2 ring-accent/30{% endif %}">
     <p class="text-xs text-ink-3">All contacts</p><p class="num text-2xl font-semibold mt-1">{{ contacts|length }}</p>
   </a>
@@ -64,10 +74,17 @@
         <input type="search" name="q" id="q" value="{{ q }}" placeholder="Name, email, phone or address" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
       </div>
       <div>
-        <label class="field-label" for="status">Relationship status</label>
+        <label class="field-label" for="status">Relationship stage</label>
         <select name="classification" id="status" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-          <option value="">All statuses</option>
+          <option value="">All stages</option>
           {% for value, label in classification_choices %}<option value="{{ value }}" {% if classification == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="field-label" for="pipeline_filter">Pipeline status</label>
+        <select name="pipeline" id="pipeline_filter" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+          <option value="">All pipeline statuses</option>
+          {% for value, label in pipeline_choices %}<option value="{{ value }}" {% if pipeline == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </div>
       <div>
@@ -101,7 +118,7 @@
   {% if contacts %}
     <div class="overflow-x-auto">
       <table class="data-table min-w-[980px]">
-        <thead><tr><th>Contact</th><th>Status</th><th>Level</th><th>Roles</th><th>Last contacted / next follow-up</th><th>Change status</th></tr></thead>
+        <thead><tr><th>Contact</th><th>Stage / pipeline</th><th>Level</th><th>Roles</th><th>Last contacted / next follow-up</th><th>Change status</th><th>Quick actions</th></tr></thead>
         <tbody>
           {% for contact in contacts %}
             <tr data-row-href="{% url 'crm_contact_detail' pk=contact.pk %}" tabindex="0" role="link" aria-label="Open {{ contact.name }}" class="cursor-pointer">
@@ -110,7 +127,7 @@
                 {% if contact.address %}<p class="text-xs text-ink-3">{{ contact.address }}</p>{% endif %}
                 {% if contact.email or contact.phone %}<p class="text-[11px] text-ink-3">{{ contact.email|default:contact.phone }}</p>{% endif %}
               </td>
-              <td><span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span></td>
+              <td><span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span><p class="text-[11px] text-ink-3 mt-1">Pipeline: <span class="badge {{ contact.pipeline_status_badge_class }}">{{ contact.get_pipeline_status_display }}</span></p></td>
               <td>{% if contact.database_level %}<span class="badge badge-neutral">Level {{ contact.database_level }}</span>{% else %}<span class="text-xs text-ink-3">—</span>{% endif %}</td>
               <td class="text-xs text-ink-2">{{ contact.roles_display|default:'—' }}</td>
               <td class="text-xs">
@@ -121,16 +138,28 @@
                 </details>
               </td>
               <td>
-                <form method="post" action="{% url 'crm_contact_status' pk=contact.pk %}" class="flex items-center gap-1.5" data-no-row-link>
+                <form method="post" action="{% url 'crm_contact_status' pk=contact.pk %}" class="flex flex-wrap items-center gap-1.5" data-no-row-link>
                   {% csrf_token %}
                   <input type="hidden" name="return_to" value="list">
                   <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                  <label class="sr-only" for="status-{{ contact.pk }}">Relationship status for {{ contact.name }}</label>
-                  <select name="classification" id="status-{{ contact.pk }}" class="h-9 px-2 rounded-md border border-line-strong bg-white text-xs">
+                  <label class="sr-only" for="stage-{{ contact.pk }}">Relationship stage for {{ contact.name }}</label>
+                  <select name="classification" id="stage-{{ contact.pk }}" class="h-9 px-2 rounded-md border border-line-strong bg-white text-xs">
                     {% for value, label in classification_choices %}<option value="{{ value }}" {% if contact.classification == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                  </select>
+                  <label class="sr-only" for="status-{{ contact.pk }}">Pipeline status for {{ contact.name }}</label>
+                  <select name="pipeline_status" id="status-{{ contact.pk }}" class="h-9 px-2 rounded-md border border-line-strong bg-white text-xs">
+                    {% for value, label in pipeline_choices %}<option value="{{ value }}" {% if contact.pipeline_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
                   </select>
                   <button type="submit" class="btn btn-secondary btn-sm">Save</button>
                 </form>
+              </td>
+              <td class="whitespace-nowrap">
+                <div class="flex flex-wrap gap-1.5" data-no-row-link>
+                  <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.get_full_path|urlencode }}" class="btn btn-secondary btn-sm">Log activity</a>
+                  {% if contact.classification == 'customer' or contact.pipeline_status == 'active' %}
+                    <a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-primary btn-sm">Create File</a>
+                  {% endif %}
+                </div>
               </td>
             </tr>
           {% endfor %}

@@ -1056,6 +1056,47 @@
       });
     });
 
+    // Filter a native contact <select> by its visible option text (accessible
+    // keyboard/mobile select remains the control that submits the chosen id).
+    document.querySelectorAll('[data-contact-filter-input]').forEach(function (input) {
+      var targetId = input.getAttribute('data-contact-filter-input');
+      var select = document.getElementById(targetId);
+      if (!select) return;
+      var picker = input.closest('[data-primary-contact-picker]') || input.closest('form');
+      var count = picker ? picker.querySelector('[data-contact-filter-count]') : null;
+      var originalOptions = Array.prototype.slice.call(select.options).map(function (opt) {
+        return opt.cloneNode(true);
+      });
+      function applyFilter() {
+        var term = (input.value || '').trim().toLowerCase();
+        var selectedValue = select.value;
+        while (select.options.length) select.remove(0);
+        var visible = 0;
+        originalOptions.forEach(function (opt) {
+          var matches = !term || (opt.textContent || '').toLowerCase().indexOf(term) !== -1;
+          if (matches || opt.value === selectedValue) {
+            select.add(opt.cloneNode(true));
+            visible += 1;
+          }
+        });
+        select.value = selectedValue;
+        if (count) {
+          count.textContent = visible + ' contact option' + (visible === 1 ? '' : 's') + ' shown' + (term ? ' for “' + input.value + '”' : '');
+        }
+      }
+      var clear = picker ? picker.querySelector('[data-contact-filter-clear]') : null;
+      if (clear) {
+        clear.addEventListener('click', function () {
+          input.value = '';
+          select.value = '';
+          applyFilter();
+          select.focus();
+        });
+      }
+      input.addEventListener('input', applyFilter);
+      applyFilter();
+    });
+
     // Notes reveal on hover/focus (CSS) and click/tap toggle (JS).
     document.querySelectorAll('[data-note-reveal]').forEach(function (wrapper) {
       var button = wrapper.querySelector('[data-note-reveal-btn]');

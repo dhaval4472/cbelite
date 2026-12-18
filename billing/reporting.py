@@ -15,7 +15,7 @@ from agents.models import CapContribution, CapLedgerEntry
 from agents.cap_engine import calculate_targets, plan_for_date, preview_charge
 from billing.models import BillingSide
 from billing.services import agent_sides, billing_accessible
-from core.money import from_cents
+from core.money import from_cents, round_money, to_cents
 from transactions.services import files_for_agent, side_agents
 
 
@@ -171,9 +171,34 @@ def agent_gst_report(agent, start, end):
     forecast_rows.sort(key=lambda row: (row['date'], row['file_number']))
     closed_totals = _sum_rows(closed_rows)
     forecast_totals = _sum_rows(forecast_rows)
+    # Proposed payout-date basis: actual posted AgentPayout Push records.
+    from transactions.models import AgentPayout
+    payout_rows = []
+    for payout in AgentPayout.objects.filter(
+        agent=agent, payout_date__gte=start, payout_date__lte=end,
+    ).select_related('file').order_by('payout_date', 'pk'):
+        payout_rows.append({
+            'payout': payout,
+            'file': payout.file,
+            'file_number': payout.file.file_number,
+            'address': payout.file.address,
+            'date': payout.payout_date,
+            'commission_cents': payout.gross_commission_cents,
+            'gst_cents': payout.gst_cents,
+            'total_cents': payout.total_commission_cents,
+            'kind_label': payout.get_kind_display(),
+            'net_payout_cents': payout.net_payout_cents,
+        })
     return {
         'start': start,
         'end': end,
+        'payout_rows': payout_rows,
+        'payout_count': len(payout_rows),
+        'payout_totals': {
+            'commission_cents': sum(r['commission_cents'] for r in payout_rows),
+            'gst_cents': sum(r['gst_cents'] for r in payout_rows),
+            'total_cents': sum(r['total_cents'] for r in payout_rows),
+        },
         'closed_rows': closed_rows,
         'forecast_rows': forecast_rows,
         'closed_totals': closed_totals,
@@ -385,3 +410,317 @@ def agent_report_years(agent, selected_year=None):
     if selected_year is not None:
         years.add(int(selected_year))
     return sorted(years, reverse=True)
+
+
+def _agent_side_share(transaction_file, agent):
+    """Return per-agent BillingSide shares, honoring co-agent allocations.
+
+    Returns dict with gross_before_gst_cents, gst_cents, total_cents, sides,
+    allocation_pending (True when a multi-agent side has no explicit rule,
+    preventing full duplication).
+    """
+    from decimal import Decimal
+    from billing.models import BillingSide
+    from transactions.models import FileAgentAllocation
+    from transactions.services import side_agent_lists
+    from billing.services import represented_sides, agent_sides
+
+    represented = represented_sides(transaction_file)
+    side_lists = side_agent_lists(transaction_file)
+    own_sides = [
+        name for name in ('buyer', 'seller')
+        if name in represented and agent in side_lists.get(name, [])
+    ]
+    if not own_sides:
+        return {
+            'gross_before_gst_cents': None, 'gst_cents': None,
+            'total_cents': None, 'sides': [], 'allocation_pending': False,
+        }
+    gross = gst = total = 0
+    allocation_pending = False
+    for side_name in own_sides:
+        agents_on_side = side_lists.get(side_name, [])
+        side = BillingSide.objects.filter(file=transaction_file, side=side_name).first()
+        if side is None or side.calculation_state != 'draft' or side.commission_amount_cents is None:
+            return {
+                'gross_before_gst_cents': None, 'gst_cents': None,
+                'total_cents': None, 'sides': own_sides,
+                'allocation_pending': False,
+            }
+        side_gross = side.commission_amount_cents or 0
+        side_gst = side.gst_cents or 0
+        side_total = side.total_cents or 0
+        if len(agents_on_side) > 1:
+            allocations = {
+                item.agent_id: item for item in FileAgentAllocation.objects.filter(
+                    file=transaction_file, side=side_name,
+                )
+            }
+            if any(member.pk not in allocations for member in agents_on_side):
+                allocation_pending = True
+                return {
+                    'gross_before_gst_cents': None, 'gst_cents': None,
+                    'total_cents': None, 'sides': own_sides,
+                    'allocation_pending': True,
+                }
+            shares = []
+            for member in agents_on_side:
+                allocation = allocations[member.pk]
+                if allocation.allocation_type == 'fixed':
+                    amount = allocation.fixed_amount_cents or 0
+                else:
+                    amount = to_cents(round_money(
+                        from_cents(side_gross) * Decimal(allocation.percentage or 0)
+                        / Decimal('100')
+                    ))
+                shares.append((member, amount))
+            total_share_pre = sum(amount for _, amount in shares) or 1
+            remaining_gst = side_gst or 0
+            gross_share = 0
+            gst_share = 0
+            for idx, (member, amount) in enumerate(shares):
+                if idx == len(shares) - 1:
+                    member_gst = remaining_gst
+                else:
+                    member_gst = to_cents(round_money(
+                        from_cents(side_gst or 0) * Decimal(amount)
+                        / Decimal(total_share_pre)
+                    ))
+                    remaining_gst -= member_gst
+                if member.pk == agent.pk:
+                    gross_share = amount
+                    gst_share = member_gst
+                    break
+            total_share = gross_share + gst_share
+        else:
+            gross_share, gst_share, total_share = side_gross, side_gst, side_total
+        gross += gross_share
+        gst += gst_share
+        total += total_share
+    return {
+        'gross_before_gst_cents': gross,
+        'gst_cents': gst,
+        'total_cents': total,
+        'sides': own_sides,
+        'allocation_pending': allocation_pending,
+    }
+
+
+def agent_period_report(agent, start, end):
+    """Read-only gross/office/net/GST/period statement for one agent.
+
+    Rows with posted AgentPayout Push records use the actual payout date and
+    posted amount. Files without posted payout records use a clearly labelled
+    forecast/provisional reporting date (possession, else close, else billing
+    push, else creation) and are never called paid. All values come from
+    saved BillingSide data and service-layer calculations.
+    """
+    from django.db.models import Sum
+    from agents.models import CapLedgerEntry
+    from agents.services import cap_snapshot
+    from core.models import BusinessConfig
+    from transactions.models import AgentPayout
+    from transactions.operations import payout_push_preview
+    from transactions.services import side_agent_lists
+
+    files = _agent_files(agent)
+    rows = []
+    for transaction_file in files:
+        share = _agent_side_share(transaction_file, agent)
+        if not share['sides']:
+            continue
+        preview = payout_push_preview(transaction_file)
+        preview_row = next(
+            (row for row in preview['rows'] if row['agent'].pk == agent.pk), None,
+        )
+        payouts = list(AgentPayout.objects.filter(
+            file=transaction_file, agent=agent,
+        ).order_by('payout_date', 'pk'))
+        posted_payouts = [p for p in payouts if p.kind == 'payout']
+        posted_adjustments = [p for p in payouts if p.kind == 'adjustment']
+        actual_net = sum(p.net_payout_cents for p in posted_payouts)
+        latest_payout = posted_payouts[-1] if posted_payouts else None
+        forecast_date = (
+            transaction_file.possession_date or transaction_file.close_date
+            or transaction_file.billing_pushed_on or transaction_file.created_at.date()
+        )
+        report_date = latest_payout.payout_date if latest_payout is not None else forecast_date
+        sides_label = ' + '.join(name.title() for name in share['sides']) or '—'
+        if report_date is not None and start <= report_date <= end:
+            if latest_payout is not None:
+                basis = 'Posted payout (actual Push record)'
+                is_actual = True
+                actual_date = latest_payout.payout_date
+            else:
+                basis = 'Forecast / provisional — not paid'
+                is_actual = False
+                actual_date = None
+            gross_before = share['gross_before_gst_cents']
+            gst = share['gst_cents']
+            total_incl = share['total_cents']
+            office_split = preview_row.get('office_split_cents', 0) if preview_row else 0
+            other_deductions = preview_row.get('other_deductions_cents', 0) if preview_row else 0
+            if gross_before is None:
+                net_forecast = None
+            elif preview_row:
+                net_forecast = preview_row.get('net_payout_cents')
+            else:
+                net_forecast = max(0, total_incl - office_split - other_deductions)
+            rows.append({
+                'file': transaction_file,
+                'file_number': transaction_file.file_number,
+                'address': transaction_file.address,
+                'agent': agent,
+                'sides_label': sides_label,
+                'report_date': report_date,
+                'actual_payout_date': actual_date,
+                'basis': basis,
+                'is_actual': is_actual,
+                'gross_before_gst_cents': gross_before,
+                'gst_cents': gst,
+                'gross_including_gst_cents': total_incl,
+                'office_split_cents': office_split,
+                'other_deductions_cents': other_deductions,
+                'net_before_gst_cents': (
+                    (gross_before - office_split - other_deductions)
+                    if gross_before is not None else None
+                ),
+                'net_payout_cents': net_forecast,
+                'actual_payout_cents': actual_net if is_actual else None,
+                'allocation_pending': share['allocation_pending'],
+                'billing_pushed_on': transaction_file.billing_pushed_on,
+                'possession_date': transaction_file.possession_date,
+                'close_date': transaction_file.close_date,
+                'is_adjustment': False,
+            })
+        # Each correction is a separate posted adjustment row on its own date;
+        # it never rewrites the original payout's period or amount.
+        for adjustment in posted_adjustments:
+            if adjustment.payout_date is None:
+                continue
+            if adjustment.payout_date < start or adjustment.payout_date > end:
+                continue
+            rows.append({
+                'file': transaction_file,
+                'file_number': transaction_file.file_number,
+                'address': transaction_file.address,
+                'agent': agent,
+                'sides_label': sides_label,
+                'report_date': adjustment.payout_date,
+                'actual_payout_date': adjustment.payout_date,
+                'basis': 'Posted payout correction (audited adjustment)',
+                'is_actual': True,
+                'gross_before_gst_cents': None,
+                'gst_cents': None,
+                'gross_including_gst_cents': None,
+                'office_split_cents': 0,
+                'other_deductions_cents': 0,
+                'net_before_gst_cents': None,
+                'net_payout_cents': None,
+                'actual_payout_cents': adjustment.net_payout_cents,
+                'allocation_pending': False,
+                'billing_pushed_on': transaction_file.billing_pushed_on,
+                'possession_date': transaction_file.possession_date,
+                'close_date': transaction_file.close_date,
+                'is_adjustment': True,
+            })
+    rows.sort(key=lambda row: (row['report_date'], row['file_number']))
+
+    def totals_for(selected):
+        def total(key):
+            return sum(row[key] for row in selected if row[key] is not None)
+        return {
+            'gross_before_gst_cents': total('gross_before_gst_cents'),
+            'gst_cents': total('gst_cents'),
+            'gross_including_gst_cents': total('gross_including_gst_cents'),
+            'office_split_cents': total('office_split_cents'),
+            'other_deductions_cents': total('other_deductions_cents'),
+            'net_payout_cents': total('net_payout_cents'),
+            'actual_payout_cents': total('actual_payout_cents'),
+        }
+
+    actual_rows = [row for row in rows if row['is_actual']]
+    forecast_rows = [row for row in rows if not row['is_actual']]
+    # Cap progress: legacy live snapshot and pre-GST spec preview/ledger separate.
+    legacy_cap = cap_snapshot(agent)
+    cap_year = end.year
+    try:
+        upcoming_cap = agent_upcoming_commission_report(agent, cap_year)
+    except Exception:
+        upcoming_cap = None
+    spec_ledger = list(CapLedgerEntry.objects.filter(
+        agent=agent, cap_period_start__year=cap_year,
+    ).select_related('deal').order_by('posted_at', 'pk'))
+
+    # Volume/unit provisional rule: each completed/closed file counts once per
+    # file (not once per side). Where multiple unique assigned agents share a
+    # file, unit/volume are shown as equal provisional shares pending Jay's
+    # confirmation; cancelled/void/draft/under-review never count.
+    from transactions.services import side_agent_lists as _side_lists
+    volume_rows = []
+    unit_rows = []
+    for transaction_file in files:
+        if transaction_file.review_status != 'approved':
+            continue
+        if transaction_file.status in {'void', 'cancelled'}:
+            continue
+        close_date = transaction_file.close_date
+        if close_date is None or close_date < start or close_date > end:
+            continue
+        if transaction_file.status != 'sold' and not transaction_file.is_completed:
+            continue
+        assigned = []
+        for side_agents in _side_lists(transaction_file).values():
+            for assigned_agent in side_agents:
+                if assigned_agent not in assigned:
+                    assigned.append(assigned_agent)
+        if agent not in assigned:
+            continue
+        share_count = len(assigned) or 1
+        unit_share = round(1 / share_count, 4)
+        volume_total = transaction_file.sale_price_cents
+        volume_share = (
+            int(round(volume_total / share_count)) if volume_total is not None else None
+        )
+        volume_rows.append({
+            'file': transaction_file,
+            'file_number': transaction_file.file_number,
+            'address': transaction_file.address,
+            'close_date': close_date,
+            'sale_price_cents': volume_total,
+            'volume_share_cents': volume_share,
+            'unit_share': unit_share,
+            'assigned_agent_count': share_count,
+        })
+    return {
+        'agent': agent,
+        'start': start,
+        'end': end,
+        'rows': rows,
+        'actual_rows': actual_rows,
+        'forecast_rows': forecast_rows,
+        'totals': totals_for(rows),
+        'actual_totals': totals_for(actual_rows),
+        'forecast_totals': totals_for(forecast_rows),
+        'legacy_cap': legacy_cap,
+        'cap_year': cap_year,
+        'upcoming_cap': upcoming_cap,
+        'spec_ledger': spec_ledger,
+        'spec_ledger_total_cents': sum(e.amount_cents for e in spec_ledger),
+        'volume_rows': volume_rows,
+        'volume_total_cents': sum(
+            row['sale_price_cents'] for row in volume_rows
+            if row['sale_price_cents'] is not None
+        ),
+        'volume_shared_total_cents': sum(
+            row['volume_share_cents'] for row in volume_rows
+            if row['volume_share_cents'] is not None
+        ),
+        'units_provisional_share': sum(row['unit_share'] for row in volume_rows),
+        'units_full_count': len(volume_rows),
+        'volume_unit_rule_note': (
+            'Proposed provisional rule pending Jay confirmation: each closed/Sold file counts '
+            'once (same agent on both sides = 1), multiple unique assigned agents share equally; '
+            'draft/under-review/cancelled/void files are excluded.'
+        ),
+    }

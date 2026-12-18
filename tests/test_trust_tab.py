@@ -225,15 +225,20 @@ class TrustTabTests(TestCase):
         self.assertEqual(page.context['trust_current_cents'], 0)
 
     # -- permissions -----------------------------------------------------
-    def test_agents_can_view_their_trust_tab_but_cannot_change_it(self):
+    def test_agents_cannot_view_or_change_the_trust_tab(self):
         self._deposit(amount='5000', date_deposited='2026-02-03')
         client = Client()
         client.force_login(self.agent.user)
 
+        # Latest client instruction: the Trust tab and trust data are hidden
+        # from agents even after finalization; forced ?tab=trust falls back.
         page = client.get(f'/my-files/{self.file.pk}/?tab=trust')
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, 'Trust History')
-        self.assertContains(page, '$5,000.00')
+        self.assertEqual(page.context['tab'], 'details')
+        self.assertFalse(page.context['trust_visible'])
+        self.assertEqual(page.context['trust_rows'], [])
+        self.assertNotContains(page, 'Trust History')
+        self.assertNotContains(page, '$5,000.00')
         self.assertNotContains(page, 'Add a trust entry')
         self.assertNotContains(page, 'Add Entry')
 

@@ -95,6 +95,10 @@
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">receipt_long</span>
         <span class="side-rail-label" role="tooltip">GST Report</span>
       </a>
+      <a href="{% url 'agent_period_report' %}" class="side-rail-link {% if request.resolver_match.url_name == 'agent_period_report' %}side-rail-link-active{% endif %}" aria-label="Period Report" title="Period Report" {% if request.resolver_match.url_name == 'agent_period_report' %}aria-current="page"{% endif %}>
+        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">request_quote</span>
+        <span class="side-rail-label" role="tooltip">Period Report</span>
+      </a>
       <a href="{% url 'agent_commission_report' %}" class="side-rail-link {% if request.resolver_match.url_name == 'agent_commission_report' %}side-rail-link-active{% endif %}" aria-label="Upcoming Commission" title="Upcoming Commission" {% if request.resolver_match.url_name == 'agent_commission_report' %}aria-current="page"{% endif %}>
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">payments</span>
         <span class="side-rail-label" role="tooltip">Upcoming Commission</span>

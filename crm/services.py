@@ -14,6 +14,7 @@ from agents.models import AgentProfile
 from core.models import AuditLog
 from crm.models import (
     ContactRecurrenceAction, ContactRecurrenceRule, CrmActivity, CrmContact, Lead,
+    PIPELINE_STATUS_CHOICES,
 )
 
 
@@ -52,6 +53,27 @@ def upcoming_activities(agent, days=7, today=None):
     return activity_queryset(agent).filter(
         completed_on__isnull=True, due_date__gte=today, due_date__lte=end,
     ).select_related('lead', 'contact', 'file').order_by('due_date', 'pk')
+
+
+def contact_pipeline_counts(agent):
+    counts = {value: 0 for value, _ in PIPELINE_STATUS_CHOICES}
+    rows = CrmContact.objects.filter(agent=agent).values(
+        'pipeline_status',
+    ).annotate(total=Count('pk'))
+    for row in rows:
+        if row['pipeline_status'] in counts:
+            counts[row['pipeline_status']] = row['total']
+    return counts
+
+
+def active_contact_count(agent):
+    """Active count is CRM contacts with pipeline_status Active.
+
+    Legacy Lead rows are intentionally not added to this number, so a person
+    represented by both a CRM contact and a legacy linked lead is never
+    double-counted. The legacy lead pipeline remains a separate count.
+    """
+    return CrmContact.objects.filter(agent=agent, pipeline_status='active').count()
 
 
 def contact_lifecycle_counts(agent):
@@ -198,33 +220,94 @@ def advance_recurrence_date(due_date, value, unit):
     raise ValueError('Unknown recurrence unit.')
 
 
-def set_contact_status(contact, new_status, actor=None, *, reason=''):
-    """Change lifecycle status without touching any file/Lead status.
+def resolve_contact_status(previous_stage, previous_pipeline, chosen_stage,
+                           chosen_pipeline):
+    """Return synchronized (stage, pipeline) for a submitted status change.
 
-    Returns (changed, previous_status). Audit entries contain status labels only,
-    never contact names, notes or other private content.
+    Forms usually post both selects with one changed. Rules (an explicit
+    assumption for Jay): only changed dimensions trigger synchronization;
+    Closed/Cancelled on either dimension closes/cancels both; reopening a
+    Closed/Cancelled contact through the other dimension sets it to
+    Customer/Active (or Database/Lead/Customer + Active when the stage is
+    changed). Database/Lead/Customer and Active/Pending otherwise remain
+    independent, and no contact is created or deleted.
     """
-    valid = {value for value, _ in CrmContact._meta.get_field('classification').choices}
-    if new_status not in valid:
+    chosen_stage = chosen_stage or previous_stage
+    chosen_pipeline = chosen_pipeline or previous_pipeline
+    stage_changed = chosen_stage != previous_stage
+    pipeline_changed = chosen_pipeline != previous_pipeline
+    stage, pipeline = previous_stage, previous_pipeline
+    if not stage_changed and not pipeline_changed:
+        return stage, pipeline
+    if stage_changed and pipeline_changed:
+        if 'cancelled' in {chosen_stage, chosen_pipeline}:
+            return 'cancelled', 'cancelled'
+        if 'closed' in {chosen_stage, chosen_pipeline}:
+            return 'closed', 'closed'
+        return chosen_stage, chosen_pipeline
+    if stage_changed:
+        stage = chosen_stage
+        if stage == 'closed':
+            pipeline = 'closed'
+        elif stage == 'cancelled':
+            pipeline = 'cancelled'
+        elif previous_pipeline in {'closed', 'cancelled'}:
+            pipeline = 'active'
+        return stage, pipeline
+    # Only the pipeline status changed.
+    pipeline = chosen_pipeline
+    if pipeline == 'closed':
+        stage = 'closed'
+    elif pipeline == 'cancelled':
+        stage = 'cancelled'
+    elif previous_stage in {'closed', 'cancelled'}:
+        stage = 'customer'
+    return stage, pipeline
+
+
+def set_contact_status(contact, new_status=None, actor=None, *, reason='',
+                       pipeline_status=None):
+    """Change relationship stage and/or pipeline status without touching files/leads.
+
+    Returns (changed, previous_stage, previous_pipeline). Audit entries contain
+    status labels only, never contact names, notes or other private content.
+    """
+    stage_values = {value for value, _ in CrmContact._meta.get_field('classification').choices}
+    pipeline_values = {value for value, _ in PIPELINE_STATUS_CHOICES}
+    if new_status is None and pipeline_status is None:
+        raise ValueError('Choose a relationship stage or pipeline status.')
+    if new_status is not None and new_status not in stage_values:
         raise ValueError('Invalid relationship status.')
-    previous = contact.classification
-    if previous == new_status:
-        return False, previous
+    if pipeline_status is not None and pipeline_status not in pipeline_values:
+        raise ValueError('Invalid pipeline status.')
+    previous_stage = contact.classification
+    previous_pipeline = contact.pipeline_status
+    target_stage, target_pipeline = resolve_contact_status(
+        previous_stage, previous_pipeline, new_status, pipeline_status,
+    )
+    if target_stage == previous_stage and target_pipeline == previous_pipeline:
+        return False, previous_stage, previous_pipeline
     with transaction.atomic():
-        contact.classification = new_status
-        contact.save(update_fields=['classification', 'updated_at'])
-        if previous == 'lead' and new_status != 'lead':
+        contact.classification = target_stage
+        contact.pipeline_status = target_pipeline
+        contact.save(update_fields=['classification', 'pipeline_status', 'updated_at'])
+        if previous_stage == 'lead' and target_stage != 'lead':
             ContactRecurrenceRule.objects.filter(
                 contact=contact, active=True,
             ).update(active=False, updated_at=timezone.now())
-        summary = f'Relationship status changed from {previous} to {new_status}'
+        # Keep the historical relationship-status wording so existing audit
+        # readers/tests remain compatible, and add the pipeline context.
+        summary = (
+            f'Relationship status changed from {previous_stage} to {target_stage} '
+            f'(pipeline {previous_pipeline} to {target_pipeline})'
+        )
         if reason:
             summary += f' ({reason})'
         summary += '; private contact content is not recorded.'
         AuditLog.record(
             actor, 'CRM contact status changed', 'CRMContact', contact.pk, summary,
         )
-    return True, previous
+    return True, previous_stage, previous_pipeline
 
 
 def process_recurrence_action(rule, action, actor, *, due_date=None, note=''):

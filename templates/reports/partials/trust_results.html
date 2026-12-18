@@ -78,6 +78,10 @@
                     <td class="cell-amount num font-semibold text-emerald-700">{{ row.credit_cents|money }}</td>
                     <td class="cell-amount num font-semibold">{{ row.balance_cents|money_signed }}</td>
                   </tr>
+                {% empty %}
+                  <tr>
+                    <td colspan="5" class="text-xs text-ink-3">No entries in this range; opening balance carried forward.</td>
+                  </tr>
                 {% endfor %}
               </tbody>
             </table>
@@ -103,6 +107,8 @@
                   </div>
                 </div>
               </li>
+            {% empty %}
+              <li class="p-4 text-xs text-ink-3">No entries in this range; opening balance carried forward.</li>
             {% endfor %}
           </ul>
         </section>

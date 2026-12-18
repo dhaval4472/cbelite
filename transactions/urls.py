@@ -17,6 +17,36 @@ urlpatterns = [
         name='file_request_corrections',
     ),
     path('<int:pk>/review-comment/', views.file_review_comment, name='file_review_comment'),
+    path(
+        '<int:pk>/review-finalize/', views.file_review_finalize,
+        name='file_review_finalize',
+    ),
+    path(
+        '<int:pk>/review-comments/<int:comment_pk>/resolve/',
+        views.file_review_comment_resolve, name='file_review_comment_resolve',
+    ),
+    path('<int:pk>/complete/', views.file_complete, name='file_complete'),
+    path(
+        '<int:pk>/reopen-completion/', views.file_reopen_completion,
+        name='file_reopen_completion',
+    ),
+    path(
+        '<int:pk>/conditions/add/', views.file_condition_add,
+        name='file_condition_add',
+    ),
+    path(
+        '<int:pk>/conditions/<int:condition_pk>/delete/',
+        views.file_condition_delete, name='file_condition_delete',
+    ),
+    path(
+        '<int:pk>/allocations/', views.file_allocation_save,
+        name='file_allocation_save',
+    ),
+    path('<int:pk>/payout-push/', views.file_payout_push, name='file_payout_push'),
+    path(
+        '<int:pk>/payouts/<int:payout_pk>/correction/',
+        views.file_payout_correction, name='file_payout_correction',
+    ),
     path('<int:pk>/details/', views.file_details_update, name='file_details_update'),
     path('<int:pk>/trust-record/', views.trust_record_update, name='trust_record_update'),
     path('<int:pk>/trust/deposit/', views.trust_deposit_save, name='trust_deposit_save'),

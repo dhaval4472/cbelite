@@ -37,6 +37,15 @@
 {% endif %}
 
 
+{% if prefilled_contact %}
+  <div class="notice notice-info mb-4" role="status" data-prefilled-contact>
+    <span class="material-symbols-outlined text-[18px] mt-0.5">person_pin</span>
+    <div>
+      <p class="font-semibold">Prefilled from CRM contact: {{ prefilled_contact.name }}</p>
+      <p class="mt-0.5 text-xs">Review the contact selection and file fields before saving. Private CRM notes are not copied to the file or office.</p>
+    </div>
+  </div>
+{% endif %}
 <div class="unsaved-bar" data-unsaved-bar>
   <span class="material-symbols-outlined text-[18px]">edit_note</span>
   <span>You have unsaved changes. Save or cancel before leaving this page.</span>
@@ -61,7 +70,9 @@
           <p class="field-hint">Draft files are always assigned to the agent who creates them.</p>
         </div>
         <div>{% include 'components/form_field.html' with field=form.type %}</div>
+        <div>{% include 'components/form_field.html' with field=form.deal_type %}</div>
         <div>{% include 'components/form_field.html' with field=form.mls_no %}</div>
+        <div>{% include 'components/form_field.html' with field=form.other_condition_text %}</div>
         <div>
           <label class="field-label" for="{{ form.address.id_for_label }}">{{ form.address.label }}</label>
           {% url 'address_suggestions' as address_suggestions_url %}
@@ -75,9 +86,20 @@
         <div>{% include 'components/form_field.html' with field=form.postal_code %}</div>
         <div>{% include 'components/form_field.html' with field=form.sale_price %}</div>
         <div>{% include 'components/form_field.html' with field=form.list_price %}</div>
+        <div class="md:col-span-2" data-primary-contact-picker>
+          <label class="field-label" for="primary-contact-search">Search your CRM contacts</label>
+          <div class="flex flex-wrap items-center gap-2 mt-1">
+            <div class="relative flex-1 min-w-[220px]">
+              <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px]" aria-hidden="true">search</span>
+              <input type="search" id="primary-contact-search" data-contact-filter-input="id_primary_crm_contact" placeholder="Search by name, email, phone, stage or level" autocomplete="off" class="w-full h-10 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm">
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-contact-filter-clear="id_primary_crm_contact">Clear contact</button>
+          </div>
+          <p class="field-hint mt-1" data-contact-filter-count aria-live="polite"></p>
+        </div>
         <div>{% include 'components/form_field.html' with field=form.primary_crm_contact %}</div>
         <div>{% include 'components/form_field.html' with field=form.primary_crm_contact_role %}</div>
-        <p class="field-hint md:col-span-2">Optional. One private CRM contact can be marked as the Buyer or Seller on this deal. Existing multiple file contacts remain managed by the office.</p>
+        <p class="field-hint md:col-span-2">One private CRM contact can be marked as the Buyer or Seller on this deal. Search only shows your own CRM contacts; server-side validation rejects any other agent's contact. Existing multiple file contacts remain managed by the office.</p>
       </div>
     </section>
 

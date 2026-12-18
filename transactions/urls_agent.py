@@ -13,4 +13,5 @@ urlpatterns = [
         '<int:pk>/calendar-dates/', views.agent_file_calendar_dates,
         name='agent_file_calendar_dates',
     ),
+    path('<int:pk>/reply/', views.file_review_reply, name='file_review_reply'),
 ]

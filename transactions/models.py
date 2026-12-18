@@ -87,6 +87,20 @@ class TransactionFile(models.Model):
         max_length=10, choices=PRIMARY_CRM_ROLE_CHOICES, blank=True,
         verbose_name='Primary CRM contact is the',
     )
+    DEAL_TYPE_CHOICES = [
+        ('resale', 'Resale'),
+        ('new_home', 'New home'),
+        ('shay_homes', 'Shay Homes'),
+    ]
+    deal_type = models.CharField(
+        max_length=15, choices=DEAL_TYPE_CHOICES, default='resale',
+        verbose_name='Deal type (New / Resale)',
+        help_text='Resale, New home or Shay Homes. Synced with the trust file profile; existing records are flagged for review.',
+    )
+    deal_type_review_flagged = models.BooleanField(
+        default=False,
+        help_text='Existing file defaulted to Resale during migration; administrator should confirm.',
+    )
     type = models.CharField(max_length=15, choices=TYPE_CHOICES, default='residential')
     office = models.ForeignKey(
         'company.Office', null=True, blank=True, on_delete=models.PROTECT,
@@ -119,6 +133,9 @@ class TransactionFile(models.Model):
     other_condition_date = models.DateField(
         'Other condition deadline', null=True, blank=True,
     )
+    other_condition_text = models.CharField(
+        'Other condition name / custom text', max_length=200, blank=True,
+    )
     possession_date = models.DateField(null=True, blank=True)
     # Seller / Dual dates and cheque record (kept separate from commission earnings)
     list_date = models.DateField(null=True, blank=True)
@@ -136,6 +153,10 @@ class TransactionFile(models.Model):
 
     # Details tab (admin-managed)
     comments = models.TextField('Internal Comments', blank=True)
+    commission_note = models.TextField(
+        'Commission note (office only)', blank=True,
+        help_text='Office-controlled note for human reference. Never affects calculations or agent-visible data.',
+    )
     list_price_cents = models.BigIntegerField(null=True, blank=True)
     sale_price_cents = models.BigIntegerField(null=True, blank=True)
     trust_balance_cents = models.BigIntegerField('Trust Deposit', null=True, blank=True)
@@ -145,6 +166,12 @@ class TransactionFile(models.Model):
     expected_agent_payout_cents = models.BigIntegerField(null=True, blank=True)
     payout_date = models.DateField(null=True, blank=True)
     cap_posting_done = models.BooleanField('Cap posting done', default=False)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='completed_transaction_files',
+        verbose_name='Completed by',
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -202,6 +229,14 @@ class TransactionFile(models.Model):
     def is_finalized(self):
         """True once an administrator has finalized the file for billing."""
         return self.status in {'active', 'sold'}
+
+    @property
+    def is_completed(self):
+        return self.completed_at is not None
+
+    @property
+    def is_payout_locked(self):
+        return self.agent_payouts.filter(kind='payout').exists()
 
     @property
     def show_buyer_fields(self):
@@ -363,6 +398,12 @@ class FileReviewComment(models.Model):
     )
     body = models.TextField()
     is_correction_request = models.BooleanField(default=False)
+    is_resolved = models.BooleanField(default=False)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -375,7 +416,17 @@ class FileReviewComment(models.Model):
     def reviewer_name(self):
         if self.author is None:
             return 'Brokerage office'
-        return self.author.get_full_name() or self.author.email or 'Brokerage office'
+        return self.author.get_full_name() or self.author.username or self.author.email or 'Brokerage office'
+
+    @property
+    def author_role_label(self):
+        if self.author is None:
+            return 'Brokerage office'
+        if getattr(self.author, 'role', '') == 'admin':
+            return 'Administrator'
+        if getattr(self.author, 'role', '') == 'agent':
+            return 'Agent'
+        return 'Brokerage office'
 
 
 class TrustDeposit(models.Model):
@@ -1111,3 +1162,202 @@ class QuickBooksReconciliation(models.Model):
         if self.trust_account_balance_cents is None or self.trial_balance_cents is None:
             return None
         return self.trial_balance_cents - self.trust_account_balance_cents
+
+
+class FileAgentAssignment(models.Model):
+    """Many-to-many side assignment for agents on one transaction file.
+
+    Existing ``agent``/``buyer_agent``/``seller_agent`` columns remain for
+    compatibility and primary-agent calculations; these rows are the source of
+    truth for access, co-assignment, team labels and allocation.
+    """
+
+    SIDE_CHOICES = [('buyer', 'Buyer side'), ('seller', 'Seller side')]
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='agent_assignments',
+    )
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='file_assignments',
+    )
+    side = models.CharField(max_length=10, choices=SIDE_CHOICES)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['side', 'pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['file', 'agent', 'side'], name='unique_file_agent_assignment_side',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.file.file_number} · {self.agent.full_name} · {self.side}'
+
+
+class FileCondition(models.Model):
+    """Optional editable condition rows, supporting multiple/same-type items."""
+
+    TYPE_CHOICES = [
+        ('lawyer', "Lawyer's approval"),
+        ('mortgage', 'Mortgage approval'),
+        ('inspection', 'Home inspection'),
+        ('other', 'Other'),
+    ]
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='conditions',
+    )
+    condition_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    custom_label = models.CharField(
+        max_length=200, blank=True, help_text='Required when condition type is Other.',
+    )
+    deadline = models.DateField()
+    notes = models.CharField(max_length=300, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['deadline', 'pk']
+
+    def __str__(self):
+        return f'{self.display_name} — {self.file.file_number}'
+
+    @property
+    def display_name(self):
+        if self.condition_type == 'other' and (self.custom_label or '').strip():
+            return self.custom_label.strip()
+        return self.get_condition_type_display()
+
+
+class FileAgentAllocation(models.Model):
+    """Explicit proposed commission allocation for co-assigned agents.
+
+    Saved allocation data is reviewable and does not by itself duplicate or
+    rewrite live commission/payout history. The broker must confirm whether
+    percentage or fixed allocations control final posting; until then this is
+    shown as a proposed allocation/preview with total validation.
+    """
+
+    TYPE_CHOICES = [('percentage', 'Percentage of side commission'), ('fixed', 'Fixed amount')]
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='agent_allocations',
+    )
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='file_allocations',
+    )
+    side = models.CharField(max_length=10, choices=FileAgentAssignment.SIDE_CHOICES)
+    allocation_type = models.CharField(max_length=15, choices=TYPE_CHOICES, default='percentage')
+    percentage = models.DecimalField(max_digits=6, decimal_places=3, null=True, blank=True)
+    fixed_amount_cents = models.BigIntegerField(null=True, blank=True)
+    notes = models.CharField(max_length=300, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['side', 'pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['file', 'agent', 'side'], name='unique_file_agent_allocation_side',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.file.file_number} · {self.agent.full_name} · {self.side} allocation'
+
+
+class SplitWaiver(models.Model):
+    """Office-only reason-required waiver reducing a represented side charge to zero.
+
+    Does not alter the agent's plan or other files. If a cap/commission charge
+    has already posted, the waiver is refused and a reviewed adjustment is
+    required instead of rewriting history.
+    """
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='split_waivers',
+    )
+    side = models.CharField(max_length=10, choices=FileAgentAssignment.SIDE_CHOICES)
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='split_waivers',
+    )
+    reason = models.TextField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['file', 'side', 'agent'], name='unique_split_waiver_file_side_agent',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.file.file_number} · {self.side} · {self.agent.full_name} waiver'
+
+
+class AgentPayout(models.Model):
+    """Immutable office-confirmed agent payout / adjustment record.
+
+    This records money sent to an agent from the brokerage's operating account,
+    never a trust disbursement or automatic bank transfer. Repeated push
+    requests are idempotent via ``idempotency_key``; corrections are separate
+    adjustment rows rather than edits/deletes.
+    """
+
+    KIND_CHOICES = [('payout', 'Payout'), ('adjustment', 'Correction / adjustment')]
+    METHOD_CHOICES = [
+        ('cheque', 'Cheque'),
+        ('e_transfer', 'E-transfer'),
+        ('direct_deposit', 'Direct deposit'),
+        ('other', 'Other'),
+    ]
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='agent_payouts',
+    )
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='payout_records',
+    )
+    kind = models.CharField(max_length=15, choices=KIND_CHOICES, default='payout')
+    side = models.CharField(max_length=10, choices=FileAgentAssignment.SIDE_CHOICES, blank=True)
+    gross_commission_cents = models.BigIntegerField(default=0)
+    gst_cents = models.BigIntegerField(default=0)
+    total_commission_cents = models.BigIntegerField(default=0)
+    office_split_cents = models.BigIntegerField(default=0)
+    other_deductions_cents = models.BigIntegerField(default=0)
+    net_payout_cents = models.BigIntegerField(default=0)
+    payout_date = models.DateField()
+    payment_method = models.CharField(max_length=20, choices=METHOD_CHOICES, default='e_transfer')
+    reference = models.CharField(max_length=120, blank=True)
+    notes = models.TextField(blank=True)
+    adjusts = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='adjustments',
+    )
+    idempotency_key = models.CharField(max_length=180, unique=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-payout_date', '-pk']
+
+    def __str__(self):
+        return f'{self.file.file_number} · {self.agent.full_name} · {self.get_kind_display()}'

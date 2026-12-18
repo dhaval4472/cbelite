@@ -190,17 +190,22 @@ class FilePermissionAndCreationRequirementTests(TestCase):
         self.assertRedirects(blocked, '/admin-login/', fetch_redirect_response=False)
         self.assertEqual(file.trust_deposits.count(), 0)
 
+        # Latest client instruction supersedes the earlier after-finalization
+        # visibility: Internal Comments and Trust stay hidden from agents even
+        # after the file is finalized.
         file.status = 'active'
         file.save(update_fields=['status', 'updated_at'])
         detail = self.client.get(f'/my-files/{file.pk}/')
-        self.assertContains(detail, 'Internal Comments')
-        self.assertContains(detail, 'Internal office secret')
-        self.assertContains(detail, '?tab=trust')
+        self.assertNotContains(detail, 'Internal Comments')
+        self.assertNotContains(detail, 'Internal office secret')
+        self.assertNotContains(detail, '?tab=trust')
         trust = self.client.get(f'/my-files/{file.pk}/?tab=trust')
-        self.assertContains(trust, 'Current Trust')
-        self.assertContains(trust, 'Trust History')
-        self.assertNotContains(trust, 'Add a trust entry')
-        self.assertNotContains(trust, 'Add Entry')
+        self.assertEqual(trust.context['tab'], 'details')
+        self.assertNotContains(trust, 'Current Trust')
+        self.assertNotContains(trust, 'Trust History')
+        self.assertNotContains(trust, '$500.00')
+        self.assertFalse(trust.context['trust_visible'])
+        self.assertEqual(trust.context['trust_rows'], [])
 
     def test_new_agent_file_uses_need_review_after_submission(self):
         self.client.force_login(self.agent.user)
@@ -355,8 +360,11 @@ class ChequeDateAndLedgerReportRequirementTests(TestCase):
         self.assertEqual(group['rows'][0]['balance_cents'], to_cents('12000'))
         self.assertEqual(group['rows'][1]['debit_cents'], to_cents('1500'))
         self.assertEqual(group['rows'][1]['balance_cents'], to_cents('10500'))
-        self.assertEqual(page.context['opening_total_cents'], to_cents('10000'))
-        self.assertEqual(page.context['total_balance_cents'], to_cents('10500'))
+        # The setUp file carries a legacy 2026-01-10 opening trust balance with
+        # no February rows; the date-filtered ledger now includes dormant
+        # opening balances so its closing total reconciles with the Trial Balance.
+        self.assertEqual(page.context['opening_total_cents'], to_cents('15000'))
+        self.assertEqual(page.context['total_balance_cents'], to_cents('15500'))
         self.assertContains(page, 'Opening trust in range')
         self.assertContains(page, 'Closing trust balance')
 
