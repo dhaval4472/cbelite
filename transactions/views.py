@@ -27,11 +27,11 @@ from crm.models import CrmContact
 from core.middleware import HIDDEN_WORKSPACE_TABS
 from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
-from core.money import from_cents, to_cents
+from core.money import format_cad_cents, from_cents, to_cents
 from transactions.forms import (
     AgentDraftFileForm, AgentFileVoidForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
     FileConditionForm, FileDetailsForm, FileStatusReasonForm,
-    OutsideBrokerageForm, PayoutCorrectionForm, PayoutPushForm,
+    NonTrustReceiptForm, OutsideBrokerageForm, PayoutCorrectionForm, PayoutPushForm,
     ReviewFinalizeForm, TaskTemplateForm, TaskTemplateItemForm,
     TransactionFileForm, TrustBalancePaymentForm, TrustBalanceRecordForm,
     TrustDepositForm, TrustFileProfileForm, TrustPayoutForm,
@@ -40,19 +40,26 @@ from transactions.forms import (
 )
 from transactions.models import (
     AgentFileAction, AgentPayout, FileAgentAllocation, FileAgentAssignment,
-    FileCondition, FileReviewComment, OutsideBrokeragePayment, SplitWaiver,
-    TaskTemplate, TaskTemplateItem, TransactionFile, TrustBalancePayment,
-    TrustDeposit, TrustFileProfile, TrustPayout, WorkspaceDocument,
-    WorkspaceParticipant, WorkspaceTask,
+    FileCondition, FileReviewComment, NonTrustReceipt, OutsideBrokeragePayment,
+    SplitWaiver, TaskTemplate, TaskTemplateItem, TransactionFile,
+    TrustBalancePayment, TrustDeposit, TrustFileProfile, TrustPayout,
+    WorkspaceDocument, WorkspaceParticipant, WorkspaceTask,
 )
 from integrations.calendar_actions import (
     CalendarActionError, build_ics, google_write_available, prepare_calendar_actions,
 )
 from transactions.trust_workflow import (
     allocate_receipt_number, cleared_available_cents, close_trust_file,
-    mark_deposit_cleared, period_is_locked, post_trust_payout,
-    reconcile_to_quickbooks, reviewed_workflow_enabled, reverse_deposit_nsf,
-    reverse_payout, set_trust_hold, trust_profile_for,
+    deposit_deadline, file_trust_summary, mark_balance_payment_cleared,
+    mark_deposit_cleared, mark_payout_cleared, period_is_locked,
+    post_trust_payout, reconcile_to_quickbooks, record_non_trust_receipt,
+    refund_deposit_for_payee, release_trust_hold, reviewed_workflow_enabled,
+    reverse_deposit_nsf, reverse_payout, set_trust_hold,
+    trust_close_balance_message, trust_profile_for,
+    validate_trust_credit_fields, validate_trust_payout_fields,
+)
+from transactions.trust_exports import (
+    build_csv_bytes, build_pdf_bytes, build_xlsx_bytes,
 )
 from transactions.operations import (
     agent_allocations_plan, agent_payout_status, approve_and_finalize_file,
@@ -541,10 +548,19 @@ def _agent_draft_file(request, pk):
 
 def _sync_trust_profile_deal_type(transaction_file):
     """Keep existing TrustFileProfile.deal_type in step with the file source."""
-    TrustFileProfile.objects.filter(file=transaction_file).update(
-        deal_type=transaction_file.deal_type,
-        side=transaction_file.representation,
-    )
+    profile = TrustFileProfile.objects.filter(file=transaction_file).first()
+    if profile is None:
+        return
+    profile.deal_type = transaction_file.deal_type
+    profile.side = transaction_file.representation
+    if (
+        transaction_file.deal_type == 'shay_homes'
+        and transaction_file.representation in {'seller', 'dual'}
+    ):
+        profile.initial_deposit_held_by_builder = True
+    profile.save(update_fields=[
+        'deal_type', 'side', 'initial_deposit_held_by_builder', 'updated_at',
+    ])
 
 
 def _sync_agent_draft_assignments(transaction_file, agent, actor):
@@ -1495,6 +1511,13 @@ def trust_record_update(request, pk):
     if file.status == 'void':
         messages.error(request, 'Trust changes are not available for voided files.')
         return redirect(f'{file.get_absolute_url()}?tab=details')
+    if file.is_completed:
+        messages.error(
+            request,
+            'This file is Completed / 100% and locked against financial changes. '
+            'Reopen completion with a reason first.',
+        )
+        return redirect(f'{file.get_absolute_url()}?tab=details')
     imported = file.trust_deposits.filter(legacy_imported=True).first()
     if imported is not None and imported.is_posted:
         messages.error(
@@ -1505,17 +1528,50 @@ def trust_record_update(request, pk):
         return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = TrustBalanceRecordForm(request.POST, instance=file)
     if form.is_valid():
-        form.save()
-        if imported is not None:
-            imported.amount_cents = file.trust_balance_cents
-            imported.date_received = file.date_cheque_received
-            imported.date_deposited = file.date_cheque_deposited
-            imported.deposited = bool(
-                file.trust_balance_cents and file.date_cheque_deposited
-            )
-            imported.save()
-        AuditLog.record(request.user, 'Trust deposit record updated', 'TransactionFile', file.pk,
-                        f'{file.file_number} trust deposit record updated')
+        date_error = ''
+        today = timezone.localdate()
+        received = form.cleaned_data.get('date_cheque_received')
+        deposited = form.cleaned_data.get('date_cheque_deposited')
+        if received and received > today:
+            date_error = 'Date received cannot be in the future.'
+        elif deposited and deposited > today:
+            date_error = 'Deposit date cannot be in the future.'
+        elif received and deposited and deposited < received:
+            date_error = 'Date deposited cannot be earlier than date received.'
+        elif deposited and period_is_locked(deposited):
+            date_error = 'That trust period is locked. Unlock it with a reason before posting.'
+        if not date_error:
+            profile = trust_profile_for(file)
+            if imported is not None and imported.is_posted:
+                pass
+            elif deposited and profile.status != 'open':
+                date_error = (
+                    'This trust file is on hold or closed; update its trust header '
+                    'before posting.' if profile.status == 'on_hold'
+                    else 'This trust file is closed; reopen it before posting.'
+                )
+        if date_error:
+            form.add_error(None, date_error)
+            messages.error(request, date_error)
+            context = _detail_context(request, file, False)
+            context['tab'] = 'trust'
+            context['trust_form'] = form
+            context['trust_editing'] = True
+            return render(request, 'transactions/file_detail.html', context)
+        with transaction.atomic():
+            form.save()
+            if imported is not None:
+                imported.amount_cents = file.trust_balance_cents
+                imported.date_received = file.date_cheque_received
+                imported.date_deposited = file.date_cheque_deposited
+                imported.deposited = bool(
+                    file.trust_balance_cents and file.date_cheque_deposited
+                )
+                if imported.is_posted and imported.receipt_no is None:
+                    imported.receipt_no = allocate_receipt_number()
+                imported.save()
+            AuditLog.record(request.user, 'Trust deposit record updated', 'TransactionFile', file.pk,
+                            f'{file.file_number} trust deposit record updated')
         messages.success(request, 'Trust deposit record has been saved.')
         return redirect(f"{file.get_absolute_url()}?tab=trust")
 
@@ -1535,7 +1591,31 @@ def _trust_admin_file(request, pk):
     if file.status == 'void':
         messages.error(request, 'Trust changes are not available for voided files.')
         return None, redirect(f'{file.get_absolute_url()}?tab=details')
+    if file.is_completed:
+        messages.error(
+            request,
+            'This file is Completed / 100% and locked against financial changes. '
+            'Reopen completion with a reason first.',
+        )
+        return None, redirect(f'{file.get_absolute_url()}?tab=details')
     return file, None
+
+
+def _duplicate_credit_exists(model, file, record, exclude_pk=None):
+    qs = model.objects.filter(
+        file=file,
+        amount_cents=record.amount_cents,
+        date_received=record.date_received,
+        date_deposited=record.date_deposited,
+        reference__iexact=(record.reference or '').strip(),
+    )
+    if model is TrustDeposit:
+        qs = qs.filter(payer__iexact=(record.payer or '').strip())
+    else:
+        qs = qs.filter(payer__iexact=(record.payer or '').strip())
+    if exclude_pk:
+        qs = qs.exclude(pk=exclude_pk)
+    return qs.exists()
 
 
 def _render_trust_with_errors(request, file, **extra):
@@ -1561,32 +1641,67 @@ def trust_deposit_save(request, pk):
                 'Record a correction for review instead.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
+    if file.status == 'cancelled' and instance is None:
+        messages.error(
+            request,
+            'New trust deposits are not allowed on a cancelled file; use the '
+            'refund/return workflow for any remaining trust funds.',
+        )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = TrustDepositForm(request.POST, request.FILES or None, instance=instance)
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
         record.created_by = request.user
-        if record.is_posted and period_is_locked(record.date_deposited):
-            form.add_error(None, 'That trust period is locked. Ask an administrator to unlock it with a reason.')
-            return _render_trust_with_errors(
-                request, file, trust_deposit_form=form,
-                trust_deposit_editing=deposit_raw or 'add',
-            )
-        balance_error = (
-            trust_debit_balance_error(file, record.amount_cents)
-            if record.is_posted else ''
-        )
-        if balance_error:
-            form.add_error(None, balance_error)
+        if not record.method:
+            record.method = 'cheque'
+        try:
+            with transaction.atomic():
+                TrustFileProfile.objects.get_or_create(
+                    file=file,
+                    defaults={
+                        'side': file.representation,
+                        'deal_type': file.deal_type or 'resale',
+                    },
+                )
+                TrustFileProfile.objects.filter(file=file).update(
+                    updated_at=timezone.now(),
+                )
+                validate_trust_credit_fields(
+                    file,
+                    amount_cents=record.amount_cents,
+                    date_received=record.date_received,
+                    date_deposited=record.date_deposited,
+                    date_cleared=record.date_cleared,
+                    cheque_date=record.cheque_date,
+                    payer=record.payer or '',
+                    method=record.method or '',
+                    reference=record.reference or '',
+                    notes=record.notes or '',
+                    migrated=record.migrated,
+                    exclude_pk=instance.pk if instance else None,
+                )
+                if record.is_posted and instance is None and _duplicate_credit_exists(
+                    TrustDeposit, file, record,
+                ):
+                    raise ValueError(
+                        'A matching trust deposit was already recorded. This looks like '
+                        'a duplicate submission; no second entry was posted.'
+                    )
+                if record.is_posted and not record.receipt_no:
+                    record.receipt_no = allocate_receipt_number()
+                record.save()
+                AuditLog.record(
+                    request.user, 'Trust entry saved', 'TrustDeposit', record.pk,
+                    f'{file.file_number}: {record.amount_cents or 0} cents, '
+                    f'{"counted" if record.is_posted else "not counted yet"}'
+                    + (' [migrated/historical]' if record.migrated else ''),
+                )
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+        except IntegrityError:
+            form.add_error(None, 'That receipt number is already in use. No entry was posted.')
         else:
-            if record.is_posted and record.receipt_no is None:
-                record.receipt_no = allocate_receipt_number()
-            record.save()
-            AuditLog.record(
-                request.user, 'Trust entry saved', 'TrustDeposit', record.pk,
-                f'{file.file_number}: {record.amount_cents or 0} cents, '
-                f'{"counted" if record.is_posted else "not counted yet"}',
-            )
             if record.is_posted:
                 messages.success(
                     request,
@@ -1646,32 +1761,69 @@ def trust_balance_save(request, pk):
                 'Record a correction for review instead.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
+    if file.status == 'cancelled' and instance is None:
+        messages.error(
+            request,
+            'New balance receipts are not allowed on a cancelled file; use the '
+            'refund/return workflow for remaining trust funds.',
+        )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = TrustBalancePaymentForm(request.POST, request.FILES or None, instance=instance)
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
         record.created_by = request.user
-        if record.is_posted and period_is_locked(record.date_deposited):
-            form.add_error(None, 'That trust period is locked. Ask an administrator to unlock it with a reason.')
-            return _render_trust_with_errors(
-                request, file, trust_balance_form=form,
-                trust_balance_editing=payment_raw or 'add',
-            )
-        balance_error = (
-            trust_debit_balance_error(file, record.amount_cents)
-            if record.is_posted else ''
-        )
-        if balance_error:
-            form.add_error(None, balance_error)
+        if not record.method:
+            record.method = 'cheque'
+        if not (record.payer or '').strip():
+            record.payer = record.received_from or ''
+        try:
+            with transaction.atomic():
+                TrustFileProfile.objects.get_or_create(
+                    file=file,
+                    defaults={
+                        'side': file.representation,
+                        'deal_type': file.deal_type or 'resale',
+                    },
+                )
+                TrustFileProfile.objects.filter(file=file).update(
+                    updated_at=timezone.now(),
+                )
+                validate_trust_credit_fields(
+                    file,
+                    amount_cents=record.amount_cents,
+                    date_received=record.date_received,
+                    date_deposited=record.date_deposited,
+                    date_cleared=record.date_cleared,
+                    cheque_date=record.cheque_date,
+                    payer=record.payer or record.received_from or '',
+                    method=record.method or '',
+                    reference=record.reference or '',
+                    notes=record.notes or '',
+                    migrated=record.migrated,
+                    exclude_pk=instance.pk if instance else None,
+                )
+                if record.is_posted and instance is None and _duplicate_credit_exists(
+                    TrustBalancePayment, file, record,
+                ):
+                    raise ValueError(
+                        'A matching balance receipt was already recorded. This looks like '
+                        'a duplicate submission; no second entry was posted.'
+                    )
+                if record.is_posted and not record.receipt_no:
+                    record.receipt_no = allocate_receipt_number()
+                record.save()
+                AuditLog.record(
+                    request.user, 'Balance entry saved', 'TrustBalancePayment', record.pk,
+                    f'{file.file_number}: {record.amount_cents or 0} cents, '
+                    f'{"counted" if record.is_posted else "not counted yet"}'
+                    + (' [migrated/historical]' if record.migrated else ''),
+                )
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+        except IntegrityError:
+            form.add_error(None, 'That receipt number is already in use. No entry was posted.')
         else:
-            if record.is_posted and record.receipt_no is None:
-                record.receipt_no = allocate_receipt_number()
-            record.save()
-            AuditLog.record(
-                request.user, 'Balance entry saved', 'TrustBalancePayment', record.pk,
-                f'{file.file_number}: {record.amount_cents or 0} cents, '
-                f'{"counted" if record.is_posted else "not counted yet"}',
-            )
             if record.is_posted:
                 messages.success(
                     request,
@@ -1733,8 +1885,24 @@ def trust_payout_save(request, pk):
             return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = TrustPayoutForm(request.POST, request.FILES or None, instance=instance)
     payment_type = (request.POST.get('payment_type') or 'other').strip()
-    if payment_type not in {'other', 'trust_return'}:
-        payment_type = 'other'
+    allowed_direct_purposes = {'deposit_refund', 'listing_brokerage', 'trust_return'}
+    if payment_type == 'other':
+        form.add_error(
+            None,
+            'Choose an approved trust payment purpose. Unrestricted other payments are not allowed.',
+        )
+    elif payment_type == 'agent_payout':
+        form.add_error(
+            None,
+            'Agent commissions must be paid from the brokerage chequing account, '
+            'not directly from trust.',
+        )
+    elif payment_type not in allowed_direct_purposes:
+        form.add_error(
+            None,
+            'Choose an approved trust payment purpose. Outside brokerage and '
+            'commission transfers use the Commission Payout workflow.',
+        )
     if payment_type == 'trust_return' and file.status != 'cancelled':
         form.add_error(None, 'Trust returns are only available on cancelled files.')
     if form.is_valid():
@@ -1743,29 +1911,68 @@ def trust_payout_save(request, pk):
         record.created_by = request.user
         if instance is None:
             record.payment_type = payment_type
-        if record.is_posted and period_is_locked(record.date_paid):
-            form.add_error(None, 'That trust period is locked. Ask an administrator to unlock it with a reason.')
-            return _render_trust_with_errors(
-                request, file, trust_payout_form=form,
-                trust_payout_editing=payout_raw or 'add',
-            )
-        balance_error = (
-            trust_payment_balance_error(file, record.amount_cents)
-            if record.is_posted else ''
-        )
-        if balance_error:
-            form.add_error(None, balance_error)
+        if not record.method:
+            record.method = 'cheque'
+        try:
+            with transaction.atomic():
+                TrustFileProfile.objects.get_or_create(
+                    file=file,
+                    defaults={
+                        'side': file.representation,
+                        'deal_type': file.deal_type or 'resale',
+                    },
+                )
+                TrustFileProfile.objects.filter(file=file).update(
+                    updated_at=timezone.now(),
+                )
+                validate_trust_payout_fields(
+                    file,
+                    payment_type=record.payment_type,
+                    amount_cents=record.amount_cents,
+                    date_paid=record.date_paid,
+                    date_cleared=record.date_cleared,
+                    paid_to=record.paid_to or '',
+                    method=record.method or '',
+                    reference=record.reference or '',
+                    notes=record.notes or '',
+                    scan=record.scan if record.scan else (
+                        request.FILES.get('scan') if request.FILES else None
+                    ),
+                    cheque_date=record.cheque_date,
+                    migrated=record.migrated,
+                    exclude_pk=instance.pk if instance else None,
+                )
+                if record.is_posted and instance is None:
+                    duplicate = TrustPayout.objects.filter(
+                        file=file, payment_type=record.payment_type,
+                        amount_cents=record.amount_cents, date_paid=record.date_paid,
+                        paid_to__iexact=(record.paid_to or '').strip(),
+                        reference__iexact=(record.reference or '').strip(),
+                    ).exists()
+                    if duplicate:
+                        raise ValueError(
+                            'A matching trust payment was already recorded. This looks '
+                            'like a duplicate submission; no second payment was posted.'
+                        )
+                if record.payment_type in {'deposit_refund', 'trust_return'} \
+                        and record.refund_of_deposit_id is None:
+                    record.refund_of_deposit = refund_deposit_for_payee(
+                        file, record.paid_to or '',
+                    )
+                record.save()
+                AuditLog.record(
+                    request.user,
+                    'Trust return saved' if record.payment_type == 'trust_return'
+                    else 'Trust payout saved',
+                    'TrustPayout', record.pk,
+                    f'{file.file_number}: {record.amount_cents or 0} cents paid to '
+                    f'{record.paid_to or "payee"}, '
+                    f'{"counted" if record.is_posted else "not counted yet"}'
+                    + (' [migrated/historical]' if record.migrated else ''),
+                )
+        except ValueError as exc:
+            form.add_error(None, str(exc))
         else:
-            record.save()
-            AuditLog.record(
-                request.user,
-                'Trust return saved' if record.payment_type == 'trust_return'
-                else 'Trust payout saved',
-                'TrustPayout', record.pk,
-                f'{file.file_number}: {record.amount_cents or 0} cents paid to '
-                f'{record.paid_to or "payee"}, '
-                f'{"counted" if record.is_posted else "not counted yet"}',
-            )
             if record.is_posted:
                 messages.success(
                     request,
@@ -1897,7 +2104,15 @@ def commission_payout_payment_save(request, pk):
         return redirect(f"{file.get_absolute_url()}?tab=trust")
     payment_type = (request.POST.get('payment_type') or '').strip()
     valid_types = {choice for choice, _ in TrustPayout.PAYMENT_TYPE_CHOICES}
-    if payment_type not in valid_types or payment_type == 'other':
+    if payment_type == 'agent_payout':
+        messages.error(
+            request,
+            'Agent commissions must be paid from the brokerage chequing account, '
+            'not directly from trust.',
+        )
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    if payment_type not in {'outside_brokerage', 'brokerage_account', 'seller_lawyer'} \
+            or payment_type not in valid_types:
         messages.error(request, 'Choose a valid payout step before recording a payment.')
         return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = CommissionPayoutPaymentForm(
@@ -1915,11 +2130,17 @@ def commission_payout_payment_save(request, pk):
                 amount_cents=to_cents(data['amount']),
                 date_paid=data['date_paid'],
                 cheque_date=data.get('cheque_date'),
+                date_cleared=data.get('date_cleared'),
+                method=data.get('method') or 'cheque',
+                scan=data.get('scan') or (
+                    request.FILES.get('scan') if request.FILES else None
+                ),
                 paid_to=data['paid_to'],
                 reference=data.get('reference', ''),
                 notes=data.get('notes', ''),
                 actor=request.user,
                 side=side,
+                migrated=bool(data.get('migrated')),
             )
         except ValueError as exc:
             form.add_error(None, str(exc))
@@ -1932,14 +2153,12 @@ def commission_payout_payment_save(request, pk):
             )
             messages.success(
                 request,
-                'Agent payout recorded and posted as a trust debit.'
-                if payment_type == 'agent_payout'
-                else 'Payment recorded and posted as a trust debit.',
+                'Payment recorded and posted as a trust debit.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the payout payment errors below.')
-    if payment_type == 'agent_payout':
-        return _render_trust_with_errors(request, file, agent_payout_form=form)
+    if payment_type == 'seller_lawyer':
+        return _render_trust_with_errors(request, file, commission_payout_form=form)
     return _render_trust_with_errors(request, file, commission_payout_form=form)
 
 
@@ -1949,19 +2168,47 @@ def trust_profile_save(request, pk):
     if denied:
         return denied
     profile = trust_profile_for(file)
-    form = TrustFileProfileForm(request.POST, instance=profile)
+    previous_status = profile.status
+    previous_hold_reason = profile.hold_reason
+    form = TrustFileProfileForm(request.POST, request.FILES or None, instance=profile)
     if form.is_valid():
         saved = form.save(commit=False)
         saved.updated_by = request.user
-        saved.save()
-        if file.deal_type != saved.deal_type:
-            file.deal_type = saved.deal_type
-            file.deal_type_review_flagged = False
-            file.save(update_fields=['deal_type', 'deal_type_review_flagged', 'updated_at'])
-        AuditLog.record(
-            request.user, 'Trust file header updated', 'TrustFileProfile', saved.pk,
-            f'{file.file_number}: trust file status/header updated.',
+        release_reason = (
+            (request.POST.get('hold_reason') or '').strip()
+            if saved.status == 'open' else ''
         )
+        if saved.status == 'closed':
+            saved.hold_reason = ''
+        elif saved.status == 'open':
+            saved.hold_reason = ''
+        with transaction.atomic():
+            saved.save()
+            if file.deal_type != saved.deal_type:
+                file.deal_type = saved.deal_type
+                file.deal_type_review_flagged = False
+                file.save(update_fields=['deal_type', 'deal_type_review_flagged', 'updated_at'])
+            AuditLog.record(
+                request.user, 'Trust file header updated', 'TrustFileProfile', saved.pk,
+                f'{file.file_number}: trust file status/header updated '
+                f'({previous_status} -> {saved.status}).',
+            )
+            if saved.status == 'closed' and previous_status != 'closed':
+                AuditLog.record(
+                    request.user, 'Trust file closed', 'TransactionFile', file.pk,
+                    f'{file.file_number} closed at zero trust balance.',
+                )
+            elif previous_status == 'on_hold' and saved.status == 'open':
+                AuditLog.record(
+                    request.user, 'Trust hold released', 'TransactionFile', file.pk,
+                    f'{file.file_number}: status on_hold -> open. Reason: {release_reason}',
+                )
+            elif saved.status == 'on_hold' and previous_status != 'on_hold':
+                AuditLog.record(
+                    request.user, 'Trust file placed on hold', 'TransactionFile', file.pk,
+                    f'{file.file_number}: status {previous_status} -> on_hold. '
+                    f'Reason: {saved.hold_reason}',
+                )
         messages.success(request, 'Trust file header and status saved.')
         return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the trust file header errors below.')
@@ -1975,20 +2222,27 @@ def trust_hold_toggle(request, pk):
     file, denied = _trust_admin_file(request, pk)
     if denied:
         return denied
-    profile = trust_profile_for(file)
     if request.POST.get('action') == 'hold':
-        set_trust_hold(file, request.POST.get('hold_reason') or '', actor=request.user)
-        messages.success(request, 'Trust file placed on hold. Payout posting is blocked while on hold.')
+        try:
+            set_trust_hold(
+                file,
+                request.POST.get('hold_reason') or request.POST.get('reason') or '',
+                actor=request.user,
+            )
+        except (ValueError, PermissionError) as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, 'Trust file placed on hold. Payout posting is blocked while on hold.')
     else:
-        profile.status = 'open'
-        profile.hold_reason = ''
-        profile.updated_by = request.user
-        profile.save(update_fields=['status', 'hold_reason', 'updated_by', 'updated_at'])
-        AuditLog.record(
-            request.user, 'Trust file returned to Open', 'TransactionFile', file.pk,
-            f'{file.file_number}: trust status returned to Open.',
-        )
-        messages.success(request, 'Trust file returned to Open status.')
+        reason = (
+            request.POST.get('reason') or request.POST.get('hold_reason') or ''
+        ).strip()
+        try:
+            release_trust_hold(file, reason, actor=request.user)
+        except (ValueError, PermissionError) as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, 'Trust hold released and file returned to Open status.')
     return redirect(f"{file.get_absolute_url()}?tab=trust")
 
 
@@ -2013,16 +2267,344 @@ def trust_deposit_clear(request, pk, deposit_pk):
 
 
 @require_POST
+def trust_balance_clear(request, pk, payment_pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    payment = get_object_or_404(TrustBalancePayment, pk=payment_pk, file=file)
+    raw = (request.POST.get('cleared_date') or '').strip()
+    cleared_date = parse_date(raw) if raw else timezone.localdate()
+    if cleared_date is None:
+        messages.error(request, 'Enter a valid date cleared.')
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    try:
+        mark_balance_payment_cleared(payment, cleared_date, actor=request.user)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, 'Balance payment marked cleared. The posted amount was not changed.')
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+@require_POST
+def trust_payout_clear(request, pk, payout_pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    payout = get_object_or_404(TrustPayout, pk=payout_pk, file=file)
+    raw = (request.POST.get('cleared_date') or '').strip()
+    cleared_date = parse_date(raw) if raw else timezone.localdate()
+    if cleared_date is None:
+        messages.error(request, 'Enter a valid date cleared.')
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    try:
+        mark_payout_cleared(payout, cleared_date, actor=request.user)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, 'Payment marked cleared by the bank. No second trust debit was posted.')
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+@require_POST
+def trust_non_trust_receipt_save(request, pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    form = NonTrustReceiptForm(request.POST, request.FILES or None)
+    if form.is_valid():
+        data = form.cleaned_data
+        try:
+            receipt = record_non_trust_receipt(
+                file,
+                amount_cents=to_cents(data['amount']),
+                received_on=data['received_on'],
+                source=data.get('source') or 'buyer_commission',
+                reference=data.get('reference') or '',
+                notes=data.get('notes') or '',
+                payer=data.get('payer') or '',
+                method=data.get('payment_method') or '',
+                scan=data.get('scan'),
+                actor=request.user,
+            )
+        except (ValueError, PermissionError) as exc:
+            form.add_error(None, str(exc))
+        else:
+            messages.success(
+                request,
+                'Commission received into chequing recorded. It is not a trust receipt '
+                'and did not change any trust balance.',
+            )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
+    messages.error(request, 'Please correct the commission receipt errors below.')
+    return _render_trust_with_errors(
+        request, file, non_trust_form=form, non_trust_editing=True,
+    )
+
+
+def _receipt_entry(file, kind, pk):
+    if kind == 'deposit':
+        return get_object_or_404(TrustDeposit, pk=pk, file=file)
+    if kind == 'balance':
+        return get_object_or_404(TrustBalancePayment, pk=pk, file=file)
+    raise Http404('Unknown receipt entry.')
+
+
+def _receipt_display_rows(file, kind, entry):
+    return {
+        'brokerage_name': 'Coldwell Banker Elite Realty',
+        'kind': kind,
+        'entry': entry,
+        'receipt_no': entry.receipt_no,
+        'file': file,
+        'amount_cents': entry.amount_cents,
+        'payer': (getattr(entry, 'payer', '') or getattr(entry, 'received_from', '') or ''),
+        'method': entry.get_method_display(),
+        'reference': entry.reference,
+        'date_received': entry.date_received,
+        'date_deposited': entry.date_deposited,
+        'date_cleared': entry.date_cleared,
+        'recorded_by': entry.created_by,
+        'is_reversal': bool(entry.reverses_payout_id),
+    }
+
+
+def trust_receipt(request, pk, kind, entry_pk):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    entry = _receipt_entry(file, kind, entry_pk)
+    return render(request, 'transactions/trust_receipt.html', {
+        **_receipt_display_rows(file, kind, entry),
+        'title': f'Trust receipt {entry.receipt_no or ""}'.strip(),
+    })
+
+
+def trust_receipt_pdf(request, pk, kind, entry_pk):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    entry = _receipt_entry(file, kind, entry_pk)
+    data = _receipt_display_rows(file, kind, entry)
+    headers = ['Field', 'Value']
+    rows = [
+        ['Brokerage', data['brokerage_name']],
+        ['Receipt number', data['receipt_no'] or 'Pending'],
+        ['File number', file.file_number],
+        ['Property address', file.address],
+        ['Payer', data['payer']],
+        ['Amount', f"${from_cents(data['amount_cents']):,.2f}"],
+        ['Payment method', data['method']],
+        ['Reference number', data['reference']],
+        ['Date received', data['date_received'].isoformat() if data['date_received'] else ''],
+        ['Date deposited', data['date_deposited'].isoformat() if data['date_deposited'] else ''],
+        ['Recorded by', (
+            data['recorded_by'].get_full_name() or data['recorded_by'].username
+            if data['recorded_by'] else ''
+        )],
+        ['Reversal information', (
+            f"Reversal credit for payout #{entry.reverses_payout_id}" if data['is_reversal'] else ''
+        )],
+    ]
+    pdf = build_pdf_bytes(
+        f"Trust Receipt {entry.receipt_no or ''}".strip(),
+        headers, rows, subtitle=f'{file.file_number} — {file.address}',
+        landscape_mode=False,
+    )
+    response = HttpResponse(pdf, content_type='application/pdf')
+    response['Content-Disposition'] = (
+        f'attachment; filename="trust-receipt-{entry.receipt_no or entry.pk}.pdf"'
+    )
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@require_POST
+def trust_receipt_copy(request, pk, kind, entry_pk):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    entry = _receipt_entry(file, kind, entry_pk)
+    recipient = (request.POST.get('recipient') or '').strip().lower()
+    raw_date = (request.POST.get('sent_on') or '').strip()
+    sent_on = parse_date(raw_date) if raw_date else timezone.localdate()
+    if sent_on is None or sent_on > timezone.localdate():
+        messages.error(request, 'Enter a valid date the receipt copy was sent.')
+        return redirect('trust_receipt', pk=file.pk, kind=kind, entry_pk=entry.pk)
+    if recipient == 'offeror':
+        entry.receipt_sent_offeror_on = sent_on
+        entry.save(update_fields=['receipt_sent_offeror_on', 'updated_at'])
+        AuditLog.record(
+            request.user, 'Trust receipt copy sent recorded', 'TrustDeposit' if kind == 'deposit' else 'TrustBalancePayment',
+            entry.pk, f'{file.file_number}: receipt copy sent to offeror on {sent_on}.',
+        )
+        messages.success(request, 'Receipt copy sent to offeror recorded.')
+    elif recipient == 'offeree':
+        entry.receipt_sent_offeree_on = sent_on
+        entry.save(update_fields=['receipt_sent_offeree_on', 'updated_at'])
+        AuditLog.record(
+            request.user, 'Trust receipt copy sent recorded', 'TrustDeposit' if kind == 'deposit' else 'TrustBalancePayment',
+            entry.pk, f'{file.file_number}: receipt copy sent to offeree on {sent_on}.',
+        )
+        messages.success(request, 'Receipt copy sent to offeree recorded.')
+    else:
+        messages.error(request, 'Choose offeror or offeree for the receipt copy.')
+    return redirect('trust_receipt', pk=file.pk, kind=kind, entry_pk=entry.pk)
+
+
+def trust_attachment_download(request, pk, kind, entry_pk):
+    """Admin-only private download for a trust/non-trust attachment."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    if kind == 'deposit':
+        entry = get_object_or_404(TrustDeposit, pk=entry_pk, file=file)
+    elif kind == 'balance':
+        entry = get_object_or_404(TrustBalancePayment, pk=entry_pk, file=file)
+    elif kind == 'payout':
+        entry = get_object_or_404(TrustPayout, pk=entry_pk, file=file)
+    elif kind == 'non_trust':
+        entry = get_object_or_404(NonTrustReceipt, pk=entry_pk, file=file)
+    else:
+        raise Http404('Unknown attachment type.')
+    attachment = getattr(entry, 'scan', None)
+    if not attachment:
+        messages.error(request, 'No supporting document is attached to that entry.')
+        return redirect(f'{file.get_absolute_url()}?tab=trust')
+    filename = attachment.name.rsplit('/', 1)[-1]
+    response = FileResponse(
+        attachment.open('rb'), as_attachment=True, filename=filename,
+    )
+    response['Content-Type'] = 'application/octet-stream'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def file_financial_summary(request, pk):
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(
+        TransactionFile.objects.select_related(
+            'agent__user', 'buyer_agent__user', 'seller_agent__user',
+        ), pk=pk,
+    )
+    summary = file_trust_summary(file)
+    export_format = (request.GET.get('format') or request.GET.get('export') or '').strip().lower()
+    headers = ['Section', 'Description', 'Amount / Value', 'Date / Status']
+    rows = [
+        ['File', f"{file.file_number} — {file.address}", '', file.get_status_display()],
+        ['Representation / Deal type',
+         f"{file.get_representation_display()} / {file.get_deal_type_display()}",
+         '', ''],
+        ['Assigned agents', file.assigned_agents_label, '', ''],
+        ['Commission calculation snapshot',
+         f"Commission {summary['commission_totals']['commission_cents']} cents; "
+         f"GST {summary['commission_totals']['gst_cents']} cents; "
+         f"Total {summary['commission_totals']['total_cents']} cents",
+         _money_summary(summary['commission_totals']['total_cents']), ''],
+        ['Current trust balance', '', _money_summary(summary['current_balance_cents']), ''],
+        ['Available cleared funds', '', _money_summary(summary['cleared_available_cents']), ''],
+    ]
+    for row in summary['trust_rows']:
+        rows.append([
+            'Trust transaction', row.get('particulars', ''),
+            _money_summary(
+                (row.get('credit_cents') or 0) - (row.get('debit_cents') or 0)
+            ),
+            row['date'].isoformat() if row.get('date') else '',
+        ])
+    for receipt in summary['non_trust_receipts']:
+        rows.append([
+            'Commission received into chequing',
+            receipt.reference or receipt.get_source_display(),
+            _money_summary(receipt.amount_cents),
+            receipt.received_on.isoformat() if receipt.received_on else '',
+        ])
+    for payout in summary['chequing_agent_payments']:
+        rows.append([
+            'Agent payout from chequing', payout['agent'],
+            _money_summary(payout['amount_cents']),
+            payout['date'].isoformat() if payout.get('date') else '',
+        ])
+    for payout in summary['agent_payments']:
+        rows.append([
+            'Legacy direct-trust agent payout (history)',
+            payout.get('payee') or payout.get('agent') or '',
+            _money_summary(payout.get('amount_cents')),
+            payout['date'].isoformat() if payout.get('date') else '',
+        ])
+    for payout in summary['outside_brokerage_payments']:
+        rows.append([
+            'Outside brokerage payment', payout.get('payee') or '',
+            _money_summary(payout.get('amount_cents')),
+            f"{payout['date'].isoformat() if payout.get('date') else ''} "
+            f"{payout.get('status', '')}".strip(),
+        ])
+    for snapshot in file.commission_snapshots.all():
+        rows.append([
+            f'Commission calculation snapshot v{snapshot.version}',
+            f"File {snapshot.file_number}; allocations {len(snapshot.agent_allocations or [])}; "
+            f"outside brokerage {_money_summary(snapshot.outside_brokerage_cents)}",
+            _money_summary(snapshot.total_commission_cents),
+            snapshot.calculated_at.isoformat(),
+        ])
+    for attachment in summary['attachments']:
+        rows.append([
+            'Supporting document', attachment['label'],
+            attachment['file'].name.rsplit('/', 1)[-1], '',
+        ])
+    for audit in summary['audit_rows'][:10]:
+        rows.append([
+            'Audit', audit.action,
+            audit.summary[:160], audit.created_at.isoformat(),
+        ])
+    if export_format in {'xlsx', 'excel'}:
+        return HttpResponse(
+            build_xlsx_bytes('File Financial Summary', headers, rows),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            headers={
+                'Content-Disposition': f'attachment; filename="{file.file_number}-financial-summary.xlsx"',
+                'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+            },
+        )
+    if export_format == 'csv':
+        return HttpResponse(
+            build_csv_bytes(headers, rows), content_type='text/csv; charset=utf-8',
+            headers={
+                'Content-Disposition': f'attachment; filename="{file.file_number}-financial-summary.csv"',
+                'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+            },
+        )
+    if export_format == 'pdf':
+        return HttpResponse(
+            build_pdf_bytes(
+                f'File Financial Summary — {file.file_number}', headers, rows,
+                subtitle=file.address,
+            ),
+            content_type='application/pdf',
+            headers={
+                'Content-Disposition': f'attachment; filename="{file.file_number}-financial-summary.pdf"',
+                'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+            },
+        )
+    return render(request, 'transactions/file_financial_summary.html', {
+        'file': file,
+        'summary': summary,
+        'title': f'File financial summary — {file.file_number}',
+    })
+
+
+def _money_summary(cents):
+    return f'${from_cents(cents or 0):,.2f}'
+
+
+@require_POST
 def trust_deposit_reverse(request, pk, deposit_pk):
     file, denied = _trust_admin_file(request, pk)
     if denied:
         return denied
-    if not reviewed_workflow_enabled():
-        messages.error(
-            request,
-            'The draft reversal workflow is disabled until brokerage/accountant/lawyer review is confirmed.',
-        )
-        return redirect(f"{file.get_absolute_url()}?tab=trust")
     deposit = get_object_or_404(TrustDeposit, pk=deposit_pk, file=file)
     raw = (request.POST.get('reversal_date') or '').strip()
     reversal_date = parse_date(raw) if raw else timezone.localdate()
@@ -2053,12 +2635,6 @@ def trust_payout_reverse(request, pk, payout_pk):
     file, denied = _trust_admin_file(request, pk)
     if denied:
         return denied
-    if not reviewed_workflow_enabled():
-        messages.error(
-            request,
-            'The draft reversal workflow is disabled until brokerage/accountant/lawyer review is confirmed.',
-        )
-        return redirect(f"{file.get_absolute_url()}?tab=trust")
     payout = get_object_or_404(TrustPayout, pk=payout_pk, file=file)
     raw = (request.POST.get('reversal_date') or '').strip()
     reversal_date = parse_date(raw) if raw else timezone.localdate()
@@ -2082,6 +2658,150 @@ def trust_payout_reverse(request, pk, payout_pk):
                 'The original posted payout was not changed.',
             )
     return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+def _plain_money(cents):
+    amount = from_cents(cents or 0)
+    if amount < 0:
+        return f'-${abs(amount):,.2f}'
+    return f'${amount:,.2f}'
+
+
+def _buyer_trust_summary(file, billing_totals):
+    deposits = list(file.trust_deposits.all()) + list(file.trust_balance_payments.all())
+    held_cents = sum(
+        entry.amount_cents for entry in deposits
+        if entry.is_posted and (entry.amount_cents or 0) > 0
+    )
+    cleared_cents = sum(
+        entry.amount_cents for entry in deposits
+        if entry.is_posted and entry.date_cleared and (entry.amount_cents or 0) > 0
+    )
+    listing_paid = sum(
+        abs(payout.amount_cents) for payout in file.trust_payouts.all()
+        if payout.is_posted and payout.payment_type == 'listing_brokerage'
+    )
+    refund_paid = sum(
+        abs(payout.amount_cents) for payout in file.trust_payouts.all()
+        if payout.is_posted and payout.payment_type in {'deposit_refund', 'trust_return'}
+    )
+    commission_received = sum(
+        receipt.amount_cents for receipt in file.non_trust_receipts.all()
+        if receipt.amount_cents and receipt.amount_cents > 0
+    )
+    expected = billing_totals.get('total_cents') or 0
+    try:
+        profile = file.trust_profile
+    except TrustFileProfile.DoesNotExist:
+        profile = None
+    unsettled = max(0, cleared_cents - listing_paid - refund_paid)
+    refused_or_collapsed = bool(
+        profile and profile.condition_status == 'collapsed'
+    ) or file.status == 'cancelled'
+    listing_outstanding = 0 if refused_or_collapsed else unsettled
+    refund_outstanding = unsettled if refused_or_collapsed else 0
+    deadline = None
+    overdue_days = 0
+    if profile is not None and profile.acceptance_date and listing_outstanding > 0:
+        deadline = deposit_deadline(profile.acceptance_date)
+        today = timezone.localdate()
+        if deadline and today > deadline:
+            overdue_days = (today - deadline).days
+    agent_paid = file.agent_payouts.filter(kind='payout').exists()
+    return {
+        'deposit_held_cents': held_cents,
+        'cleared_cents': cleared_cents,
+        'pending_clearance_cents': max(0, held_cents - cleared_cents),
+        'listing_transfer_outstanding_cents': listing_outstanding,
+        'listing_transfer_deadline': deadline,
+        'listing_transfer_overdue_days': overdue_days,
+        'listing_paid_cents': listing_paid,
+        'refund_paid_cents': refund_paid,
+        'refund_outstanding_cents': refund_outstanding,
+        'commission_expected_cents': expected,
+        'commission_received_cents': commission_received,
+        'commission_outstanding_cents': max(0, expected - commission_received),
+        'agent_payment_status': 'Paid' if agent_paid else 'Pending / not recorded',
+        'has_non_trust_receipt': bool(file.non_trust_receipts.exists()),
+    }
+
+
+def _guided_trust_next_action(file, profile, trust_rows, current_cents,
+                              cleared_cents, payout_summary, buyer_summary):
+    if profile is not None and profile.status == 'on_hold':
+        hold_text = (profile.hold_reason or '').lower()
+        if 'nsf' in hold_text or 'shortfall' in hold_text:
+            return {'tone': 'danger', 'title': 'Urgent NSF shortfall',
+                    'detail': profile.hold_reason
+                    or 'The returned deposit created a shortfall. Resolve it before any ordinary payout.'}
+        return {'tone': 'danger', 'title': 'Trust file on hold',
+                'detail': profile.hold_reason or 'Release the hold with a documented reason before ordinary payouts.'}
+    if file.status == 'cancelled':
+        if current_cents != 0:
+            return {'tone': 'warn', 'title': 'Return remaining trust funds',
+                    'detail': 'Record the authorized refund/return to the original depositor or approved recipient.'}
+        return {'tone': 'success', 'title': 'Trust returned — ledger is zero',
+                'detail': 'Required cancellation documentation can be reviewed before closing.'}
+    if file.representation == 'buyer':
+        if not trust_rows and not buyer_summary['has_non_trust_receipt']:
+            return {'tone': 'info', 'title': 'Awaiting buyer deposit or commission receipt',
+                    'detail': 'Record any buyer trust deposit or commission received directly into chequing.'}
+        if buyer_summary['pending_clearance_cents'] > 0:
+            return {'tone': 'warn', 'title': 'Awaiting cheque clearance',
+                    'detail': 'Mark the deposit cleared before transferring or refunding trust money.'}
+        if buyer_summary['listing_transfer_overdue_days'] > 0:
+            return {'tone': 'danger', 'title': 'Listing brokerage transfer overdue',
+                    'detail': f"Deadline was {buyer_summary['listing_transfer_deadline']:%b} "
+                              f"{buyer_summary['listing_transfer_deadline'].day}, "
+                              f"{buyer_summary['listing_transfer_deadline'].year}."}
+        if buyer_summary['listing_transfer_outstanding_cents'] > 0:
+            return {'tone': 'warn', 'title': 'Transfer deposit to listing brokerage',
+                    'detail': 'Cleared buyer funds are available; select the approved payment purpose.'}
+        if buyer_summary['refund_outstanding_cents'] > 0:
+            return {'tone': 'warn', 'title': 'Record authorized buyer deposit refund',
+                    'detail': 'Return cleared funds to the original depositor / approved recipient.'}
+        if buyer_summary['commission_expected_cents'] > 0 and buyer_summary['commission_outstanding_cents'] > 0:
+            return {'tone': 'info', 'title': 'Record commission received into chequing',
+                    'detail': 'Buyer-side commission is a non-trust receipt and never increases trust.'}
+        return {'tone': 'success', 'title': 'Buyer file trust steps complete',
+                'detail': 'Complete agent payout from chequing and file completion requirements separately.'}
+    if not trust_rows:
+        if profile is not None and profile.initial_deposit_held_by_builder:
+            return {'tone': 'info', 'title': 'Initial deposit held by builder',
+                    'detail': 'Builder-held funds are excluded from brokerage trust. Record only money received by the brokerage.'}
+        return {'tone': 'info', 'title': 'Awaiting initial deposit',
+                'detail': 'Record the trust deposit when money is received and deposited.'}
+    if cleared_cents < current_cents:
+        return {'tone': 'warn', 'title': 'Awaiting cheque clearance',
+                'detail': f'{_plain_money(max(0, current_cents - cleared_cents))} is deposited but not cleared yet.'}
+    if payout_summary.get('applies'):
+        if not payout_summary['complete']:
+            return {'tone': 'warn', 'title': 'Complete the saved Billing calculation',
+                    'detail': 'Both Billing sides must be saved before trust distribution.'}
+        if payout_summary['status'] == 'shortfall':
+            recipient = 'builder' if file.deal_type in {'new_home', 'shay_homes'} else 'lawyer'
+            return {'tone': 'warn',
+                    'title': f"Request {_plain_money(payout_summary['shortfall_cents'])} from {recipient}",
+                    'detail': 'Additional cleared funds are required before commission distribution.'}
+        if payout_summary['status'] == 'excess':
+            recipient = "builder's lawyer" if file.deal_type in {'new_home', 'shay_homes'} else "seller's lawyer"
+            return {'tone': 'warn',
+                    'title': f"Return {_plain_money(payout_summary['excess_cents'])} excess to {recipient}",
+                    'detail': 'Refund only the authorized excess, then complete the payout comparison.'}
+        if not payout_summary['started'] and payout_summary['can_start']:
+            return {'tone': 'success', 'title': 'Ready for payout review — begin payout',
+                    'detail': 'Trust is matched and cleared; pay outside brokerage before transferring the remainder.'}
+        if payout_summary['started'] and payout_summary['outside_remaining_cents'] > 0:
+            return {'tone': 'warn', 'title': 'Pay outside brokerage',
+                    'detail': f"{_plain_money(payout_summary['outside_remaining_cents'])} remains payable to the outside brokerage."}
+        if payout_summary['started'] and payout_summary['current_cents'] > 0:
+            return {'tone': 'info', 'title': 'Transfer remaining commission to chequing',
+                    'detail': 'Record the brokerage transfer from cleared funds.'}
+    if current_cents == 0:
+        return {'tone': 'success', 'title': 'Ready to complete',
+                'detail': 'Trust ledger is zero. Confirm agent payout from chequing and file completion requirements.'}
+    return {'tone': 'info', 'title': 'Review outstanding trust items',
+            'detail': 'Settle any remaining authorized trust transaction before closing.'}
 
 
 def _detail_context(request, file, read_only):
@@ -2161,7 +2881,14 @@ def _detail_context(request, file, read_only):
     try:
         trust_profile = file.trust_profile
     except TrustFileProfile.DoesNotExist:
-        trust_profile = TrustFileProfile(file=file, side=file.representation, deal_type='resale')
+        trust_profile = TrustFileProfile(
+            file=file, side=file.representation,
+            deal_type=file.deal_type or 'resale',
+            initial_deposit_held_by_builder=(
+                (file.deal_type or 'resale') == 'shay_homes'
+                and file.representation in {'seller', 'dual'}
+            ),
+        )
     trust_cleared_available_cents = cleared_available_cents(file)
     trust_paid_out_cents = sum(
         abs(payout.amount_cents) for payout in file.trust_payouts.all()
@@ -2175,6 +2902,13 @@ def _detail_context(request, file, read_only):
         if entry.is_posted and entry.amount_cents > 0
     )
     billing_totals = billing_totals_summary(file, sides)
+    buyer_summary = _buyer_trust_summary(file, billing_totals)
+    non_trust_form = (
+        NonTrustReceiptForm()
+        if not read_only and not is_void and not file.is_completed
+        and request.GET.get('commission') == '1'
+        else None
+    )
     deposits = list(file.trust_deposits.all())
     balance_payments = list(file.trust_balance_payments.all())
     payouts = list(file.trust_payouts.all())
@@ -2367,6 +3101,19 @@ def _detail_context(request, file, read_only):
                            'additional_count': 0, 'balance_payments_cents': 0}
         agent_trust_history_rows = []
         trust_net_cents = 0
+        buyer_summary = {
+            'deposit_held_cents': 0, 'cleared_cents': 0,
+            'pending_clearance_cents': 0,
+            'listing_transfer_outstanding_cents': 0, 'listing_paid_cents': 0,
+            'listing_transfer_deadline': None, 'listing_transfer_overdue_days': 0,
+            'refund_paid_cents': 0, 'refund_outstanding_cents': 0,
+            'commission_expected_cents': 0, 'commission_received_cents': 0,
+            'commission_outstanding_cents': 0,
+            'agent_payment_status': '', 'has_non_trust_receipt': False,
+        }
+        guided_next_action = None
+        non_trust_form = None
+        non_trust_receipts = []
         trust_credit_cents = 0
         trust_debit_cents = 0
         deposits = []
@@ -2429,7 +3176,25 @@ def _detail_context(request, file, read_only):
         'trust_deposits_received_cents': trust_deposits_received_cents,
         'trust_breakdown': trust_breakdown if read_only else trust_opening_breakdown(file),
         'trust_history_rows': agent_trust_history_rows if read_only else trust_history_rows(file),
-        'trust_net_cents': trust_net_cents if read_only else (billing_totals['total_cents'] - trust_current_cents),
+        'trust_net_cents': trust_net_cents if read_only else (
+            0 if file.representation == 'buyer'
+            else (billing_totals['total_cents'] - trust_current_cents)
+        ),
+        'buyer_trust_summary': buyer_summary,
+        'guided_next_action': (
+            None if read_only else _guided_trust_next_action(
+                file, trust_profile, trust_rows, trust_current_cents,
+                trust_cleared_available_cents, payout_summary, buyer_summary,
+            )
+        ),
+        'non_trust_receipts': (
+            [] if read_only else list(file.non_trust_receipts.all())
+        ),
+        'commission_snapshots': (
+            [] if read_only else list(file.commission_snapshots.all())
+        ),
+        'non_trust_form': non_trust_form,
+        'non_trust_editing': not read_only and request.GET.get('commission') == '1',
         'trust_credit_cents': sum(row['credit_cents'] or 0 for row in trust_rows),
         'trust_debit_cents': sum(row['debit_cents'] or 0 for row in trust_rows),
         'legacy_record_locked': (

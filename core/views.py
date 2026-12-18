@@ -16,8 +16,13 @@ from agents.models import AgentProfile
 from agents.reminders import month_event_counts, month_events
 from contacts.models import Contact
 from core.mixins import AdminRequiredMixin
-from core.models import AuditLog
+from core.models import AuditLog, BusinessConfig
+from core.money import from_cents
 from transactions.models import TransactionFile
+from transactions.trust_exports import (
+    build_csv_bytes, build_pdf_bytes, build_xlsx_bytes, csv_response,
+    pdf_response, xlsx_response,
+)
 from transactions.services import (
     agent_volume_report, parse_as_of, shift_month, trust_account_report,
     trust_ledger_trial_balance,
@@ -25,10 +30,13 @@ from transactions.services import (
 from transactions.volume_pdf import build_volume_report_pdf
 from transactions.trust_workflow import (
     disbursements_journal, fiscal_year_bounds, late_deposits, lock_period,
-    outstanding_items, receipts_journal, stale_balances, unlock_period,
-    year_end_package,
+    outstanding_items, receipts_journal, record_migration_review,
+    stale_balances, unlock_period, year_end_package,
 )
-from transactions.models import BusinessHoliday, QuickBooksReconciliation, TrustPeriodLock
+from transactions.models import (
+    BusinessHoliday, QuickBooksReconciliation, TrustMigrationReview,
+    TrustPeriodLock,
+)
 
 
 def home(request):
@@ -145,13 +153,78 @@ class ReportsHomeView(AdminRequiredMixin, TemplateView):
     template_name = 'reports/home.html'
 
 
+def _report_export_format(request):
+    raw_export = (request.GET.get('export') or '').strip().lower()
+    requested = (request.GET.get('format') or request.GET.get('export_format') or '').strip().lower()
+    if raw_export in {'csv', 'xlsx', 'excel', 'pdf'}:
+        return raw_export
+    if raw_export.endswith('_xlsx') or raw_export.endswith('_excel'):
+        return 'xlsx'
+    if raw_export.endswith('_pdf'):
+        return 'pdf'
+    if raw_export.endswith('_csv'):
+        return 'csv'
+    if requested in {'xlsx', 'excel'}:
+        return 'xlsx'
+    if requested in {'pdf', 'csv'}:
+        return requested
+    if raw_export in {
+        'receipts', 'disbursements', 'outstanding', 'late_deposits',
+        'stale_balances', 'trial_balance', 'year_end', 'year_end_zip',
+    }:
+        return 'csv'
+    return ''
+
+
+def _report_export_name(request):
+    raw = (request.GET.get('export') or '').strip().lower()
+    for suffix in ('_xlsx', '_excel', '_pdf', '_csv'):
+        if raw.endswith(suffix):
+            return raw[:-len(suffix)]
+    return raw
+
+
+def _money_export(cents):
+    return str(from_cents(cents or 0))
+
+
+def _account_ledger_export_rows(context):
+    headers = [
+        'Transaction date', 'File number', 'Property address', 'Reference number',
+        'Payer / payee', 'Description', 'Money in / CR', 'Money out / DR',
+        'Running balance',
+    ]
+    rows = []
+    for group in context.get('groups', []):
+        for entry in group.get('rows', []):
+            source = entry.get('entry')
+            reference = getattr(source, 'reference', '') if source is not None else ''
+            payer_payee = ''
+            if source is not None:
+                payer_payee = (
+                    getattr(source, 'payer', '') or getattr(source, 'received_from', '')
+                    or getattr(source, 'paid_to', '') or ''
+                )
+            rows.append([
+                entry['date'].isoformat() if entry.get('date') else '',
+                group.get('trade_number', ''),
+                group.get('address', ''),
+                reference,
+                payer_payee,
+                entry.get('particulars', ''),
+                _money_export(entry.get('credit_cents')) if entry.get('credit_cents') else '',
+                _money_export(entry.get('debit_cents')) if entry.get('debit_cents') else '',
+                _money_export(entry.get('balance_cents')),
+            ])
+    return headers, rows
+
+
 class TrustAccountReportView(AdminRequiredMixin, TemplateView):
     """Administrator-only trust account report grouped by transaction file."""
 
     template_name = 'reports/trust_account_report.html'
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
+    def _context(self):
         search = (self.request.GET.get('q') or '').strip()
         date_from_raw = (self.request.GET.get('date_from') or '').strip()
         date_to_raw = (self.request.GET.get('date_to') or '').strip()
@@ -176,7 +249,7 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
         else:
             summary = ''
         clear_params = f'q={search}' if search else ''
-        context.update({
+        context = {
             'q': search,
             'date_from': date_from,
             'date_to': date_to,
@@ -187,10 +260,31 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
             'date_filter_summary': summary,
             'show_date_range': True,
             'date_clear_query': clear_params,
-        })
+        }
         context.update(trust_account_report(
             search, date_from=date_from, date_to=date_to,
         ))
+        return context
+
+    def get(self, request, *args, **kwargs):
+        export_format = _report_export_format(request)
+        if export_format:
+            context = self._context()
+            headers, rows = _account_ledger_export_rows(context)
+            filename = f'trust-ledger-by-trade.{export_format}'
+            if export_format == 'xlsx':
+                return xlsx_response(filename, 'Trust Ledger', headers, rows)
+            if export_format == 'pdf':
+                return pdf_response(
+                    filename, 'Trust Ledger by Trade', headers, rows,
+                    subtitle=context.get('date_filter_summary', ''),
+                )
+            return csv_response(filename, headers, rows)
+        return super().get(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self._context())
         return context
 
     def render_to_response(self, context, **response_kwargs):
@@ -250,10 +344,51 @@ def _trial_balance_context(request) -> dict:
     return context
 
 
+def _trial_balance_export_rows(context):
+    headers = [
+        'As of date', 'File number', 'Property address', 'Agent',
+        'Debit balance', 'Credit balance', 'Net balance',
+    ]
+    rows = []
+    for row in context.get('rows', []):
+        rows.append([
+            context['as_of'].isoformat() if context.get('as_of') else '',
+            row.get('trade_number', ''),
+            row.get('address', ''),
+            row.get('agent', ''),
+            _money_export(row.get('debit_cents')),
+            _money_export(row.get('credit_cents')),
+            _money_export(row.get('balance_cents')),
+        ])
+    rows.append([
+        '', 'BROKERAGE TOTAL', '', '',
+        _money_export(context.get('displayed_debit_total_cents')),
+        _money_export(context.get('displayed_credit_total_cents')),
+        _money_export(context.get('displayed_total_cents')),
+    ])
+    return headers, rows
+
+
 class TrustTrialBalanceView(AdminRequiredMixin, TemplateView):
     """Per-file trust balances as of a selected date, administrator only."""
 
     template_name = 'reports/trial_balance.html'
+
+    def get(self, request, *args, **kwargs):
+        export_format = _report_export_format(request)
+        if export_format:
+            context = _trial_balance_context(request)
+            headers, rows = _trial_balance_export_rows(context)
+            filename = f"trust-trial-balance-{context['as_of'].isoformat()}.{export_format}"
+            if export_format == 'xlsx':
+                return xlsx_response(filename, 'Trial Balance', headers, rows)
+            if export_format == 'pdf':
+                return pdf_response(
+                    filename, 'Trust Ledger Trial Balance', headers, rows,
+                    subtitle=f"As of {context['as_of']:%B} {context['as_of'].day}, {context['as_of'].year}",
+                )
+            return csv_response(filename, headers, rows)
+        return super().get(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -281,86 +416,424 @@ class TrustTrialBalancePrintView(AdminRequiredMixin, TemplateView):
         return context
 
 
-class TrustComplianceReportView(AdminRequiredMixin, TemplateView):
-    """Administrator-only expanded trust reports and compliance workspace.
+def _compliance_report_context(request):
+    today = timezone.localdate()
+    fy_start, fy_end = fiscal_year_bounds(today)
+    fy_end_raw = (request.GET.get('fy_end') or '').strip()
+    year_end_date = parse_date(fy_end_raw) if fy_end_raw else fy_end
+    if year_end_date is None:
+        year_end_date = fy_end
+    if year_end_date.month != 5:
+        year_end_date = date(year_end_date.year, 5, 31)
+    selected_fy_start, selected_fy_end = fiscal_year_bounds(year_end_date)
+    date_from_raw = (request.GET.get('date_from') or '').strip()
+    date_to_raw = (request.GET.get('date_to') or '').strip()
+    date_from = parse_date(date_from_raw) if date_from_raw else selected_fy_start
+    date_to = parse_date(date_to_raw) if date_to_raw else selected_fy_end
+    date_error = ''
+    if date_from_raw and date_from is None:
+        date_error = 'Enter a valid From date.'
+    if date_to_raw and date_to is None:
+        date_error = 'Enter a valid To date.'
+    if not date_error and date_from and date_to and date_from > date_to:
+        date_error = 'The From date must be on or before the To date.'
+    if date_error:
+        date_from, date_to = selected_fy_start, selected_fy_end
+    default_stale_days = BusinessConfig.get_singleton().trust_stale_days or 90
+    try:
+        raw_stale = request.GET.get('stale_days')
+        stale_days = max(1, int(raw_stale)) if raw_stale else default_stale_days
+    except (TypeError, ValueError):
+        stale_days = default_stale_days
+    as_of_date = date_to if date_to_raw else today
+    return {
+        'date_from': date_from,
+        'date_to': date_to,
+        'date_from_value': request_value(request, 'date_from', date_from),
+        'date_to_value': request_value(request, 'date_to', date_to),
+        'fy_end_value': year_end_date.isoformat(),
+        'date_error': date_error,
+        'stale_days': stale_days,
+        'fiscal_start': selected_fy_start,
+        'fiscal_end': selected_fy_end,
+        'receipts': receipts_journal(date_from, date_to),
+        'disbursements': disbursements_journal(date_from, date_to),
+        'outstanding': outstanding_items(as_of=as_of_date),
+        'late_deposits': late_deposits(date_from, date_to, as_of=as_of_date),
+        'stale_balances': stale_balances(days=stale_days, as_of=as_of_date),
+        'year_end': year_end_package(year_end_date),
+        'period_locks': TrustPeriodLock.objects.select_related('locked_by', 'unlocked_by')[:24],
+        'holidays': BusinessHoliday.objects.all()[:60],
+        'reconciliations': QuickBooksReconciliation.objects.select_related('uploaded_by')[:24],
+        'migration_reviews': TrustMigrationReview.objects.select_related(
+            'approved_by', 'created_by',
+        )[:12],
+        'reconciliation_years': range(today.year + 1, today.year - 6, -1),
+        'today': today,
+    }
 
-    Read-only report views; QuickBooks reconciliation uploads and period locks
-    are records only. The portal never claims to reconcile bank accounts.
-    """
+
+def _receipts_export_table(context):
+    headers = [
+        'Date deposited', 'Receipt number', 'File number', 'Property address',
+        'Payer', 'Method', 'Reference', 'Amount', 'Reversal information',
+    ]
+    rows = []
+    for row in context['receipts']['rows']:
+        reversal = ''
+        if row.get('is_reversal'):
+            reversal = f"Reversal credit for payout #{row.get('reversal_of') or ''}".strip()
+        rows.append([
+            row['date'].isoformat() if row.get('date') else '',
+            row.get('receipt_no') or '',
+            row['file_number'],
+            row.get('property_address', ''),
+            row.get('payer', ''),
+            row.get('method', ''),
+            row.get('reference', ''),
+            _money_export(row.get('amount_cents')),
+            reversal,
+        ])
+    return headers, rows
+
+
+def _disbursements_export_table(context):
+    headers = [
+        'Date issued', 'Cheque / reference number', 'File number',
+        'Property address', 'Payee', 'Purpose', 'Method', 'Amount',
+        'Clearance status', 'Gap note',
+    ]
+    rows = []
+    for row in context['disbursements']['rows']:
+        rows.append([
+            row['date'].isoformat() if row.get('date') else '',
+            row.get('reference', ''),
+            row['file_number'],
+            row.get('property_address', ''),
+            row.get('payee', ''),
+            row.get('purpose', ''),
+            row.get('method', ''),
+            _money_export(row.get('amount_cents')),
+            row.get('clearance_status', ''),
+            'Possible gap - verify' if row.get('gap_before') else '',
+        ])
+    return headers, rows
+
+
+def _outstanding_export_table(context):
+    headers = [
+        'Category', 'File number', 'Address', 'Kind', 'Date', 'Amount',
+        'Reference',
+    ]
+    rows = []
+    for category, key in (
+        ('Received but not deposited', 'undeposited'),
+        ('Deposited but not cleared', 'uncleared_deposits'),
+        ('Issued but not cleared', 'uncleared_payouts'),
+    ):
+        for row in context['outstanding'][key]:
+            rows.append([
+                category,
+                row['file'].file_number,
+                row['file'].address,
+                row['kind'],
+                row['date'].isoformat() if row.get('date') else '',
+                _money_export(row.get('amount_cents')),
+                row.get('reference', ''),
+            ])
+    return headers, rows
+
+
+def _late_deposit_export_table(context):
+    headers = [
+        'File number', 'Property address', 'Payer', 'Amount', 'Date received',
+        'Expected deposit deadline', 'Actual deposit date', 'Days late',
+        'Explanation', 'Administrator', 'Status',
+    ]
+    rows = []
+    for row in context['late_deposits']['rows']:
+        rows.append([
+            row['file_number'], row.get('address', ''), row.get('payer', ''),
+            _money_export(row.get('amount_cents')),
+            row['date_received'].isoformat() if row.get('date_received') else '',
+            row['deadline'].isoformat() if row.get('deadline') else '',
+            row['date_deposited'].isoformat() if row.get('date_deposited') else '',
+            row.get('days_late', ''), row.get('note', ''),
+            row.get('administrator', ''), 'Deposited late',
+        ])
+    for row in context['late_deposits'].get('pending_overdue', []):
+        rows.append([
+            row['file_number'], row.get('address', ''), row.get('payer', ''),
+            _money_export(row.get('amount_cents')),
+            row['date_received'].isoformat() if row.get('date_received') else '',
+            row['deadline'].isoformat() if row.get('deadline') else '',
+            '', row.get('days_late', ''), row.get('note', ''),
+            row.get('administrator', ''), 'Overdue pending deposit',
+        ])
+    return headers, rows
+
+
+def _stale_export_table(context):
+    headers = [
+        'File number', 'Property address', 'Balance', 'Last financial activity',
+        'Days inactive', 'Trust status',
+    ]
+    rows = [
+        [
+            row['file_number'], row['address'], _money_export(row['balance_cents']),
+            row['last_activity'].isoformat() if row.get('last_activity') else '',
+            row['days_inactive'], row.get('trust_status', ''),
+        ]
+        for row in context['stale_balances']['rows']
+    ]
+    return headers, rows
+
+
+def _compliance_export_response(request, context):
+    raw_export = (request.GET.get('export') or '').strip().lower()
+    export_name = _report_export_name(request)
+    export_format = _report_export_format(request)
+    if raw_export in {'csv', 'xlsx', 'excel', 'pdf'}:
+        export_name = (request.GET.get('report') or 'receipts').strip().lower()
+        export_format = _report_export_format(request)
+    if export_format not in {'csv', 'xlsx', 'pdf'}:
+        export_format = 'csv'
+    tables = {
+        'receipts': ('trust-receipts-journal', 'Receipts Journal', _receipts_export_table),
+        'disbursements': ('trust-disbursements-journal', 'Disbursements Journal', _disbursements_export_table),
+        'outstanding': ('trust-outstanding-items', 'Outstanding Items', _outstanding_export_table),
+        'late_deposits': ('trust-late-deposits', 'Late Deposits', _late_deposit_export_table),
+        'stale_balances': ('trust-stale-balances', 'Stale Balances', _stale_export_table),
+    }
+    if export_name in {'year_end', 'year_end_zip'}:
+        return _year_end_zip_response(context)
+    if export_name == 'trial_balance':
+        trial_context = _trial_balance_context(request)
+        headers, rows = _trial_balance_export_rows(trial_context)
+        base, title = 'trust-trial-balance', 'Trust Ledger Trial Balance'
+    elif export_name in tables:
+        base, title, builder = tables[export_name]
+        headers, rows = builder(context)
+    else:
+        headers = ['Message']
+        rows = [['Unknown export type requested.']]
+        base, title = 'trust-report', 'Trust Report'
+    filename = f'{base}.{export_format}'
+    subtitle = f"{context['date_from']:%b} {context['date_from'].day}, {context['date_from'].year} – {context['date_to']:%b} {context['date_to'].day}, {context['date_to'].year}"
+    if export_format == 'xlsx':
+        return xlsx_response(filename, title, headers, rows)
+    if export_format == 'pdf':
+        return pdf_response(filename, title, headers, rows, subtitle=subtitle)
+    return csv_response(filename, headers, rows)
+
+
+def _year_end_zip_response(context):
+    import io
+    import zipfile
+    from pathlib import Path as FilePath
+
+    package = context['year_end']
+    buffer = io.BytesIO()
+    start = package['fiscal_year_start']
+    end = package['fiscal_year_end']
+    prefix = f'trust-year-end-{start.isoformat()}-to-{end.isoformat()}'
+    package_context = {
+        **context,
+        'receipts': package.get('receipts') or {},
+        'disbursements': package.get('disbursements') or {},
+        'outstanding': package.get('outstanding') or {},
+    }
+    trial_headers = [
+        'Month end', 'File number', 'Property address', 'Agent',
+        'Debit balance', 'Credit balance', 'Net balance',
+    ]
+    trial_rows = []
+    for item in package['trial_balances']:
+        month_end = item['month_end']
+        report = item['trial_balance']
+        month_rows = []
+        for row in report.get('rows', []):
+            month_rows.append([
+                month_end.isoformat(), row.get('trade_number', ''),
+                row.get('address', ''), row.get('agent', ''),
+                _money_export(row.get('debit_cents')),
+                _money_export(row.get('credit_cents')),
+                _money_export(row.get('balance_cents')),
+            ])
+        month_rows.append([
+            month_end.isoformat(), 'BROKERAGE TOTAL', '', '', '', '',
+            _money_export(report.get('displayed_total_cents')),
+        ])
+        trial_rows.extend(month_rows)
+    receipts_headers, receipts_rows = _receipts_export_table(package_context)
+    disb_headers, disb_rows = _disbursements_export_table(package_context)
+    outstanding_headers, outstanding_rows = _outstanding_export_table(package_context)
+    ledger_rows = []
+    for ledger in package.get('file_ledgers', []):
+        for row in ledger['rows']:
+            source = row.get('entry')
+            ledger_rows.append([
+                ledger['file_number'],
+                row['date'].isoformat() if row.get('date') else '',
+                getattr(source, 'reference', '') if source is not None else '',
+                row.get('particulars', ''),
+                _money_export(row.get('credit_cents')) if row.get('credit_cents') else '',
+                _money_export(row.get('debit_cents')) if row.get('debit_cents') else '',
+                _money_export(row.get('balance_cents')),
+            ])
+    ledger_headers = [
+        'File number', 'Transaction date', 'Reference', 'Description',
+        'Money in / CR', 'Money out / DR', 'Running balance',
+    ]
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            f'{prefix}/trial-balances.xlsx',
+            build_xlsx_bytes('Trial Balances', trial_headers, trial_rows),
+        )
+        archive.writestr(
+            f'{prefix}/trial-balances.csv',
+            build_csv_bytes(trial_headers, trial_rows),
+        )
+        archive.writestr(
+            f'{prefix}/trial-balances.pdf',
+            build_pdf_bytes(
+                'Year-End Trial Balances',
+                trial_headers, trial_rows,
+                subtitle=f'{start:%b} {start.day}, {start.year} – {end:%b} {end.day}, {end.year}',
+            ),
+        )
+        for item in package['trial_balances']:
+            month_end = item['month_end']
+            report = item['trial_balance']
+            month_rows = []
+            for row in report.get('rows', []):
+                month_rows.append([
+                    row.get('trade_number', ''), row.get('address', ''),
+                    row.get('agent', ''),
+                    _money_export(row.get('debit_cents')),
+                    _money_export(row.get('credit_cents')),
+                    _money_export(row.get('balance_cents')),
+                ])
+            month_headers = [
+                'File number', 'Property address', 'Agent',
+                'Debit balance', 'Credit balance', 'Net balance',
+            ]
+            archive.writestr(
+                f'{prefix}/month-end-trial-balances/{month_end.isoformat()}.csv',
+                build_csv_bytes(month_headers, month_rows),
+            )
+        archive.writestr(
+            f'{prefix}/receipts-journal.xlsx',
+            build_xlsx_bytes('Receipts Journal', receipts_headers, receipts_rows),
+        )
+        archive.writestr(
+            f'{prefix}/receipts-journal.csv',
+            build_csv_bytes(receipts_headers, receipts_rows),
+        )
+        archive.writestr(
+            f'{prefix}/receipts-journal.pdf',
+            build_pdf_bytes('Receipts Journal', receipts_headers, receipts_rows),
+        )
+        archive.writestr(
+            f'{prefix}/disbursements-journal.xlsx',
+            build_xlsx_bytes('Disbursements Journal', disb_headers, disb_rows),
+        )
+        archive.writestr(
+            f'{prefix}/disbursements-journal.csv',
+            build_csv_bytes(disb_headers, disb_rows),
+        )
+        archive.writestr(
+            f'{prefix}/disbursements-journal.pdf',
+            build_pdf_bytes('Disbursements Journal', disb_headers, disb_rows),
+        )
+        archive.writestr(
+            f'{prefix}/outstanding-items.csv',
+            build_csv_bytes(outstanding_headers, outstanding_rows),
+        )
+        archive.writestr(
+            f'{prefix}/outstanding-items.pdf',
+            build_pdf_bytes('Outstanding Items', outstanding_headers, outstanding_rows),
+        )
+        archive.writestr(
+            f'{prefix}/file-ledgers.csv',
+            build_csv_bytes(ledger_headers, ledger_rows),
+        )
+        for recon in package.get('reconciliations', []):
+            if not recon.uploaded_file:
+                continue
+            try:
+                with recon.uploaded_file.open('rb') as handle:
+                    content = handle.read()
+            except (FileNotFoundError, ValueError):
+                continue
+            name = FilePath(recon.uploaded_file.name).name
+            archive.writestr(
+                f'{prefix}/quickbooks-reconciliations/{recon.month_end.isoformat()}-{name}',
+                content,
+            )
+        summary_rows = []
+        for recon in package.get('reconciliations', []):
+            summary_rows.append([
+                recon.month_end.isoformat(),
+                _money_export(recon.trial_balance_cents),
+                _money_export(recon.trust_account_balance_cents),
+                _money_export(recon.difference_cents),
+                'Reconciled' if recon.difference_cents == 0 else 'Discrepancy — not reconciled',
+            ])
+        archive.writestr(
+            f'{prefix}/reconciliation-summary.csv',
+            build_csv_bytes(
+                ['Month end', 'Portal trial balance', 'QuickBooks balance',
+                 'Difference', 'Status'],
+                summary_rows,
+            ),
+        )
+        migration_rows = [
+            [
+                review.cutover_date.isoformat(),
+                _money_export(review.portal_trust_balance_cents),
+                _money_export(review.quickbooks_trust_balance_cents),
+                _money_export(review.difference_cents),
+                review.unresolved_issues,
+                review.approved_status,
+            ]
+            for review in package.get('migration_reviews', [])
+        ]
+        archive.writestr(
+            f'{prefix}/migration-review-summary.csv',
+            build_csv_bytes(
+                ['Cut-over date', 'Portal trust balance', 'QuickBooks trust balance',
+                 'Difference', 'Unresolved issues', 'Approval status'],
+                migration_rows,
+            ),
+        )
+    response = HttpResponse(buffer.getvalue(), content_type='application/zip')
+    response['Content-Disposition'] = f'attachment; filename="{prefix}.zip"'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+class TrustComplianceReportView(AdminRequiredMixin, TemplateView):
+    """Administrator-only expanded trust reports and compliance workspace."""
 
     template_name = 'reports/trust_compliance.html'
 
+    def get(self, request, *args, **kwargs):
+        export_format = _report_export_format(request)
+        raw_export = (request.GET.get('export') or '').strip().lower()
+        if export_format:
+            context = _compliance_report_context(request)
+            # Keep old ?export=receipts without format as CSV, while allowing
+            # explicit format=XLSX/PDF and suffix variants.
+            if raw_export == 'year_end_zip':
+                return _year_end_zip_response(context)
+            return _compliance_export_response(request, context)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        today = timezone.localdate()
-        fy_start, fy_end = fiscal_year_bounds(today)
-        date_from_raw = (self.request.GET.get('date_from') or '').strip()
-        date_to_raw = (self.request.GET.get('date_to') or '').strip()
-        date_from = parse_date(date_from_raw) if date_from_raw else fy_start
-        date_to = parse_date(date_to_raw) if date_to_raw else fy_end
-        date_error = ''
-        if date_from_raw and date_from is None:
-            date_error = 'Enter a valid From date.'
-        if date_to_raw and date_to is None:
-            date_error = 'Enter a valid To date.'
-        if not date_error and date_from and date_to and date_from > date_to:
-            date_error = 'The From date must be on or before the To date.'
-        if date_error:
-            date_from, date_to = fy_start, fy_end
-        try:
-            stale_days = max(1, int(self.request.GET.get('stale_days') or 90))
-        except (TypeError, ValueError):
-            stale_days = 90
-        export = (self.request.GET.get('export') or '').strip()
-        if export in {'receipts', 'disbursements'}:
-            import csv
-            from django.http import HttpResponse as _HttpResponse
-            if export == 'receipts':
-                journal = receipts_journal(date_from, date_to)
-                response = _HttpResponse(content_type='text/csv')
-                response['Content-Disposition'] = 'attachment; filename="trust-receipts-journal.csv"'
-                writer = csv.writer(response)
-                writer.writerow(['Deposited', 'Receipt #', 'File', 'Payer', 'Method', 'Reference', 'Amount'])
-                for row in journal['rows']:
-                    writer.writerow([
-                        row['date'].isoformat(), row['receipt_no'] or '', row['file_number'],
-                        row['payer'], row['method'], row['reference'],
-                        f"{row['amount_cents'] / 100:.2f}",
-                    ])
-            else:
-                journal = disbursements_journal(date_from, date_to)
-                response = _HttpResponse(content_type='text/csv')
-                response['Content-Disposition'] = 'attachment; filename="trust-disbursements-journal.csv"'
-                writer = csv.writer(response)
-                writer.writerow(['Reference', 'Issued', 'File', 'Payee', 'Purpose', 'Amount', 'Gap flagged'])
-                for row in journal['rows']:
-                    writer.writerow([
-                        row['reference'], row['date'].isoformat(), row['file_number'],
-                        row['payee'], row['purpose'],
-                        f"{row['amount_cents'] / 100:.2f}",
-                        'possible gap - verify' if row['gap_before'] else '',
-                    ])
-            return response
-        context.update({
-            'date_from': date_from,
-            'date_to': date_to,
-            'date_from_value': request_value(self.request, 'date_from', date_from),
-            'date_to_value': request_value(self.request, 'date_to', date_to),
-            'date_error': date_error,
-            'stale_days': stale_days,
-            'fiscal_start': fy_start,
-            'fiscal_end': fy_end,
-            'receipts': receipts_journal(date_from, date_to),
-            'disbursements': disbursements_journal(date_from, date_to),
-            'outstanding': outstanding_items(),
-            'late_deposits': late_deposits(date_from, date_to),
-            'stale_balances': stale_balances(days=stale_days),
-            'year_end': year_end_package(fy_end),
-            'period_locks': TrustPeriodLock.objects.select_related('locked_by', 'unlocked_by')[:24],
-            'holidays': BusinessHoliday.objects.all()[:60],
-            'reconciliations': QuickBooksReconciliation.objects.select_related('uploaded_by')[:24],
-            'today': today,
-        })
+        context.update(_compliance_report_context(self.request))
         return context
 
 
@@ -390,6 +863,83 @@ def trust_period_lock_update(request):
             messages.success(request, f'Trust period {month_date:%B %Y} locked.')
     except ValueError as exc:
         messages.error(request, str(exc))
+    return redirect('trust_compliance_report')
+
+
+@require_POST
+def trust_holiday_update(request):
+    if not _is_admin(request):
+        return redirect('admin_login')
+    action = (request.POST.get('action') or 'add').strip()
+    if action == 'delete':
+        holiday = BusinessHoliday.objects.filter(pk=request.POST.get('holiday') or 0).first()
+        if holiday is not None:
+            label = f'{holiday.date} {holiday.name}'.strip()
+            holiday.delete()
+            AuditLog.record(
+                request.user, 'Trust business holiday removed', 'BusinessHoliday', '',
+                f'Removed holiday {label}.',
+            )
+            messages.success(request, 'Business holiday removed.')
+        else:
+            messages.error(request, 'That holiday record was not found.')
+        return redirect('trust_compliance_report')
+    raw = (request.POST.get('date') or '').strip()
+    holiday_date = parse_date(raw)
+    if holiday_date is None:
+        messages.error(request, 'Enter a valid holiday date.')
+        return redirect('trust_compliance_report')
+    holiday, created = BusinessHoliday.objects.update_or_create(
+        date=holiday_date,
+        defaults={'name': (request.POST.get('name') or '').strip()},
+    )
+    AuditLog.record(
+        request.user,
+        'Trust business holiday added' if created else 'Trust business holiday updated',
+        'BusinessHoliday', holiday.pk, f'{holiday.date} {holiday.name}'.strip(),
+    )
+    messages.success(request, 'Business holiday saved for deposit deadline calculations.')
+    return redirect('trust_compliance_report')
+
+
+@require_POST
+def trust_migration_review_save(request):
+    if not _is_admin(request):
+        return redirect('admin_login')
+    raw_date = (request.POST.get('cutover_date') or '').strip()
+    cutover = parse_date(raw_date)
+    if cutover is None:
+        messages.error(request, 'Enter a valid cut-over date.')
+        return redirect('trust_compliance_report')
+    from decimal import Decimal, InvalidOperation
+    from core.money import to_cents
+    try:
+        portal = to_cents(Decimal(
+            (request.POST.get('portal_trust_balance') or '0').strip() or '0'
+        ))
+        quickbooks = to_cents(Decimal(
+            (request.POST.get('quickbooks_trust_balance') or '0').strip() or '0'
+        ))
+    except (InvalidOperation, ValueError):
+        messages.error(request, 'Enter valid cut-over trust balances.')
+        return redirect('trust_compliance_report')
+    try:
+        review = record_migration_review(
+            cutover_date=cutover,
+            portal_trust_balance_cents=portal,
+            quickbooks_trust_balance_cents=quickbooks,
+            unresolved_issues=request.POST.get('unresolved_issues') or '',
+            notes=request.POST.get('notes') or '',
+            approve=request.POST.get('approve') == '1',
+            actor=request.user,
+        )
+    except (ValueError, PermissionError) as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(
+            request,
+            f'Historical migration review saved ({review.approved_status}).',
+        )
     return redirect('trust_compliance_report')
 
 
@@ -426,6 +976,25 @@ def quickbooks_reconciliation_save(request):
         if upload.size > 10 * 1024 * 1024:
             messages.error(request, 'The reconciliation file must be 10 MB or smaller.')
             return redirect('trust_compliance_report')
+    from transactions.models import QuickBooksReconciliationHistory
+    existing = QuickBooksReconciliation.objects.filter(month_end=month_end).first()
+    previous_summary = ''
+    if existing is not None:
+        previous_summary = (
+            f' Previous: QuickBooks {existing.trust_account_balance_cents}, '
+            f'portal {existing.trial_balance_cents}, file '
+            f'{existing.uploaded_file.name.rsplit("/", 1)[-1] if existing.uploaded_file else "none"}.'
+        )
+        QuickBooksReconciliationHistory.objects.create(
+            month_end=existing.month_end,
+            trust_account_balance_cents=existing.trust_account_balance_cents,
+            trial_balance_cents=existing.trial_balance_cents,
+            uploaded_file=existing.uploaded_file.name if existing.uploaded_file else '',
+            notes=existing.notes,
+            uploaded_by=existing.uploaded_by,
+            replaced_by=request.user,
+            original_record_id=existing.pk,
+        )
     record, created = QuickBooksReconciliation.objects.update_or_create(
         month_end=month_end,
         defaults={
@@ -438,14 +1007,28 @@ def quickbooks_reconciliation_save(request):
     if upload is not None:
         record.uploaded_file = upload
         record.save(update_fields=['uploaded_file'])
+    discrepancy = record.difference_cents
     AuditLog.record(
-        request.user, 'QuickBooks reconciliation uploaded', 'QuickBooksReconciliation',
-        record.pk, f'{month_end:%B %Y} reconciliation record saved; no automatic bank reconciliation was performed.',
+        request.user,
+        'QuickBooks reconciliation uploaded' if created else 'QuickBooks reconciliation replaced',
+        'QuickBooksReconciliation',
+        record.pk,
+        f'{month_end:%B %Y} reconciliation record saved; no automatic bank reconciliation '
+        f'was performed. Difference: {discrepancy} cents.{previous_summary}',
     )
-    messages.success(
-        request,
-        'QuickBooks reconciliation record saved. The portal did not connect to or reconcile the bank account automatically.',
-    )
+    if discrepancy not in (None, 0):
+        messages.warning(
+            request,
+            f'QuickBooks reconciliation saved with a discrepancy of '
+            f'${abs(from_cents(discrepancy)):,.2f}. The period is not reconciled '
+            'until the difference is resolved.',
+        )
+    else:
+        messages.success(
+            request,
+            'QuickBooks reconciliation record saved. The portal did not connect to '
+            'or reconcile the bank account automatically.',
+        )
     return redirect('trust_compliance_report')
 
 

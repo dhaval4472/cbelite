@@ -8,6 +8,9 @@
     <p class="text-sm text-ink-2 mt-1.5">The trust balance for every file as of a chosen date, with the net total across the brokerage.</p>
   </div>
   <div class="flex flex-wrap gap-2">
+    <a href="?as_of={{ as_of|date:'Y-m-d' }}&amp;export=csv" class="btn btn-secondary btn-sm">CSV</a>
+    <a href="?as_of={{ as_of|date:'Y-m-d' }}&amp;export=xlsx" class="btn btn-secondary btn-sm">Excel</a>
+    <a href="?as_of={{ as_of|date:'Y-m-d' }}&amp;export=pdf" class="btn btn-secondary btn-sm">PDF</a>
     <a href="{% url 'trust_account_report' %}" class="btn btn-secondary">Trust Ledger by Trade</a>
   </div>
 </header>

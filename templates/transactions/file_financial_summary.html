@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Financial Summary — {{ file.file_number }}{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'file_detail' pk=file.pk %}">{{ file.file_number }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Financial Summary</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-5xl mx-auto">
+  <header class="flex flex-wrap items-start justify-between gap-3 mb-5">
+    <div>
+      <p class="dashboard-eyebrow">File financial summary</p>
+      <h1 class="text-2xl font-semibold tracking-tight">{{ file.file_number }} — {{ file.address }}</h1>
+      <p class="text-sm text-ink-2 mt-1">{{ file.get_representation_display }} · {{ file.get_deal_type_display }} · {{ file.assigned_agents_label }}</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="?format=pdf" class="btn btn-secondary btn-sm">Download PDF</a>
+      <a href="?format=xlsx" class="btn btn-secondary btn-sm">Download Excel</a>
+      <a href="?format=csv" class="btn btn-secondary btn-sm">Download CSV</a>
+      <a href="{% url 'file_detail' pk=file.pk %}?tab=trust" class="btn btn-ghost btn-sm">Back to Trust</a>
+    </div>
+  </header>
+  <section class="grid sm:grid-cols-3 gap-3 mb-4">
+    <div class="card p-4"><p class="metric-label">Current Trust</p><p class="num text-xl font-semibold mt-1">{{ summary.current_balance_cents|money_signed }}</p></div>
+    <div class="card p-4"><p class="metric-label">Available cleared funds</p><p class="num text-xl font-semibold mt-1">{{ summary.cleared_available_cents|money_signed }}</p></div>
+    <div class="card p-4"><p class="metric-label">Commission incl. GST</p><p class="num text-xl font-semibold mt-1">{{ summary.commission_totals.total_cents|money }}</p></div>
+  </section>
+  <section class="card overflow-hidden mb-4">
+    <div class="card-head"><h2 class="section-title">Trust transactions</h2><span class="badge badge-neutral">{{ summary.trust_rows|length }}</span></div>
+    <div class="overflow-x-auto"><table class="data-table min-w-[760px]"><thead><tr><th>Date</th><th>Description</th><th>Money in / CR</th><th>Money out / DR</th><th>Balance</th></tr></thead><tbody>
+      {% for row in summary.trust_rows %}<tr><td>{{ row.date|date:'M j, Y' }}</td><td>{{ row.particulars }}</td><td class="num">{{ row.credit_cents|money }}</td><td class="num">{{ row.debit_cents|money }}</td><td class="num">{{ row.balance_cents|money_signed }}</td></tr>{% empty %}<tr><td colspan="5" class="text-xs text-ink-3">No trust entries.</td></tr>{% endfor %}
+    </tbody></table></div>
+  </section>
+  <section class="card overflow-hidden mb-4">
+    <div class="card-head"><h2 class="section-title">Commission received into chequing (non-trust)</h2></div>
+    <div class="card-body space-y-2 text-sm">
+      {% for receipt in summary.non_trust_receipts %}<p>{{ receipt.received_on|date:'M j, Y' }} · {{ receipt.get_source_display }} · {{ receipt.reference|default:'—' }} · <span class="num font-semibold">{{ receipt.amount_cents|money }}</span></p>{% empty %}<p class="field-hint">No non-trust commission receipts recorded.</p>{% endfor %}
+    </div>
+  </section>
+  <section class="card overflow-hidden mb-4">
+    <div class="card-head"><h2 class="section-title">Agent payouts from chequing</h2></div>
+    <div class="card-body space-y-2 text-sm">
+      {% for payout in summary.chequing_agent_payments %}<p>{{ payout.date|date:'M j, Y' }} · {{ payout.agent }} · {{ payout.reference|default:'—' }} · <span class="num font-semibold">{{ payout.amount_cents|money }}</span></p>{% empty %}<p class="field-hint">No chequing agent payouts recorded.</p>{% endfor %}
+    </div>
+  </section>
+  <section class="card overflow-hidden"><div class="card-head"><h2 class="section-title">Supporting documents &amp; audit</h2></div><div class="card-body text-xs space-y-1">
+    {% for attachment in summary.attachments %}<p>{{ attachment.label }} — {{ attachment.file.name }}</p>{% empty %}<p class="field-hint">No supporting attachments.</p>{% endfor %}
+    {% for audit in summary.audit_rows|slice:':10' %}<p>{{ audit.created_at|date:'M j, Y g:i a' }} · {{ audit.action }} · {{ audit.summary }}</p>{% endfor %}
+  </div></section>
+</div>
+{% endblock %}

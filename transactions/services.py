@@ -351,7 +351,12 @@ def trust_transactions(transaction_file, as_of=None) -> list:
         if legacy is not None:
             entries.append(legacy)
 
-    entries.sort(key=lambda entry: (entry['date'], entry['particulars']))
+    entries.sort(key=lambda entry: (
+        entry['date'],
+        0 if entry.get('debit_cents') is None else 1,
+        entry['entry'].pk if entry.get('entry') is not None else 0,
+        entry.get('type_label') or '',
+    ))
     balance_cents = 0
     for entry in entries:
         balance_cents += (entry['credit_cents'] or 0) - (entry['debit_cents'] or 0)
@@ -597,6 +602,8 @@ def commission_payout_summary(transaction_file) -> dict:
     else:
         status = 'excess'
 
+    from transactions.trust_workflow import cleared_available_cents
+    cleared_cents = cleared_available_cents(transaction_file)
     outside_rows = outside_brokerage_summary(transaction_file, sides) if applies else []
     outside_required = sum(
         row['amount_cents'] for row in outside_rows if row['state'] == 'amount'
@@ -630,17 +637,25 @@ def commission_payout_summary(transaction_file) -> dict:
     else:
         workflow = 'completed'
 
-    can_start = applies and not started and complete and status == 'matched'
+    can_start = (
+        applies and not started and complete and status == 'matched'
+        and cleared_cents >= expected_cents
+    )
     can_record_outside = (
         applies and started and not stale_reason
-        and outside_remaining > 0 and current_cents > 0
+        and outside_remaining > 0 and current_cents > 0 and cleared_cents > 0
     )
     can_transfer = (
         applies and started and not stale_reason
-        and outside_remaining == 0 and current_cents > 0
+        and outside_remaining == 0 and current_cents > 0 and cleared_cents > 0
     )
-    can_record_agent_payout = bool(can_transfer)
-    can_record_lawyer = applies and not started and status == 'excess' and current_cents > 0
+    # New agent payments are recorded from brokerage chequing, not trust.
+    # Historical direct-trust agent payout records remain readable.
+    can_record_agent_payout = False
+    can_record_lawyer = (
+        applies and not started and status == 'excess'
+        and current_cents > 0 and cleared_cents > 0
+    )
 
     return {
         'applies': applies,
@@ -670,18 +685,75 @@ def commission_payout_summary(transaction_file) -> dict:
         'other_paid_cents': other_paid,
         'total_paid_cents': total_paid,
         'available_cents': max(0, current_cents),
+        'cleared_available_cents': max(0, cleared_cents),
         'can_start': can_start,
         'can_record_outside': can_record_outside,
         'can_transfer': can_transfer,
         'can_record_agent_payout': can_record_agent_payout,
         'can_record_lawyer': can_record_lawyer,
-        'outside_cap_cents': min(outside_remaining, max(0, current_cents)),
-        'transfer_cap_cents': max(0, current_cents),
-        'lawyer_suggested_cents': max(0, current_cents - expected_cents),
+        'outside_cap_cents': min(outside_remaining, max(0, current_cents), max(0, cleared_cents)),
+        'transfer_cap_cents': min(max(0, current_cents), max(0, cleared_cents)),
+        'lawyer_suggested_cents': min(
+            max(0, current_cents - expected_cents), max(0, cleared_cents),
+        ),
         'snapshot_expected_cents': state.expected_total_cents if state else None,
         'snapshot_outside_cents': state.outside_required_cents if state else None,
         'trust_at_start_cents': state.trust_at_start_cents if state else None,
     }
+
+
+def capture_commission_snapshot(transaction_file, actor=None, summary=None):
+    """Append a versioned billing-calculation snapshot for trust distribution."""
+    from core.models import AuditLog
+    from transactions.models import (
+        CommissionCalculationSnapshot, FileAgentAllocation,
+    )
+
+    if summary is None:
+        summary = commission_payout_summary(transaction_file)
+    last_version = (
+        CommissionCalculationSnapshot.objects.filter(file=transaction_file)
+        .order_by('-version').values_list('version', flat=True).first() or 0
+    )
+    allocations = []
+    for allocation in FileAgentAllocation.objects.filter(file=transaction_file).select_related('agent'):
+        allocations.append({
+            'agent': allocation.agent.full_name,
+            'side': allocation.side,
+            'allocation_type': allocation.allocation_type,
+            'percentage': str(allocation.percentage) if allocation.percentage is not None else '',
+            'fixed_amount_cents': allocation.fixed_amount_cents,
+        })
+    if not allocations:
+        for record in transaction_file.commission_records.select_related('agent'):
+            allocations.append({
+                'agent': record.agent.full_name,
+                'final_pay_cents': record.final_pay_cents,
+            })
+    snapshot = CommissionCalculationSnapshot.objects.create(
+        file=transaction_file,
+        version=last_version + 1,
+        file_number=transaction_file.file_number,
+        gross_commission_cents=summary.get('commission_cents') or 0,
+        gst_cents=summary.get('gst_cents') or 0,
+        total_commission_cents=summary.get('expected_cents') or 0,
+        outside_brokerage_cents=summary.get('outside_required_cents') or 0,
+        brokerage_entitlement_cents=max(
+            0,
+            (summary.get('expected_cents') or 0)
+            - (summary.get('outside_required_cents') or 0),
+        ),
+        agent_allocations=allocations,
+        created_by=actor,
+    )
+    AuditLog.record(
+        actor, 'Commission calculation snapshot created',
+        'CommissionCalculationSnapshot', snapshot.pk,
+        f'{transaction_file.file_number}: snapshot v{snapshot.version}, '
+        f'total {snapshot.total_commission_cents} cents, '
+        f'outside brokerage {snapshot.outside_brokerage_cents} cents.',
+    )
+    return snapshot
 
 
 def start_commission_payout(transaction_file, actor=None):
@@ -703,10 +775,15 @@ def start_commission_payout(transaction_file, actor=None):
             'Current Trust must equal the expected total commission before the '
             'payout can start.'
         )
+    if summary['cleared_available_cents'] < summary['expected_cents']:
+        raise ValueError(
+            'All required trust funds must be cleared before commission '
+            'distribution can start.'
+        )
     now = timezone.now()
     try:
         with transaction.atomic():
-            return CommissionPayoutState.objects.create(
+            state = CommissionPayoutState.objects.create(
                 file=transaction_file,
                 expected_total_cents=summary['expected_cents'],
                 outside_required_cents=summary['outside_required_cents'],
@@ -715,6 +792,8 @@ def start_commission_payout(transaction_file, actor=None):
                 checked_at=now,
                 started_by=actor,
             )
+            capture_commission_snapshot(transaction_file, actor=actor, summary=summary)
+            return state
     except IntegrityError as exc:
         raise ValueError('The commission payout has already started for this file.') from exc
 
@@ -773,6 +852,7 @@ def recalculate_commission_payout(transaction_file, actor=None):
         'expected_total_cents', 'outside_required_cents',
         'checked_at', 'recalculated_at', 'recalculated_by',
     ])
+    capture_commission_snapshot(transaction_file, actor=actor, summary=summary)
     return state
 
 
@@ -811,9 +891,17 @@ def trust_payment_balance_error(transaction_file, amount_cents) -> str:
 
 def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_paid,
                         paid_to, cheque_date=None, reference='', notes='',
-                        actor=None, side=''):
-    """Record one confirmed outgoing payment and post its single DR entry."""
+                        actor=None, side='', method='cheque', date_cleared=None,
+                        scan=None, migrated=False):
+    """Record one confirmed outgoing payment and post its single DR entry.
+
+    Uses the same authoritative validation layer as the Trust tab and reviewed
+    trust workflow so alternative views cannot bypass financial restrictions.
+    """
     from transactions.models import TrustPayout
+    from transactions.trust_workflow import (
+        refund_deposit_for_payee, validate_trust_payout_fields,
+    )
 
     if amount_cents is None or amount_cents <= 0:
         raise ValueError('The payment amount must be greater than zero.')
@@ -821,12 +909,21 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
         raise ValueError('Enter the date the payment was made.')
     if not (paid_to or '').strip():
         raise ValueError('Enter who the payment was made to.')
-
+    validate_trust_payout_fields(
+        transaction_file,
+        payment_type=payment_type,
+        amount_cents=amount_cents,
+        date_paid=date_paid,
+        date_cleared=date_cleared,
+        paid_to=paid_to,
+        method=method,
+        reference=reference,
+        notes=notes,
+        scan=scan,
+        cheque_date=cheque_date,
+        migrated=migrated,
+    )
     summary = commission_payout_summary(transaction_file)
-    balance_error = trust_payment_balance_error(transaction_file, amount_cents)
-    if balance_error:
-        raise ValueError(balance_error)
-
     if payment_type == 'outside_brokerage':
         if not summary['started']:
             raise ValueError(
@@ -864,33 +961,16 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
         if summary['started']:
             raise ValueError(
                 'The commission payout has already started. Record any further '
-                'payment as an other payment for review instead.'
+                'payment as a reviewed correction instead.'
             )
         if summary['status'] != 'excess':
             raise ValueError(
                 "The seller's lawyer payment is only offered while Current Trust is "
                 'more than the expected total.'
             )
-    elif payment_type == 'agent_payout':
-        if not summary['applies']:
-            raise ValueError(
-                'An agent payout is only available on Seller and Dual files.'
-            )
-        if not summary['started']:
-            raise ValueError(
-                'Start the commission payout before recording an agent payout.'
-            )
-        if summary['stale_reason']:
-            raise ValueError(
-                'The payout is flagged for review. Recalculate it before recording '
-                'another payment.'
-            )
-        if summary['outside_remaining_cents'] > 0:
-            raise ValueError(
-                'Record the outside brokerage payment in full before recording an '
-                'agent payout.'
-            )
-
+    refund_deposit = None
+    if payment_type in {'deposit_refund', 'trust_return'}:
+        refund_deposit = refund_deposit_for_payee(transaction_file, paid_to)
     return TrustPayout.objects.create(
         file=transaction_file,
         payment_type=payment_type,
@@ -899,8 +979,13 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
         paid_to=paid_to.strip(),
         date_paid=date_paid,
         cheque_date=cheque_date,
+        date_cleared=date_cleared,
+        method=method or 'cheque',
         reference=(reference or '').strip(),
         notes=(notes or '').strip(),
+        scan=scan or None,
+        migrated=migrated,
+        refund_of_deposit=refund_deposit,
         created_by=actor,
     )
 
@@ -934,21 +1019,59 @@ def sync_opening_trust_deposit(transaction_file, actor=None):
     are locked, and a correction needs the workflow that is still to be agreed
     with the broker and accountant.
     """
-    from transactions.models import TrustDeposit
+    from transactions.models import TrustDeposit, TrustFileProfile
+    from transactions.trust_workflow import (
+        _check_not_future, _check_period_unlocked, allocate_receipt_number,
+    )
 
+    profile = TrustFileProfile.objects.filter(file=transaction_file).first()
+    if (
+        transaction_file.deal_type == 'shay_homes'
+        or (profile is not None and profile.initial_deposit_held_by_builder)
+    ):
+        # Shay Homes initial deposit is held by the builder and must never be
+        # generated as a brokerage trust receipt or ledger credit.
+        return None
+    date_received = transaction_file.date_cheque_received
+    date_deposited = transaction_file.date_cheque_deposited
+    _check_not_future(date_received, 'Date received')
+    _check_not_future(date_deposited, 'Deposit date')
+    _check_period_unlocked(date_deposited)
+    if date_received and date_deposited and date_deposited < date_received:
+        raise ValueError('Date deposited cannot be earlier than date received.')
     amount_cents = transaction_file.trust_balance_cents
+    payer_name = ''
+    if transaction_file.pk:
+        link = transaction_file.file_contacts.select_related('contact').filter(
+            role__in=['buyer', 'seller'],
+        ).order_by('pk').first()
+        if link is not None and link.contact_id:
+            contact = link.contact
+            payer_name = (
+                contact.company or f'{contact.first_name} {contact.last_name}'.strip()
+                or 'Client / Depositor'
+            )
+    payer_name = (payer_name or 'Client / Depositor')[:150]
+    opening_reference = f'OPENING-{transaction_file.file_number}'
     opening = transaction_file.trust_deposits.filter(is_opening=True).first()
     if opening is not None:
         if opening.is_posted:
             return opening
         opening.amount_cents = amount_cents
-        opening.date_received = transaction_file.date_cheque_received
-        opening.date_deposited = transaction_file.date_cheque_deposited
-        opening.deposited = bool(
-            amount_cents and transaction_file.date_cheque_deposited
-        )
+        opening.date_received = date_received
+        opening.date_deposited = date_deposited
+        opening.deposited = bool(amount_cents and date_deposited)
+        if not opening.payer:
+            opening.payer = payer_name
+        if not opening.method:
+            opening.method = 'cheque'
+        if not opening.reference:
+            opening.reference = opening_reference
+        if opening.is_posted and opening.receipt_no is None:
+            opening.receipt_no = allocate_receipt_number()
         opening.save(update_fields=[
-            'amount_cents', 'date_received', 'date_deposited', 'deposited', 'updated_at',
+            'amount_cents', 'date_received', 'date_deposited', 'deposited',
+            'payer', 'method', 'reference', 'receipt_no', 'updated_at',
         ])
         return opening
 
@@ -957,9 +1080,13 @@ def sync_opening_trust_deposit(transaction_file, actor=None):
     return TrustDeposit.objects.create(
         file=transaction_file,
         amount_cents=amount_cents,
-        date_received=transaction_file.date_cheque_received,
-        date_deposited=transaction_file.date_cheque_deposited,
-        deposited=bool(transaction_file.date_cheque_deposited),
+        date_received=date_received,
+        date_deposited=date_deposited,
+        deposited=bool(date_deposited),
+        payer=payer_name,
+        method='cheque',
+        reference=opening_reference,
+        receipt_no=allocate_receipt_number() if date_deposited else None,
         is_opening=True,
     )
 
@@ -1172,6 +1299,9 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
             'address': transaction_file.address or 'Address not recorded',
             'city': transaction_file.city,
             'postal_code': transaction_file.postal_code,
+            'agent': transaction_file.agent.full_name if transaction_file.agent_id else '',
+            'debit_cents': abs(balance_cents) if balance_cents < 0 else 0,
+            'credit_cents': balance_cents if balance_cents > 0 else 0,
             'balance_cents': balance_cents,
             'balance_type': balance_type(balance_cents),
             'has_transaction': bool(rows),
@@ -1206,6 +1336,8 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
         'all_rows': all_rows,
         'displayed_total_cents': displayed_total_cents,
         'displayed_total_type': balance_type(displayed_total_cents),
+        'displayed_debit_total_cents': sum(row['debit_cents'] for row in visible_rows),
+        'displayed_credit_total_cents': sum(row['credit_cents'] for row in visible_rows),
         'all_total_cents': all_total_cents,
         'all_total_type': balance_type(all_total_cents),
         'totals_differ': is_filtered,

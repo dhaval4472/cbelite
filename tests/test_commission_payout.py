@@ -38,20 +38,39 @@ class CommissionPayoutTests(TestCase):
         self.assertEqual(response.status_code, 302)
 
     def _deposit(self, amount, deposited='2026-06-01', **extra):
+        received = '2026-05-30'
+        if deposited:
+            received = (date.fromisoformat(deposited) - timedelta(days=1)).isoformat()
         payload = {
-            'amount': amount, 'date_received': '2026-05-30',
-            'date_deposited': deposited, 'reference': '', 'notes': '',
+            'amount': amount, 'date_received': received,
+            'payer': 'Test Depositor', 'method': 'cheque',
+            'date_deposited': deposited,
+            'date_cleared': deposited,
+            'reference': f'DEP-{amount}-{deposited}', 'notes': 'Trust deposit',
         }
         payload.update(extra)
+        if not payload.get('method'):
+            payload['method'] = 'cheque'
+        if not payload.get('reference'):
+            payload['reference'] = f'DEP-{amount}-{deposited}'
         return self.client.post(f'/files/{self.file.pk}/trust/deposit/', payload)
 
     def _balance(self, amount, deposited='2026-06-02', **extra):
+        received = '2026-05-31'
+        if deposited:
+            received = (date.fromisoformat(deposited) - timedelta(days=1)).isoformat()
         payload = {
-            'amount': amount, 'received_from': 'Doe Law',
-            'date_received': '2026-05-31', 'date_deposited': deposited,
-            'reference': '', 'notes': '',
+            'amount': amount, 'received_from': 'Doe Law', 'payer': 'Doe Law',
+            'method': 'cheque',
+            'date_received': received, 'date_deposited': deposited,
+            'date_cleared': deposited,
+            'reference': f'BAL-{amount}-{deposited}', 'notes': 'Balance payment',
         }
         payload.update(extra)
+        if not payload.get('method'):
+            payload['method'] = 'cheque'
+        if not payload.get('reference'):
+            payload['reference'] = f'BAL-{amount}-{deposited}'
         return self.client.post(f'/files/{self.file.pk}/trust/balance/', payload)
 
     def _tab(self):
@@ -63,9 +82,14 @@ class CommissionPayoutTests(TestCase):
     def _payment(self, payment_type, amount, paid_to, paid='2026-06-05', **extra):
         payload = {
             'payment_type': payment_type, 'amount': amount, 'paid_to': paid_to,
-            'date_paid': paid, 'reference': '', 'notes': '',
+            'method': 'cheque', 'date_paid': paid,
+            'reference': f'REF-{payment_type}-{amount}-{paid}', 'notes': '',
         }
         payload.update(extra)
+        if not payload.get('method'):
+            payload['method'] = 'cheque'
+        if not payload.get('reference'):
+            payload['reference'] = f'REF-{payment_type}-{amount}-{paid}'
         return self.client.post(
             f'/files/{self.file.pk}/trust/commission-payout/payment/', payload,
         )
@@ -261,8 +285,9 @@ class CommissionPayoutTests(TestCase):
 
         self.client.post(f'/files/{self.file.pk}/trust/deposit/', {
             'deposit': entry.pk, 'amount': '5000',
+            'payer': 'Test Depositor', 'method': 'cheque',
             'date_received': '2026-05-30', 'date_deposited': '2026-06-01',
-            'reference': '', 'notes': '',
+            'reference': 'DEP-5000-2026-06-01', 'notes': 'Trust deposit',
         })
         entry.refresh_from_db()
         self.assertTrue(entry.is_posted)
@@ -274,8 +299,9 @@ class CommissionPayoutTests(TestCase):
         for _ in range(3):
             self.client.post(f'/files/{self.file.pk}/trust/deposit/', {
                 'deposit': entry.pk, 'amount': '5000',
+                'payer': 'Test Depositor', 'method': 'cheque',
                 'date_received': '2026-05-30', 'date_deposited': '2026-06-01',
-                'reference': '', 'notes': '',
+                'reference': 'DEP-5000-2026-06-01', 'notes': 'Trust deposit',
             })
         self.assertEqual(self.file.trust_deposits.count(), 1)
         rows = self._tab().context['trust_rows']
@@ -435,7 +461,9 @@ class CommissionPayoutTests(TestCase):
 
         self.client.post(f'/files/{dual.pk}/trust/deposit/', {
             'amount': '15000', 'date_received': '2026-05-30',
-            'date_deposited': '2026-06-01', 'reference': '', 'notes': '',
+            'payer': 'Test Depositor', 'method': 'cheque',
+            'date_deposited': '2026-06-01', 'date_cleared': '2026-06-01',
+            'reference': 'DEP-15000', 'notes': 'Trust deposit',
         })
         self.client.post(f'/files/{dual.pk}/trust/commission-payout/start/')
         summary = self.client.get(f'/files/{dual.pk}/?tab=trust').context['commission_payout']

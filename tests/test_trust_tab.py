@@ -26,17 +26,35 @@ class TrustTabTests(TestCase):
     def _deposit(self, **data):
         payload = {
             'amount': '', 'date_received': '', 'date_deposited': '',
+            'payer': 'Test Depositor', 'method': 'cheque',
             'reference': '', 'notes': '',
         }
         payload.update(data)
+        if not payload.get('method'):
+            payload['method'] = 'cheque'
+        if not payload.get('reference') and payload.get('amount'):
+            payload['reference'] = (
+                f"DEP-{payload.get('amount')}-"
+                f"{payload.get('date_deposited') or payload.get('date_received')}"
+            )
         return self.client.post(f'/files/{self.file.pk}/trust/deposit/', payload)
 
     def _balance(self, **data):
         payload = {
             'amount': '', 'received_from': '', 'date_received': '',
-            'date_deposited': '', 'reference': '', 'notes': '',
+            'date_deposited': '', 'payer': '', 'method': 'cheque',
+            'reference': '', 'notes': '',
         }
         payload.update(data)
+        if not payload.get('received_from') and not payload.get('payer'):
+            payload['received_from'] = 'Doe Law'
+        if not payload.get('method'):
+            payload['method'] = 'cheque'
+        if not payload.get('reference') and payload.get('amount'):
+            payload['reference'] = (
+                f"BAL-{payload.get('amount')}-"
+                f"{payload.get('date_deposited') or payload.get('date_received')}"
+            )
         return self.client.post(f'/files/{self.file.pk}/trust/balance/', payload)
 
     def _outside(self, **data):
@@ -120,7 +138,7 @@ class TrustTabTests(TestCase):
         self._deposit(amount='5000', date_received='2026-02-01')
         self._deposit(
             amount='2500', date_received='2026-02-10',
-            date_deposited='2026-02-12',
+            date_deposited='2026-02-11',
         )
         self.assertEqual(self.file.trust_deposits.count(), 2)
         page = self._tab()
@@ -137,7 +155,7 @@ class TrustTabTests(TestCase):
     def test_deposited_cheque_and_balance_payment_each_make_one_credit(self):
         self._deposit(
             amount='5000', date_received='2026-02-01',
-            date_deposited='2026-02-03',
+            date_deposited='2026-02-02',
         )
         self._balance(
             amount='1500', received_from='Doe Law', date_received='2026-02-05',
@@ -163,7 +181,7 @@ class TrustTabTests(TestCase):
         self.assertEqual(self.file.trust_deposits.count(), 0)
 
     def test_repeated_saves_do_not_duplicate_credits(self):
-        self._deposit(amount='5000', date_deposited='2026-02-03')
+        self._deposit(amount='5000', date_received='2026-02-02', date_deposited='2026-02-03')
         for _ in range(3):
             self.file.save()
             self._tab()
@@ -172,7 +190,7 @@ class TrustTabTests(TestCase):
         self.assertEqual(rows[0]['credit_cents'], to_cents('5000'))
 
     def test_posted_history_is_locked_against_edit_and_delete(self):
-        self._deposit(amount='5000', date_deposited='2026-02-03')
+        self._deposit(amount='5000', date_received='2026-02-02', date_deposited='2026-02-03')
         deposit = self.file.trust_deposits.get()
 
         edit_page = self.client.get(f'/files/{self.file.pk}/?tab=trust&deposit={deposit.pk}')
@@ -226,7 +244,7 @@ class TrustTabTests(TestCase):
 
     # -- permissions -----------------------------------------------------
     def test_agents_cannot_view_or_change_the_trust_tab(self):
-        self._deposit(amount='5000', date_deposited='2026-02-03')
+        self._deposit(amount='5000', date_received='2026-02-02', date_deposited='2026-02-03')
         client = Client()
         client.force_login(self.agent.user)
 
@@ -307,7 +325,8 @@ class OpeningTrustDepositTests(TestCase):
     def test_further_trust_received_is_added_on_top_of_the_opening_deposit(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '1250.50', 'date_received': '2026-04-10',
+            'amount': '1250.50', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-10',
             'date_deposited': '2026-04-11',
             'reference': 'CHQ-8891', 'notes': '',
         })
@@ -321,9 +340,10 @@ class OpeningTrustDepositTests(TestCase):
     def test_an_entry_records_the_date_received_and_the_date_deposited(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '750', 'date_received': '2026-04-20',
+            'amount': '750', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-20',
             'date_deposited': '2026-04-22',
-            'reference': '', 'notes': '',
+            'reference': 'REF-750', 'notes': 'Bank processing delay',
         })
         entry = file.trust_deposits.exclude(is_opening=True).get()
         self.assertEqual(entry.date_received, date(2026, 4, 20))
@@ -334,8 +354,9 @@ class OpeningTrustDepositTests(TestCase):
         """The deposit date is the confirmation; the checkbox must not be a trap."""
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '2000', 'date_received': '2026-04-10',
-            'date_deposited': '2026-04-11', 'reference': '', 'notes': '',
+            'amount': '2000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-10',
+            'date_deposited': '2026-04-11', 'reference': 'REF-2000', 'notes': '',
         })
         entry = file.trust_deposits.exclude(is_opening=True).get()
         self.assertTrue(entry.is_posted)
@@ -351,8 +372,9 @@ class OpeningTrustDepositTests(TestCase):
             ('99.99', '2026-04-14', '2026-04-15'),
         ):
             self.client.post(f'/files/{file.pk}/trust/deposit/', {
-                'amount': amount, 'date_received': received,
-                'date_deposited': deposited, 'reference': '', 'notes': '',
+                'amount': amount, 'payer': 'Test Depositor', 'method': 'cheque',
+                'date_received': received,
+                'date_deposited': deposited, 'reference': f'REF-{amount}', 'notes': '',
             })
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         self.assertEqual(page.context['trust_current_cents'], to_cents('8600.49'))
@@ -364,9 +386,9 @@ class OpeningTrustDepositTests(TestCase):
     def test_a_balance_payment_with_a_deposit_date_also_merges(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/balance/', {
-            'amount': '500', 'received_from': 'Doe Law',
+            'amount': '500', 'received_from': 'Doe Law', 'method': 'cheque',
             'date_received': '2026-04-20', 'date_deposited': '2026-04-21',
-            'reference': '', 'notes': '',
+            'reference': 'BAL-500', 'notes': '',
         })
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         self.assertEqual(page.context['trust_current_cents'], to_cents('5500'))
@@ -374,8 +396,9 @@ class OpeningTrustDepositTests(TestCase):
     def test_an_undeposited_entry_does_not_raise_current_trust(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '750', 'date_received': '2026-04-20',
-            'date_deposited': '', 'reference': '', 'notes': '',
+            'amount': '750', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-20',
+            'date_deposited': '', 'reference': 'REF-750', 'notes': '',
         })
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         self.assertEqual(page.context['trust_current_cents'], to_cents('5000'))
@@ -424,13 +447,14 @@ class OpeningTrustDepositTests(TestCase):
     def test_the_separate_deposit_and_balance_sections_are_gone(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '1000', 'date_received': '2026-04-10',
-            'date_deposited': '2026-04-11', 'reference': '', 'notes': '',
+            'amount': '1000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-10',
+            'date_deposited': '2026-04-11', 'reference': 'REF-1000', 'notes': '',
         })
         self.client.post(f'/files/{file.pk}/trust/balance/', {
-            'amount': '500', 'received_from': 'Doe Law',
+            'amount': '500', 'received_from': 'Doe Law', 'method': 'cheque',
             'date_received': '2026-04-12', 'date_deposited': '2026-04-13',
-            'reference': '', 'notes': '',
+            'reference': 'BAL-500', 'notes': '',
         })
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         self.assertNotContains(page, 'Balance Received')
@@ -451,8 +475,9 @@ class OpeningTrustDepositTests(TestCase):
     def test_a_negative_entry_needs_a_reason(self):
         file = self._create_file()
         response = self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '-1000', 'date_received': '2026-04-10',
-            'date_deposited': '2026-04-11', 'reference': '', 'notes': '',
+            'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-10',
+            'date_deposited': '2026-04-11', 'reference': 'ADJ-1000', 'notes': '',
         })
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Give a reason for the adjustment')
@@ -461,8 +486,9 @@ class OpeningTrustDepositTests(TestCase):
     def test_a_negative_entry_with_a_reason_reduces_current_trust(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '-1000', 'date_received': '2026-04-10',
-            'date_deposited': '2026-04-11', 'reference': '',
+            'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-10',
+            'date_deposited': '2026-04-11', 'reference': 'ADJ-1000',
             'notes': 'Correction: duplicated amount received',
         })
         entry = file.trust_deposits.exclude(is_opening=True).get()
@@ -476,22 +502,25 @@ class OpeningTrustDepositTests(TestCase):
     def test_the_worked_example_sums_to_the_expected_current_trust(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '10000', 'date_received': '2026-01-01',
-            'date_deposited': '2026-01-02', 'reference': '', 'notes': '',
+            'amount': '10000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-01-01',
+            'date_deposited': '2026-01-02', 'reference': 'REF-10000', 'notes': '',
         })
         self.client.post(f'/files/{file.pk}/trust/balance/', {
-            'amount': '3000', 'received_from': 'Doe Law',
+            'amount': '3000', 'received_from': 'Doe Law', 'method': 'cheque',
             'date_received': '2026-01-03', 'date_deposited': '2026-01-04',
-            'reference': '', 'notes': '',
+            'reference': 'BAL-3000', 'notes': '',
         })
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '-1000', 'date_received': '2026-01-05',
-            'date_deposited': '2026-01-06', 'reference': '',
+            'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-01-05',
+            'date_deposited': '2026-01-06', 'reference': 'ADJ-1000',
             'notes': 'Correction: duplicated amount received',
         })
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '2000', 'date_received': '2026-01-07',
-            'date_deposited': '', 'reference': '', 'notes': '',
+            'amount': '2000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-01-07',
+            'date_deposited': '', 'reference': 'REF-2000', 'notes': '',
         })
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         # 5000 opening + 10000 + 3000 - 1000 = 17000. The undated 2000 waits.
@@ -500,8 +529,9 @@ class OpeningTrustDepositTests(TestCase):
     def test_a_negative_entry_appears_as_a_debit_in_the_ledger(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '-1000', 'date_received': '2026-04-10',
-            'date_deposited': '2026-04-11', 'reference': '',
+            'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-10',
+            'date_deposited': '2026-04-11', 'reference': 'ADJ-1000',
             'notes': 'Correction: duplicated amount received',
         })
         rows = self.client.get(f'/files/{file.pk}/?tab=trust').context['trust_rows']
@@ -514,8 +544,9 @@ class OpeningTrustDepositTests(TestCase):
     def test_a_negative_entry_may_not_overdraw_a_positive_balance(self):
         file = self._create_file()
         response = self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '-9000', 'date_received': '2026-04-10',
-            'date_deposited': '2026-04-11', 'reference': '',
+            'amount': '-9000', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-10',
+            'date_deposited': '2026-04-11', 'reference': 'ADJ-9000',
             'notes': 'Correction: amount returned to the client',
         })
         self.assertEqual(response.status_code, 200)
@@ -527,7 +558,7 @@ class OpeningTrustDepositTests(TestCase):
     def test_the_history_shows_the_type_description_and_running_balance(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/balance/', {
-            'amount': '250', 'received_from': 'Doe Law',
+            'amount': '250', 'received_from': 'Doe Law', 'method': 'cheque',
             'date_received': '2026-04-12', 'date_deposited': '2026-04-13',
             'reference': 'REF-9', 'notes': 'Balance carried forward',
         })
@@ -542,8 +573,9 @@ class OpeningTrustDepositTests(TestCase):
     def test_an_uncounted_entry_stays_visible_in_the_history(self):
         file = self._create_file()
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '750', 'date_received': '2026-04-20',
-            'date_deposited': '', 'reference': '', 'notes': '',
+            'amount': '750', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-20',
+            'date_deposited': '', 'reference': 'REF-750', 'notes': '',
         })
         rows = self.client.get(f'/files/{file.pk}/?tab=trust').context['trust_history_rows']
         pending = next(row for row in rows if not row['posted'])
@@ -592,8 +624,9 @@ class OpeningTrustDepositTests(TestCase):
     def test_an_entry_without_a_deposit_date_is_saved_but_not_counted(self):
         file = self._create_file()
         response = self.client.post(f'/files/{file.pk}/trust/deposit/', {
-            'amount': '750', 'date_received': '2026-04-20',
-            'date_deposited': '', 'reference': '', 'notes': '',
+            'amount': '750', 'payer': 'Test Depositor', 'method': 'cheque',
+            'date_received': '2026-04-20',
+            'date_deposited': '', 'reference': 'REF-750', 'notes': '',
         })
         self.assertEqual(response.status_code, 302)
         entry = file.trust_deposits.exclude(is_opening=True).get()
@@ -616,16 +649,23 @@ class TrustPayoutTests(TestCase):
 
     def _payout(self, **data):
         payload = {
+            'payment_type': 'listing_brokerage', 'method': 'cheque',
             'amount': '', 'paid_to': '', 'date_paid': '',
             'reference': '', 'notes': '',
         }
         payload.update(data)
+        if not payload.get('method'):
+            payload['method'] = 'cheque'
+        if payload.get('date_paid') and not payload.get('reference'):
+            payload['reference'] = 'CHQ-7'
         return self.client.post(f'/files/{self.file.pk}/trust/payout/', payload)
 
     def _deposit(self, amount, deposited):
         return self.client.post(f'/files/{self.file.pk}/trust/deposit/', {
             'amount': amount, 'date_received': '2026-05-01',
-            'date_deposited': deposited, 'reference': '', 'notes': '',
+            'payer': 'Test Depositor', 'method': 'cheque',
+            'date_deposited': deposited, 'date_cleared': deposited,
+            'reference': f'DEP-{amount}-{deposited}', 'notes': '',
         })
 
     def test_a_dated_payout_is_a_debit_and_reduces_current_trust(self):
@@ -637,15 +677,15 @@ class TrustPayoutTests(TestCase):
         self.assertEqual(response.status_code, 302)
         payout = self.file.trust_payouts.get()
         self.assertTrue(payout.is_posted)
-        self.assertEqual(payout.entry_type, 'Payout')
+        self.assertEqual(payout.entry_type, 'Listing brokerage')
 
         page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
         self.assertEqual(page.context['trust_current_cents'], to_cents('3500'))
         rows = page.context['trust_rows']
-        debit_row = next(row for row in rows if row['type_label'] == 'Payout')
+        debit_row = next(row for row in rows if row['type_label'] == 'Listing brokerage')
         self.assertEqual(debit_row['debit_cents'], to_cents('1500'))
         self.assertIsNone(debit_row['credit_cents'])
-        self.assertIn('Payout to Pay Agent', debit_row['particulars'])
+        self.assertIn('Deposit to listing brokerage', debit_row['particulars'])
         self.assertEqual(page.context['trust_debit_cents'], to_cents('1500'))
 
     def test_an_undated_payout_is_saved_but_not_counted(self):
@@ -683,8 +723,10 @@ class TrustPayoutTests(TestCase):
         self.assertIsNone(edit_page.context['trust_payout_form'])
 
         self.client.post(f'/files/{self.file.pk}/trust/payout/', {
-            'payout': payout.pk, 'amount': '1', 'paid_to': 'Changed',
-            'date_paid': '2026-05-06', 'reference': '', 'notes': '',
+            'payout': payout.pk, 'payment_type': 'listing_brokerage',
+            'method': 'cheque',
+            'amount': '1', 'paid_to': 'Changed',
+            'date_paid': '2026-05-06', 'reference': 'CHQ-9', 'notes': '',
         })
         payout.refresh_from_db()
         self.assertEqual(payout.amount_cents, to_cents('1500'))
@@ -699,7 +741,9 @@ class TrustPayoutTests(TestCase):
         self.assertIsNotNone(edit_page.context['trust_payout_form'])
 
         self.client.post(f'/files/{self.file.pk}/trust/payout/', {
-            'payout': payout.pk, 'amount': '1750', 'paid_to': 'Pay Agent',
+            'payout': payout.pk, 'payment_type': 'listing_brokerage',
+            'method': 'cheque',
+            'amount': '1750', 'paid_to': 'Pay Agent',
             'date_paid': '', 'reference': '', 'notes': '',
         })
         payout.refresh_from_db()
@@ -713,9 +757,9 @@ class TrustPayoutTests(TestCase):
         self._deposit('5000', '2026-05-02')
         self._payout(amount='1500', paid_to='Pay Agent', date_paid='2026-05-05')
         page = self.client.get('/reports/trust-account/')
-        self.assertContains(page, 'Payout to Pay Agent')
+        self.assertContains(page, 'Deposit to listing brokerage')
         group = next(g for g in page.context['groups'] if g['file'].pk == self.file.pk)
-        debit_row = next(row for row in group['rows'] if row['type_label'] == 'Payout')
+        debit_row = next(row for row in group['rows'] if row['type_label'] == 'Listing brokerage')
         self.assertEqual(debit_row['debit_cents'], to_cents('1500'))
         self.assertEqual(group['balance_cents'], to_cents('3500'))
 

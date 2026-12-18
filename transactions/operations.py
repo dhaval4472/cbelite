@@ -772,6 +772,14 @@ def file_completion_blockers(transaction_file):
     profile = TrustFileProfile.objects.filter(file=transaction_file).first()
     if profile is not None and profile.status == 'on_hold':
         blockers.append('Resolve the trust hold/dispute before completing the file.')
+    if transaction_file.trust_payouts.filter(
+        payment_type='nsf_reversal', reverses_deposit__isnull=False,
+    ).exists():
+        # An NSF reversal is an unresolved financial event even if later funds
+        # happen to make the ledger non-negative.
+        profile_ref = TrustFileProfile.objects.filter(file=transaction_file).first()
+        if profile_ref is None or profile_ref.status != 'open':
+            blockers.append('Resolve the NSF shortfall and any related trust hold before completion.')
     trust_balance = trust_current_balance_cents(transaction_file)
     if trust_balance != 0:
         # Do not print the trust amount in the general file context: agents
@@ -779,6 +787,16 @@ def file_completion_blockers(transaction_file):
         blockers.append(
             'Trust balance must be resolved to zero (returned or disbursed through the '
             'admin-only Trust tab) before completion.'
+        )
+    from transactions.services import commission_payout_summary
+    payout_summary = commission_payout_summary(transaction_file)
+    if (
+        payout_summary.get('applies') and payout_summary.get('started')
+        and payout_summary.get('outside_required_cents', 0)
+        > payout_summary.get('outside_paid_cents', 0)
+    ):
+        blockers.append(
+            'Pay the required outside brokerage share in full before completing the file.'
         )
     preview = payout_push_preview(transaction_file)
     if preview['blockers']:
@@ -808,8 +826,9 @@ def file_completion_blockers(transaction_file):
     ).exists()
     if totals['total_cents'] > 0 and not (has_non_trust or has_trust_transfer):
         blockers.append(
-            'Record the office collection proof: a NonTrustReceipt (e.g. buyer commission to '
-            'chequing) or a posted trust transfer/return to the brokerage before completion.'
+            'Record the office collection proof: commission received into chequing '
+            '(non-trust receipt) or a posted trust transfer/return to the brokerage '
+            'before completion.'
         )
     unresolved_corrections = transaction_file.review_comments.filter(
         is_correction_request=True, is_resolved=False,
@@ -829,13 +848,26 @@ def complete_file(transaction_file, *, actor):
     if blockers:
         raise ValueError(' '.join(blockers))
     now = timezone.now()
+    from transactions.models import TrustFileProfile
     with transaction.atomic():
         transaction_file.completed_at = now
         transaction_file.completed_by = actor
         transaction_file.save(update_fields=['completed_at', 'completed_by', 'updated_at'])
+        profile = TrustFileProfile.objects.filter(file=transaction_file).first()
+        if profile is not None and profile.status != 'closed':
+            previous = profile.status
+            profile.status = 'closed'
+            profile.hold_reason = ''
+            profile.updated_by = actor
+            profile.save(update_fields=['status', 'hold_reason', 'updated_by', 'updated_at'])
+            AuditLog.record(
+                actor, 'Trust file closed', 'TransactionFile', transaction_file.pk,
+                f'{transaction_file.file_number}: trust ledger closed at zero '
+                f'balance on file completion ({previous} -> closed).',
+            )
         AuditLog.record(
             actor, 'File completed', 'TransactionFile', transaction_file.pk,
-            f'{transaction_file.file_number} marked Completed / 100%.',
+            f'{transaction_file.file_number} marked Completed / 100%. Financial editing locked.',
         )
     return transaction_file
 
@@ -847,10 +879,20 @@ def reopen_file_completion(transaction_file, *, actor, reason):
         raise ValueError('Enter a reason for reopening the completed file.')
     if not transaction_file.is_completed:
         raise ValueError('This file is not marked completed.')
+    from transactions.models import TrustFileProfile
     with transaction.atomic():
         transaction_file.completed_at = None
         transaction_file.completed_by = None
         transaction_file.save(update_fields=['completed_at', 'completed_by', 'updated_at'])
+        profile = TrustFileProfile.objects.filter(file=transaction_file).first()
+        if profile is not None and profile.status == 'closed':
+            profile.status = 'open'
+            profile.updated_by = actor
+            profile.save(update_fields=['status', 'updated_by', 'updated_at'])
+            AuditLog.record(
+                actor, 'Trust file reopened', 'TransactionFile', transaction_file.pk,
+                f'{transaction_file.file_number}: trust ledger reopened with completion. Reason: {reason}',
+            )
         AuditLog.record(
             actor, 'File completion reopened', 'TransactionFile', transaction_file.pk,
             f'{transaction_file.file_number}: completion reopened. Reason: {reason}',

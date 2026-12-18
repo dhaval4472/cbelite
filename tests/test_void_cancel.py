@@ -174,7 +174,8 @@ class CancelFileTests(TestCase):
         )
         TrustDeposit.objects.create(
             file=self.file, amount_cents=to_cents('5000'),
-            date_deposited=date(2026, 6, 1), is_opening=True,
+            date_received=date(2026, 5, 29), date_deposited=date(2026, 6, 1),
+            date_cleared=date(2026, 6, 2), is_opening=True,
         )
         self.client.force_login(self.admin)
 
@@ -241,7 +242,8 @@ class CancelFileTests(TestCase):
         self.assertContains(dialog, 'id="return-trust-form"')
         response = self.client.post(f'/files/{self.file.pk}/trust/payout/', {
             'payment_type': 'trust_return', 'amount': '5000',
-            'paid_to': 'Client / Lawyer', 'date_paid': '2026-06-10',
+            'paid_to': 'Client / Lawyer', 'method': 'cheque',
+            'date_paid': '2026-06-10',
             'cheque_date': '2026-06-09', 'reference': 'CHQ-RETURN', 'notes': 'Returned',
         })
         self.assertEqual(response.status_code, 302)

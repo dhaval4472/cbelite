@@ -12,9 +12,9 @@ from company.models import Office, Role
 from contacts.models import Contact, FileContact
 from core.money import from_cents, to_cents
 from transactions.models import (
-    FileAgentAllocation, FileCondition, OutsideBrokeragePayment, TaskTemplate,
-    TaskTemplateItem, TransactionFile, TrustBalancePayment, TrustDeposit,
-    TrustFileProfile, TrustPayout, WorkspaceDocument,
+    FileAgentAllocation, FileCondition, NonTrustReceipt, OutsideBrokeragePayment,
+    TaskTemplate, TaskTemplateItem, TransactionFile, TrustBalancePayment,
+    TrustDeposit, TrustFileProfile, TrustPayout, WorkspaceDocument,
 )
 
 INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
@@ -316,6 +316,62 @@ class TransactionFileForm(forms.ModelForm):
             cleaned['deal_type'] = (
                 self.instance.deal_type if self.instance.pk else 'resale'
             )
+        if cleaned.get('deal_type') == 'shay_homes' and representation == 'buyer':
+            self.add_error(
+                'deal_type',
+                'Shay Homes is only available for Seller or Dual representation.',
+            )
+        # Opening trust dates must be actual, non-future, and not posted into a locked period.
+        from transactions.trust_workflow import (
+            _check_not_future, _check_period_unlocked,
+        )
+        received = cleaned.get('date_cheque_received')
+        deposited = cleaned.get('date_cheque_deposited')
+        for field_name, value, label in (
+            ('date_cheque_received', received, 'Date received'),
+            ('date_cheque_deposited', deposited, 'Deposit date'),
+        ):
+            if value is not None:
+                try:
+                    _check_not_future(value, label)
+                    _check_period_unlocked(value)
+                except ValueError as exc:
+                    self.add_error(field_name, str(exc))
+        if received and deposited and deposited < received:
+            self.add_error(
+                'date_cheque_deposited',
+                'Date deposited cannot be earlier than date received.',
+            )
+        if cleaned.get('deal_type') == 'shay_homes' and representation in {'seller', 'dual'} \
+                and self.instance.pk is None:
+            # Initial deposit is held by the builder; do not treat it as brokerage trust.
+            self.instance.trust_balance_cents = None
+            cleaned['cheque_amount'] = None
+        if self.instance.pk:
+            posted_opening = self.instance.trust_deposits.filter(
+                is_opening=True, date_deposited__isnull=False,
+            ).exclude(amount_cents__isnull=True).exclude(amount_cents=0).exists()
+            if posted_opening:
+                new_amount = (
+                    to_cents(cleaned['cheque_amount'])
+                    if cleaned.get('cheque_amount') is not None else None
+                )
+                if new_amount != self.instance.trust_balance_cents:
+                    self.add_error(
+                        'cheque_amount',
+                        'The posted opening trust deposit is immutable. '
+                        'Use a reviewed correction/reversal entry instead.',
+                    )
+                if received != self.instance.date_cheque_received:
+                    self.add_error(
+                        'date_cheque_received',
+                        'The posted opening trust receipt date cannot be changed.',
+                    )
+                if deposited != self.instance.date_cheque_deposited:
+                    self.add_error(
+                        'date_cheque_deposited',
+                        'The posted opening trust deposit date cannot be changed.',
+                    )
         if representation == 'buyer':
             if agent is None:
                 self.add_error('agent', 'Select the agent assigned to this Buyer file.')
@@ -763,7 +819,7 @@ class TrustDepositForm(forms.ModelForm):
             'amount', 'payer', 'method', 'date_received', 'date_deposited',
             'date_cleared', 'cheque_date', 'reference', 'receipt_no',
             'receipt_sent_offeror_on', 'receipt_sent_offeree_on', 'notes',
-            'scan',
+            'scan', 'migrated',
         ]
         widgets = {
             'payer': forms.TextInput(attrs={'class': INPUT}),
@@ -780,6 +836,7 @@ class TrustDepositForm(forms.ModelForm):
             'receipt_sent_offeree_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
             'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
+            'migrated': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
         }
         labels = {
             'date_received': 'Date received',
@@ -788,6 +845,7 @@ class TrustDepositForm(forms.ModelForm):
             'receipt_sent_offeror_on': 'Receipt copy sent to offeror',
             'receipt_sent_offeree_on': 'Receipt copy sent to offeree',
             'notes': 'Reason / description',
+            'migrated': 'Migrated / Historical Transaction',
         }
 
     def __init__(self, *args, **kwargs):
@@ -817,6 +875,38 @@ class TrustDepositForm(forms.ModelForm):
             self.add_error(
                 'notes', 'Give a reason for the adjustment so the history explains it.',
             )
+        received = cleaned.get('date_received')
+        deposited = cleaned.get('date_deposited')
+        cleared = cleaned.get('date_cleared')
+        cheque_date = cleaned.get('cheque_date')
+        today = timezone.localdate()
+        if received and received > today:
+            self.add_error('date_received', 'Date received cannot be in the future.')
+        if deposited and deposited > today:
+            self.add_error('date_deposited', 'Deposit date cannot be in the future.')
+        if cleared and cleared > today:
+            self.add_error('date_cleared', 'Date cleared cannot be in the future.')
+        if received and deposited and deposited < received:
+            self.add_error('date_deposited', 'Date deposited cannot be earlier than date received.')
+        if cleared and not deposited:
+            self.add_error('date_cleared', 'Enter the deposit date before a clearance date.')
+        if cleared and deposited and cleared < deposited:
+            self.add_error('date_cleared', 'Date cleared cannot be earlier than date deposited.')
+        if cheque_date and received and deposited and cheque_date > received \
+                and deposited < cheque_date:
+            self.add_error(
+                'date_deposited',
+                'A post-dated cheque must remain pending until its cheque date or later.',
+            )
+        if amount is not None and amount > 0 and deposited and not cleaned.get('migrated'):
+            if not (cleaned.get('method') or '').strip():
+                self.add_error('method', 'Choose an approved trust payment method.')
+            if not (cleaned.get('payer') or '').strip():
+                self.add_error('payer', 'Enter the payer for the trust deposit.')
+            if not received:
+                self.add_error('date_received', 'Enter the date the payment was received.')
+            if not (cleaned.get('reference') or '').strip():
+                self.add_error('reference', 'Enter the cheque number or transaction reference.')
         return cleaned
 
     def save(self, commit=True):
@@ -848,7 +938,8 @@ class TrustBalancePaymentForm(forms.ModelForm):
         fields = [
             'amount', 'received_from', 'payer', 'method', 'date_received',
             'date_deposited', 'date_cleared', 'cheque_date', 'reference',
-            'receipt_no', 'notes', 'scan',
+            'receipt_no', 'receipt_sent_offeror_on', 'receipt_sent_offeree_on',
+            'notes', 'scan', 'migrated',
         ]
         widgets = {
             'received_from': forms.TextInput(attrs={'class': INPUT}),
@@ -866,6 +957,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'receipt_sent_offeree_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
             'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
+            'migrated': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
         }
         labels = {
             'date_received': 'Date received',
@@ -874,6 +966,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'receipt_sent_offeror_on': 'Receipt copy sent to offeror',
             'receipt_sent_offeree_on': 'Receipt copy sent to offeree',
             'notes': 'Reason / description',
+            'migrated': 'Migrated / Historical Transaction',
         }
 
     def __init__(self, *args, **kwargs):
@@ -903,6 +996,38 @@ class TrustBalancePaymentForm(forms.ModelForm):
             self.add_error(
                 'notes', 'Give a reason for the adjustment so the history explains it.',
             )
+        received = cleaned.get('date_received')
+        deposited = cleaned.get('date_deposited')
+        cleared = cleaned.get('date_cleared')
+        cheque_date = cleaned.get('cheque_date')
+        today = timezone.localdate()
+        if received and received > today:
+            self.add_error('date_received', 'Date received cannot be in the future.')
+        if deposited and deposited > today:
+            self.add_error('date_deposited', 'Deposit date cannot be in the future.')
+        if cleared and cleared > today:
+            self.add_error('date_cleared', 'Date cleared cannot be in the future.')
+        if received and deposited and deposited < received:
+            self.add_error('date_deposited', 'Date deposited cannot be earlier than date received.')
+        if cleared and not deposited:
+            self.add_error('date_cleared', 'Enter the deposit date before a clearance date.')
+        if cleared and deposited and cleared < deposited:
+            self.add_error('date_cleared', 'Date cleared cannot be earlier than date deposited.')
+        if cheque_date and received and deposited and cheque_date > received \
+                and deposited < cheque_date:
+            self.add_error(
+                'date_deposited',
+                'A post-dated cheque must remain pending until its cheque date or later.',
+            )
+        if amount is not None and amount > 0 and deposited and not cleaned.get('migrated'):
+            if not (cleaned.get('method') or '').strip():
+                self.add_error('method', 'Choose an approved trust payment method.')
+            if not (cleaned.get('payer') or cleaned.get('received_from') or '').strip():
+                self.add_error('payer', 'Enter the payer or received-from name.')
+            if not received:
+                self.add_error('date_received', 'Enter the date the payment was received.')
+            if not (cleaned.get('reference') or '').strip():
+                self.add_error('reference', 'Enter the cheque number or transaction reference.')
         return cleaned
 
     def save(self, commit=True):
@@ -934,7 +1059,7 @@ class TrustPayoutForm(forms.ModelForm):
         model = TrustPayout
         fields = [
             'amount', 'paid_to', 'method', 'date_paid', 'cheque_date',
-            'date_cleared', 'reference', 'notes', 'scan',
+            'date_cleared', 'reference', 'notes', 'scan', 'migrated',
         ]
         widgets = {
             'paid_to': forms.TextInput(attrs={'class': INPUT}),
@@ -945,11 +1070,13 @@ class TrustPayoutForm(forms.ModelForm):
             'reference': forms.TextInput(attrs={'class': INPUT}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
             'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
+            'migrated': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
         }
         labels = {
             'date_paid': 'Date paid',
             'cheque_date': 'Cheque date',
             'notes': 'Reason / description',
+            'migrated': 'Migrated / Historical Transaction',
         }
 
     def __init__(self, *args, **kwargs):
@@ -975,6 +1102,20 @@ class TrustPayoutForm(forms.ModelForm):
                 'The payout amount must be greater than zero. Record a negative '
                 'amount as an adjustment instead.',
             )
+        date_paid = cleaned.get('date_paid')
+        date_cleared = cleaned.get('date_cleared')
+        today = timezone.localdate()
+        if date_paid and date_paid > today:
+            self.add_error('date_paid', 'Payment issue date cannot be in the future.')
+        if date_cleared and date_cleared > today:
+            self.add_error('date_cleared', 'Date cleared cannot be in the future.')
+        if date_paid and date_cleared and date_cleared < date_paid:
+            self.add_error('date_cleared', 'Date cleared cannot be earlier than the payment issue date.')
+        if date_paid and not cleaned.get('migrated'):
+            if not (cleaned.get('method') or '').strip():
+                self.add_error('method', 'Choose an approved payment method.')
+            if not (cleaned.get('reference') or '').strip():
+                self.add_error('reference', 'Enter the cheque or electronic transfer reference.')
         return cleaned
 
     def save(self, commit=True):
@@ -1256,7 +1397,10 @@ class TrustFileProfileForm(forms.ModelForm):
         fields = [
             'side', 'deal_type', 'status', 'condition_status',
             'acceptance_date', 'buyer_lawyer', 'seller_lawyer',
-            'other_brokerage', 'initial_deposit_held_by_builder', 'hold_reason',
+            'other_brokerage', 'initial_deposit_held_by_builder',
+            'builder_deposit_reference', 'hold_reason',
+            'collapse_date', 'collapse_reason', 'collapse_confirmed',
+            'collapse_document',
         ]
         widgets = {
             'side': forms.Select(attrs={'class': SELECT}),
@@ -1267,8 +1411,141 @@ class TrustFileProfileForm(forms.ModelForm):
             'buyer_lawyer': forms.TextInput(attrs={'class': INPUT}),
             'seller_lawyer': forms.TextInput(attrs={'class': INPUT}),
             'other_brokerage': forms.TextInput(attrs={'class': INPUT}),
+            'builder_deposit_reference': forms.TextInput(attrs={'class': INPUT}),
             'hold_reason': forms.TextInput(attrs={'class': INPUT}),
+            'collapse_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'collapse_reason': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+            'collapse_confirmed': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'collapse_document': forms.ClearableFileInput(
+                attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'},
+            ),
         }
+        labels = {
+            'builder_deposit_reference': 'Builder-held deposit details / reference',
+            'collapse_date': 'Cancellation / collapse date',
+            'collapse_reason': 'Collapse reason',
+            'collapse_confirmed': 'Confirmed conditions were not satisfied',
+            'collapse_document': 'Condition-not-satisfied form or confirmation email',
+        }
+
+    def clean_collapse_document(self):
+        return clean_trust_scan(self.cleaned_data.get('collapse_document'))
+
+    def clean(self):
+        cleaned = super().clean()
+        side = cleaned.get('side')
+        deal_type = cleaned.get('deal_type')
+        status = cleaned.get('status')
+        hold_reason = (cleaned.get('hold_reason') or '').strip()
+        if deal_type == 'shay_homes' and side == 'buyer':
+            self.add_error(
+                'deal_type',
+                'Shay Homes is only available for Seller or Dual representation.',
+            )
+        if deal_type == 'shay_homes' and side in {'seller', 'dual'}:
+            cleaned['initial_deposit_held_by_builder'] = True
+        if status == 'closed' and self.instance.pk and self.instance.file_id:
+            from transactions.services import trust_current_balance_cents
+            from transactions.trust_workflow import trust_close_balance_message
+            balance = trust_current_balance_cents(self.instance.file)
+            if balance != 0:
+                self.add_error('status', trust_close_balance_message(balance))
+        if status == 'on_hold' and not hold_reason:
+            self.add_error('hold_reason', 'A reason is required to place a trust file on hold.')
+        if (
+            self.instance.pk and self.instance.status == 'on_hold'
+            and status == 'open' and not hold_reason
+        ):
+            self.add_error('hold_reason', 'A reason is required to release a trust hold.')
+        if cleaned.get('condition_status') == 'collapsed':
+            collapse_date = cleaned.get('collapse_date')
+            today = timezone.localdate()
+            if collapse_date is None:
+                self.add_error('collapse_date', 'Enter the cancellation or collapse date.')
+            elif collapse_date > today:
+                self.add_error('collapse_date', 'The collapse date cannot be in the future.')
+            if not (cleaned.get('collapse_reason') or '').strip():
+                self.add_error('collapse_reason', 'Enter the reason the conditions were not satisfied.')
+            if not cleaned.get('collapse_confirmed'):
+                self.add_error(
+                    'collapse_confirmed',
+                    'Confirm that the conditions were not satisfied.',
+                )
+            has_document = bool(cleaned.get('collapse_document')) or bool(
+                self.instance.pk and self.instance.collapse_document
+            )
+            if not has_document:
+                self.add_error(
+                    'collapse_document',
+                    'Upload the condition-not-satisfied form or supporting confirmation email.',
+                )
+        return cleaned
+
+
+class NonTrustReceiptForm(forms.ModelForm):
+    """Commission received directly into brokerage chequing (never trust)."""
+
+    amount = forms.DecimalField(
+        label='Amount', max_digits=14, decimal_places=2, required=True, min_value=Decimal('0.01'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
+    )
+
+    class Meta:
+        model = NonTrustReceipt
+        fields = [
+            'source', 'amount', 'received_on', 'payer', 'payment_method',
+            'reference', 'notes', 'scan',
+        ]
+        widgets = {
+            'source': forms.Select(attrs={'class': SELECT}),
+            'received_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'payer': forms.TextInput(attrs={'class': INPUT}),
+            'payment_method': forms.Select(attrs={'class': SELECT}),
+            'reference': forms.TextInput(attrs={'class': INPUT}),
+            'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+            'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
+        }
+        labels = {
+            'source': 'Receipt type',
+            'received_on': 'Received date',
+            'payer': 'Payer',
+            'payment_method': 'Payment method',
+            'reference': 'Cheque / transfer reference',
+            'scan': 'Supporting attachment',
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['source'].choices = [
+            ('buyer_commission', 'Commission received into chequing'),
+            ('other', 'Other non-trust receipt'),
+        ]
+        self.fields['payment_method'].choices = [
+            ('', 'Select method'),
+            ('cheque', 'Cheque'),
+            ('e_transfer', 'E-transfer'),
+            ('direct_deposit', 'Direct deposit'),
+            ('wire_transfer', 'Wire transfer'),
+        ]
+
+    def clean_scan(self):
+        return clean_trust_scan(self.cleaned_data.get('scan'))
+
+    def clean_received_on(self):
+        value = self.cleaned_data.get('received_on')
+        if value and value > timezone.localdate():
+            raise ValidationError('Received date cannot be in the future.')
+        return value
+
+    def clean(self):
+        cleaned = super().clean()
+        if not (cleaned.get('payer') or '').strip():
+            self.add_error('payer', 'Enter the payer for the commission received.')
+        if not (cleaned.get('payment_method') or '').strip():
+            self.add_error('payment_method', 'Choose the payment method or confirmation type.')
+        if not (cleaned.get('reference') or '').strip():
+            self.add_error('reference', 'Enter the cheque or transfer reference.')
+        return cleaned
 
 
 class FileConditionForm(forms.ModelForm):

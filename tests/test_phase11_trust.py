@@ -73,7 +73,7 @@ class TrustAcceptanceTests(TestCase):
             actor=self.admin, **extra,
         )
 
-    def _payout(self, payment_type='seller_lawyer', amount='1000', paid_to='Payee',
+    def _payout(self, payment_type='listing_brokerage', amount='1000', paid_to='Payee',
                 date_paid=None, reference='CHQ-1', **extra):
         return post_trust_payout(
             self.file, payment_type=payment_type,
@@ -111,13 +111,13 @@ class TrustAcceptanceTests(TestCase):
         # blocks because the deposit is not marked cleared.
         self.assertEqual(trust_current_balance_cents(self.file), to_cents('10000'))
         with self.assertRaisesRegex(ValueError, 'cleared available funds'):
-            self._payout('seller_lawyer', '1000')
+            self._payout('listing_brokerage', '1000')
         self.assertEqual(TrustPayout.objects.count(), 0)
         mark_deposit_cleared(
             TrustDeposit.objects.get(), self.base + timedelta(days=2), actor=self.admin,
         )
         self.assertEqual(cleared_available_cents(self.file), to_cents('10000'))
-        self._payout('seller_lawyer', '1000')
+        self._payout('listing_brokerage', '1000')
         self.assertEqual(TrustPayout.objects.count(), 1)
 
     def test_brokerage_transfer_blocked_before_required_outside_brokerage_paid(self):
@@ -205,7 +205,7 @@ class TrustAcceptanceTests(TestCase):
 
     def test_nsf_after_payout_records_reversal_urgent_shortfall_once(self):
         deposit = self._deposit('10000', cleared=self.base + timedelta(days=2))
-        self._payout('seller_lawyer', '9000', paid_to='Seller Lawyer',
+        self._payout('listing_brokerage', '9000', paid_to='Seller Lawyer',
                      date_paid=self.base + timedelta(days=5))
         reversal, already = reverse_deposit_nsf(
             deposit, reversal_date=self.base + timedelta(days=8),
@@ -233,7 +233,7 @@ class TrustAcceptanceTests(TestCase):
 
     def test_backdated_entry_creating_historical_negative_balance_is_blocked(self):
         self._deposit('10000', cleared=self.base + timedelta(days=2))
-        self._payout('seller_lawyer', '8000', paid_to='Payee',
+        self._payout('listing_brokerage', '8000', paid_to='Payee',
                      date_paid=self.base + timedelta(days=10))
         # Add later cleared funds so current total is enough, while a backdated
         # payout before the earlier payout would make the historical position negative.
@@ -243,13 +243,13 @@ class TrustAcceptanceTests(TestCase):
             cleared=self.base + timedelta(days=12), payer='Later Depositor',
         )
         with self.assertRaisesRegex(ValueError, 'negative'):
-            self._payout('seller_lawyer', '5000', paid_to='Backdated Payee',
+            self._payout('listing_brokerage', '5000', paid_to='Backdated Payee',
                          date_paid=self.base + timedelta(days=5), reference='CHQ-BACK')
         self.assertEqual(self.file.trust_payouts.count(), 1)
 
     def test_reversal_is_immutable_and_cannot_post_twice(self):
         deposit = self._deposit('5000', cleared=self.base + timedelta(days=2))
-        payout = self._payout('seller_lawyer', '1000', paid_to='Payee')
+        payout = self._payout('listing_brokerage', '1000', paid_to='Payee')
         reversal_payout, first = reverse_deposit_nsf(
             deposit, reversal_date=self.base + timedelta(days=6),
             actor=self.admin, reason='Returned',
@@ -303,7 +303,7 @@ class TrustAcceptanceTests(TestCase):
             )
         with self.assertRaisesRegex(PermissionError, 'authorized office administrator'):
             post_trust_payout(
-                self.file, payment_type='seller_lawyer', amount_cents=100,
+                self.file, payment_type='listing_brokerage', amount_cents=100,
                 date_paid=self.base, paid_to='X', reference='1',
                 actor=self.agent.user,
             )
@@ -373,12 +373,12 @@ class TrustReportTests(TestCase):
             reference='R-2', actor=self.admin,
         )
         self.p1 = post_trust_payout(
-            self.file, payment_type='seller_lawyer', amount_cents=to_cents('1000'),
+            self.file, payment_type='listing_brokerage', amount_cents=to_cents('1000'),
             date_paid=date(2026, 6, 4), paid_to='Lawyer A', method='cheque',
             reference='CHQ-0001', date_cleared=date(2026, 6, 5), actor=self.admin,
         )
         self.p2 = post_trust_payout(
-            self.file, payment_type='seller_lawyer', amount_cents=to_cents('500'),
+            self.file, payment_type='listing_brokerage', amount_cents=to_cents('500'),
             date_paid=date(2026, 6, 6), paid_to='Lawyer B', method='cheque',
             reference='CHQ-0003', date_cleared=None, actor=self.admin,
         )
@@ -537,7 +537,9 @@ class TrustReportTests(TestCase):
         self.assertRedirects(response, f'/files/{self.file.pk}/?tab=trust')
         profile.refresh_from_db()
         self.assertEqual(profile.status, 'on_hold')
-        admin_client.post(f'/files/{self.file.pk}/trust/hold/', {'action': 'open'})
+        admin_client.post(f'/files/{self.file.pk}/trust/hold/', {
+            'action': 'open', 'reason': 'Dispute resolved with written instructions',
+        })
         profile.refresh_from_db()
         self.assertEqual(profile.status, 'open')
         # Clear deposit endpoint is admin-only and does not alter amount.

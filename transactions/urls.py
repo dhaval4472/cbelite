@@ -91,8 +91,44 @@ urlpatterns = [
         views.trust_deposit_reverse, name='trust_deposit_reverse',
     ),
     path(
+        '<int:pk>/trust/balance/<int:payment_pk>/clear/',
+        views.trust_balance_clear, name='trust_balance_clear',
+    ),
+    path(
+        '<int:pk>/trust/payout/<int:payout_pk>/clear/',
+        views.trust_payout_clear, name='trust_payout_clear',
+    ),
+    path(
         '<int:pk>/trust/payout/<int:payout_pk>/reverse/',
         views.trust_payout_reverse, name='trust_payout_reverse',
+    ),
+    path(
+        '<int:pk>/trust/commission-receipt/',
+        views.trust_non_trust_receipt_save, name='trust_non_trust_receipt_save',
+    ),
+    path(
+        '<int:pk>/trust/receipt/<str:kind>/<int:entry_pk>/',
+        views.trust_receipt, name='trust_receipt',
+    ),
+    path(
+        '<int:pk>/trust/receipt/<str:kind>/<int:entry_pk>/pdf/',
+        views.trust_receipt_pdf, name='trust_receipt_pdf',
+    ),
+    path(
+        '<int:pk>/trust/receipt/<str:kind>/<int:entry_pk>/copy/',
+        views.trust_receipt_copy, name='trust_receipt_copy',
+    ),
+    path(
+        '<int:pk>/trust/attachment/<str:kind>/<int:entry_pk>/',
+        views.trust_attachment_download, name='trust_attachment_download',
+    ),
+    path(
+        '<int:pk>/financial-summary/',
+        views.file_financial_summary, name='file_financial_summary',
+    ),
+    path(
+        '<int:pk>/trust-summary/',
+        views.file_financial_summary, name='trust_summary',
     ),
     path('<int:pk>/workspace/template/', views.workspace_apply_template, name='workspace_apply_template'),
     path('<int:pk>/workspace/tasks/add/', views.workspace_task_add, name='workspace_task_add'),

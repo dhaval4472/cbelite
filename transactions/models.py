@@ -1,10 +1,70 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.utils import timezone
 
 from agents.models import AgentProfile
 from core.storage import private_document_storage
+
+
+class PostedFinancialRecordMixin:
+    """Protect posted financial history from edits or deletion.
+
+    Only permitted non-financial metadata may be added after posting (for
+    example a bank clearance date, a receipt-copy date or an attachment).
+    Corrections must be posted as new audited reversal/credit entries.
+    """
+
+    immutable_financial_fields = ()
+    allow_scan_update = True
+
+    def _stored_record(self):
+        if not self.pk:
+            return None
+        return type(self).objects.filter(pk=self.pk).first()
+
+    def save(self, *args, **kwargs):
+        previous = self._stored_record()
+        if previous is not None and getattr(previous, 'is_posted', False):
+            changed = []
+            for field_name in self.immutable_financial_fields:
+                old = getattr(previous, field_name)
+                new = getattr(self, field_name)
+                if hasattr(old, 'name'):
+                    old = old.name if old else ''
+                if hasattr(new, 'name'):
+                    new = new.name if new else ''
+                if old != new:
+                    changed.append(field_name)
+            if changed:
+                raise ValidationError(
+                    'Posted financial entries are immutable and cannot be edited. '
+                    'Post an audited reversal or credit entry instead.'
+                )
+            # Clearance/receipt-delivery evidence may be added once, never rewritten.
+            for date_field in (
+                'date_cleared', 'receipt_sent_offeror_on', 'receipt_sent_offeree_on',
+            ):
+                if hasattr(previous, date_field):
+                    old = getattr(previous, date_field)
+                    new = getattr(self, date_field)
+                    if old is not None and new != old:
+                        raise ValidationError(
+                            'Posted financial dates cannot be rewritten. '
+                            'Post a correction or reversal instead.'
+                        )
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        previous = self._stored_record()
+        if previous is not None and getattr(previous, 'is_posted', True):
+            raise ValidationError(
+                'Posted financial history cannot be deleted. '
+                'Post a documented reversal/correction instead.'
+            )
+        return super().delete(*args, **kwargs)
 
 
 class TransactionFile(models.Model):
@@ -294,6 +354,16 @@ class TransactionFile(models.Model):
         self._normalize_side_agents()
         super().save(*args, **kwargs)
 
+    def delete(self, *args, **kwargs):
+        """Never cascade-delete posted trust or financial history."""
+        if self.trust_deposits.exists() or self.trust_balance_payments.exists() \
+                or self.trust_payouts.exists() or self.non_trust_receipts.exists() \
+                or self.agent_payouts.exists():
+            raise ValidationError(
+                'This file has posted financial or trust history and cannot be deleted.'
+            )
+        return super().delete(*args, **kwargs)
+
     def clean(self):
         super().clean()
         if self.representation == 'buyer' and self.pk is None:
@@ -431,7 +501,7 @@ class FileReviewComment(models.Model):
         return 'Brokerage office'
 
 
-class TrustDeposit(models.Model):
+class TrustDeposit(PostedFinancialRecordMixin, models.Model):
     """One trust entry for a file: a cheque received, or an adjustment.
 
     An entry may be recorded before it is deposited. It counts towards the
@@ -463,6 +533,9 @@ class TrustDeposit(models.Model):
     METHOD_CHOICES = [
         ('cheque', 'Cheque'),
         ('e_transfer', 'E-transfer'),
+        ('wire_transfer', 'Wire transfer'),
+        ('money_order', 'Money order'),
+        ('eft', 'Electronic funds transfer'),
         ('other', 'Other approved method'),
     ]
     payer = models.CharField(max_length=150, blank=True)
@@ -485,6 +558,12 @@ class TrustDeposit(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    immutable_financial_fields = (
+        'file_id', 'amount_cents', 'date_received', 'date_deposited', 'cheque_date',
+        'deposited', 'reference', 'is_opening', 'legacy_imported', 'payer', 'method',
+        'migrated', 'reverses_payout_id', 'created_by_id', 'receipt_no', 'notes',
+    )
 
     class Meta:
         ordering = ['date_received', 'pk']
@@ -531,7 +610,7 @@ class TrustDeposit(models.Model):
         return bool(self.cheque_date and self.date_received and self.cheque_date > self.date_received)
 
 
-class TrustBalancePayment(models.Model):
+class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
     """An additional amount received (for example from a lawyer) for a file.
 
     Separate from the initial trust deposit and never calculated automatically:
@@ -556,6 +635,8 @@ class TrustBalancePayment(models.Model):
     method = models.CharField(max_length=20, choices=TrustDeposit.METHOD_CHOICES, default='cheque', blank=True)
     date_cleared = models.DateField(null=True, blank=True)
     receipt_no = models.BigIntegerField(null=True, blank=True, unique=True)
+    receipt_sent_offeror_on = models.DateField(null=True, blank=True)
+    receipt_sent_offeree_on = models.DateField(null=True, blank=True)
     scan = models.FileField(
         storage=private_document_storage, upload_to='trust/scans/', blank=True,
     )
@@ -570,6 +651,12 @@ class TrustBalancePayment(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    immutable_financial_fields = (
+        'file_id', 'amount_cents', 'received_from', 'date_received', 'date_deposited',
+        'cheque_date', 'deposited', 'reference', 'payer', 'method', 'migrated',
+        'reverses_payout_id', 'created_by_id', 'receipt_no', 'notes',
+    )
 
     class Meta:
         ordering = ['date_received', 'pk']
@@ -601,7 +688,7 @@ class TrustBalancePayment(models.Model):
         return 'Cleared' if self.is_cleared else 'Deposited'
 
 
-class TrustPayout(models.Model):
+class TrustPayout(PostedFinancialRecordMixin, models.Model):
     """A payment made out of the file's trust money.
 
     The amount is the actual amount paid and is always entered by an
@@ -629,6 +716,9 @@ class TrustPayout(models.Model):
         ('cheque', 'Cheque'),
         ('e_transfer', 'E-transfer'),
         ('direct_transfer', 'Direct transfer'),
+        ('wire_transfer', 'Wire transfer'),
+        ('money_order', 'Money order'),
+        ('eft', 'Electronic funds transfer'),
         ('other', 'Other approved method'),
     ]
     SIDE_CHOICES = [('buyer', 'Buyer side'), ('seller', 'Seller side')]
@@ -660,12 +750,23 @@ class TrustPayout(models.Model):
         'TrustBalancePayment', null=True, blank=True, on_delete=models.PROTECT,
         related_name='reversal_payout',
     )
+    refund_of_deposit = models.ForeignKey(
+        TrustDeposit, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='refund_payouts',
+        help_text='Original deposit associated with an authorized refund.',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+', verbose_name='Recorded by',
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    immutable_financial_fields = (
+        'file_id', 'payment_type', 'side', 'amount_cents', 'paid_to', 'date_paid',
+        'cheque_date', 'reference', 'notes', 'method', 'migrated', 'reverses_deposit_id',
+        'reverses_balance_payment_id', 'refund_of_deposit_id', 'created_by_id',
+    )
 
     class Meta:
         ordering = ['date_paid', 'pk']
@@ -713,7 +814,7 @@ class TrustPayout(models.Model):
         }.get(self.payment_type, 'Payout')
 
 
-class NonTrustReceipt(models.Model):
+class NonTrustReceipt(PostedFinancialRecordMixin, models.Model):
     """Money received outside trust (for example buyer-side commission to chequing).
 
     This record is deliberately not part of the trust ledger and never changes
@@ -730,13 +831,24 @@ class NonTrustReceipt(models.Model):
     source = models.CharField(max_length=30, choices=SOURCE_CHOICES, default='buyer_commission')
     amount_cents = models.BigIntegerField()
     received_on = models.DateField()
+    payer = models.CharField(max_length=150, blank=True)
+    payment_method = models.CharField(max_length=30, blank=True)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
+    scan = models.FileField(
+        storage=private_document_storage, upload_to='trust/non-trust-receipts/', blank=True,
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
     )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    immutable_financial_fields = (
+        'file_id', 'source', 'amount_cents', 'received_on', 'payer', 'payment_method',
+        'reference', 'notes', 'scan', 'created_by_id',
+    )
+    is_posted = True
 
     class Meta:
         ordering = ['-received_on', '-pk']
@@ -1092,7 +1204,17 @@ class TrustFileProfile(models.Model):
         default=False,
         help_text='Shay Homes seller/dual initial deposit held by builder; not money in our trust ledger.',
     )
+    builder_deposit_reference = models.CharField(
+        'Builder-held deposit reference / details', max_length=200, blank=True,
+    )
     hold_reason = models.CharField(max_length=300, blank=True)
+    # Collapsed / conditions-not-satisfied evidence required for refund review.
+    collapse_date = models.DateField(null=True, blank=True)
+    collapse_reason = models.TextField(blank=True)
+    collapse_confirmed = models.BooleanField(default=False)
+    collapse_document = models.FileField(
+        storage=private_document_storage, upload_to='trust/collapse/', blank=True,
+    )
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
@@ -1116,10 +1238,60 @@ class BusinessHoliday(models.Model):
         return f'{self.date} {self.name}'.strip()
 
 
-class TrustPeriodLock(models.Model):
-    """Month-end trust period lock; unlocking requires an authorized reason."""
+class TrustReceiptCounter(models.Model):
+    """Singleton counter for concurrency-safe unique trust receipt numbers."""
 
-    month_end = models.DateField(unique=True)
+    last_number = models.BigIntegerField(default=0)
+
+    def __str__(self):
+        return f'Trust receipt counter {self.last_number}'
+
+
+class TrustMigrationReview(models.Model):
+    """Administrator review of historical cut-over trust balances."""
+
+    cutover_date = models.DateField()
+    portal_trust_balance_cents = models.BigIntegerField(default=0)
+    quickbooks_trust_balance_cents = models.BigIntegerField(default=0)
+    unresolved_issues = models.TextField(blank=True)
+    notes = models.TextField(blank=True)
+    approved = models.BooleanField(default=False)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-cutover_date', '-pk']
+
+    @property
+    def difference_cents(self):
+        return self.portal_trust_balance_cents - self.quickbooks_trust_balance_cents
+
+    @property
+    def approved_status(self):
+        if self.approved:
+            return 'Approved'
+        if self.unresolved_issues.strip() or self.difference_cents != 0:
+            return 'Not approved — unresolved issues'
+        return 'Pending approval'
+
+
+class TrustPeriodLock(models.Model):
+    """Month-end trust period lock; unlocking requires an authorized reason.
+
+    Rows are kept as lock/unlock history: relocking a previously unlocked month
+    creates a new row while preserving the earlier unlock reason and dates.
+    """
+
+    month_end = models.DateField()
     locked_at = models.DateTimeField(default=timezone.now)
     locked_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -1158,6 +1330,38 @@ class QuickBooksReconciliation(models.Model):
 
     class Meta:
         ordering = ['-month_end']
+
+    @property
+    def difference_cents(self):
+        if self.trust_account_balance_cents is None or self.trial_balance_cents is None:
+            return None
+        return self.trial_balance_cents - self.trust_account_balance_cents
+
+
+class QuickBooksReconciliationHistory(models.Model):
+    """Preserved previous reconciliation record/document when replaced."""
+
+    month_end = models.DateField()
+    trust_account_balance_cents = models.BigIntegerField(null=True, blank=True)
+    trial_balance_cents = models.BigIntegerField(null=True, blank=True)
+    uploaded_file = models.FileField(
+        storage=private_document_storage, upload_to='trust/reconciliations/history/',
+        blank=True,
+    )
+    notes = models.TextField(blank=True)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    replaced_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    original_record_id = models.BigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
 
     @property
     def difference_cents(self):
@@ -1313,7 +1517,45 @@ class SplitWaiver(models.Model):
         return f'{self.file.file_number} · {self.side} · {self.agent.full_name} waiver'
 
 
-class AgentPayout(models.Model):
+class CommissionCalculationSnapshot(models.Model):
+    """Append-only version of an approved billing calculation pushed into trust.
+
+    Recalculations add a new version; previous versions are never rewritten.
+    """
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.PROTECT,
+        related_name='commission_snapshots',
+    )
+    version = models.PositiveIntegerField(default=1)
+    file_number = models.CharField(max_length=20)
+    gross_commission_cents = models.BigIntegerField(default=0)
+    gst_cents = models.BigIntegerField(default=0)
+    total_commission_cents = models.BigIntegerField(default=0)
+    outside_brokerage_cents = models.BigIntegerField(default=0)
+    brokerage_entitlement_cents = models.BigIntegerField(default=0)
+    agent_allocations = models.JSONField(default=list, blank=True)
+    calculated_at = models.DateTimeField(default=timezone.now)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['file_id', 'version', 'pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['file', 'version'],
+                name='unique_commission_snapshot_version_per_file',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.file_number} commission snapshot v{self.version}'
+
+
+class AgentPayout(PostedFinancialRecordMixin, models.Model):
     """Immutable office-confirmed agent payout / adjustment record.
 
     This records money sent to an agent from the brokerage's operating account,
@@ -1358,8 +1600,34 @@ class AgentPayout(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
+    immutable_financial_fields = (
+        'file_id', 'agent_id', 'kind', 'side', 'gross_commission_cents', 'gst_cents',
+        'total_commission_cents', 'office_split_cents', 'other_deductions_cents',
+        'net_payout_cents', 'payout_date', 'payment_method', 'reference', 'notes',
+        'adjusts_id', 'idempotency_key', 'created_by_id',
+    )
+    is_posted = True
+
     class Meta:
         ordering = ['-payout_date', '-pk']
 
     def __str__(self):
         return f'{self.file.file_number} · {self.agent.full_name} · {self.get_kind_display()}'
+
+
+@receiver(pre_delete, sender=TrustDeposit)
+@receiver(pre_delete, sender=TrustBalancePayment)
+@receiver(pre_delete, sender=TrustPayout)
+def _protect_posted_trust_rows_from_cascade(sender, instance, **kwargs):
+    if instance.is_posted:
+        raise ValidationError(
+            'Posted trust records cannot be deleted or cascade-deleted.'
+        )
+
+
+@receiver(pre_delete, sender=NonTrustReceipt)
+@receiver(pre_delete, sender=AgentPayout)
+def _protect_posted_financial_rows_from_cascade(sender, instance, **kwargs):
+    raise ValidationError(
+        'Posted financial records cannot be deleted or cascade-deleted.'
+    )

@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.conf import settings
 from django.db import models
 
@@ -121,9 +123,21 @@ class BusinessConfig(models.Model):
     trust_reviewed_workflow_enabled = models.BooleanField(
         default=False,
         help_text=(
-            'Enables the draft expanded trust enforcement (cleared-funds payout gate etc.) '
-            'only after brokerage/accountant/lawyer review. Off by default.'
+            'Professional-review acknowledgement flag for the expanded trust module. '
+            'Core trust safety controls (cleared funds, holds, locks, future dates, '
+            'posted-history protection) are always enforced regardless of this flag.'
         ),
+    )
+    buyer_trust_deposit_start_date = models.DateField(
+        null=True, blank=True,
+        help_text=(
+            'Approved activation date for buyer trust deposits (for example 2027-01-01). '
+            'Leave blank when buyer trust deposits are not yet activated.'
+        ),
+    )
+    trust_stale_days = models.PositiveIntegerField(
+        default=90,
+        help_text='Default inactivity days for the stale trust balances report.',
     )
     cap_trigger_mode = models.CharField(
         max_length=30,
