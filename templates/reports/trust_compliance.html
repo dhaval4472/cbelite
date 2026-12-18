@@ -9,6 +9,12 @@
 </header>
 
 <div class="notice notice-warn mb-5" role="note"><span class="material-symbols-outlined text-[18px] mt-0.5">gavel</span><div><p class="font-semibold">Accountant / lawyer review required before live trust-money use.</p><p class="mt-1 text-xs">Deposit deadlines, permitted payout purposes, refund authority, NSF handling and reconciliation/cut-over rules must be confirmed by the brokerage's accountant or lawyer. The portal records entries; it does not move money or issue cheques.</p></div></div>
+{% if holiday_warnings %}
+<div class="notice notice-warn mb-5" role="alert" aria-label="Business holiday calendar warning">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">event_busy</span>
+  <div>{% for warning in holiday_warnings %}<p class="text-xs {% if not forloop.first %}mt-1{% endif %}">{{ warning }}</p>{% endfor %}</div>
+</div>
+{% endif %}
 
 <section class="card mb-5">
   <div class="card-body">
@@ -59,11 +65,11 @@
 </div>
 
 <section class="card overflow-hidden mb-5" aria-label="Period locks">
-  <div class="card-head"><div><h2 class="section-title">Period locks</h2><p class="section-hint">Locking a month blocks posting in that month. Unlocking requires an authorized user and a reason.</p></div></div>
+  <div class="card-head"><div><h2 class="section-title">Period locks &amp; month-end status</h2><p class="section-hint">A month can be locked only after it has ended and a complete, balanced QuickBooks reconciliation matches the automatically calculated portal trial balance. Unlocking requires an authorized user and a reason; the period then requires renewed reconciliation before locking again.</p></div></div>
   <div class="card-body grid md:grid-cols-2 gap-5">
     <form method="post" action="{% url 'trust_period_lock_update' %}" class="space-y-2">
       {% csrf_token %}<input type="hidden" name="action" value="lock">
-      <label class="field-label" for="lock-month">Lock month</label><input type="month" id="lock-month" name="month" class="h-10 px-3 rounded-md border border-line-strong text-sm" required>
+      <label class="field-label" for="lock-month">Lock month (requires balanced reconciliation)</label><input type="month" id="lock-month" name="month" class="h-10 px-3 rounded-md border border-line-strong text-sm" required>
       <button type="submit" class="btn btn-secondary btn-sm">Lock month</button>
     </form>
     <form method="post" action="{% url 'trust_period_lock_update' %}" class="space-y-2">
@@ -73,24 +79,62 @@
       <button type="submit" class="btn btn-secondary btn-sm text-amber-700">Unlock month</button>
     </form>
   </div>
-  {% if period_locks %}<div class="card-body pt-0"><ul class="text-xs space-y-1">{% for lock in period_locks %}<li><span class="num font-semibold">{{ lock.month_end|date:'M Y' }}</span> — {% if lock.is_locked %}Locked {{ lock.locked_at|date:'M j, Y' }}{% else %}Unlocked {{ lock.unlocked_at|date:'M j, Y' }} ({{ lock.unlock_reason }}){% endif %}</li>{% endfor %}</ul></div>{% endif %}
+  {% if month_end_statuses %}
+  <div class="overflow-x-auto border-t border-line">
+    <table class="data-table min-w-[980px]" aria-label="Accounting month-end statuses">
+      <thead><tr><th>Accounting month</th><th class="cell-amount">Calculated portal balance</th><th class="cell-amount">QuickBooks balance</th><th class="cell-amount">Difference</th><th>Reconciliation</th><th>Lock status</th><th>Administrator / date / reason</th></tr></thead>
+      <tbody>
+        {% for row in month_end_statuses %}
+        <tr>
+          <td class="num font-semibold">{{ row.month_end|date:'M Y' }}</td>
+          <td class="cell-amount num">{{ row.actual_portal_cents|money }}</td>
+          <td class="cell-amount num">{{ row.quickbooks_cents|money }}</td>
+          <td class="cell-amount num">{{ row.difference_cents|money_signed }}</td>
+          <td class="text-xs">{{ row.reconciliation_status }}</td>
+          <td>
+            <span class="badge {% if row.status_label == 'Locked' %}badge-active{% elif row.status_label == 'Discrepancy' or 'Review Required' in row.status_label %}badge-void{% elif row.status_label == 'Ready to Lock' %}badge-pending{% else %}badge-neutral{% endif %}">{{ row.status_label }}</span>
+            {% if not row.month_ended %}<span class="block text-[10px] text-ink-3 mt-1">Month has not ended.</span>{% endif %}
+          </td>
+          <td class="text-xs">
+            {% if row.active_lock %}
+              {{ row.locked_by.get_full_name|default:row.locked_by.username|default:'Administrator' }} · {{ row.locked_at|date:'M j, Y g:i a' }}
+            {% elif row.latest_lock %}
+              Unlocked by {{ row.unlocked_by.get_full_name|default:row.unlocked_by.username|default:'Administrator' }} · {{ row.unlocked_at|date:'M j, Y g:i a' }}{% if row.unlock_reason %} · {{ row.unlock_reason }}{% endif %}
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 </section>
 
 <section class="card overflow-hidden mb-5" aria-label="QuickBooks reconciliation">
-  <div class="card-head"><div><h2 class="section-title">Monthly QuickBooks reconciliation uploads</h2><p class="section-hint">Record only. Upload the reconciliation for a month-end and enter the QuickBooks balance to compare with the portal trial balance; the portal never connects to QuickBooks or the bank automatically.</p></div></div>
+  <div class="card-head"><div><h2 class="section-title">Monthly QuickBooks reconciliation</h2><p class="section-hint">The portal trial balance is calculated automatically from the authoritative trust ledger as of the selected month-end and cannot be edited. Enter only the QuickBooks trust balance; the portal never connects to QuickBooks or the bank automatically.</p></div></div>
   <div class="card-body grid md:grid-cols-2 gap-5">
-    <form method="post" action="{% url 'quickbooks_reconciliation_save' %}" enctype="multipart/form-data" class="grid sm:grid-cols-2 gap-3">
+    <form method="post" action="{% url 'quickbooks_reconciliation_save' %}" enctype="multipart/form-data" class="grid sm:grid-cols-2 gap-3" data-recon-form>
       {% csrf_token %}
-      <div><label class="field-label" for="recon-month">Month</label><input type="month" id="recon-month" name="month_end" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full" required></div>
-      <div><label class="field-label" for="recon-trust">QuickBooks trust balance</label><input type="text" inputmode="decimal" id="recon-trust" name="trust_account_balance" placeholder="0.00" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full"></div>
-      <div><label class="field-label" for="recon-tb">Portal trial balance</label><input type="text" inputmode="decimal" id="recon-tb" name="trial_balance" placeholder="0.00" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full"></div>
-      <div><label class="field-label" for="recon-file">Reconciliation file (PDF/JPG/PNG)</label><input type="file" id="recon-file" name="uploaded_file" accept=".pdf,.jpg,.jpeg,.png" class="block w-full text-xs"></div>
-      <div class="sm:col-span-2"><label class="field-label" for="recon-notes">Notes</label><input type="text" id="recon-notes" name="notes" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full"></div>
+      <div><label class="field-label" for="recon-month">Accounting month</label><input type="month" id="recon-month" name="month_end" value="{{ default_recon_month_value }}" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full" required></div>
+      <div><label class="field-label" for="recon-tb">Portal Trial Balance (automatic, read-only)</label><input type="text" id="recon-tb" value="{{ portal_balance_preview }}" readonly aria-readonly="true" data-portal-preview class="h-10 px-3 rounded-md border border-line-strong bg-inset text-sm w-full num" tabindex="-1"></div>
+      <div><label class="field-label" for="recon-trust">QuickBooks Trust Balance</label><input type="text" inputmode="decimal" id="recon-trust" name="trust_account_balance" placeholder="0.00" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full" data-quickbooks-input></div>
+      <div><label class="field-label" for="recon-difference">Difference (Actual Portal − QuickBooks)</label><input type="text" id="recon-difference" value="Enter QuickBooks balance" readonly aria-readonly="true" class="h-10 px-3 rounded-md border border-line-strong bg-inset text-sm w-full num" tabindex="-1"></div>
+      <div><label class="field-label" for="recon-file">Supporting document (PDF/JPG/PNG)</label><input type="file" id="recon-file" name="uploaded_file" accept=".pdf,.jpg,.jpeg,.png" class="block w-full text-xs"></div>
+      <div><label class="field-label" for="recon-notes">Notes</label><input type="text" id="recon-notes" name="notes" class="h-10 px-3 rounded-md border border-line-strong text-sm w-full"></div>
       <div class="sm:col-span-2"><button type="submit" class="btn btn-secondary btn-sm">Save reconciliation record</button></div>
     </form>
     <div>
-      {% if reconciliations %}
-        <ul class="divide-y divide-line text-xs">{% for recon in reconciliations %}<li class="py-2"><span class="num font-semibold">{{ recon.month_end|date:'M Y' }}</span> · QuickBooks {{ recon.trust_account_balance_cents|money }} · portal {{ recon.trial_balance_cents|money }}{% if recon.difference_cents is not None %} · difference {{ recon.difference_cents|money_signed }}{% endif %} · {% if recon.difference_cents == 0 %}<span class="badge badge-active">Reconciled</span>{% elif recon.difference_cents is not None %}<span class="badge badge-void">Discrepancy — not reconciled</span>{% else %}<span class="badge badge-neutral">Incomplete</span>{% endif %}{% if recon.uploaded_file %} · <a class="text-accent underline" href="{% url 'quickbooks_reconciliation_download' pk=recon.pk %}">download file</a>{% endif %}{% if recon.uploaded_by %} · {{ recon.uploaded_by.get_full_name|default:recon.uploaded_by.username }}{% endif %}</li>{% endfor %}</ul>
+      {% if reconciliation_rows %}
+        <ul class="divide-y divide-line text-xs">{% for row in reconciliation_rows %}<li class="py-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="num font-semibold">{{ row.month_end|date:'M Y' }}</span>
+            <span class="badge {% if row.status_code == 'Reconciled' %}badge-active{% elif row.status_code == 'Discrepancy' or row.status_code == 'Review Required' %}badge-void{% else %}badge-neutral{% endif %}">{{ row.status_label }}</span>
+          </div>
+          <p class="mt-1">Actual portal {{ row.actual_portal_cents|money }} · QuickBooks {{ row.quickbooks_cents|money }} · difference {{ row.difference_cents|money_signed }}</p>
+          {% if row.status_code == 'Discrepancy' %}<p class="mt-1 font-semibold text-rose-700">Reconciliation discrepancy of {{ row.difference_cents|money_signed }}. Please review the trust ledger and QuickBooks records.</p>{% endif %}
+          {% if row.status_code == 'Review Required' %}<p class="mt-1 font-semibold text-amber-800">The financial position changed or the stored historical portal snapshot differs from the actual calculated balance (stored {{ row.stored_portal_cents|money }}). Review and save a renewed reconciliation without rewriting history.</p>{% endif %}
+          <p class="mt-1 text-ink-3">{% if row.recon.uploaded_file %}<a class="text-accent underline" href="{% url 'quickbooks_reconciliation_download' pk=row.recon.pk %}">Supporting document</a>{% else %}No supporting document attached{% endif %}{% if row.recon.notes %} · Notes: {{ row.recon.notes }}{% endif %}{% if row.recon.uploaded_by %} · {{ row.recon.uploaded_by.get_full_name|default:row.recon.uploaded_by.username }}{% endif %}{% if row.recon.reviewed_at %} · reviewed {{ row.recon.reviewed_at|date:'M j, Y g:i a' }}{% endif %}</p>
+        </li>{% endfor %}</ul>
       {% else %}<p class="field-hint">No reconciliation records uploaded yet.</p>{% endif %}
     </div>
   </div>
@@ -98,32 +142,35 @@
 
 <div class="grid lg:grid-cols-2 gap-5 mb-5">
   <section class="card overflow-hidden" aria-label="Business holidays">
-    <div class="card-head"><div><h2 class="section-title">Business holiday calendar</h2><p class="section-hint">Maintained Manitoba holiday dates used by the next-business-day deposit deadline calculation.</p></div></div>
+    <div class="card-head"><div><h2 class="section-title">Business holiday calendar</h2><p class="section-hint">Maintained Manitoba holiday dates used by the next-business-day deposit and listing-transfer deadline calculation. Only confirmed dates affect deadlines; observed dates can be maintained separately.</p></div></div>
     <div class="card-body space-y-3">
-      <form method="post" action="{% url 'trust_holiday_update' %}" class="flex flex-wrap items-end gap-2">
+      {% if holiday_warnings %}<div class="notice notice-warn" role="alert">{% for warning in holiday_warnings %}<p class="text-xs">{{ warning }}</p>{% endfor %}</div>{% endif %}
+      <form method="post" action="{% url 'trust_holiday_update' %}" class="grid sm:grid-cols-2 gap-2">
         {% csrf_token %}<input type="hidden" name="action" value="add">
-        <div><label class="field-label" for="holiday-date">Holiday date</label><input type="date" id="holiday-date" name="date" class="h-9 px-2 rounded-md border border-line-strong text-xs" required></div>
-        <div class="flex-1 min-w-[140px]"><label class="field-label" for="holiday-name">Name</label><input type="text" id="holiday-name" name="name" class="w-full h-9 px-2 rounded-md border border-line-strong text-xs"></div>
-        <button type="submit" class="btn btn-secondary btn-sm">Add holiday</button>
+        <div><label class="field-label" for="holiday-date">Actual holiday date</label><input type="date" id="holiday-date" name="date" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full" required></div>
+        <div><label class="field-label" for="holiday-observed">Observed business closure date (optional)</label><input type="date" id="holiday-observed" name="observed_date" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
+        <div><label class="field-label" for="holiday-name">Name</label><input type="text" id="holiday-name" name="name" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
+        <div class="self-end"><button type="submit" class="btn btn-secondary btn-sm">Add holiday</button></div>
       </form>
-      <ul class="divide-y divide-line text-xs">{% for holiday in holidays %}<li class="py-1.5 flex items-center justify-between gap-2"><span><span class="num font-semibold">{{ holiday.date|date:'M j, Y' }}</span> · {{ holiday.name|default:'Holiday' }}</span><form method="post" action="{% url 'trust_holiday_update' %}">{% csrf_token %}<input type="hidden" name="action" value="delete"><input type="hidden" name="holiday" value="{{ holiday.pk }}"><button type="submit" class="text-xs text-rose-700 underline">Remove</button></form></li>{% empty %}<li class="py-1.5 field-hint">No holiday dates recorded yet.</li>{% endfor %}</ul>
+      <ul class="divide-y divide-line text-xs">{% for holiday in holidays %}<li class="py-1.5 flex flex-wrap items-center justify-between gap-2"><span><span class="num font-semibold">{{ holiday.date|date:'M j, Y' }}</span> · {{ holiday.name|default:'Holiday' }}{% if holiday.observed_date %} · observed {{ holiday.observed_date|date:'M j, Y' }}{% endif %} · {% if holiday.confirmed %}<span class="badge badge-active">Confirmed</span>{% else %}<span class="badge badge-pending">Unconfirmed — review required</span>{% endif %}{% if holiday.source %}<span class="text-ink-3"> · {{ holiday.source }}</span>{% endif %}</span><span class="flex items-center gap-2">{% if not holiday.confirmed %}<form method="post" action="{% url 'trust_holiday_update' %}">{% csrf_token %}<input type="hidden" name="action" value="confirm"><input type="hidden" name="holiday" value="{{ holiday.pk }}"><button type="submit" class="text-xs text-emerald-700 underline">Confirm</button></form>{% endif %}<form method="post" action="{% url 'trust_holiday_update' %}">{% csrf_token %}<input type="hidden" name="action" value="delete"><input type="hidden" name="holiday" value="{{ holiday.pk }}"><button type="submit" class="text-xs text-rose-700 underline">Remove</button></form></span></li>{% empty %}<li class="py-1.5 field-hint">No holiday dates recorded yet.</li>{% endfor %}</ul>
     </div>
   </section>
 
   <section class="card overflow-hidden" aria-label="Historical migration reconciliation">
-    <div class="card-head"><div><h2 class="section-title">Historical migration reconciliation</h2><p class="section-hint">Cut-over review summary. Migration review never bypasses normal posting validation; approval requires matching balances and no unresolved issues.</p></div></div>
+    <div class="card-head"><div><h2 class="section-title">Historical migration reconciliation</h2><p class="section-hint">Cut-over review summary. The portal trust balance is calculated automatically from the trust ledger as of the cut-over date; enter the QuickBooks balance explicitly. Approval requires matching balances, zero unresolved issues and a non-future cut-over date.</p></div></div>
     <div class="card-body space-y-3">
-      <form method="post" action="{% url 'trust_migration_review_save' %}" class="grid sm:grid-cols-2 gap-2">
+      <form method="post" action="{% url 'trust_migration_review_save' %}" class="grid sm:grid-cols-2 gap-2" data-migration-form>
         {% csrf_token %}
         <div><label class="field-label" for="cutover-date">Cut-over date</label><input type="date" id="cutover-date" name="cutover_date" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full" required></div>
-        <div><label class="field-label" for="cutover-portal">Portal trust balance</label><input type="text" id="cutover-portal" name="portal_trust_balance" placeholder="0.00" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
-        <div><label class="field-label" for="cutover-qb">QuickBooks trust balance</label><input type="text" id="cutover-qb" name="quickbooks_trust_balance" placeholder="0.00" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
-        <div><label class="field-label" for="cutover-issues">Unresolved migration issues</label><input type="text" id="cutover-issues" name="unresolved_issues" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
+        <div><label class="field-label" for="cutover-portal">Portal trust balance (automatic, read-only)</label><input type="text" id="cutover-portal" value="{{ migration_portal_preview }}" readonly aria-readonly="true" data-portal-preview class="h-9 px-2 rounded-md border border-line-strong bg-inset text-xs w-full num" tabindex="-1"></div>
+        <div><label class="field-label" for="cutover-qb">QuickBooks trust balance (required for approval)</label><input type="text" inputmode="decimal" id="cutover-qb" name="quickbooks_trust_balance" placeholder="0.00" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full" data-quickbooks-input></div>
+        <div><label class="field-label" for="cutover-difference">Difference (Actual Portal − QuickBooks)</label><input type="text" id="cutover-difference" value="Enter QuickBooks balance" readonly aria-readonly="true" class="h-9 px-2 rounded-md border border-line-strong bg-inset text-xs w-full num" tabindex="-1"></div>
+        <div class="sm:col-span-2"><label class="field-label" for="cutover-issues">Unresolved migration issues</label><input type="text" id="cutover-issues" name="unresolved_issues" placeholder="Leave blank when none remain" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
         <div class="sm:col-span-2"><label class="field-label" for="cutover-notes">Notes</label><input type="text" id="cutover-notes" name="notes" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
-        <label class="sm:col-span-2 inline-flex items-center gap-2 text-xs"><input type="checkbox" name="approve" value="1" class="w-4 h-4 accent-accent">Approve migration completion (requires zero difference and no unresolved issues)</label>
+        <label class="sm:col-span-2 inline-flex items-center gap-2 text-xs"><input type="checkbox" name="approve" value="1" class="w-4 h-4 accent-accent">Approve migration completion (requires actual balance = QuickBooks balance and no unresolved issues)</label>
         <div class="sm:col-span-2"><button type="submit" class="btn btn-secondary btn-sm">Save migration review</button></div>
       </form>
-      <ul class="divide-y divide-line text-xs">{% for review in migration_reviews %}<li class="py-2"><span class="num font-semibold">{{ review.cutover_date|date:'M j, Y' }}</span> · portal {{ review.portal_trust_balance_cents|money }} · QuickBooks {{ review.quickbooks_trust_balance_cents|money }} · difference {{ review.difference_cents|money_signed }} · {{ review.approved_status }}{% if review.unresolved_issues %} · issues: {{ review.unresolved_issues }}{% endif %}</li>{% empty %}<li class="py-2 field-hint">No migration review recorded yet.</li>{% endfor %}</ul>
+      <ul class="divide-y divide-line text-xs">{% for review in migration_reviews %}<li class="py-2"><span class="num font-semibold">{{ review.cutover_date|date:'M j, Y' }}</span> · actual portal {{ review.portal_trust_balance_cents|money }} · QuickBooks {{ review.quickbooks_trust_balance_cents|money }} · difference {{ review.difference_cents|money_signed }} · {{ review.approved_status }}{% if review.unresolved_issues %} · issues: {{ review.unresolved_issues }}{% endif %}{% if review.approved_by %} · approved by {{ review.approved_by.get_full_name|default:review.approved_by.username }} {{ review.approved_at|date:'M j, Y g:i a' }}{% endif %}</li>{% empty %}<li class="py-2 field-hint">No migration review recorded yet.</li>{% endfor %}</ul>
     </div>
   </section>
 </div>
@@ -137,4 +184,64 @@
     <p class="field-hint mt-3">Fiscal-year receipts: {{ year_end.receipts.total_cents|money }} · disbursements: {{ year_end.disbursements.total_cents|money }} · file ledgers: {{ year_end.file_ledgers|length }} · uploaded reconciliations: {{ year_end.reconciliations|length }}.</p>
   </div>
 </section>
+<script>
+(function () {
+  var endpoint = "{% url 'trust_portal_balance_preview' %}";
+  function parseCents(raw) {
+    var text = (raw || '').trim().replace(/[$,\s]/g, '');
+    if (!text) return null;
+    var value = Number(text);
+    if (!isFinite(value)) return null;
+    return Math.round(value * 100);
+  }
+  function formatMoney(cents) {
+    if (cents === null || cents === undefined) return '—';
+    var negative = cents < 0;
+    var abs = Math.abs(cents);
+    var whole = Math.floor(abs / 100).toLocaleString('en-US');
+    var part = String(abs % 100).padStart(2, '0');
+    return (negative ? '-$' : '$') + whole + '.' + part;
+  }
+  function bindPair(monthInput, portalInput, qbInput, diffInput, dateMode) {
+    if (!portalInput || !qbInput) return;
+    var portalCents = parseCents(portalInput.value);
+    function updateDifference() {
+      if (!diffInput) return;
+      var qb = parseCents(qbInput.value);
+      if (portalCents === null) { diffInput.value = 'Select a date'; return; }
+      if (qb === null) { diffInput.value = 'Enter QuickBooks balance'; return; }
+      diffInput.value = formatMoney(portalCents - qb);
+    }
+    function refreshPortal() {
+      var raw = monthInput ? monthInput.value : null;
+      if (!raw) return;
+      fetch(endpoint + '?date=' + encodeURIComponent(raw), {headers: {'Accept': 'application/json'}})
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (data) {
+          if (!data) return;
+          portalCents = data.portal_balance_cents;
+          portalInput.value = data.portal_balance;
+          updateDifference();
+        });
+    }
+    if (monthInput) {
+      monthInput.addEventListener('change', refreshPortal);
+    }
+    qbInput.addEventListener('input', updateDifference);
+    updateDifference();
+  }
+  bindPair(
+    document.getElementById('recon-month'),
+    document.getElementById('recon-tb'),
+    document.getElementById('recon-trust'),
+    document.getElementById('recon-difference'), true
+  );
+  bindPair(
+    document.getElementById('cutover-date'),
+    document.getElementById('cutover-portal'),
+    document.getElementById('cutover-qb'),
+    document.getElementById('cutover-difference'), false
+  );
+})();
+</script>
 {% endblock %}

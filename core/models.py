@@ -139,6 +139,14 @@ class BusinessConfig(models.Model):
         default=90,
         help_text='Default inactivity days for the stale trust balances report.',
     )
+    trust_reconciliation_evidence_required = models.BooleanField(
+        default=False,
+        help_text=(
+            'When enabled by the approved brokerage workflow, uploading a '
+            'reconciliation supporting document is required before a month can '
+            'be locked.'
+        ),
+    )
     cap_trigger_mode = models.CharField(
         max_length=30,
         default='unconfirmed',

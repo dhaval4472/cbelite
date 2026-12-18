@@ -1226,10 +1226,18 @@ class TrustFileProfile(models.Model):
 
 
 class BusinessHoliday(models.Model):
-    """Maintained Manitoba business-day holiday calendar for deadline flags."""
+    """Maintained Manitoba business-day holiday calendar for deadline flags.
+
+    ``date`` is the actual holiday date. ``observed_date`` is an optional
+    separately maintained business closure date where the brokerage confirms
+    an observed date differs. Only confirmed dates affect trust deadlines.
+    """
 
     date = models.DateField(unique=True)
     name = models.CharField(max_length=120, blank=True)
+    observed_date = models.DateField(null=True, blank=True)
+    confirmed = models.BooleanField(default=True)
+    source = models.CharField(max_length=180, blank=True)
 
     class Meta:
         ordering = ['date']
@@ -1248,11 +1256,16 @@ class TrustReceiptCounter(models.Model):
 
 
 class TrustMigrationReview(models.Model):
-    """Administrator review of historical cut-over trust balances."""
+    """Administrator review of historical cut-over trust balances.
+
+    The portal balance is always calculated from the authoritative trust trial
+    balance as of the cut-over date; the QuickBooks balance is entered by the
+    administrator and may be blank on an unapproved/incomplete review.
+    """
 
     cutover_date = models.DateField()
     portal_trust_balance_cents = models.BigIntegerField(default=0)
-    quickbooks_trust_balance_cents = models.BigIntegerField(default=0)
+    quickbooks_trust_balance_cents = models.BigIntegerField(null=True, blank=True)
     unresolved_issues = models.TextField(blank=True)
     notes = models.TextField(blank=True)
     approved = models.BooleanField(default=False)
@@ -1273,14 +1286,20 @@ class TrustMigrationReview(models.Model):
 
     @property
     def difference_cents(self):
+        if self.quickbooks_trust_balance_cents is None:
+            return None
         return self.portal_trust_balance_cents - self.quickbooks_trust_balance_cents
 
     @property
     def approved_status(self):
         if self.approved:
             return 'Approved'
-        if self.unresolved_issues.strip() or self.difference_cents != 0:
+        if self.quickbooks_trust_balance_cents is None:
+            return 'Not approved — QuickBooks balance required'
+        if self.unresolved_issues.strip():
             return 'Not approved — unresolved issues'
+        if self.difference_cents != 0:
+            return 'Not approved — balances differ'
         return 'Pending approval'
 
 
@@ -1313,7 +1332,14 @@ class TrustPeriodLock(models.Model):
 
 
 class QuickBooksReconciliation(models.Model):
-    """Monthly uploaded QuickBooks trust-account reconciliation (record only)."""
+    """Monthly QuickBooks trust reconciliation with automatic portal snapshot.
+
+    ``trial_balance_cents`` stores the authoritative portal trial balance
+    calculated as of ``month_end`` when the record was last reviewed. The
+    current portal balance is recalculated whenever displayed or validated, so
+    a later financial change marks the reconciliation as requiring review
+    without rewriting the stored historical snapshot.
+    """
 
     month_end = models.DateField(unique=True)
     trust_account_balance_cents = models.BigIntegerField(null=True, blank=True)
@@ -1322,6 +1348,12 @@ class QuickBooksReconciliation(models.Model):
         storage=private_document_storage, upload_to='trust/reconciliations/', blank=True,
     )
     notes = models.TextField(blank=True)
+    requires_review = models.BooleanField(default=False)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
@@ -1336,6 +1368,29 @@ class QuickBooksReconciliation(models.Model):
         if self.trust_account_balance_cents is None or self.trial_balance_cents is None:
             return None
         return self.trial_balance_cents - self.trust_account_balance_cents
+
+    def difference_for_portal(self, actual_portal_cents):
+        if self.trust_account_balance_cents is None:
+            return None
+        return actual_portal_cents - self.trust_account_balance_cents
+
+    def status_for(self, actual_portal_cents):
+        if self.trust_account_balance_cents is None:
+            return 'Incomplete'
+        if self.requires_review or self.trial_balance_cents != actual_portal_cents:
+            return 'Review Required'
+        if actual_portal_cents == self.trust_account_balance_cents:
+            return 'Reconciled'
+        return 'Discrepancy'
+
+    def status_label_for(self, actual_portal_cents):
+        status = self.status_for(actual_portal_cents)
+        return {
+            'Reconciled': 'Reconciled',
+            'Discrepancy': 'Discrepancy — not reconciled',
+            'Incomplete': 'Incomplete',
+            'Review Required': 'Review Required',
+        }.get(status, status)
 
 
 class QuickBooksReconciliationHistory(models.Model):

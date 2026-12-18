@@ -6,6 +6,7 @@ from core.views import (
     VolumeReportView, quickbooks_reconciliation_download,
     quickbooks_reconciliation_save, trust_holiday_update,
     trust_migration_review_save, trust_period_lock_update,
+    trust_portal_balance_preview,
 )
 
 urlpatterns = [
@@ -18,6 +19,7 @@ urlpatterns = [
     path('trust-compliance/reconciliation/<int:pk>/download/', quickbooks_reconciliation_download, name='quickbooks_reconciliation_download'),
     path('trust-compliance/holidays/', trust_holiday_update, name='trust_holiday_update'),
     path('trust-compliance/migration-review/', trust_migration_review_save, name='trust_migration_review_save'),
+    path('trust-compliance/portal-balance/', trust_portal_balance_preview, name='trust_portal_balance_preview'),
     path(
         'trial-balance/print/',
         TrustTrialBalancePrintView.as_view(),

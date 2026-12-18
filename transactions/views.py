@@ -49,13 +49,14 @@ from integrations.calendar_actions import (
     CalendarActionError, build_ics, google_write_available, prepare_calendar_actions,
 )
 from transactions.trust_workflow import (
-    allocate_receipt_number, cleared_available_cents, close_trust_file,
-    deposit_deadline, file_trust_summary, mark_balance_payment_cleared,
-    mark_deposit_cleared, mark_payout_cleared, period_is_locked,
-    post_trust_payout, reconcile_to_quickbooks, record_non_trust_receipt,
-    refund_deposit_for_payee, release_trust_hold, reviewed_workflow_enabled,
-    reverse_deposit_nsf, reverse_payout, set_trust_hold,
-    trust_close_balance_message, trust_profile_for,
+    allocate_receipt_number, authorized_listing_brokerage_name,
+    buyer_deposit_transfer_figures, cleared_available_cents, close_trust_file,
+    deposit_deadline, file_trust_summary, holiday_configuration_warnings,
+    mark_balance_payment_cleared, mark_deposit_cleared, mark_payout_cleared,
+    period_is_locked, post_trust_payout, reconcile_to_quickbooks,
+    record_non_trust_receipt, refund_deposit_for_payee, release_trust_hold,
+    reviewed_workflow_enabled, reverse_deposit_nsf, reverse_payout,
+    set_trust_hold, trust_close_balance_message, trust_profile_for,
     validate_trust_credit_fields, validate_trust_payout_fields,
 )
 from transactions.trust_exports import (
@@ -68,14 +69,15 @@ from transactions.operations import (
     save_agent_allocation, sync_file_assignments, void_agent_draft_file,
 )
 from transactions.services import (
+    NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_RESALE,
     allocate_file_number, apply_task_template, commission_payout_summary,
     duplicate_address_matches, file_calendar_date_events, files_for_user,
-    record_trust_payout, recalculate_commission_payout,
-    record_workspace_event, side_agent_lists, start_commission_payout,
-    sync_opening_trust_deposit, trust_debit_balance_error,
-    trust_history_rows, trust_opening_breakdown, trust_payment_balance_error,
-    trust_transactions, void_file_blocker, workspace_participants,
-    workspace_task_progress,
+    listing_brokerage_transfer_applies, record_trust_payout,
+    recalculate_commission_payout, record_workspace_event, side_agent_lists,
+    start_commission_payout, sync_opening_trust_deposit,
+    transaction_workflow, trust_debit_balance_error, trust_history_rows,
+    trust_opening_breakdown, trust_payment_balance_error, trust_transactions,
+    void_file_blocker, workspace_participants, workspace_task_progress,
 )
 
 
@@ -1540,6 +1542,9 @@ def trust_record_update(request, pk):
             date_error = 'Date deposited cannot be earlier than date received.'
         elif deposited and period_is_locked(deposited):
             date_error = 'That trust period is locked. Unlock it with a reason before posting.'
+        elif deposited:
+            from transactions.trust_workflow import _later_period_block_reason
+            date_error = _later_period_block_reason(deposited)
         if not date_error:
             profile = trust_profile_for(file)
             if imported is not None and imported.is_posted:
@@ -1913,6 +1918,11 @@ def trust_payout_save(request, pk):
             record.payment_type = payment_type
         if not record.method:
             record.method = 'cheque'
+        if record.payment_type == 'listing_brokerage' \
+                and not (record.paid_to or '').strip():
+            record.paid_to = authorized_listing_brokerage_name(
+                file, profile=trust_profile_for(file),
+            )
         try:
             with transaction.atomic():
                 TrustFileProfile.objects.get_or_create(
@@ -2668,23 +2678,30 @@ def _plain_money(cents):
 
 
 def _buyer_trust_summary(file, billing_totals):
-    deposits = list(file.trust_deposits.all()) + list(file.trust_balance_payments.all())
-    held_cents = sum(
-        entry.amount_cents for entry in deposits
-        if entry.is_posted and (entry.amount_cents or 0) > 0
-    )
-    cleared_cents = sum(
-        entry.amount_cents for entry in deposits
-        if entry.is_posted and entry.date_cleared and (entry.amount_cents or 0) > 0
-    )
-    listing_paid = sum(
-        abs(payout.amount_cents) for payout in file.trust_payouts.all()
-        if payout.is_posted and payout.payment_type == 'listing_brokerage'
-    )
-    refund_paid = sum(
-        abs(payout.amount_cents) for payout in file.trust_payouts.all()
-        if payout.is_posted and payout.payment_type in {'deposit_refund', 'trust_return'}
-    )
+    workflow_kind = transaction_workflow(file)
+    eligible = listing_brokerage_transfer_applies(file)
+    figures = buyer_deposit_transfer_figures(file)
+    if eligible:
+        held_cents = figures['total_buyer_deposit_cents']
+        cleared_cents = figures['cleared_buyer_deposit_cents']
+        pending_clearance = figures['pending_clearance_cents']
+        listing_paid = figures['transferred_cents']
+        refund_paid = figures['refunded_cents']
+        unsettled = figures['remaining_transferable_cents']
+    else:
+        deposits = list(file.trust_deposits.all()) + list(file.trust_balance_payments.all())
+        held_cents = sum(
+            entry.amount_cents for entry in deposits
+            if entry.is_posted and (entry.amount_cents or 0) > 0
+        )
+        cleared_cents = sum(
+            entry.amount_cents for entry in deposits
+            if entry.is_posted and entry.date_cleared and (entry.amount_cents or 0) > 0
+        )
+        pending_clearance = max(0, held_cents - cleared_cents)
+        listing_paid = figures['transferred_cents']
+        refund_paid = figures['refunded_cents']
+        unsettled = max(0, cleared_cents - listing_paid - refund_paid)
     commission_received = sum(
         receipt.amount_cents for receipt in file.non_trust_receipts.all()
         if receipt.amount_cents and receipt.amount_cents > 0
@@ -2694,7 +2711,6 @@ def _buyer_trust_summary(file, billing_totals):
         profile = file.trust_profile
     except TrustFileProfile.DoesNotExist:
         profile = None
-    unsettled = max(0, cleared_cents - listing_paid - refund_paid)
     refused_or_collapsed = bool(
         profile and profile.condition_status == 'collapsed'
     ) or file.status == 'cancelled'
@@ -2702,20 +2718,86 @@ def _buyer_trust_summary(file, billing_totals):
     refund_outstanding = unsettled if refused_or_collapsed else 0
     deadline = None
     overdue_days = 0
-    if profile is not None and profile.acceptance_date and listing_outstanding > 0:
-        deadline = deposit_deadline(profile.acceptance_date)
+    acceptance_date = profile.acceptance_date if profile is not None else None
+    if acceptance_date:
+        deadline = deposit_deadline(acceptance_date)
         today = timezone.localdate()
-        if deadline and today > deadline:
+        if deadline and today > deadline and (
+            listing_outstanding > 0 or refund_outstanding > 0
+        ):
             overdue_days = (today - deadline).days
+    authorized_brokerage = (
+        authorized_listing_brokerage_name(file, profile=profile) if eligible else ''
+    )
+    block_reason = ''
+    transfer_status = 'Not applicable'
+    today = timezone.localdate()
+    if eligible:
+        if refused_or_collapsed:
+            transfer_status = 'Deposit refund workflow'
+            block_reason = (
+                f'Refund available: {_plain_money(refund_outstanding)}.'
+                if refund_outstanding > 0 else 'No buyer deposit remains to refund.'
+            )
+        elif acceptance_date is None:
+            transfer_status = 'Awaiting offer acceptance date'
+            block_reason = (
+                'Record the offer acceptance date before transferring the buyer deposit.'
+            )
+        elif acceptance_date > today:
+            transfer_status = 'Acceptance date review required'
+            block_reason = 'The offer acceptance date cannot be in the future.'
+        elif figures['cleared_buyer_deposit_cents'] <= 0:
+            transfer_status = 'Buyer deposit has not cleared'
+            block_reason = 'Buyer deposit has not cleared.'
+        elif not authorized_brokerage:
+            transfer_status = 'Listing brokerage required'
+            block_reason = (
+                'Please add the listing brokerage before recording this transfer.'
+            )
+        elif listing_outstanding <= 0:
+            transfer_status = 'Transfer complete'
+            block_reason = 'No transferable buyer deposit remains.'
+        else:
+            transfer_status = (
+                'Overdue — transfer required' if overdue_days
+                else 'Ready to transfer'
+            )
+            block_reason = (
+                'Available buyer deposit for transfer: '
+                f'{_plain_money(listing_outstanding)}.'
+            )
+    listing_ready = bool(
+        eligible
+        and not refused_or_collapsed
+        and acceptance_date is not None
+        and acceptance_date <= today
+        and figures['cleared_buyer_deposit_cents'] > 0
+        and authorized_brokerage
+        and listing_outstanding > 0
+    )
     agent_paid = file.agent_payouts.filter(kind='payout').exists()
     return {
+        'workflow_kind': workflow_kind,
+        'listing_transfer_eligible': eligible,
+        'listing_transfer_ready': listing_ready,
         'deposit_held_cents': held_cents,
+        'total_buyer_deposit_cents': figures['total_buyer_deposit_cents'],
         'cleared_cents': cleared_cents,
-        'pending_clearance_cents': max(0, held_cents - cleared_cents),
+        'cleared_buyer_deposit_cents': figures['cleared_buyer_deposit_cents'],
+        'pending_clearance_cents': pending_clearance,
         'listing_transfer_outstanding_cents': listing_outstanding,
+        'listing_transfer_remaining_cents': listing_outstanding,
+        'remaining_transferable_cents': unsettled,
         'listing_transfer_deadline': deadline,
         'listing_transfer_overdue_days': overdue_days,
+        'acceptance_date': acceptance_date,
+        'authorized_listing_brokerage': authorized_brokerage,
+        'listing_brokerage_authorized_name': authorized_brokerage,
+        'listing_transfer_block_reason': block_reason,
+        'listing_transfer_status': transfer_status,
         'listing_paid_cents': listing_paid,
+        'transferred_cents': listing_paid,
         'refund_paid_cents': refund_paid,
         'refund_outstanding_cents': refund_outstanding,
         'commission_expected_cents': expected,
@@ -2742,42 +2824,59 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                     'detail': 'Record the authorized refund/return to the original depositor or approved recipient.'}
         return {'tone': 'success', 'title': 'Trust returned — ledger is zero',
                 'detail': 'Required cancellation documentation can be reviewed before closing.'}
-    if file.representation == 'buyer':
+    workflow_kind = transaction_workflow(file)
+    if workflow_kind == WORKFLOW_BUYER_RESALE:
         if not trust_rows and not buyer_summary['has_non_trust_receipt']:
             return {'tone': 'info', 'title': 'Awaiting buyer deposit or commission receipt',
                     'detail': 'Record any buyer trust deposit or commission received directly into chequing.'}
         if buyer_summary['pending_clearance_cents'] > 0:
             return {'tone': 'warn', 'title': 'Awaiting cheque clearance',
-                    'detail': 'Mark the deposit cleared before transferring or refunding trust money.'}
-        if buyer_summary['listing_transfer_overdue_days'] > 0:
-            return {'tone': 'danger', 'title': 'Listing brokerage transfer overdue',
-                    'detail': f"Deadline was {buyer_summary['listing_transfer_deadline']:%b} "
-                              f"{buyer_summary['listing_transfer_deadline'].day}, "
-                              f"{buyer_summary['listing_transfer_deadline'].year}."}
-        if buyer_summary['listing_transfer_outstanding_cents'] > 0:
+                    'detail': 'Buyer deposit has not cleared. Mark the deposit cleared before transferring or refunding trust money.'}
+        if buyer_summary['listing_transfer_eligible'] \
+                and buyer_summary['refund_outstanding_cents'] == 0 \
+                and buyer_summary['listing_transfer_outstanding_cents'] > 0:
+            if buyer_summary['acceptance_date'] is None:
+                return {'tone': 'warn', 'title': 'Record the offer acceptance date',
+                        'detail': 'Record the offer acceptance date before transferring the buyer deposit.'}
+            if not buyer_summary['authorized_listing_brokerage']:
+                return {'tone': 'warn', 'title': 'Add the listing brokerage',
+                        'detail': 'Please add the listing brokerage before recording this transfer.'}
+            if buyer_summary['listing_transfer_overdue_days'] > 0:
+                return {'tone': 'danger', 'title': 'Listing brokerage transfer overdue',
+                        'detail': f"Deadline was {buyer_summary['listing_transfer_deadline']:%b} "
+                                  f"{buyer_summary['listing_transfer_deadline'].day}, "
+                                  f"{buyer_summary['listing_transfer_deadline'].year}. "
+                                  'Record the actual transfer date and explanation for review.'}
             return {'tone': 'warn', 'title': 'Transfer deposit to listing brokerage',
-                    'detail': 'Cleared buyer funds are available; select the approved payment purpose.'}
+                    'detail': buyer_summary['listing_transfer_block_reason']}
         if buyer_summary['refund_outstanding_cents'] > 0:
             return {'tone': 'warn', 'title': 'Record authorized buyer deposit refund',
-                    'detail': 'Return cleared funds to the original depositor / approved recipient.'}
+                    'detail': buyer_summary['listing_transfer_block_reason']
+                    or 'Return cleared funds to the original depositor / approved recipient.'}
         if buyer_summary['commission_expected_cents'] > 0 and buyer_summary['commission_outstanding_cents'] > 0:
             return {'tone': 'info', 'title': 'Record commission received into chequing',
                     'detail': 'Buyer-side commission is a non-trust receipt and never increases trust.'}
-        return {'tone': 'success', 'title': 'Buyer file trust steps complete',
+        return {'tone': 'success', 'title': 'Buyer Resale trust steps complete',
                 'detail': 'Complete agent payout from chequing and file completion requirements separately.'}
     if not trust_rows:
+        if workflow_kind in NEW_HOME_WORKFLOWS:
+            return {'tone': 'info', 'title': 'Awaiting builder commission payment',
+                    'detail': 'Record the builder commission payment received, deposit it into trust, and mark it cleared.'}
         if profile is not None and profile.initial_deposit_held_by_builder:
             return {'tone': 'info', 'title': 'Initial deposit held by builder',
                     'detail': 'Builder-held funds are excluded from brokerage trust. Record only money received by the brokerage.'}
         return {'tone': 'info', 'title': 'Awaiting initial deposit',
                 'detail': 'Record the trust deposit when money is received and deposited.'}
     if cleared_cents < current_cents:
+        if workflow_kind in NEW_HOME_WORKFLOWS:
+            return {'tone': 'warn', 'title': 'Awaiting builder payment clearance',
+                    'detail': f'{_plain_money(max(0, current_cents - cleared_cents))} is deposited but not cleared yet. Buyer builder commission distribution cannot use uncleared funds.'}
         return {'tone': 'warn', 'title': 'Awaiting cheque clearance',
                 'detail': f'{_plain_money(max(0, current_cents - cleared_cents))} is deposited but not cleared yet.'}
     if payout_summary.get('applies'):
         if not payout_summary['complete']:
             return {'tone': 'warn', 'title': 'Complete the saved Billing calculation',
-                    'detail': 'Both Billing sides must be saved before trust distribution.'}
+                    'detail': 'The applicable Billing commission calculation must be saved before trust distribution.'}
         if payout_summary['status'] == 'shortfall':
             recipient = 'builder' if file.deal_type in {'new_home', 'shay_homes'} else 'lawyer'
             return {'tone': 'warn',
@@ -2787,10 +2886,13 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             recipient = "builder's lawyer" if file.deal_type in {'new_home', 'shay_homes'} else "seller's lawyer"
             return {'tone': 'warn',
                     'title': f"Return {_plain_money(payout_summary['excess_cents'])} excess to {recipient}",
-                    'detail': 'Refund only the authorized excess, then complete the payout comparison.'}
+                    'detail': 'Return only the authorized excess, then complete the payout comparison.'}
         if not payout_summary['started'] and payout_summary['can_start']:
             return {'tone': 'success', 'title': 'Ready for payout review — begin payout',
-                    'detail': 'Trust is matched and cleared; pay outside brokerage before transferring the remainder.'}
+                    'detail': ('Trust is matched and cleared; pay any genuine outside brokerage share first, '
+                               'then transfer the remainder to chequing.')
+                    if not payout_summary.get('is_new_home')
+                    else 'Builder commission is matched and cleared; begin settlement and transfer the applicable brokerage commission to chequing.'}
         if payout_summary['started'] and payout_summary['outside_remaining_cents'] > 0:
             return {'tone': 'warn', 'title': 'Pay outside brokerage',
                     'detail': f"{_plain_money(payout_summary['outside_remaining_cents'])} remains payable to the outside brokerage."}
@@ -2944,7 +3046,12 @@ def _detail_context(request, file, read_only):
                 balance_editing = str(existing.pk)
     if not read_only and payout_raw:
         if payout_raw == 'add':
-            payout_form = TrustPayoutForm()
+            payout_initial = {}
+            if listing_brokerage_transfer_applies(file):
+                authorized = buyer_summary.get('authorized_listing_brokerage') or ''
+                if authorized:
+                    payout_initial['paid_to'] = authorized
+            payout_form = TrustPayoutForm(initial=payout_initial)
             payout_editing = 'add'
         elif payout_raw.isdigit():
             existing = next((item for item in payouts if item.pk == int(payout_raw)), None)
@@ -3034,9 +3141,17 @@ def _detail_context(request, file, read_only):
                 initial={'amount': from_cents(payout_summary['transfer_cap_cents'])},
             )
         elif payout_summary['can_record_lawyer']:
+            lawyer_initial = {
+                'amount': from_cents(payout_summary['lawyer_suggested_cents']),
+            }
+            if payout_summary.get('is_new_home') and trust_profile is not None:
+                builder_lawyer = (
+                    trust_profile.seller_lawyer or trust_profile.buyer_lawyer or ''
+                ).strip()
+                if builder_lawyer:
+                    lawyer_initial['paid_to'] = builder_lawyer
             commission_payout_form = CommissionPayoutPaymentForm(
-                payment_type='seller_lawyer',
-                initial={'amount': from_cents(payout_summary['lawyer_suggested_cents'])},
+                payment_type='seller_lawyer', initial=lawyer_initial,
             )
 
     # Conditions, allocations, waiver/preview and completion state.
@@ -3102,10 +3217,18 @@ def _detail_context(request, file, read_only):
         agent_trust_history_rows = []
         trust_net_cents = 0
         buyer_summary = {
+            'workflow_kind': '', 'listing_transfer_eligible': False,
+            'listing_transfer_ready': False,
             'deposit_held_cents': 0, 'cleared_cents': 0,
+            'total_buyer_deposit_cents': 0, 'cleared_buyer_deposit_cents': 0,
             'pending_clearance_cents': 0,
             'listing_transfer_outstanding_cents': 0, 'listing_paid_cents': 0,
+            'transferred_cents': 0, 'remaining_transferable_cents': 0,
+            'listing_transfer_remaining_cents': 0,
             'listing_transfer_deadline': None, 'listing_transfer_overdue_days': 0,
+            'acceptance_date': None, 'authorized_listing_brokerage': '',
+            'listing_brokerage_authorized_name': '',
+            'listing_transfer_block_reason': '', 'listing_transfer_status': '',
             'refund_paid_cents': 0, 'refund_outstanding_cents': 0,
             'commission_expected_cents': 0, 'commission_received_cents': 0,
             'commission_outstanding_cents': 0,
@@ -3177,9 +3300,17 @@ def _detail_context(request, file, read_only):
         'trust_breakdown': trust_breakdown if read_only else trust_opening_breakdown(file),
         'trust_history_rows': agent_trust_history_rows if read_only else trust_history_rows(file),
         'trust_net_cents': trust_net_cents if read_only else (
-            0 if file.representation == 'buyer'
+            0 if (
+                file.representation == 'buyer'
+                and (file.deal_type or 'resale') == 'resale'
+            )
             else (billing_totals['total_cents'] - trust_current_cents)
         ),
+        'holiday_warnings': [] if read_only else holiday_configuration_warnings(),
+        'listing_brokerage_transfer_eligible': (
+            listing_brokerage_transfer_applies(file) if not read_only else False
+        ),
+        'trust_pending_clearance_cents': 0 if read_only else payout_summary['pending_clearance_cents'],
         'buyer_trust_summary': buyer_summary,
         'guided_next_action': (
             None if read_only else _guided_trust_next_action(

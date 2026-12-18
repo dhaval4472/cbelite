@@ -72,6 +72,60 @@ def _check_period_unlocked(value):
         )
 
 
+def actual_portal_trust_balance_cents(as_of_date):
+    """Authoritative brokerage-wide portal trust balance as of a date.
+
+    Uses the same all-files total as the trial balance, with no search or
+    display filters. Pending transactions, non-trust receipts and future
+    transactions are excluded by the underlying trust ledger calculation.
+    """
+    if as_of_date is None:
+        return 0
+    return trust_ledger_trial_balance(as_of=as_of_date)['all_total_cents']
+
+
+def _later_period_block_reason(value):
+    """Block backdated postings that would alter a later locked/reconciled period."""
+    if value is None:
+        return ''
+    target_month_end = _month_end(value)
+    later_lock = TrustPeriodLock.objects.filter(
+        month_end__gt=target_month_end, unlocked_at__isnull=True,
+    ).order_by('month_end').first()
+    if later_lock is not None:
+        return (
+            f'This posting is in an earlier accounting period than the locked '
+            f'period ending {later_lock.month_end:%B %d, %Y}. Reopen the later '
+            'period before posting a backdated entry.'
+        )
+    for recon in QuickBooksReconciliation.objects.filter(
+        month_end__gt=target_month_end,
+    ).order_by('month_end'):
+        if (
+            recon.trust_account_balance_cents is None
+            or recon.trial_balance_cents is None
+            or recon.requires_review
+        ):
+            continue
+        if recon.trial_balance_cents != recon.trust_account_balance_cents:
+            continue
+        actual = actual_portal_trust_balance_cents(recon.month_end)
+        if actual == recon.trial_balance_cents:
+            return (
+                f'This posting would change the reconciled accounting period '
+                f'ending {recon.month_end:%B %d, %Y}. Complete a renewed '
+                'reconciliation review before posting a backdated entry.'
+            )
+    return ''
+
+
+def _check_posting_period(value):
+    _check_period_unlocked(value)
+    reason = _later_period_block_reason(value)
+    if reason:
+        raise ValueError(reason)
+
+
 def _check_profile_open(profile, *, action='posting'):
     if profile.status == 'on_hold':
         reason = f' Reason: {profile.hold_reason}' if profile.hold_reason else ''
@@ -123,7 +177,7 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
         date_received, date_deposited, date_cleared, cheque_date=cheque_date,
     )
     if date_deposited is not None:
-        _check_period_unlocked(date_deposited)
+        _check_posting_period(date_deposited)
         profile = trust_profile_for(transaction_file)
         _check_profile_open(profile, action='trust posting')
         if transaction_file.status == 'cancelled' and not migrated:
@@ -136,7 +190,9 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
             # Builder-held funds are not brokerage trust money; only amounts
             # actually received and deposited by the brokerage may be posted.
             pass
-        if transaction_file.representation == 'buyer' and not migrated:
+        if transaction_file.representation == 'buyer' \
+                and (transaction_file.deal_type or 'resale') == 'resale' \
+                and not migrated:
             config = BusinessConfig.get_singleton()
             activation = config.buyer_trust_deposit_start_date
             if activation is not None and date_deposited < activation:
@@ -214,7 +270,7 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
         if date_paid is not None and date_cleared < date_paid:
             raise ValueError('Date cleared cannot be earlier than the date issued.')
     if date_paid is not None:
-        _check_period_unlocked(date_paid)
+        _check_posting_period(date_paid)
     profile = trust_profile_for(transaction_file)
     _check_profile_open(profile, action='withdrawals')
     if transaction_file.is_completed:
@@ -222,6 +278,8 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
             'This file is Completed / 100% and locked against financial changes. '
             'Reopen completion with a reason first.'
         )
+    if transaction_file.status == 'void':
+        raise ValueError('Voided files cannot record trust payments.')
     if transaction_file.status == 'cancelled' and payment_type != 'trust_return':
         raise ValueError(
             'Only a Return Trust payment is allowed on a cancelled file.'
@@ -229,13 +287,32 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
     if payment_type == 'trust_return' and transaction_file.status != 'cancelled':
         raise ValueError('Trust returns are only available on cancelled files.')
 
-    if transaction_file.representation == 'buyer' \
+    from transactions.services import (
+        NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_RESALE,
+        listing_brokerage_transfer_applies, payout_applies, transaction_workflow,
+    )
+    workflow_kind = transaction_workflow(transaction_file)
+    if workflow_kind == WORKFLOW_BUYER_RESALE \
             and payment_type not in {'deposit_refund', 'trust_return', 'listing_brokerage'}:
         raise ValueError(
-            'Buyer files only allow an authorized buyer deposit refund, listing '
-            'brokerage transfer or cancellation trust return. Buyer-side commission '
-            'is received directly into chequing.'
+            'Buyer Resale files only allow an authorized buyer deposit refund, '
+            'listing brokerage transfer or cancellation trust return. Buyer-side '
+            'commission is received directly into chequing.'
         )
+    if transaction_file.representation == 'buyer' \
+            and workflow_kind != WORKFLOW_BUYER_RESALE \
+            and payment_type == 'listing_brokerage':
+        raise ValueError(
+            'Deposit transfer to listing brokerage is only available for eligible '
+            'Buyer Resale files.'
+        )
+    if payment_type in {'outside_brokerage', 'brokerage_account', 'seller_lawyer'} \
+            and not payout_applies(transaction_file):
+        raise ValueError(
+            'The commission settlement workflow does not apply to this transaction.'
+        )
+    if workflow_kind == 'buyer_shay_restricted':
+        raise ValueError('Buyer-only Shay Homes files do not support trust payouts.')
 
     if date_paid is not None:
         # Payee, reference and issued-date checks apply to posted outgoing money.
@@ -244,6 +321,49 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
         if not migrated and not (reference or '').strip():
             raise ValueError('Enter the cheque or electronic transfer reference.')
         available = cleared_available_cents(transaction_file, as_of=date_paid)
+
+        if payment_type == 'listing_brokerage':
+            if not listing_brokerage_transfer_applies(transaction_file):
+                raise ValueError(
+                    'Deposit transfer to listing brokerage is only available for '
+                    'eligible Buyer Resale files.'
+                )
+            acceptance = profile.acceptance_date
+            if acceptance is None:
+                raise ValueError(
+                    'Record the offer acceptance date before transferring the buyer deposit.'
+                )
+            if acceptance > timezone.localdate():
+                raise ValueError(
+                    'The offer acceptance date cannot be in the future.'
+                )
+            if date_paid < acceptance:
+                raise ValueError(
+                    'The payment issue date cannot be earlier than the offer acceptance date.'
+                )
+            transfer_figures = buyer_deposit_transfer_figures(
+                transaction_file, as_of=date_paid,
+            )
+            if transfer_figures['cleared_buyer_deposit_cents'] <= 0:
+                raise ValueError('Buyer deposit has not cleared.')
+            authorized = authorized_listing_brokerage_name(
+                transaction_file, profile=profile,
+            )
+            if not authorized:
+                raise ValueError(
+                    'Please add the listing brokerage before recording this transfer.'
+                )
+            if (paid_to or '').strip().casefold() != authorized.casefold():
+                raise ValueError(
+                    'The payment recipient must be the authorized listing brokerage '
+                    f'({authorized}).'
+                )
+            available_to_transfer = transfer_figures['remaining_transferable_cents']
+            if amount_cents > available_to_transfer:
+                raise ValueError(
+                    'The transfer exceeds the remaining transferable buyer deposit. '
+                    f'Available buyer deposit for transfer: {_plain_money(available_to_transfer)}.'
+                )
 
         # Refund recipient, authority and over-refund restrictions are checked
         # before generic balance checks so the error explains the refund rule.
@@ -380,7 +500,8 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
             elif payment_type == 'seller_lawyer':
                 if not summary['applies']:
                     raise ValueError(
-                        "A seller's lawyer payment is only available on Seller and Dual files."
+                        'An excess return payment is only available on an applicable '
+                        'commission settlement file.'
                     )
                 if summary['started']:
                     raise ValueError(
@@ -389,9 +510,22 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
                     )
                 if summary['status'] != 'excess':
                     raise ValueError(
-                        "The seller's lawyer payment is only offered while Current Trust "
+                        "The excess return payment is only offered while Current Trust "
                         'is more than the expected total.'
                     )
+                if workflow_kind in NEW_HOME_WORKFLOWS:
+                    authorized_lawyer = (
+                        (profile.seller_lawyer or profile.buyer_lawyer or '').strip()
+                    )
+                    if not authorized_lawyer:
+                        raise ValueError(
+                            'Please add the builder\'s lawyer before recording the excess return.'
+                        )
+                    if (paid_to or '').strip().casefold() != authorized_lawyer.casefold():
+                        raise ValueError(
+                            'The excess return recipient must be the authorized '
+                            f"builder's lawyer ({authorized_lawyer})."
+                        )
                 if amount_cents > summary['excess_cents']:
                     raise ValueError(
                         'The excess return cannot exceed the authorized excess amount '
@@ -511,23 +645,59 @@ def period_is_locked(value):
 
 
 def lock_period(month_end_value, actor=None):
+    """Lock an ended accounting month after a balanced reconciliation review."""
     _require_admin_actor(actor)
     month_end_value = _month_end(month_end_value)
-    existing = TrustPeriodLock.objects.filter(
-        month_end=month_end_value, unlocked_at__isnull=True,
-    ).first()
-    if existing is not None:
-        return existing
-    lock = TrustPeriodLock.objects.create(
-        month_end=month_end_value,
-        locked_at=timezone.now(),
-        locked_by=actor,
-    )
-    AuditLog.record(
-        actor, 'Trust period locked', 'TrustPeriodLock', lock.pk,
-        f'Trust period {month_end_value:%B %Y} locked for QuickBooks review.',
-    )
-    return lock
+    today = timezone.localdate()
+    if month_end_value >= today:
+        raise ValueError('That accounting month has not ended yet.')
+    with transaction.atomic():
+        existing = TrustPeriodLock.objects.filter(
+            month_end=month_end_value, unlocked_at__isnull=True,
+        ).first()
+        if existing is not None:
+            return existing
+        recon = QuickBooksReconciliation.objects.filter(
+            month_end=month_end_value,
+        ).first()
+        if recon is None:
+            raise ValueError(
+                'Complete the QuickBooks reconciliation before locking this accounting period.'
+            )
+        if recon.trust_account_balance_cents is None:
+            raise ValueError(
+                'Complete the QuickBooks reconciliation before locking this accounting period.'
+            )
+        actual_portal = actual_portal_trust_balance_cents(month_end_value)
+        if recon.requires_review or recon.trial_balance_cents != actual_portal:
+            raise ValueError(
+                'The financial position changed after the reconciliation was reviewed. '
+                'Complete a renewed QuickBooks reconciliation before locking this period.'
+            )
+        difference = actual_portal - recon.trust_account_balance_cents
+        if difference != 0:
+            raise ValueError(
+                'This month cannot be locked because a reconciliation difference of '
+                f'{_plain_money(abs(difference))} remains.'
+            )
+        config = BusinessConfig.get_singleton()
+        if config.trust_reconciliation_evidence_required and not recon.uploaded_file:
+            raise ValueError(
+                'Upload the required reconciliation supporting document before '
+                'locking this accounting period.'
+            )
+        lock = TrustPeriodLock.objects.create(
+            month_end=month_end_value,
+            locked_at=timezone.now(),
+            locked_by=actor,
+        )
+        AuditLog.record(
+            actor, 'Trust period locked', 'TrustPeriodLock', lock.pk,
+            f'Trust period {month_end_value:%B %Y} locked after reconciliation: '
+            f'portal {actual_portal} cents, QuickBooks '
+            f'{recon.trust_account_balance_cents} cents, difference 0.',
+        )
+        return lock
 
 
 def unlock_period(month_end_value, actor=None, reason=''):
@@ -536,31 +706,166 @@ def unlock_period(month_end_value, actor=None, reason=''):
     if not reason:
         raise ValueError('Unlocking a trust period requires a reason.')
     month_end_value = _month_end(month_end_value)
-    lock = TrustPeriodLock.objects.filter(
-        month_end=month_end_value, unlocked_at__isnull=True,
-    ).order_by('-pk').first()
-    if lock is None:
-        raise ValueError('That trust period is not locked.')
-    lock.unlocked_at = timezone.now()
-    lock.unlocked_by = actor
-    lock.unlock_reason = reason
-    lock.save(update_fields=['unlocked_at', 'unlocked_by', 'unlock_reason'])
-    AuditLog.record(
-        actor, 'Trust period unlocked', 'TrustPeriodLock', lock.pk,
-        f'Trust period {month_end_value:%B %Y} unlocked. Reason: {reason}',
-    )
-    return lock
+    with transaction.atomic():
+        lock = TrustPeriodLock.objects.filter(
+            month_end=month_end_value, unlocked_at__isnull=True,
+        ).order_by('-pk').first()
+        if lock is None:
+            raise ValueError('That trust period is not locked.')
+        lock.unlocked_at = timezone.now()
+        lock.unlocked_by = actor
+        lock.unlock_reason = reason
+        lock.save(update_fields=['unlocked_at', 'unlocked_by', 'unlock_reason'])
+        recon = QuickBooksReconciliation.objects.filter(
+            month_end=month_end_value,
+        ).first()
+        if recon is not None:
+            recon.requires_review = True
+            recon.save(update_fields=['requires_review'])
+        AuditLog.record(
+            actor, 'Trust period unlocked', 'TrustPeriodLock', lock.pk,
+            f'Trust period {month_end_value:%B %Y} unlocked. Reason: {reason}. '
+            'Reconciliation review is required before locking again.',
+        )
+        return lock
+
+
+def holiday_configuration_warnings(today=None):
+    """Visible warnings when the maintained holiday calendar is incomplete."""
+    today = today or timezone.localdate()
+    confirmed = list(BusinessHoliday.objects.filter(confirmed=True))
+    years = set()
+    for holiday in confirmed:
+        years.add(holiday.date.year)
+        if holiday.observed_date:
+            years.add(holiday.observed_date.year)
+    warnings = []
+    if not confirmed:
+        warnings.append(
+            'Business holiday calendar is not configured. Add or seed confirmed '
+            'Manitoba business holiday dates so deposit and transfer deadlines '
+            'are calculated correctly.'
+        )
+    for year in (today.year, today.year + 1):
+        if year not in years:
+            warnings.append(
+                f'Business holiday calendar is not configured for {year}. Please '
+                'review the holiday dates to ensure deposit and transfer deadlines '
+                'are calculated correctly.'
+            )
+    return warnings
 
 
 def deposit_deadline(received_date):
-    """Next business day after receipt, skipping weekends and maintained holidays."""
+    """Next business day after receipt/acceptance.
+
+    Skips weekends and confirmed dates from the maintained Manitoba business
+    holiday calendar (including a separately maintained observed date). The
+    same calculation is used for deposit deadlines and listing-transfer
+    deadlines.
+    """
     if received_date is None:
         return None
-    holidays = set(BusinessHoliday.objects.values_list('date', flat=True))
+    holidays = set()
+    for holiday in BusinessHoliday.objects.filter(confirmed=True):
+        holidays.add(holiday.date)
+        if holiday.observed_date:
+            holidays.add(holiday.observed_date)
     candidate = received_date + timedelta(days=1)
     while candidate.weekday() >= 5 or candidate in holidays:
         candidate += timedelta(days=1)
     return candidate
+
+
+def authorized_listing_brokerage_name(transaction_file, profile=None):
+    """Resolve the listing brokerage already linked to a file.
+
+    Prefers the linked Opposite Brokerage contact, then its saved Billing-side
+    brokerage contact, then the trust profile's other-brokerage text.
+    """
+    link = transaction_file.file_contacts.select_related('contact').filter(
+        role='opposite_brokerage',
+    ).order_by('-pk').first()
+    if link is not None:
+        contact = link.contact
+        name = (
+            getattr(contact, 'company', '') or link.snapshot_company
+            or f'{getattr(contact, "first_name", "")} {getattr(contact, "last_name", "")}'.strip()
+            or link.snapshot_display_name
+            or ''
+        ).strip()
+        if name:
+            return name
+    from billing.models import BillingSide
+    side = BillingSide.objects.filter(
+        file=transaction_file, side='seller',
+    ).select_related('brokerage_contact').first()
+    if side is not None and side.brokerage_contact_id:
+        contact = side.brokerage_contact
+        name = (
+            getattr(contact, 'company', '')
+            or f'{getattr(contact, "first_name", "")} {getattr(contact, "last_name", "")}'.strip()
+        ).strip()
+        if name:
+            return name
+    if profile is None:
+        try:
+            profile = transaction_file.trust_profile
+        except TrustFileProfile.DoesNotExist:
+            profile = None
+    if profile is not None and (profile.other_brokerage or '').strip():
+        return profile.other_brokerage.strip()
+    return ''
+
+
+def buyer_deposit_transfer_figures(transaction_file, as_of=None):
+    """Authoritative buyer-deposit figures for Buyer Resale transfers.
+
+    Only posted positive buyer trust deposits (including reversal credits that
+    restore a refunded/transferred deposit) count. Lawyer/builder balance rows
+    and commission receipts are excluded. Posted listing transfers and
+    authorized buyer refunds reduce the remaining transferable amount.
+    """
+    total_held = 0
+    cleared = 0
+    for deposit in transaction_file.trust_deposits.all():
+        if not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
+            continue
+        if as_of is not None and deposit.date_deposited and deposit.date_deposited > as_of:
+            continue
+        total_held += deposit.amount_cents
+        if deposit.date_cleared and (
+            as_of is None or deposit.date_cleared <= as_of
+        ):
+            cleared += deposit.amount_cents
+    transferred = 0
+    refunded = 0
+    reversed_deposits = 0
+    for payout in transaction_file.trust_payouts.all():
+        if not payout.is_posted:
+            continue
+        if as_of is not None and payout.date_paid and payout.date_paid > as_of:
+            continue
+        amount = abs(payout.amount_cents or 0)
+        if payout.payment_type == 'listing_brokerage':
+            transferred += amount
+        elif payout.payment_type in {'deposit_refund', 'trust_return'}:
+            refunded += amount
+        elif payout.payment_type == 'nsf_reversal':
+            reversed_deposits += amount
+    net_held = max(0, total_held - reversed_deposits)
+    net_cleared = max(0, cleared - reversed_deposits)
+    return {
+        'total_buyer_deposit_cents': net_held,
+        'cleared_buyer_deposit_cents': net_cleared,
+        'pending_clearance_cents': max(0, net_held - net_cleared),
+        'transferred_cents': transferred,
+        'refunded_cents': refunded,
+        'reversed_deposits_cents': reversed_deposits,
+        'remaining_transferable_cents': max(
+            0, net_cleared - transferred - refunded,
+        ),
+    }
 
 
 def is_late_deposit(entry):
@@ -941,8 +1246,7 @@ def reverse_deposit_nsf(deposit, reversal_date=None, actor=None, reason=''):
         raise ValueError('Only a posted deposit can be reversed.')
     reversal_date = reversal_date or timezone.localdate()
     _check_not_future(reversal_date, 'Reversal date')
-    if period_is_locked(reversal_date):
-        raise ValueError('That trust period is locked; unlock it with a reason before posting.')
+    _check_posting_period(reversal_date)
     reason = (reason or '').strip()
     if not reason:
         raise ValueError('Enter a reason for the NSF / returned deposit reversal.')
@@ -1003,8 +1307,7 @@ def reverse_payout(payout, reversal_date=None, actor=None, reason=''):
         raise ValueError('Only a posted payout can be reversed.')
     reversal_date = reversal_date or timezone.localdate()
     _check_not_future(reversal_date, 'Reversal date')
-    if period_is_locked(reversal_date):
-        raise ValueError('That trust period is locked; unlock it with a reason before posting.')
+    _check_posting_period(reversal_date)
     reason = (reason or '').strip()
     if not reason:
         raise ValueError('Enter a reason for the reversal.')
@@ -1662,27 +1965,47 @@ def reconcile_to_quickbooks(transaction_file, as_of_date):
     }
 
 
-def record_migration_review(*, cutover_date, portal_trust_balance_cents,
-                            quickbooks_trust_balance_cents, unresolved_issues='',
-                            notes='', approve=False, actor=None):
-    """Record an administrator cut-over review; never bypasses posting rules."""
+def record_migration_review(*, cutover_date, portal_trust_balance_cents=None,
+                            quickbooks_trust_balance_cents,
+                            unresolved_issues='', notes='', approve=False,
+                            actor=None):
+    """Record an administrator cut-over review; never trusts manual portal balance.
+
+    The actual portal balance is always recalculated from the authoritative
+    trial-balance service as of the cut-over date. Any submitted portal value
+    is ignored. Blank QuickBooks balance is stored as missing, not zero.
+    """
     _require_admin_actor(actor)
     if cutover_date is None:
         raise ValueError('Enter the historical migration cut-over date.')
+    actual_portal = actual_portal_trust_balance_cents(cutover_date)
     review = TrustMigrationReview.objects.create(
         cutover_date=cutover_date,
-        portal_trust_balance_cents=portal_trust_balance_cents or 0,
-        quickbooks_trust_balance_cents=quickbooks_trust_balance_cents or 0,
+        portal_trust_balance_cents=actual_portal,
+        quickbooks_trust_balance_cents=quickbooks_trust_balance_cents,
         unresolved_issues=(unresolved_issues or '').strip(),
         notes=(notes or '').strip(),
         created_by=actor,
     )
     if approve:
+        today = timezone.localdate()
+        if cutover_date > today:
+            review.approved = False
+            review.save(update_fields=['approved'])
+            raise ValueError(
+                'Migration cannot be marked complete for a future cut-over date.'
+            )
+        if review.quickbooks_trust_balance_cents is None:
+            review.approved = False
+            review.save(update_fields=['approved'])
+            raise ValueError(
+                'Migration cannot be marked complete until an explicit QuickBooks balance is entered.'
+            )
         if review.difference_cents != 0 or review.unresolved_issues:
             review.approved = False
             review.save(update_fields=['approved'])
             raise ValueError(
-                'Migration cannot be marked complete until the portal and '
+                'Migration cannot be marked complete until the actual portal and '
                 'QuickBooks balances agree and unresolved issues are cleared.'
             )
         review.approved = True
@@ -1691,7 +2014,7 @@ def record_migration_review(*, cutover_date, portal_trust_balance_cents,
         review.save(update_fields=['approved', 'approved_by', 'approved_at'])
     AuditLog.record(
         actor, 'Trust historical migration reviewed', 'TrustMigrationReview', review.pk,
-        f'Cut-over {cutover_date}: portal {review.portal_trust_balance_cents} cents, '
+        f'Cut-over {cutover_date}: actual portal {review.portal_trust_balance_cents} cents, '
         f'QuickBooks {review.quickbooks_trust_balance_cents} cents, '
         f'difference {review.difference_cents} cents; {review.approved_status}.',
     )

@@ -643,8 +643,13 @@ class TrustPayoutTests(TestCase):
         self.admin = create_admin()
         self.agent = create_agent('payout@cbelite.ca', first='Pay', last='Agent')
         self.file = create_file(
-            self.agent, '40 Payout Street', representation='seller',
+            self.agent, '40 Payout Street', representation='buyer',
         )
+        from transactions.trust_workflow import trust_profile_for
+        profile = trust_profile_for(self.file)
+        profile.acceptance_date = date(2026, 5, 1)
+        profile.other_brokerage = 'Pay Agent'
+        profile.save(update_fields=['acceptance_date', 'other_brokerage'])
         self.client.force_login(self.admin)
 
     def _payout(self, **data):
@@ -709,7 +714,7 @@ class TrustPayoutTests(TestCase):
         self._deposit('1000', '2026-05-02')
         response = self._payout(amount='2500', paid_to='Pay Agent', date_paid='2026-05-05')
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'more than Current Trust')
+        self.assertContains(response, 'Available buyer deposit for transfer: $1,000.00')
         page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
         self.assertEqual(page.context['trust_current_cents'], to_cents('1000'))
         self.assertEqual(self.file.trust_payouts.count(), 0)

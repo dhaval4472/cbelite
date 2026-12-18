@@ -110,14 +110,25 @@ class TrustAcceptanceTests(TestCase):
         # Legacy-style posted balance sees funds, but strict reviewed service
         # blocks because the deposit is not marked cleared.
         self.assertEqual(trust_current_balance_cents(self.file), to_cents('10000'))
-        with self.assertRaisesRegex(ValueError, 'cleared available funds'):
-            self._payout('listing_brokerage', '1000')
+        with self.assertRaisesRegex(ValueError, 'cleared funds'):
+            self._payout(
+                'deposit_refund', '1000', paid_to='Original Depositor',
+                reference='CHQ-UNCLR',
+            )
         self.assertEqual(TrustPayout.objects.count(), 0)
         mark_deposit_cleared(
             TrustDeposit.objects.get(), self.base + timedelta(days=2), actor=self.admin,
         )
         self.assertEqual(cleared_available_cents(self.file), to_cents('10000'))
-        self._payout('listing_brokerage', '1000')
+        self._payout(
+            'deposit_refund', '1000', paid_to='Original Depositor',
+            reference='CHQ-UNCLR',
+        )
+        with self.assertRaisesRegex(ValueError, 'matching trust payment was already recorded'):
+            self._payout(
+                'deposit_refund', '1000', paid_to='Original Depositor',
+                reference='CHQ-UNCLR',
+            )
         self.assertEqual(TrustPayout.objects.count(), 1)
 
     def test_brokerage_transfer_blocked_before_required_outside_brokerage_paid(self):
@@ -205,7 +216,7 @@ class TrustAcceptanceTests(TestCase):
 
     def test_nsf_after_payout_records_reversal_urgent_shortfall_once(self):
         deposit = self._deposit('10000', cleared=self.base + timedelta(days=2))
-        self._payout('listing_brokerage', '9000', paid_to='Seller Lawyer',
+        self._payout('deposit_refund', '9000', paid_to='Original Depositor',
                      date_paid=self.base + timedelta(days=5))
         reversal, already = reverse_deposit_nsf(
             deposit, reversal_date=self.base + timedelta(days=8),
@@ -233,7 +244,7 @@ class TrustAcceptanceTests(TestCase):
 
     def test_backdated_entry_creating_historical_negative_balance_is_blocked(self):
         self._deposit('10000', cleared=self.base + timedelta(days=2))
-        self._payout('listing_brokerage', '8000', paid_to='Payee',
+        self._payout('deposit_refund', '8000', paid_to='Original Depositor',
                      date_paid=self.base + timedelta(days=10))
         # Add later cleared funds so current total is enough, while a backdated
         # payout before the earlier payout would make the historical position negative.
@@ -243,13 +254,13 @@ class TrustAcceptanceTests(TestCase):
             cleared=self.base + timedelta(days=12), payer='Later Depositor',
         )
         with self.assertRaisesRegex(ValueError, 'negative'):
-            self._payout('listing_brokerage', '5000', paid_to='Backdated Payee',
+            self._payout('deposit_refund', '5000', paid_to='Later Depositor',
                          date_paid=self.base + timedelta(days=5), reference='CHQ-BACK')
         self.assertEqual(self.file.trust_payouts.count(), 1)
 
     def test_reversal_is_immutable_and_cannot_post_twice(self):
         deposit = self._deposit('5000', cleared=self.base + timedelta(days=2))
-        payout = self._payout('listing_brokerage', '1000', paid_to='Payee')
+        payout = self._payout('deposit_refund', '1000', paid_to='Original Depositor')
         reversal_payout, first = reverse_deposit_nsf(
             deposit, reversal_date=self.base + timedelta(days=6),
             actor=self.admin, reason='Returned',
@@ -332,6 +343,17 @@ class TrustAcceptanceTests(TestCase):
         self.assertEqual(trust_current_balance_cents(self.file), to_cents('5000'))
 
     def test_period_lock_blocks_posting_and_unlock_needs_reason(self):
+        month_end = self.base.replace(day=1)
+        from calendar import monthrange
+        month_end = month_end.replace(
+            day=monthrange(self.base.year, self.base.month)[1],
+        )
+        QuickBooksReconciliation.objects.create(
+            month_end=month_end,
+            trust_account_balance_cents=0,
+            trial_balance_cents=0,
+            uploaded_by=self.admin,
+        )
         lock_period(self.base, actor=self.admin)
         self.assertTrue(period_is_locked(self.base))
         with self.assertRaisesRegex(ValueError, 'locked'):
@@ -373,13 +395,13 @@ class TrustReportTests(TestCase):
             reference='R-2', actor=self.admin,
         )
         self.p1 = post_trust_payout(
-            self.file, payment_type='listing_brokerage', amount_cents=to_cents('1000'),
-            date_paid=date(2026, 6, 4), paid_to='Lawyer A', method='cheque',
+            self.file, payment_type='deposit_refund', amount_cents=to_cents('1000'),
+            date_paid=date(2026, 6, 4), paid_to='Buyer A', method='cheque',
             reference='CHQ-0001', date_cleared=date(2026, 6, 5), actor=self.admin,
         )
         self.p2 = post_trust_payout(
-            self.file, payment_type='listing_brokerage', amount_cents=to_cents('500'),
-            date_paid=date(2026, 6, 6), paid_to='Lawyer B', method='cheque',
+            self.file, payment_type='deposit_refund', amount_cents=to_cents('500'),
+            date_paid=date(2026, 6, 6), paid_to='Buyer A', method='cheque',
             reference='CHQ-0003', date_cleared=None, actor=self.admin,
         )
 
@@ -471,6 +493,13 @@ class TrustReportTests(TestCase):
         agent_client.force_login(self.agent.user)
         self.assertRedirects(agent_client.get('/reports/trust-compliance/'), '/', fetch_redirect_response=False)
 
+        # Locking requires a balanced reconciliation of the ended month.
+        reconciled = admin_client.post('/reports/trust-compliance/reconciliation/', {
+            'month_end': '2026-06',
+            'trust_account_balance': '11000.00', 'trial_balance': '0.00',
+            'notes': 'June balance review', 'uploaded_file': '',
+        })
+        self.assertRedirects(reconciled, '/reports/trust-compliance/')
         response = admin_client.post('/reports/trust-compliance/period-lock/', {
             'month': '2026-06', 'action': 'lock',
         })
@@ -494,15 +523,16 @@ class TrustReportTests(TestCase):
             'uploaded_file': SimpleUploadedFile('bad.txt', b'not allowed', content_type='text/plain'),
         })
         self.assertRedirects(invalid, '/reports/trust-compliance/')
-        self.assertFalse(QuickBooksReconciliation.objects.exists())
+        self.assertEqual(QuickBooksReconciliation.objects.count(), 1)
         valid = admin_client.post('/reports/trust-compliance/reconciliation/', {
             'month_end': '2026-06',
-            'trust_account_balance': '12500.00', 'trial_balance': '12500.00',
+            'trust_account_balance': '11000.00', 'trial_balance': '0.00',
             'notes': 'June QuickBooks check', 'uploaded_file': '',
         })
         self.assertRedirects(valid, '/reports/trust-compliance/')
         recon = QuickBooksReconciliation.objects.get()
-        self.assertEqual(recon.trust_account_balance_cents, to_cents('12500'))
+        self.assertEqual(recon.trust_account_balance_cents, to_cents('11000'))
+        self.assertEqual(recon.trial_balance_cents, to_cents('11000'))
         self.assertEqual(recon.difference_cents, 0)
         # Agents cannot use reconciliation/lock endpoints.
         for url in (

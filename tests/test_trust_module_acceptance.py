@@ -14,8 +14,9 @@ from django.test import Client, TestCase
 from django.utils import timezone
 
 from billing.models import BillingSide
+from contacts.models import Contact, FileContact
 from core.models import AuditLog, BusinessConfig
-from core.money import to_cents
+from core.money import from_cents, to_cents
 from tests.helpers import create_admin, create_agent, create_file, file_form_payload
 from transactions.models import (
     AgentPayout, BusinessHoliday, NonTrustReceipt, QuickBooksReconciliation,
@@ -27,9 +28,10 @@ from transactions.services import (
     trust_ledger_trial_balance, trust_transactions,
 )
 from transactions.trust_workflow import (
-    cleared_available_cents, deposit_deadline, outstanding_items,
-    period_is_locked, post_trust_deposit, post_trust_payout,
-    reverse_deposit_nsf, trust_profile_for,
+    actual_portal_trust_balance_cents, cleared_available_cents,
+    deposit_deadline, outstanding_items, period_is_locked,
+    post_trust_deposit, post_trust_payout, reverse_deposit_nsf,
+    trust_profile_for,
 )
 
 
@@ -122,6 +124,34 @@ class TrustAcceptanceFormsTests(TestCase):
             {'cleared_date': cleared_date.isoformat()},
         )
 
+    def add_listing_brokerage(self, file, name='Listing Realty Ltd.'):
+        contact = Contact.objects.create(company=name, first_name='Listing', last_name='Desk')
+        FileContact.objects.create(file=file, contact=contact, role='opposite_brokerage')
+        return name
+
+    def set_acceptance(self, file, acceptance_date=None):
+        acceptance_date = acceptance_date or (self.base - timedelta(days=2))
+        profile = trust_profile_for(file)
+        profile.acceptance_date = acceptance_date
+        profile.save(update_fields=['acceptance_date'])
+        return acceptance_date
+
+    def create_balanced_reconciliation(self, month_end, notes='Balanced review'):
+        actual = actual_portal_trust_balance_cents(month_end)
+        upload = SimpleUploadedFile(
+            f'recon-{month_end.isoformat()}.pdf',
+            b'%PDF-1.4 reconciliation evidence',
+            content_type='application/pdf',
+        )
+        response = self.client.post('/reports/trust-compliance/reconciliation/', {
+            'month_end': month_end.strftime('%Y-%m'),
+            'trust_account_balance': str(from_cents(actual)),
+            'notes': notes,
+            'uploaded_file': upload,
+        })
+        self.assertEqual(response.status_code, 302)
+        return actual
+
     # -- scenarios 1-3: settlement comparison ---------------------------
     def test_01_03_shortfall_excess_and_matched_clear_distribution(self):
         short = self.make_file('1 Shortfall Road')
@@ -165,24 +195,31 @@ class TrustAcceptanceFormsTests(TestCase):
         deposit = uncleared.trust_deposits.get()
         self.assertEqual(trust_current_balance_cents(uncleared), to_cents('10000'))
         self.assertEqual(cleared_available_cents(uncleared), 0)
-        response = self.post_payout(uncleared, amount='1000', paid_to='Outside')
+        response = self.post_payout(
+            uncleared, payment_type='deposit_refund', amount='1000',
+            paid_to='Original Depositor',
+        )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'cleared available funds')
+        self.assertContains(response, 'cleared')
         self.assertFalse(uncleared.trust_payouts.exists())
         self.clear_deposit(deposit)
         self.assertEqual(cleared_available_cents(uncleared), to_cents('10000'))
 
-        # Example from the specification: 15,000 deposited, 10,000 cleared,
-        # 3,000 already issued => 7,000 available; 8,000 must be blocked.
-        file2 = self.make_file('6 Available Road')
-        self.post_deposit(file2, '10000', cleared=self.base)
-        self.post_payout(file2, amount='3000', paid_to='Payee A', reference='CHQ-A')
+        # Example from the specification: 10,000 cleared buyer deposit,
+        # 3,000 already transferred => 7,000 available; 8,000 must be blocked.
+        file2 = self.make_file('6 Available Road', representation='buyer')
+        listing_name = self.add_listing_brokerage(file2)
+        self.set_acceptance(file2)
+        self.post_deposit(file2, '10000', cleared=self.base, payer='Buyer Depositor')
+        self.post_payout(
+            file2, amount='3000', paid_to=listing_name, reference='CHQ-A',
+        )
         self.assertEqual(cleared_available_cents(file2), to_cents('7000'))
         response = self.post_payout(
-            file2, amount='8000', paid_to='Payee B', reference='CHQ-B',
+            file2, amount='8000', paid_to=listing_name, reference='CHQ-B',
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'cleared available funds')
+        self.assertContains(response, 'Available buyer deposit for transfer')
         self.assertEqual(file2.trust_payouts.count(), 1)
 
     # -- scenarios 7-10: withdrawal restrictions ------------------------
@@ -250,12 +287,15 @@ class TrustAcceptanceFormsTests(TestCase):
         self.assertContains(response, 'remaining balance of $100.00')
         self.assertEqual(close_file2.trust_profile.status, 'open')
 
-        back = self.make_file('13 Backdate Road')
+        back = self.make_file('13 Backdate Road', representation='buyer')
+        listing_name = self.add_listing_brokerage(back)
+        self.set_acceptance(back, self.base - timedelta(days=2))
         self.post_deposit(
             back, '10000', received=self.base, deposited=self.base, cleared=self.base,
+            payer='Buyer Depositor',
         )
         self.post_payout(
-            back, amount='9000', paid_to='Payee A',
+            back, amount='9000', paid_to=listing_name,
             date_paid=self.base + timedelta(days=10), reference='CHQ-1',
         )
         self.post_deposit(
@@ -266,7 +306,7 @@ class TrustAcceptanceFormsTests(TestCase):
             payer='Later Depositor', reference='REF-LATE',
         )
         response = self.post_payout(
-            back, amount='5000', paid_to='Backdated Payee',
+            back, amount='5000', paid_to=listing_name,
             date_paid=self.base + timedelta(days=5), reference='CHQ-BACK',
         )
         self.assertEqual(response.status_code, 200)
@@ -277,6 +317,14 @@ class TrustAcceptanceFormsTests(TestCase):
     def test_14_17_period_locks_future_dates_and_unlock_reason(self):
         locked_file = self.make_file('14 Locked Road')
         month = self.base.strftime('%Y-%m')
+        from datetime import date as _date
+        month_end = _date(self.base.year, self.base.month, 1)
+        from calendar import monthrange
+        month_end = _date(
+            self.base.year, self.base.month,
+            monthrange(self.base.year, self.base.month)[1],
+        )
+        self.create_balanced_reconciliation(month_end)
         response = self.client.post('/reports/trust-compliance/period-lock/', {
             'month': month, 'action': 'lock',
         })
@@ -301,6 +349,11 @@ class TrustAcceptanceFormsTests(TestCase):
         )
         self.client.post(f'/files/{payout_file.pk}/trust/commission-payout/start/')
         payout_month = unlocked_base.strftime('%Y-%m')
+        payout_month_end = _date(
+            unlocked_base.year, unlocked_base.month,
+            monthrange(unlocked_base.year, unlocked_base.month)[1],
+        )
+        self.create_balanced_reconciliation(payout_month_end)
         self.client.post('/reports/trust-compliance/period-lock/', {
             'month': payout_month, 'action': 'lock',
         })
@@ -423,7 +476,8 @@ class TrustAcceptanceFormsTests(TestCase):
         self.post_deposit(file, '10000', cleared=self.base, payer='NSF Depositor')
         deposit = file.trust_deposits.get()
         self.post_payout(
-            file, amount='9000', paid_to='Seller Lawyer',
+            file, payment_type='deposit_refund', amount='9000',
+            paid_to='NSF Depositor',
             date_paid=self.base + timedelta(days=2), reference='CHQ-NSF-PAY',
         )
         response = self.client.post(
@@ -631,7 +685,8 @@ class TrustAcceptanceFormsTests(TestCase):
         self.post_deposit(file1, '1000', received=self.base - timedelta(days=2),
                           deposited=self.base - timedelta(days=1),
                           cleared=self.base - timedelta(days=1), reference='L1')
-        self.post_payout(file1, amount='200', paid_to='Payee',
+        self.post_payout(file1, payment_type='deposit_refund', amount='200',
+                         paid_to='Original Depositor',
                          date_paid=self.base, reference='CHQ-35')
         self.post_deposit(file2, '700', received=self.base - timedelta(days=2),
                           deposited=self.base - timedelta(days=1),
@@ -666,7 +721,8 @@ class TrustAcceptanceFormsTests(TestCase):
             cleared=as_of - timedelta(days=3), reference='HIST-PAY-DEP',
         )
         self.post_payout(
-            payout_file, amount='100', paid_to='Payee',
+            payout_file, payment_type='deposit_refund', amount='100',
+            paid_to='Original Depositor',
             date_paid=as_of - timedelta(days=1), reference='CHQ-HIST',
         )
         report = outstanding_items(as_of=as_of)
@@ -790,12 +846,14 @@ class TrustAcceptanceFormsTests(TestCase):
         self.assertContains(second, 'already recorded')
         self.assertEqual(file.trust_deposits.count(), 1)
         self.post_payout(
-            file, amount='500', paid_to='Payee', date_paid=self.base + timedelta(days=1),
-            reference='DUP-PAY',
+            file, payment_type='deposit_refund', amount='500',
+            paid_to='Duplicate Payer',
+            date_paid=self.base + timedelta(days=1), reference='DUP-PAY',
         )
         duplicate_payout = self.post_payout(
-            file, amount='500', paid_to='Payee', date_paid=self.base + timedelta(days=1),
-            reference='DUP-PAY',
+            file, payment_type='deposit_refund', amount='500',
+            paid_to='Duplicate Payer',
+            date_paid=self.base + timedelta(days=1), reference='DUP-PAY',
         )
         self.assertEqual(duplicate_payout.status_code, 200)
         self.assertEqual(file.trust_payouts.count(), 1)
@@ -889,8 +947,8 @@ class TrustAdditionalControlsTests(TestCase):
         deposit = self.file.trust_deposits.get()
         self.assertTrue(deposit.is_cleared)
         response = self.client.post(f'/files/{self.file.pk}/trust/payout/', {
-            'payment_type': 'listing_brokerage', 'amount': '500',
-            'paid_to': 'Listing Brokerage', 'method': 'cheque',
+            'payment_type': 'deposit_refund', 'amount': '500',
+            'paid_to': 'Payer', 'method': 'cheque',
             'date_paid': (self.base + timedelta(days=1)).isoformat(),
             'reference': 'CHQ-CLR',
         })
@@ -935,17 +993,18 @@ class TrustAdditionalControlsTests(TestCase):
         self.assertEqual(
             CommissionCalculationSnapshot.objects.filter(file=self.file).count(), 2,
         )
+        actual_cutover = trust_ledger_trial_balance(
+            as_of=self.base, include_zero=True,
+        )['all_total_cents']
         with self.assertRaisesRegex(ValueError, 'cannot be marked complete'):
             record_migration_review(
                 cutover_date=self.base,
-                portal_trust_balance_cents=to_cents('100'),
-                quickbooks_trust_balance_cents=to_cents('90'),
+                quickbooks_trust_balance_cents=actual_cutover - to_cents('100'),
                 unresolved_issues='', approve=True, actor=self.admin,
             )
         approved = record_migration_review(
             cutover_date=self.base,
-            portal_trust_balance_cents=to_cents('100'),
-            quickbooks_trust_balance_cents=to_cents('100'),
+            quickbooks_trust_balance_cents=actual_cutover,
             unresolved_issues='', approve=True, actor=self.admin,
         )
         self.assertTrue(approved.approved)
@@ -953,28 +1012,39 @@ class TrustAdditionalControlsTests(TestCase):
         self.assertContains(response, 'Historical migration reconciliation')
 
     def test_reconciliation_discrepancy_is_not_marked_reconciled(self):
+        post_trust_deposit(
+            self.file, amount_cents=to_cents('150000'),
+            date_received=self.base - timedelta(days=1),
+            date_deposited=self.base, date_cleared=self.base,
+            payer='Payer', method='cheque', reference='RECON-1',
+            actor=self.admin,
+        )
+        month_end = date(
+            self.base.year, self.base.month,
+            __import__('calendar').monthrange(self.base.year, self.base.month)[1],
+        )
+        month_key = month_end.strftime('%Y-%m')
         response = self.client.post('/reports/trust-compliance/reconciliation/', {
-            'month_end': '2026-03', 'trust_account_balance': '149500.00',
-            'trial_balance': '150000.00', 'notes': 'Discrepancy test',
+            'month_end': month_key, 'trust_account_balance': '149500.00',
+            'trial_balance': '0.00', 'notes': 'Discrepancy test',
             'uploaded_file': '',
         })
         self.assertEqual(response.status_code, 302)
-        recon = QuickBooksReconciliation.objects.get(month_end=date(2026, 3, 31))
+        recon = QuickBooksReconciliation.objects.get(month_end=month_end)
+        self.assertEqual(recon.trial_balance_cents, to_cents('150000'))
         self.assertEqual(recon.difference_cents, to_cents('500'))
         page = self.client.get('/reports/trust-compliance/')
         self.assertContains(page, 'Discrepancy — not reconciled')
         self.assertNotContains(page, 'Reconciled</span>')
         # Replacement keeps an audited history snapshot.
         response = self.client.post('/reports/trust-compliance/reconciliation/', {
-            'month_end': '2026-03', 'trust_account_balance': '150000.00',
-            'trial_balance': '150000.00', 'notes': 'Corrected',
+            'month_end': month_key, 'trust_account_balance': '150000.00',
+            'trial_balance': '0.00', 'notes': 'Corrected',
             'uploaded_file': '',
         })
         self.assertEqual(response.status_code, 302)
         from transactions.models import QuickBooksReconciliationHistory
-        history = QuickBooksReconciliationHistory.objects.get(
-            month_end=date(2026, 3, 31),
-        )
+        history = QuickBooksReconciliationHistory.objects.get(month_end=month_end)
         self.assertEqual(history.trust_account_balance_cents, to_cents('149500'))
         self.assertTrue(AuditLog.objects.filter(
             action='QuickBooks reconciliation replaced',

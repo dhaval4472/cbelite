@@ -483,10 +483,77 @@ def void_file_blocker(transaction_file) -> str:
 
 PAYOUT_APPLIES_TO = {'seller', 'dual'}
 
+WORKFLOW_BUYER_RESALE = 'buyer_resale'
+WORKFLOW_BUYER_NEW_HOME = 'buyer_new_home'
+WORKFLOW_SELLER_RESALE = 'seller_resale'
+WORKFLOW_DUAL_RESALE = 'dual_resale'
+WORKFLOW_SELLER_NEW_HOME = 'seller_new_home'
+WORKFLOW_DUAL_NEW_HOME = 'dual_new_home'
+WORKFLOW_SHAY_SELLER = 'shay_seller'
+WORKFLOW_SHAY_DUAL = 'shay_dual'
+WORKFLOW_BUYER_SHAY_RESTRICTED = 'buyer_shay_restricted'
+WORKFLOW_UNSUPPORTED = 'unsupported'
+
+WORKFLOW_PAYOUT_APPLIES = {
+    WORKFLOW_SELLER_RESALE,
+    WORKFLOW_DUAL_RESALE,
+    WORKFLOW_BUYER_NEW_HOME,
+    WORKFLOW_SELLER_NEW_HOME,
+    WORKFLOW_DUAL_NEW_HOME,
+    WORKFLOW_SHAY_SELLER,
+    WORKFLOW_SHAY_DUAL,
+}
+WORKFLOW_LISTING_TRANSFER_APPLIES = {WORKFLOW_BUYER_RESALE}
+NEW_HOME_WORKFLOWS = {
+    WORKFLOW_BUYER_NEW_HOME,
+    WORKFLOW_SELLER_NEW_HOME,
+    WORKFLOW_DUAL_NEW_HOME,
+}
+
+
+def transaction_workflow(transaction_file) -> str:
+    """Single centralized financial workflow selector.
+
+    Uses both representation and deal type. Do not infer a workflow from
+    representation alone.
+    """
+    representation = (transaction_file.representation or '').strip()
+    deal_type = (transaction_file.deal_type or 'resale').strip()
+    if representation == 'buyer':
+        if deal_type == 'new_home':
+            return WORKFLOW_BUYER_NEW_HOME
+        if deal_type == 'shay_homes':
+            return WORKFLOW_BUYER_SHAY_RESTRICTED
+        if deal_type == 'resale':
+            return WORKFLOW_BUYER_RESALE
+        return WORKFLOW_UNSUPPORTED
+    if representation == 'seller':
+        if deal_type == 'new_home':
+            return WORKFLOW_SELLER_NEW_HOME
+        if deal_type == 'shay_homes':
+            return WORKFLOW_SHAY_SELLER
+        if deal_type == 'resale':
+            return WORKFLOW_SELLER_RESALE
+        return WORKFLOW_UNSUPPORTED
+    if representation == 'dual':
+        if deal_type == 'new_home':
+            return WORKFLOW_DUAL_NEW_HOME
+        if deal_type == 'shay_homes':
+            return WORKFLOW_SHAY_DUAL
+        if deal_type == 'resale':
+            return WORKFLOW_DUAL_RESALE
+        return WORKFLOW_UNSUPPORTED
+    return WORKFLOW_UNSUPPORTED
+
 
 def payout_applies(transaction_file) -> bool:
-    """The commission payout workflow is for Seller and Dual files only."""
-    return transaction_file.representation in PAYOUT_APPLIES_TO
+    """Whether the trust commission-settlement workflow applies."""
+    return transaction_workflow(transaction_file) in WORKFLOW_PAYOUT_APPLIES
+
+
+def listing_brokerage_transfer_applies(transaction_file) -> bool:
+    """Only authorized Buyer Resale files use the listing-transfer workflow."""
+    return transaction_workflow(transaction_file) in WORKFLOW_LISTING_TRANSFER_APPLIES
 
 
 def outside_brokerage_summary(transaction_file, sides=None) -> list:
@@ -586,12 +653,21 @@ def commission_payout_summary(transaction_file) -> dict:
     from billing.services import billing_sides_summary, billing_totals_summary
 
     cancelled = transaction_file.status == 'cancelled'
+    workflow_kind = transaction_workflow(transaction_file)
     applies = payout_applies(transaction_file) and not cancelled
     sides = billing_sides_summary(transaction_file)
     totals = billing_totals_summary(transaction_file, sides)
     expected_cents = totals['total_cents']
     current_cents = trust_current_balance_cents(transaction_file)
     complete = totals['complete'] and expected_cents > 0
+    builder_workflow = workflow_kind in NEW_HOME_WORKFLOWS or workflow_kind in {
+        WORKFLOW_SHAY_SELLER, WORKFLOW_SHAY_DUAL,
+    }
+    workflow_label = (
+        'Builder commission settlement' if workflow_kind in NEW_HOME_WORKFLOWS
+        else ('Shay Homes settlement' if workflow_kind in {WORKFLOW_SHAY_SELLER, WORKFLOW_SHAY_DUAL}
+              else 'Commission settlement')
+    )
 
     if not complete:
         status = 'incomplete'
@@ -608,7 +684,8 @@ def commission_payout_summary(transaction_file) -> dict:
     outside_required = sum(
         row['amount_cents'] for row in outside_rows if row['state'] == 'amount'
     )
-    state = getattr(transaction_file, 'payout_state', None)
+    from transactions.models import CommissionPayoutState
+    state = CommissionPayoutState.objects.filter(file=transaction_file).first()
     started = state is not None
     stale_reason = _payout_stale_reason(
         transaction_file, state, expected_cents, outside_required,
@@ -657,9 +734,45 @@ def commission_payout_summary(transaction_file) -> dict:
         and current_cents > 0 and cleared_cents > 0
     )
 
+    received_cents = sum(
+        (entry.amount_cents or 0)
+        for entry in transaction_file.trust_deposits.all()
+        if entry.is_posted and (entry.amount_cents or 0) > 0
+    ) + sum(
+        (entry.amount_cents or 0)
+        for entry in transaction_file.trust_balance_payments.all()
+        if entry.is_posted and (entry.amount_cents or 0) > 0
+    )
+    pending_clearance_cents = sum(
+        (entry.amount_cents or 0)
+        for entry in transaction_file.trust_deposits.all()
+        if entry.is_posted and (entry.amount_cents or 0) > 0 and not entry.date_cleared
+    ) + sum(
+        (entry.amount_cents or 0)
+        for entry in transaction_file.trust_balance_payments.all()
+        if entry.is_posted and (entry.amount_cents or 0) > 0 and not entry.date_cleared
+    )
+    agent_payment_status = (
+        'Paid' if transaction_file.agent_payouts.filter(kind='payout').exists()
+        else 'Pending / not recorded'
+    )
+    if not applies:
+        brokerage_transfer_status = 'Not applicable'
+    elif not started:
+        brokerage_transfer_status = 'Awaiting settlement start'
+    elif outside_remaining > 0:
+        brokerage_transfer_status = 'Outside brokerage payment outstanding'
+    elif current_cents > 0:
+        brokerage_transfer_status = 'Ready to transfer to chequing'
+    else:
+        brokerage_transfer_status = 'Transferred / ledger zero'
     return {
         'applies': applies,
         'cancelled': cancelled,
+        'workflow_kind': workflow_kind,
+        'workflow_label': workflow_label,
+        'builder_workflow': builder_workflow,
+        'is_new_home': workflow_kind in NEW_HOME_WORKFLOWS,
         'billing_sides': sides,
         'complete': complete,
         'incomplete_sides': totals['incomplete_sides'],
@@ -667,6 +780,10 @@ def commission_payout_summary(transaction_file) -> dict:
         'commission_cents': totals['commission_cents'],
         'gst_cents': totals['gst_cents'],
         'current_cents': current_cents,
+        'received_cents': received_cents,
+        'pending_clearance_cents': pending_clearance_cents,
+        'agent_payment_status': agent_payment_status,
+        'brokerage_transfer_status': brokerage_transfer_status,
         'status': status,
         'difference_cents': expected_cents - current_cents,
         'shortfall_cents': max(0, expected_cents - current_cents),
@@ -763,7 +880,9 @@ def start_commission_payout(transaction_file, actor=None):
 
     summary = commission_payout_summary(transaction_file)
     if not summary['applies']:
-        raise ValueError('The commission payout workflow applies to Seller and Dual files only.')
+        raise ValueError(
+            'The commission settlement workflow applies to Seller, Dual and Buyer New Home files.',
+        )
     if summary['started']:
         raise ValueError('The commission payout has already started for this file.')
     if not summary['complete']:
@@ -808,7 +927,8 @@ def recalculate_commission_payout(transaction_file, actor=None):
     """
     from django.utils import timezone as tz
 
-    state = getattr(transaction_file, 'payout_state', None)
+    from transactions.models import CommissionPayoutState
+    state = CommissionPayoutState.objects.filter(file=transaction_file).first()
     if state is None:
         raise ValueError('The commission payout has not started for this file.')
     summary = commission_payout_summary(transaction_file)
@@ -956,7 +1076,8 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
     elif payment_type == 'seller_lawyer':
         if not summary['applies']:
             raise ValueError(
-                "A seller's lawyer payment is only available on Seller and Dual files."
+                'An excess return payment is only available on an applicable '
+                'commission settlement file.'
             )
         if summary['started']:
             raise ValueError(
@@ -965,7 +1086,7 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
             )
         if summary['status'] != 'excess':
             raise ValueError(
-                "The seller's lawyer payment is only offered while Current Trust is "
+                "The excess return payment is only offered while Current Trust is "
                 'more than the expected total.'
             )
     refund_deposit = None
@@ -1021,7 +1142,7 @@ def sync_opening_trust_deposit(transaction_file, actor=None):
     """
     from transactions.models import TrustDeposit, TrustFileProfile
     from transactions.trust_workflow import (
-        _check_not_future, _check_period_unlocked, allocate_receipt_number,
+        _check_not_future, _check_posting_period, allocate_receipt_number,
     )
 
     profile = TrustFileProfile.objects.filter(file=transaction_file).first()
@@ -1036,7 +1157,7 @@ def sync_opening_trust_deposit(transaction_file, actor=None):
     date_deposited = transaction_file.date_cheque_deposited
     _check_not_future(date_received, 'Date received')
     _check_not_future(date_deposited, 'Deposit date')
-    _check_period_unlocked(date_deposited)
+    _check_posting_period(date_deposited)
     if date_received and date_deposited and date_deposited < date_received:
         raise ValueError('Date deposited cannot be earlier than date received.')
     amount_cents = transaction_file.trust_balance_cents

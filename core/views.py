@@ -1,12 +1,13 @@
-from datetime import date
+from datetime import date, timedelta
 
 from django.contrib import messages
 from django.contrib.auth import logout
+from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from pathlib import Path as FilePath
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -29,9 +30,10 @@ from transactions.services import (
 )
 from transactions.volume_pdf import build_volume_report_pdf
 from transactions.trust_workflow import (
-    disbursements_journal, fiscal_year_bounds, late_deposits, lock_period,
-    outstanding_items, receipts_journal, record_migration_review,
-    stale_balances, unlock_period, year_end_package,
+    actual_portal_trust_balance_cents, disbursements_journal,
+    fiscal_year_bounds, holiday_configuration_warnings, late_deposits,
+    lock_period, outstanding_items, receipts_journal,
+    record_migration_review, stale_balances, unlock_period, year_end_package,
 )
 from transactions.models import (
     BusinessHoliday, QuickBooksReconciliation, TrustMigrationReview,
@@ -416,6 +418,131 @@ class TrustTrialBalancePrintView(AdminRequiredMixin, TemplateView):
         return context
 
 
+def _month_end_for(value):
+    from calendar import monthrange
+    return date(value.year, value.month, monthrange(value.year, value.month)[1])
+
+
+def _plain_cents(cents):
+    if cents is None:
+        return '—'
+    amount = from_cents(cents)
+    if amount < 0:
+        return f'-${abs(amount):,.2f}'
+    return f'${amount:,.2f}'
+
+
+def _build_reconciliation_rows(today):
+    reconciliations = list(
+        QuickBooksReconciliation.objects.select_related(
+            'uploaded_by', 'reviewed_by',
+        ).order_by('-month_end')[:24]
+    )
+    rows = []
+    for recon in reconciliations:
+        actual = actual_portal_trust_balance_cents(recon.month_end)
+        difference = recon.difference_for_portal(actual)
+        status_code = recon.status_for(actual)
+        rows.append({
+            'recon': recon,
+            'month_end': recon.month_end,
+            'actual_portal_cents': actual,
+            'stored_portal_cents': recon.trial_balance_cents,
+            'quickbooks_cents': recon.trust_account_balance_cents,
+            'difference_cents': difference,
+            'status_code': status_code,
+            'status_label': recon.status_label_for(actual),
+            'stored_mismatch': (
+                recon.trial_balance_cents is not None
+                and recon.trial_balance_cents != actual
+            ),
+        })
+    return rows
+
+
+def _build_month_end_statuses(today, recon_rows):
+    recon_by_month = {row['month_end']: row for row in recon_rows}
+    months = set(recon_by_month)
+    locks = list(
+        TrustPeriodLock.objects.select_related('locked_by', 'unlocked_by')
+        .order_by('-month_end', '-pk')[:60]
+    )
+    months.update(lock.month_end for lock in locks)
+    # Include the previous 12 month-ends so missing reconciliation is visible.
+    cursor = today.replace(day=1) - timedelta(days=1)
+    for _ in range(12):
+        months.add(cursor)
+        cursor = cursor.replace(day=1) - timedelta(days=1)
+    lock_by_month = {}
+    for lock in locks:
+        lock_by_month.setdefault(lock.month_end, []).append(lock)
+    rows = []
+    for month_end in sorted(months, reverse=True)[:24]:
+        actual = actual_portal_trust_balance_cents(month_end)
+        recon_row = recon_by_month.get(month_end)
+        month_locks = lock_by_month.get(month_end, [])
+        active_lock = next((lock for lock in month_locks if lock.is_locked), None)
+        latest_lock = month_locks[0] if month_locks else None
+        status_label = 'Reconciliation Required'
+        if active_lock is not None:
+            status_label = 'Locked'
+        elif recon_row is None:
+            status_label = 'Reconciliation Required'
+        else:
+            code = recon_row['status_code']
+            if code == 'Reconciled':
+                status_label = (
+                    'Ready to Lock' if month_end < today
+                    else 'Ready to Lock — Month Not Ended'
+                )
+            elif code == 'Discrepancy':
+                status_label = 'Discrepancy'
+            elif code == 'Review Required':
+                status_label = (
+                    'Unlocked — Review Required'
+                    if latest_lock is not None and not latest_lock.is_locked
+                    else 'Review Required'
+                )
+            else:
+                status_label = 'Reconciliation Required'
+        rows.append({
+            'month_end': month_end,
+            'actual_portal_cents': actual,
+            'quickbooks_cents': (
+                recon_row['quickbooks_cents'] if recon_row else None
+            ),
+            'difference_cents': (
+                recon_row['difference_cents'] if recon_row else None
+            ),
+            'reconciliation_status': (
+                recon_row['status_label'] if recon_row else 'No reconciliation record'
+            ),
+            'status_label': status_label,
+            'active_lock': active_lock,
+            'latest_lock': latest_lock,
+            'locked_by': active_lock.locked_by if active_lock else None,
+            'locked_at': active_lock.locked_at if active_lock else None,
+            'unlocked_by': (
+                latest_lock.unlocked_by
+                if latest_lock is not None and not latest_lock.is_locked else None
+            ),
+            'unlocked_at': (
+                latest_lock.unlocked_at
+                if latest_lock is not None and not latest_lock.is_locked else None
+            ),
+            'unlock_reason': (
+                latest_lock.unlock_reason
+                if latest_lock is not None and not latest_lock.is_locked else ''
+            ),
+            'month_ended': month_end < today,
+        })
+    return rows
+
+
+def _build_holiday_warnings(today):
+    return list(BusinessHoliday.objects.all()), holiday_configuration_warnings(today)
+
+
 def _compliance_report_context(request):
     today = timezone.localdate()
     fy_start, fy_end = fiscal_year_bounds(today)
@@ -446,6 +573,12 @@ def _compliance_report_context(request):
     except (TypeError, ValueError):
         stale_days = default_stale_days
     as_of_date = date_to if date_to_raw else today
+    reconciliation_rows = _build_reconciliation_rows(today)
+    month_end_statuses = _build_month_end_statuses(today, reconciliation_rows)
+    holidays, holiday_warnings = _build_holiday_warnings(today)
+    default_recon_month_end = today.replace(day=1) - timedelta(days=1)
+    portal_preview = actual_portal_trust_balance_cents(default_recon_month_end)
+    migration_preview = actual_portal_trust_balance_cents(today)
     return {
         'date_from': date_from,
         'date_to': date_to,
@@ -463,11 +596,22 @@ def _compliance_report_context(request):
         'stale_balances': stale_balances(days=stale_days, as_of=as_of_date),
         'year_end': year_end_package(year_end_date),
         'period_locks': TrustPeriodLock.objects.select_related('locked_by', 'unlocked_by')[:24],
-        'holidays': BusinessHoliday.objects.all()[:60],
-        'reconciliations': QuickBooksReconciliation.objects.select_related('uploaded_by')[:24],
+        'month_end_statuses': month_end_statuses,
+        'holidays': holidays[:120],
+        'holiday_warnings': holiday_warnings,
+        'reconciliations': (
+            [row['recon'] for row in reconciliation_rows]
+        ),
+        'reconciliation_rows': reconciliation_rows,
         'migration_reviews': TrustMigrationReview.objects.select_related(
             'approved_by', 'created_by',
         )[:12],
+        'default_recon_month_end': default_recon_month_end,
+        'default_recon_month_value': default_recon_month_end.strftime('%Y-%m'),
+        'portal_balance_preview_cents': portal_preview,
+        'portal_balance_preview': _plain_cents(portal_preview),
+        'migration_portal_preview_cents': migration_preview,
+        'migration_portal_preview': _plain_cents(migration_preview),
         'reconciliation_years': range(today.year + 1, today.year - 6, -1),
         'today': today,
     }
@@ -773,12 +917,14 @@ def _year_end_zip_response(context):
             )
         summary_rows = []
         for recon in package.get('reconciliations', []):
+            actual = actual_portal_trust_balance_cents(recon.month_end)
+            recon_status = recon.status_for(actual)
             summary_rows.append([
                 recon.month_end.isoformat(),
-                _money_export(recon.trial_balance_cents),
+                _money_export(actual),
                 _money_export(recon.trust_account_balance_cents),
-                _money_export(recon.difference_cents),
-                'Reconciled' if recon.difference_cents == 0 else 'Discrepancy — not reconciled',
+                _money_export(recon.difference_for_portal(actual)),
+                recon_status,
             ])
         archive.writestr(
             f'{prefix}/reconciliation-summary.csv',
@@ -884,20 +1030,60 @@ def trust_holiday_update(request):
         else:
             messages.error(request, 'That holiday record was not found.')
         return redirect('trust_compliance_report')
+    if action == 'confirm':
+        holiday = BusinessHoliday.objects.filter(pk=request.POST.get('holiday') or 0).first()
+        if holiday is None:
+            messages.error(request, 'That holiday record was not found.')
+        else:
+            holiday.confirmed = True
+            holiday.source = 'Administrator confirmed'
+            holiday.save(update_fields=['confirmed', 'source'])
+            AuditLog.record(
+                request.user, 'Trust business holiday confirmed', 'BusinessHoliday',
+                holiday.pk, f'{holiday.date} {holiday.name}'.strip(),
+            )
+            messages.success(request, 'Business holiday confirmed for deadline calculations.')
+        return redirect('trust_compliance_report')
     raw = (request.POST.get('date') or '').strip()
     holiday_date = parse_date(raw)
     if holiday_date is None:
         messages.error(request, 'Enter a valid holiday date.')
         return redirect('trust_compliance_report')
-    holiday, created = BusinessHoliday.objects.update_or_create(
-        date=holiday_date,
-        defaults={'name': (request.POST.get('name') or '').strip()},
-    )
-    AuditLog.record(
-        request.user,
-        'Trust business holiday added' if created else 'Trust business holiday updated',
-        'BusinessHoliday', holiday.pk, f'{holiday.date} {holiday.name}'.strip(),
-    )
+    raw_observed = (request.POST.get('observed_date') or '').strip()
+    observed_date = parse_date(raw_observed) if raw_observed else None
+    if raw_observed and observed_date is None:
+        messages.error(request, 'Enter a valid observed holiday date.')
+        return redirect('trust_compliance_report')
+    existing = BusinessHoliday.objects.filter(date=holiday_date).first()
+    if existing is None:
+        holiday = BusinessHoliday.objects.create(
+            date=holiday_date,
+            name=(request.POST.get('name') or '').strip(),
+            observed_date=observed_date,
+            confirmed=True,
+            source='Administrator entry',
+        )
+        created = True
+    else:
+        previous = (
+            f'{existing.name}|{existing.observed_date}|{existing.confirmed}|{existing.source}'
+        )
+        existing.name = (request.POST.get('name') or '').strip()
+        existing.observed_date = observed_date
+        existing.confirmed = True
+        existing.source = existing.source or 'Administrator entry'
+        existing.save(update_fields=['name', 'observed_date', 'confirmed', 'source'])
+        holiday = existing
+        created = False
+        AuditLog.record(
+            request.user, 'Trust business holiday updated', 'BusinessHoliday', holiday.pk,
+            f'Previous: {previous}; new: {holiday.name}|{holiday.observed_date}|{holiday.confirmed}',
+        )
+    if created:
+        AuditLog.record(
+            request.user, 'Trust business holiday added', 'BusinessHoliday', holiday.pk,
+            f'{holiday.date} {holiday.name}'.strip(),
+        )
     messages.success(request, 'Business holiday saved for deposit deadline calculations.')
     return redirect('trust_compliance_report')
 
@@ -913,20 +1099,26 @@ def trust_migration_review_save(request):
         return redirect('trust_compliance_report')
     from decimal import Decimal, InvalidOperation
     from core.money import to_cents
-    try:
-        portal = to_cents(Decimal(
-            (request.POST.get('portal_trust_balance') or '0').strip() or '0'
-        ))
-        quickbooks = to_cents(Decimal(
-            (request.POST.get('quickbooks_trust_balance') or '0').strip() or '0'
-        ))
-    except (InvalidOperation, ValueError):
-        messages.error(request, 'Enter valid cut-over trust balances.')
+    raw_qb = (request.POST.get('quickbooks_trust_balance') or '').strip()
+    quickbooks = None
+    if raw_qb:
+        try:
+            value = Decimal(raw_qb)
+            if not value.is_finite():
+                raise InvalidOperation
+            quickbooks = to_cents(value)
+        except (InvalidOperation, ValueError):
+            messages.error(request, 'Enter a valid QuickBooks trust balance.')
+            return redirect('trust_compliance_report')
+    if request.POST.get('approve') == '1' and quickbooks is None:
+        messages.error(
+            request,
+            'Enter an explicit QuickBooks trust balance before approving the migration.',
+        )
         return redirect('trust_compliance_report')
     try:
         review = record_migration_review(
             cutover_date=cutover,
-            portal_trust_balance_cents=portal,
             quickbooks_trust_balance_cents=quickbooks,
             unresolved_issues=request.POST.get('unresolved_issues') or '',
             notes=request.POST.get('notes') or '',
@@ -948,24 +1140,32 @@ def quickbooks_reconciliation_save(request):
     if not _is_admin(request):
         return redirect('admin_login')
     raw_month = (request.POST.get('month_end') or '').strip()
-    month_end = parse_date(raw_month if len(raw_month) == 10 else f'{raw_month}-01')
-    if month_end is None:
+    month_date = parse_date(raw_month if len(raw_month) == 10 else f'{raw_month}-01')
+    if month_date is None:
         messages.error(request, 'Choose a valid month for the reconciliation.')
         return redirect('trust_compliance_report')
-    month_end = date(month_end.year, month_end.month, 1)
-    from calendar import monthrange
+    month_end = _month_end_for(month_date)
     from decimal import Decimal, InvalidOperation
     from core.money import to_cents
-    month_end = date(month_end.year, month_end.month, monthrange(month_end.year, month_end.month)[1])
+    raw_qb = (request.POST.get('trust_account_balance') or '').strip()
     trust_balance = None
-    trial_balance = None
-    try:
-        if (request.POST.get('trust_account_balance') or '').strip():
-            trust_balance = to_cents(Decimal(request.POST['trust_account_balance'].strip()))
-        if (request.POST.get('trial_balance') or '').strip():
-            trial_balance = to_cents(Decimal(request.POST['trial_balance'].strip()))
-    except (InvalidOperation, ValueError):
-        messages.error(request, 'Enter valid reconciliation amounts.')
+    if raw_qb:
+        try:
+            value = Decimal(raw_qb)
+            if not value.is_finite():
+                raise InvalidOperation
+            trust_balance = to_cents(value)
+        except (InvalidOperation, ValueError):
+            messages.error(request, 'Enter a valid QuickBooks trust balance.')
+            return redirect('trust_compliance_report')
+    if (
+        request.POST.get('mark_reconciled') == '1'
+        and trust_balance is None
+    ):
+        messages.error(
+            request,
+            'Enter the QuickBooks trust balance before marking the reconciliation complete.',
+        )
         return redirect('trust_compliance_report')
     upload = request.FILES.get('uploaded_file')
     if upload is not None:
@@ -976,60 +1176,95 @@ def quickbooks_reconciliation_save(request):
         if upload.size > 10 * 1024 * 1024:
             messages.error(request, 'The reconciliation file must be 10 MB or smaller.')
             return redirect('trust_compliance_report')
+    # Always recalculate the portal balance on the backend. Any submitted
+    # portal/trial balance value is ignored.
+    actual_portal = actual_portal_trust_balance_cents(month_end)
     from transactions.models import QuickBooksReconciliationHistory
     existing = QuickBooksReconciliation.objects.filter(month_end=month_end).first()
     previous_summary = ''
     if existing is not None:
         previous_summary = (
             f' Previous: QuickBooks {existing.trust_account_balance_cents}, '
-            f'portal {existing.trial_balance_cents}, file '
+            f'portal snapshot {existing.trial_balance_cents}, file '
             f'{existing.uploaded_file.name.rsplit("/", 1)[-1] if existing.uploaded_file else "none"}.'
         )
-        QuickBooksReconciliationHistory.objects.create(
-            month_end=existing.month_end,
-            trust_account_balance_cents=existing.trust_account_balance_cents,
-            trial_balance_cents=existing.trial_balance_cents,
-            uploaded_file=existing.uploaded_file.name if existing.uploaded_file else '',
-            notes=existing.notes,
-            uploaded_by=existing.uploaded_by,
-            replaced_by=request.user,
-            original_record_id=existing.pk,
+    with transaction.atomic():
+        if existing is not None:
+            QuickBooksReconciliationHistory.objects.create(
+                month_end=existing.month_end,
+                trust_account_balance_cents=existing.trust_account_balance_cents,
+                trial_balance_cents=existing.trial_balance_cents,
+                uploaded_file=existing.uploaded_file.name if existing.uploaded_file else '',
+                notes=existing.notes,
+                uploaded_by=existing.uploaded_by,
+                replaced_by=request.user,
+                original_record_id=existing.pk,
+            )
+        now = timezone.now()
+        record, created = QuickBooksReconciliation.objects.update_or_create(
+            month_end=month_end,
+            defaults={
+                'trust_account_balance_cents': trust_balance,
+                'trial_balance_cents': actual_portal,
+                'notes': (request.POST.get('notes') or '').strip(),
+                'requires_review': False,
+                'reviewed_at': now,
+                'reviewed_by': request.user,
+                'uploaded_by': request.user,
+            },
         )
-    record, created = QuickBooksReconciliation.objects.update_or_create(
-        month_end=month_end,
-        defaults={
-            'trust_account_balance_cents': trust_balance,
-            'trial_balance_cents': trial_balance,
-            'notes': (request.POST.get('notes') or '').strip(),
-            'uploaded_by': request.user,
-        },
-    )
-    if upload is not None:
-        record.uploaded_file = upload
-        record.save(update_fields=['uploaded_file'])
-    discrepancy = record.difference_cents
-    AuditLog.record(
-        request.user,
-        'QuickBooks reconciliation uploaded' if created else 'QuickBooks reconciliation replaced',
-        'QuickBooksReconciliation',
-        record.pk,
-        f'{month_end:%B %Y} reconciliation record saved; no automatic bank reconciliation '
-        f'was performed. Difference: {discrepancy} cents.{previous_summary}',
-    )
-    if discrepancy not in (None, 0):
+        if upload is not None:
+            record.uploaded_file = upload
+            record.save(update_fields=['uploaded_file'])
+        difference = record.difference_for_portal(actual_portal)
+        status = record.status_for(actual_portal)
+        AuditLog.record(
+            request.user,
+            'QuickBooks reconciliation uploaded' if created else 'QuickBooks reconciliation replaced',
+            'QuickBooksReconciliation', record.pk,
+            f'{month_end:%B %Y} reconciliation saved; actual portal {actual_portal} cents, '
+            f'QuickBooks {trust_balance} cents, difference {difference} cents, '
+            f'status {status}.{previous_summary}',
+        )
+    if trust_balance is None:
         messages.warning(
             request,
-            f'QuickBooks reconciliation saved with a discrepancy of '
-            f'${abs(from_cents(discrepancy)):,.2f}. The period is not reconciled '
-            'until the difference is resolved.',
+            'Reconciliation saved as incomplete because the QuickBooks trust balance is missing.',
+        )
+    elif difference != 0:
+        messages.warning(
+            request,
+            f'Reconciliation discrepancy of {_plain_cents(abs(difference))}. '
+            'Please review the trust ledger and QuickBooks records.',
         )
     else:
         messages.success(
             request,
-            'QuickBooks reconciliation record saved. The portal did not connect to '
-            'or reconcile the bank account automatically.',
+            'Reconciliation saved: the calculated portal trial balance matches '
+            'the QuickBooks balance.',
         )
     return redirect('trust_compliance_report')
+
+
+@require_GET
+def trust_portal_balance_preview(request):
+    """Admin-only JSON preview using the authoritative trust trial balance."""
+    if not _is_admin(request):
+        return JsonResponse({'error': 'Administrator access required.'}, status=403)
+    raw = (request.GET.get('date') or '').strip()
+    day = parse_date(raw)
+    if day is None and raw:
+        month_date = parse_date(raw if len(raw) == 10 else f'{raw}-01')
+        if month_date is not None:
+            day = _month_end_for(month_date)
+    if day is None:
+        return JsonResponse({'error': 'Enter a valid date.'}, status=400)
+    cents = actual_portal_trust_balance_cents(day)
+    return JsonResponse({
+        'date': day.isoformat(),
+        'portal_balance_cents': cents,
+        'portal_balance': _plain_cents(cents),
+    })
 
 
 def quickbooks_reconciliation_download(request, pk):

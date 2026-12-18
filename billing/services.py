@@ -322,20 +322,36 @@ def billing_preview_sides(transaction_file, post_data) -> dict:
 def billing_totals_summary(transaction_file, sides: dict) -> dict:
     """Combined draft totals in exact cents. No posting or cap side effects.
 
+    For New Home transactions only represented sides are required; an
+    unrepresented opposite side is included only when a positive saved draft
+    commission genuinely exists for it (an applicable outside-brokerage share).
+    Resale/Dual/Shay retain the established both-sides calculation.
     Trust deposits apply to Seller and Dual files only. A Buyer file may keep
     a stored deposit, but it is ignored here and the balance rows are hidden.
     """
+    represented = represented_sides(transaction_file)
+    new_home_workflow = (
+        (transaction_file.deal_type or 'resale') == 'new_home'
+        and transaction_file.representation in {'buyer', 'seller', 'dual'}
+    )
     commission_cents = 0
     gst_cents = 0
     total_cents = 0
     incomplete_sides = []
     for side_name in ('buyer', 'seller'):
         values = sides.get(side_name, {}).get('values', {})
-        if values.get('state') == 'draft' and values.get('total_cents') is not None:
+        state = values.get('state')
+        if state == 'draft' and values.get('total_cents') is not None:
+            if (
+                new_home_workflow
+                and side_name not in represented
+                and (values.get('total_cents') or 0) <= 0
+            ):
+                continue
             commission_cents += values.get('commission_cents') or 0
             gst_cents += values.get('gst_cents') or 0
             total_cents += values['total_cents']
-        else:
+        elif not (new_home_workflow and side_name not in represented):
             incomplete_sides.append(side_name)
     deposit_applies = transaction_file.representation in {'seller', 'dual'}
     deposit_cents = (transaction_file.trust_balance_cents or 0) if deposit_applies else 0
