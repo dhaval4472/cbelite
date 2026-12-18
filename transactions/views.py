@@ -71,7 +71,8 @@ from transactions.operations import (
 )
 from transactions.services import (
     NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_RESALE,
-    allocate_file_number, apply_task_template, commission_payout_summary,
+    allocate_file_number, apply_task_template,
+    buyer_commission_collection_summary, commission_payout_summary,
     duplicate_address_matches, file_calendar_date_events, files_for_user,
     listing_brokerage_transfer_applies, record_trust_payout,
     recalculate_commission_payout, record_workspace_event, side_agent_lists,
@@ -2544,9 +2545,35 @@ def file_financial_summary(request, pk):
             ),
             row['date'].isoformat() if row.get('date') else '',
         ])
+    collection = summary.get('commission_collection') or {}
+    rows.extend([
+        [
+            'Expected commission including GST',
+            'Saved Billing total',
+            _money_summary(collection.get('expected_cents', 0)), '',
+        ],
+        [
+            'Eligible buyer commission received into chequing',
+            'source = buyer_commission only',
+            _money_summary(collection.get('eligible_received_cents', 0)),
+            collection['collection_date'].isoformat() if collection.get('collection_date') else '',
+        ],
+        [
+            'Outstanding buyer commission',
+            collection.get('status') or '',
+            _money_summary(collection.get('outstanding_cents', 0)), '',
+        ],
+        [
+            'Other non-trust receipts (not commission)',
+            'source = other; does not satisfy commission collection',
+            _money_summary(collection.get('other_receipts_cents', 0)), '',
+        ],
+    ])
     for receipt in summary['non_trust_receipts']:
         rows.append([
-            'Commission received into chequing',
+            'Commission received into chequing'
+            if receipt.source == 'buyer_commission'
+            else 'Other non-trust receipt (not commission)',
             receipt.reference or receipt.get_source_display(),
             _money_summary(receipt.amount_cents),
             receipt.received_on.isoformat() if receipt.received_on else '',
@@ -2721,11 +2748,12 @@ def _buyer_trust_summary(file, billing_totals):
         listing_paid = figures['transferred_cents']
         refund_paid = figures['refunded_cents']
         unsettled = max(0, cleared_cents - listing_paid - refund_paid)
-    commission_received = sum(
-        receipt.amount_cents for receipt in file.non_trust_receipts.all()
-        if receipt.amount_cents and receipt.amount_cents > 0
-    )
     expected = billing_totals.get('total_cents') or 0
+    commission_collection = buyer_commission_collection_summary(
+        file, expected_cents=expected,
+    )
+    commission_received = commission_collection['eligible_received_cents']
+    other_non_trust_receipts = commission_collection['other_receipts_cents']
     try:
         profile = file.trust_profile
     except TrustFileProfile.DoesNotExist:
@@ -2835,7 +2863,12 @@ def _buyer_trust_summary(file, billing_totals):
         'refund_outstanding_cents': refund_outstanding,
         'commission_expected_cents': expected,
         'commission_received_cents': commission_received,
-        'commission_outstanding_cents': max(0, expected - commission_received),
+        'commission_outstanding_cents': commission_collection['outstanding_cents'],
+        'other_non_trust_receipts_cents': other_non_trust_receipts,
+        'commission_collection_date': commission_collection['collection_date'],
+        'commission_collection_status': commission_collection['status'],
+        'commission_collection_complete': commission_collection['collection_complete'],
+        'has_eligible_commission_receipt': commission_collection['has_eligible_receipt'],
         'agent_payment_status': 'Paid' if agent_paid else 'Pending / not recorded',
         'has_non_trust_receipt': bool(file.non_trust_receipts.exists()),
     }
@@ -2859,9 +2892,9 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 'detail': 'Required cancellation documentation can be reviewed before closing.'}
     workflow_kind = transaction_workflow(file)
     if workflow_kind == WORKFLOW_BUYER_RESALE:
-        if not trust_rows and not buyer_summary['has_non_trust_receipt']:
+        if not trust_rows and not buyer_summary['has_eligible_commission_receipt']:
             return {'tone': 'info', 'title': 'Awaiting buyer deposit or commission receipt',
-                    'detail': 'Record any buyer trust deposit or commission received directly into chequing.'}
+                    'detail': 'Record any buyer trust deposit or eligible Buyer-side commission received directly into chequing.'}
         if buyer_summary['pending_clearance_cents'] > 0:
             return {'tone': 'warn', 'title': 'Awaiting cheque clearance',
                     'detail': 'Buyer deposit has not cleared. Mark the deposit cleared before transferring or refunding trust money.'}
@@ -3284,6 +3317,11 @@ def _detail_context(request, file, read_only):
             'refund_paid_cents': 0, 'refund_outstanding_cents': 0,
             'commission_expected_cents': 0, 'commission_received_cents': 0,
             'commission_outstanding_cents': 0,
+            'other_non_trust_receipts_cents': 0,
+            'commission_collection_date': None,
+            'commission_collection_status': '',
+            'commission_collection_complete': False,
+            'has_eligible_commission_receipt': False,
             'agent_payment_status': '', 'has_non_trust_receipt': False,
         }
         guided_next_action = None

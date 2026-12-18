@@ -27,6 +27,8 @@ from transactions.services import (
     trust_ledger_trial_balance, trust_transactions,
 )
 
+LEDGER_FINGERPRINT_VERSION = 2
+
 ALLOWED_PAYOUT_PURPOSES = {
     'outside_brokerage',
     'brokerage_account',
@@ -87,15 +89,32 @@ def actual_portal_trust_balance_cents(as_of_date):
     return trust_ledger_trial_balance(as_of=as_of_date)['all_total_cents']
 
 
+def historical_clearance_value(clearance_date, as_of_date):
+    """Date-aware representation of clearance metadata for historical snapshots.
+
+    A clearance recorded after the selected as-of date is represented as
+    uncleared (blank) for that earlier date. A clearance on or before the
+    as-of date is represented by its ISO date. This shared helper is used for
+    deposits, balance payments and payouts so later legitimate banking activity
+    cannot invalidate an earlier reconciliation.
+    """
+    if clearance_date is None:
+        return ''
+    if as_of_date is not None and clearance_date > as_of_date:
+        return ''
+    return clearance_date.isoformat()
+
+
 def ledger_fingerprint(as_of_date):
-    """Deterministic revision fingerprint of the authoritative trust ledger.
+    """Deterministic, date-aware revision fingerprint of the trust ledger.
 
     Includes every posted trust entry dated on or before ``as_of_date`` (and
-    legacy accepted trust records still used by the trial balance). It is not
-    based only on the net total or row count: offsetting entries, reversals,
-    NSF adjustments and clearance-date changes alter the fingerprint. Entries
-    dated after ``as_of_date`` are excluded, as are non-financial profile
-    changes and non-trust receipts.
+    legacy accepted trust records still used by the trial balance). Offsetting
+    entries, reversals, NSF adjustments and in-period clearance changes alter
+    the fingerprint. Clearance dates after ``as_of_date`` are normalized to
+    uncleared so later banking activity does not change an earlier snapshot.
+    Entries dated after ``as_of_date`` are excluded, as are non-financial
+    profile changes and non-trust receipts.
     """
     if as_of_date is None:
         return ''
@@ -103,6 +122,9 @@ def ledger_fingerprint(as_of_date):
 
     def iso(value):
         return value.isoformat() if value is not None else ''
+
+    def clearance(value):
+        return historical_clearance_value(value, as_of_date)
 
     deposit_rows = []
     for row in TrustDeposit.objects.exclude(
@@ -116,7 +138,7 @@ def ledger_fingerprint(as_of_date):
         'receipt_no', 'migrated', 'reverses_payout_id', 'notes',
     ):
         deposit_rows.append([
-            row[0], row[1], row[2], iso(row[3]), iso(row[4]), iso(row[5]),
+            row[0], row[1], row[2], iso(row[3]), iso(row[4]), clearance(row[5]),
             iso(row[6]), row[7] or '', row[8] or '', row[9] or '',
             row[10], bool(row[11]), row[12], row[13] or '',
         ])
@@ -133,7 +155,7 @@ def ledger_fingerprint(as_of_date):
     ):
         balance_rows.append([
             row[0], row[1], row[2], row[3] or '', iso(row[4]), iso(row[5]),
-            iso(row[6]), iso(row[7]), row[8] or '', row[9] or '',
+            clearance(row[6]), iso(row[7]), row[8] or '', row[9] or '',
             row[10] or '', row[11], bool(row[12]), row[13], row[14] or '',
         ])
     payout_rows = []
@@ -150,7 +172,7 @@ def ledger_fingerprint(as_of_date):
     ):
         payout_rows.append([
             row[0], row[1], row[2] or '', row[3] or '', row[4],
-            row[5] or '', iso(row[6]), iso(row[7]), iso(row[8]),
+            row[5] or '', iso(row[6]), iso(row[7]), clearance(row[8]),
             row[9] or '', row[10] or '', row[11] or '', bool(row[12]),
             row[13], row[14], row[15],
         ])
@@ -172,6 +194,7 @@ def ledger_fingerprint(as_of_date):
             row[0], row[1], iso(row[2]), iso(row[3]),
         ])
     payload = {
+        'version': LEDGER_FINGERPRINT_VERSION,
         'as_of': as_of_date.isoformat(),
         'deposits': deposit_rows,
         'balance_payments': balance_rows,
@@ -303,8 +326,8 @@ def reconciliation_configuration_warnings():
     ]
 
 
-def _later_period_block_reason(value):
-    """Block backdated postings that would alter a later locked/reconciled period."""
+def _later_period_block_reason(value, *, action='posting'):
+    """Block backdated postings/clearances altering a later protected period."""
     if value is None:
         return ''
     target_month_end = _month_end(value)
@@ -312,6 +335,13 @@ def _later_period_block_reason(value):
         month_end__gt=target_month_end, unlocked_at__isnull=True,
     ).order_by('month_end').first()
     if later_lock is not None:
+        if action == 'clearance':
+            return (
+                'This clearance date would change the financial records of the '
+                f'locked accounting period ending {later_lock.month_end:%B %d, %Y}. '
+                'Unlock the affected period with a reason before recording this '
+                'historical clearance.'
+            )
         return (
             f'This posting is in an earlier accounting period than the locked '
             f'period ending {later_lock.month_end:%B %d, %Y}. Reopen the later '
@@ -331,6 +361,12 @@ def _later_period_block_reason(value):
         status = recon.status_for(actual, current_fingerprint)
         if status in {'Reconciled', 'Supporting Document Required'} and \
                 actual == recon.trust_account_balance_cents:
+            if action == 'clearance':
+                return (
+                    'This clearance date would change the reconciled accounting '
+                    f'period ending {recon.month_end:%B %d, %Y}. Complete a renewed '
+                    'reconciliation review before recording this historical clearance.'
+                )
             return (
                 f'This posting would change the reconciled accounting period '
                 f'ending {recon.month_end:%B %d, %Y}. Complete a renewed '
@@ -342,6 +378,14 @@ def _later_period_block_reason(value):
 def _check_posting_period(value):
     _check_period_unlocked(value)
     reason = _later_period_block_reason(value)
+    if reason:
+        raise ValueError(reason)
+
+
+def _check_clearance_period(value):
+    """Accounting-period protection shared by every clearance operation."""
+    _check_period_unlocked(value)
+    reason = _later_period_block_reason(value, action='clearance')
     if reason:
         raise ValueError(reason)
 
@@ -442,7 +486,7 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
                     'Enter the cheque number or transaction reference for the deposit.'
                 )
     if date_cleared is not None:
-        _check_period_unlocked(date_cleared)
+        _check_clearance_period(date_cleared)
     # A posted negative adjustment must not create a negative historical running balance.
     if date_deposited is not None and amount_cents < 0:
         negative_on, final_balance = ledger_rows_with_candidate(
@@ -486,7 +530,7 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
         _check_not_future(date_paid, 'Date issued / paid')
     if date_cleared is not None:
         _check_not_future(date_cleared, 'Date cleared')
-        _check_period_unlocked(date_cleared)
+        _check_clearance_period(date_cleared)
         if date_paid is not None and date_cleared < date_paid:
             raise ValueError('Date cleared cannot be earlier than the date issued.')
     if date_paid is not None:
@@ -903,14 +947,15 @@ def lock_period(month_end_value, actor=None):
             )
         if (
             not recon.ledger_fingerprint
+            or recon.ledger_fingerprint_version != LEDGER_FINGERPRINT_VERSION
             or not recon.reviewed_by_id
             or not recon.reviewed_at
             or getattr(recon.reviewed_by, 'role', None) != 'admin'
         ):
             raise ValueError(
                 'This reconciliation lacks the required authorized reviewer or ledger '
-                'revision metadata. Complete a renewed QuickBooks reconciliation before '
-                'locking this period.'
+                'revision metadata (current fingerprint version required). Complete a '
+                'renewed QuickBooks reconciliation before locking this period.'
             )
         actual_portal = actual_portal_trust_balance_cents(month_end_value)
         current_fingerprint = ledger_fingerprint(month_end_value)
@@ -1026,6 +1071,7 @@ def save_reconciliation_record(*, month_end, trust_account_balance_cents,
                 uploaded_file=existing.uploaded_file.name if existing.uploaded_file else '',
                 notes=existing.notes,
                 ledger_fingerprint=existing.ledger_fingerprint,
+                ledger_fingerprint_version=existing.ledger_fingerprint_version,
                 reviewed_by=existing.reviewed_by,
                 reviewed_at=existing.reviewed_at,
                 uploaded_by=existing.uploaded_by,
@@ -1043,6 +1089,7 @@ def save_reconciliation_record(*, month_end, trust_account_balance_cents,
                 'uploaded_file': upload if upload is not None else '',
                 'notes': (notes or '').strip(),
                 'ledger_fingerprint': current_fingerprint,
+                'ledger_fingerprint_version': LEDGER_FINGERPRINT_VERSION,
                 'requires_review': False,
                 'reviewed_at': now,
                 'reviewed_by': actor,
@@ -1426,60 +1473,66 @@ def is_late_deposit_values(date_received, date_deposited):
 
 def mark_deposit_cleared(entry, cleared_date, actor=None):
     _require_admin_actor(actor)
-    if not entry.is_posted:
-        raise ValueError('Record the deposit date before marking it cleared.')
-    if entry.date_cleared is not None:
-        raise ValueError('This deposit is already marked cleared; posted dates cannot be rewritten.')
-    if cleared_date is None or cleared_date < entry.date_deposited:
-        raise ValueError('Date cleared must be on or after the deposit date.')
-    _check_not_future(cleared_date, 'Date cleared')
-    _check_period_unlocked(cleared_date)
-    entry.date_cleared = cleared_date
-    entry.save(update_fields=['date_cleared', 'updated_at'])
-    AuditLog.record(
-        actor, 'Trust deposit cleared', 'TrustDeposit', entry.pk,
-        f'Deposit cleared {cleared_date}; amount unchanged.',
-    )
-    return entry
+    with transaction.atomic():
+        entry = TrustDeposit.objects.select_for_update().get(pk=entry.pk)
+        if not entry.is_posted:
+            raise ValueError('Record the deposit date before marking it cleared.')
+        if entry.date_cleared is not None:
+            raise ValueError('This deposit is already marked cleared; posted dates cannot be rewritten.')
+        if cleared_date is None or cleared_date < entry.date_deposited:
+            raise ValueError('Date cleared must be on or after the deposit date.')
+        _check_not_future(cleared_date, 'Date cleared')
+        _check_clearance_period(cleared_date)
+        entry.date_cleared = cleared_date
+        entry.save(update_fields=['date_cleared', 'updated_at'])
+        AuditLog.record(
+            actor, 'Trust deposit cleared', 'TrustDeposit', entry.pk,
+            f'Deposit cleared {cleared_date}; amount unchanged.',
+        )
+        return entry
 
 
 def mark_balance_payment_cleared(entry, cleared_date, actor=None):
     _require_admin_actor(actor)
-    if not entry.is_posted:
-        raise ValueError('Record the deposit date before marking it cleared.')
-    if entry.date_cleared is not None:
-        raise ValueError('This balance payment is already marked cleared; posted dates cannot be rewritten.')
-    if cleared_date is None or cleared_date < entry.date_deposited:
-        raise ValueError('Date cleared must be on or after the deposit date.')
-    _check_not_future(cleared_date, 'Date cleared')
-    _check_period_unlocked(cleared_date)
-    entry.date_cleared = cleared_date
-    entry.save(update_fields=['date_cleared', 'updated_at'])
-    AuditLog.record(
-        actor, 'Trust balance payment cleared', 'TrustBalancePayment', entry.pk,
-        f'Balance payment cleared {cleared_date}; amount unchanged.',
-    )
-    return entry
+    with transaction.atomic():
+        entry = TrustBalancePayment.objects.select_for_update().get(pk=entry.pk)
+        if not entry.is_posted:
+            raise ValueError('Record the deposit date before marking it cleared.')
+        if entry.date_cleared is not None:
+            raise ValueError('This balance payment is already marked cleared; posted dates cannot be rewritten.')
+        if cleared_date is None or cleared_date < entry.date_deposited:
+            raise ValueError('Date cleared must be on or after the deposit date.')
+        _check_not_future(cleared_date, 'Date cleared')
+        _check_clearance_period(cleared_date)
+        entry.date_cleared = cleared_date
+        entry.save(update_fields=['date_cleared', 'updated_at'])
+        AuditLog.record(
+            actor, 'Trust balance payment cleared', 'TrustBalancePayment', entry.pk,
+            f'Balance payment cleared {cleared_date}; amount unchanged.',
+        )
+        return entry
 
 
 def mark_payout_cleared(payout, cleared_date, actor=None):
     """Mark an issued payout cleared by the bank without posting a second debit."""
     _require_admin_actor(actor)
-    if not payout.is_posted:
-        raise ValueError('Enter the payment issue date before marking it cleared.')
-    if payout.date_cleared is not None:
-        raise ValueError('This payment is already marked cleared; posted dates cannot be rewritten.')
-    if cleared_date is None or cleared_date < payout.date_paid:
-        raise ValueError('Date cleared must be on or after the payment issue date.')
-    _check_not_future(cleared_date, 'Date cleared')
-    _check_period_unlocked(cleared_date)
-    payout.date_cleared = cleared_date
-    payout.save(update_fields=['date_cleared', 'updated_at'])
-    AuditLog.record(
-        actor, 'Trust payout cleared', 'TrustPayout', payout.pk,
-        f'Payment cleared {cleared_date}; amount and trust balance unchanged.',
-    )
-    return payout
+    with transaction.atomic():
+        payout = TrustPayout.objects.select_for_update().get(pk=payout.pk)
+        if not payout.is_posted:
+            raise ValueError('Enter the payment issue date before marking it cleared.')
+        if payout.date_cleared is not None:
+            raise ValueError('This payment is already marked cleared; posted dates cannot be rewritten.')
+        if cleared_date is None or cleared_date < payout.date_paid:
+            raise ValueError('Date cleared must be on or after the payment issue date.')
+        _check_not_future(cleared_date, 'Date cleared')
+        _check_clearance_period(cleared_date)
+        payout.date_cleared = cleared_date
+        payout.save(update_fields=['date_cleared', 'updated_at'])
+        AuditLog.record(
+            actor, 'Trust payout cleared', 'TrustPayout', payout.pk,
+            f'Payment cleared {cleared_date}; amount and trust balance unchanged.',
+        )
+        return payout
 
 
 def _original_depositor_name(transaction_file):
@@ -1907,7 +1960,7 @@ def receipts_journal(date_from=None, date_to=None):
     }
 
 
-def disbursements_journal(date_from=None, date_to=None):
+def disbursements_journal(date_from=None, date_to=None, as_of=None):
     rows = []
     payouts = TrustPayout.objects.select_related('file').order_by(
         'reference', 'date_paid', 'pk',
@@ -1941,7 +1994,12 @@ def disbursements_journal(date_from=None, date_to=None):
             'numeric_ref': numeric,
             'clearance_status': (
                 'Reversed' if payout.has_reversal
-                else ('Cleared' if payout.date_cleared else 'Issued / outstanding')
+                else (
+                    'Cleared'
+                    if payout.date_cleared
+                    and (as_of is None or payout.date_cleared <= as_of)
+                    else 'Issued / outstanding'
+                )
             ),
             'amount_cents': abs(payout.amount_cents),
             'migrated': payout.migrated,
@@ -2210,6 +2268,10 @@ def file_trust_summary(transaction_file):
                              'TrustBalancePayment', 'TrustPayout', 'NonTrustReceipt'],
         ).order_by('-created_at')[:20]
     )
+    from transactions.services import buyer_commission_collection_summary
+    commission_collection = buyer_commission_collection_summary(
+        transaction_file, expected_cents=totals.get('total_cents') or 0,
+    )
     return {
         'file': transaction_file,
         'profile': profile,
@@ -2248,6 +2310,7 @@ def file_trust_summary(transaction_file):
         'chequing_agent_payments': chequing_agent_payments,
         'commission_snapshots': list(transaction_file.commission_snapshots.all()),
         'non_trust_receipts': list(transaction_file.non_trust_receipts.all()),
+        'commission_collection': commission_collection,
         'attachments': attachments,
         'audit_rows': audit_rows,
     }
@@ -2314,7 +2377,7 @@ def year_end_package(fiscal_year_end=None):
         'month_ends': month_ends,
         'trial_balances': trial_balances,
         'receipts': receipts_journal(start, fiscal_year_end),
-        'disbursements': disbursements_journal(start, fiscal_year_end),
+        'disbursements': disbursements_journal(start, fiscal_year_end, as_of=fiscal_year_end),
         'outstanding': outstanding_items(as_of=fiscal_year_end),
         'file_ledgers': file_ledgers,
         'reconciliations': reconciliations,
@@ -2360,6 +2423,7 @@ def record_migration_review(*, cutover_date, portal_trust_balance_cents=None,
         unresolved_issues=(unresolved_issues or '').strip(),
         notes=(notes or '').strip(),
         ledger_fingerprint=current_fingerprint,
+        ledger_fingerprint_version=LEDGER_FINGERPRINT_VERSION,
         created_by=actor,
     )
     if approve:

@@ -55,7 +55,8 @@
               <td>
                 <span class="badge {% if row.recon_row and row.recon_row.status_code == 'Reconciled' %}badge-active{% elif row.recon_row and row.recon_row.status_code == 'Supporting Document Required' %}badge-pending{% elif row.recon_row and row.recon_row.status_code in 'Discrepancy Review Required Incomplete' %}badge-void{% else %}badge-neutral{% endif %}">{{ row.reconciliation_status }}</span>
                 {% if row.recon_row and row.recon_row.ledger_changed %}<p class="mt-1 text-rose-700 font-semibold">Financial activity changed since review.</p>{% endif %}
-                {% if row.recon_row and row.recon_row.legacy_metadata %}<p class="mt-1 text-amber-800">Legacy reconciliation lacks reviewer/ledger revision metadata — renewed review required.</p>{% endif %}
+                {% if row.recon_row and row.recon_row.fingerprint_version_outdated %}<p class="mt-1 text-amber-800">Reconciliation uses an older ledger fingerprint version — renewed review required.</p>{% endif %}
+                {% if row.recon_row and row.recon_row.legacy_metadata %}<p class="mt-1 text-amber-800">Legacy reconciliation lacks reviewer/current ledger revision metadata — renewed review required.</p>{% endif %}
               </td>
               <td>
                 <span class="badge {% if row.status_label == 'Locked' %}badge-active{% elif row.status_label in 'Discrepancy Supporting Document Required' %}badge-void{% elif row.status_label == 'Ready to Lock' %}badge-pending{% else %}badge-neutral{% endif %}">{{ row.status_label }}</span>
@@ -283,7 +284,7 @@
             <td class="cell-amount num">{{ row.current_portal_cents|money }}</td>
             <td class="cell-amount num">{{ review.quickbooks_trust_balance_cents|money }}</td>
             <td class="cell-amount num">{{ row.current_difference_cents|money_signed }}</td>
-            <td><span class="badge {% if row.current_status == 'Approved' %}badge-active{% elif 'Review Required' in row.current_status %}badge-void{% else %}badge-neutral{% endif %}">{{ row.current_status }}</span>{% if row.ledger_changed %}<p class="mt-1 text-[11px] text-rose-700 font-semibold">Backdated or changed ledger activity affects this cut-over.</p>{% endif %}{% if row.legacy_fingerprint_missing %}<p class="mt-1 text-[11px] text-amber-800">Legacy approval has no ledger revision snapshot; renewed review required.</p>{% endif %}</td>
+            <td><span class="badge {% if row.current_status == 'Approved' %}badge-active{% elif 'Review Required' in row.current_status %}badge-void{% else %}badge-neutral{% endif %}">{{ row.current_status }}</span>{% if row.ledger_changed %}<p class="mt-1 text-[11px] text-rose-700 font-semibold">Backdated or changed ledger activity affects this cut-over.</p>{% endif %}{% if row.fingerprint_version_outdated %}<p class="mt-1 text-[11px] text-amber-800">Approval uses an older ledger fingerprint version; renewed review required.</p>{% endif %}{% if row.legacy_fingerprint_missing %}<p class="mt-1 text-[11px] text-amber-800">Legacy approval has no ledger revision snapshot; renewed review required.</p>{% endif %}</td>
             <td class="text-xs">{% if review.approved_by %}Approved by {{ review.approved_by.get_full_name|default:review.approved_by.username }} · {{ review.approved_at|date:'M j, Y g:i a' }}{% else %}Not approved{% endif %}{% if review.unresolved_issues %}<span class="block text-rose-700">Issues: {{ review.unresolved_issues }}</span>{% endif %}{% if review.notes %}<span class="block text-ink-3">{{ review.notes }}</span>{% endif %}</td>
           </tr>
           {% endwith %}

@@ -33,9 +33,12 @@
     </tbody></table></div>
   </section>
   <section class="card overflow-hidden mb-4">
-    <div class="card-head"><h2 class="section-title">Commission received into chequing (non-trust)</h2></div>
+    <div class="card-head"><h2 class="section-title">Commission received into chequing (non-trust receipts)</h2></div>
     <div class="card-body space-y-2 text-sm">
-      {% for receipt in summary.non_trust_receipts %}<p>{{ receipt.received_on|date:'M j, Y' }} · {{ receipt.get_source_display }} · {{ receipt.reference|default:'—' }} · <span class="num font-semibold">{{ receipt.amount_cents|money }}</span></p>{% empty %}<p class="field-hint">No non-trust commission receipts recorded.</p>{% endfor %}
+      {% if summary.commission_collection %}
+      <p class="text-xs text-ink-2">Expected commission {{ summary.commission_collection.expected_cents|money }} · Eligible commission received {{ summary.commission_collection.eligible_received_cents|money }} · Outstanding {{ summary.commission_collection.outstanding_cents|money }} · Other non-trust receipts {{ summary.commission_collection.other_receipts_cents|money }}{% if summary.commission_collection.collection_date %} · Collected {{ summary.commission_collection.collection_date|date:'M j, Y' }}{% endif %}</p>
+      {% endif %}
+      {% for receipt in summary.non_trust_receipts %}<p>{{ receipt.received_on|date:'M j, Y' }} · {{ receipt.get_source_display }} · {{ receipt.reference|default:'—' }} · <span class="num font-semibold">{{ receipt.amount_cents|money }}</span>{% if receipt.source != 'buyer_commission' %} <span class="badge badge-neutral">Not commission</span>{% endif %}</p>{% empty %}<p class="field-hint">No non-trust receipts recorded.</p>{% endfor %}
     </div>
   </section>
   <section class="card overflow-hidden mb-4">

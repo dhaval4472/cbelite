@@ -32,8 +32,8 @@ from transactions.volume_pdf import build_volume_report_pdf
 from transactions.trust_workflow import (
     actual_portal_trust_balance_cents, correct_deadline,
     disbursements_journal, entry_deadline_info, fiscal_year_bounds,
-    holiday_configuration_warnings, late_deposits, ledger_fingerprint,
-    lock_period, outstanding_items, receipts_journal,
+    holiday_configuration_warnings, late_deposits, LEDGER_FINGERPRINT_VERSION,
+    ledger_fingerprint, lock_period, outstanding_items, receipts_journal,
     reconciliation_configuration_warnings, record_migration_review,
     save_reconciliation_record, stale_balances, unlock_period, year_end_package,
 )
@@ -466,12 +466,18 @@ def _build_reconciliation_rows(today):
                 recon.trial_balance_cents is not None
                 and recon.trial_balance_cents != actual
             ),
+            'fingerprint_version_outdated': bool(
+                recon.ledger_fingerprint
+                and recon.ledger_fingerprint_version != LEDGER_FINGERPRINT_VERSION
+            ),
             'ledger_changed': bool(
                 recon.ledger_fingerprint
+                and recon.ledger_fingerprint_version == LEDGER_FINGERPRINT_VERSION
                 and recon.ledger_fingerprint != current_fingerprint
             ),
             'legacy_metadata': bool(
                 not recon.ledger_fingerprint
+                or recon.ledger_fingerprint_version != LEDGER_FINGERPRINT_VERSION
                 or not recon.reviewed_by_id
                 or not recon.reviewed_at
             ),
@@ -652,8 +658,13 @@ def _compliance_report_context(request):
             'current_portal_cents': current_portal,
             'current_difference_cents': review.current_difference_cents(),
             'current_status': review.approved_status,
+            'fingerprint_version_outdated': bool(
+                review.ledger_fingerprint
+                and review.ledger_fingerprint_version != LEDGER_FINGERPRINT_VERSION
+            ),
             'ledger_changed': bool(
                 review.ledger_fingerprint
+                and review.ledger_fingerprint_version == LEDGER_FINGERPRINT_VERSION
                 and review.ledger_fingerprint != current_fingerprint
             ),
             'legacy_fingerprint_missing': review.approved and not review.ledger_fingerprint,
@@ -694,7 +705,7 @@ def _compliance_report_context(request):
         'fiscal_start': selected_fy_start,
         'fiscal_end': selected_fy_end,
         'receipts': receipts_journal(date_from, date_to),
-        'disbursements': disbursements_journal(date_from, date_to),
+        'disbursements': disbursements_journal(date_from, date_to, as_of=date_to),
         'outstanding': outstanding_items(as_of=as_of_date),
         'late_deposits': late_deposits(date_from, date_to, as_of=as_of_date),
         'stale_balances': stale_balances(days=stale_days, as_of=as_of_date),

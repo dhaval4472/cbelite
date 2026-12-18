@@ -365,12 +365,13 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
     agent payout may be recorded.
     """
     from billing.services import billing_sides_summary, billing_totals_summary
-    from transactions.models import NonTrustReceipt, TrustPayout
+    from transactions.models import TrustPayout
     from transactions.services import (
         WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
         WORKFLOW_BUYER_SHAY_RESTRICTED, WORKFLOW_DUAL_RESALE,
         WORKFLOW_SELLER_RESALE, WORKFLOW_SHAY_DUAL, WORKFLOW_SHAY_SELLER,
-        commission_payout_summary, transaction_workflow,
+        buyer_commission_collection_summary, commission_payout_summary,
+        transaction_workflow,
     )
 
     workflow = transaction_workflow(transaction_file)
@@ -380,23 +381,21 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
     blockers = []
     required_date = None
     prerequisite_status = 'Not applicable'
+    commission_collection = None
 
     if workflow == WORKFLOW_BUYER_RESALE:
-        receipts = list(
-            NonTrustReceipt.objects.filter(file=transaction_file).order_by('received_on', 'pk')
+        collection_summary = buyer_commission_collection_summary(
+            transaction_file, expected_cents=expected_cents,
         )
-        received_cents = sum(
-            receipt.amount_cents for receipt in receipts if receipt.amount_cents > 0
-        )
-        if receipts:
-            required_date = max(receipt.received_on for receipt in receipts)
-        if expected_cents > 0 and not receipts:
+        commission_collection = collection_summary
+        required_date = collection_summary['collection_date']
+        if expected_cents > 0 and not collection_summary['has_eligible_receipt']:
             blockers.append(
                 'Record the buyer-side commission received into brokerage chequing '
                 'before recording the agent payout.'
             )
             prerequisite_status = 'Commission collection outstanding'
-        elif expected_cents > 0 and received_cents < expected_cents:
+        elif collection_summary['outstanding_cents'] > 0:
             blockers.append(
                 'Buyer commission collected into chequing is less than the expected '
                 'commission. Record the remaining office collection before agent payout.'
@@ -484,6 +483,7 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
         'blockers': blockers,
         'required_collection_date': required_date,
         'prerequisite_status': prerequisite_status,
+        'commission_collection': commission_collection,
     }
 
 
@@ -943,7 +943,10 @@ def file_completion_blockers(transaction_file):
             'Trust balance must be resolved to zero (returned or disbursed through the '
             'admin-only Trust tab) before completion.'
         )
-    from transactions.services import commission_payout_summary
+    from transactions.services import (
+        WORKFLOW_BUYER_RESALE, buyer_commission_collection_summary,
+        commission_payout_summary, transaction_workflow,
+    )
     payout_summary = commission_payout_summary(transaction_file)
     if (
         payout_summary.get('applies') and payout_summary.get('started')
@@ -971,19 +974,25 @@ def file_completion_blockers(transaction_file):
                     f'Recorded payout for {agent.full_name} is less than the expected net payout '
                     f'({format_cad_cents(bucket["net_cents"])} of {format_cad_cents(expected)}).'
                 )
-    # Office collection proof: either a posted non-trust receipt (buyer/chequing)
-    # or a posted trust transfer/commission payout to brokerage. This proof list
-    # is an implementation assumption pending Jay confirmation.
-    has_non_trust = NonTrustReceipt.objects.filter(file=transaction_file).exists()
+    # Office collection proof: only eligible buyer commission receipts for
+    # Buyer Resale count; an "other" non-trust receipt never satisfies it.
+    workflow_kind = transaction_workflow(transaction_file)
+    collection_summary = buyer_commission_collection_summary(
+        transaction_file, expected_cents=totals.get('total_cents') or 0,
+    )
+    has_eligible_commission = bool(
+        workflow_kind == WORKFLOW_BUYER_RESALE
+        and collection_summary['eligible_received_cents'] > 0
+        and collection_summary['outstanding_cents'] == 0
+    )
     has_trust_transfer = TrustPayout.objects.filter(
         file=transaction_file, payment_type__in=['brokerage_account', 'trust_return'],
         date_paid__isnull=False, amount_cents__isnull=False,
     ).exists()
-    if totals['total_cents'] > 0 and not (has_non_trust or has_trust_transfer):
+    if totals['total_cents'] > 0 and not (has_eligible_commission or has_trust_transfer):
         blockers.append(
-            'Record the office collection proof: commission received into chequing '
-            '(non-trust receipt) or a posted trust transfer/return to the brokerage '
-            'before completion.'
+            'Record the office collection proof: eligible buyer commission received '
+            'into chequing or a posted trust transfer/return to the brokerage before completion.'
         )
     unresolved_corrections = transaction_file.review_comments.filter(
         is_correction_request=True, is_resolved=False,

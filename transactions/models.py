@@ -1400,6 +1400,7 @@ class TrustMigrationReview(models.Model):
     unresolved_issues = models.TextField(blank=True)
     notes = models.TextField(blank=True)
     ledger_fingerprint = models.CharField(max_length=64, blank=True)
+    ledger_fingerprint_version = models.PositiveSmallIntegerField(default=1)
     approved = models.BooleanField(default=False)
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -1430,6 +1431,10 @@ class TrustMigrationReview(models.Model):
         from transactions.trust_workflow import ledger_fingerprint
         return ledger_fingerprint(self.cutover_date)
 
+    def current_fingerprint_version(self):
+        from transactions.trust_workflow import LEDGER_FINGERPRINT_VERSION
+        return LEDGER_FINGERPRINT_VERSION
+
     def current_difference_cents(self):
         if self.quickbooks_trust_balance_cents is None:
             return None
@@ -1443,6 +1448,8 @@ class TrustMigrationReview(models.Model):
             return False
         if not self.ledger_fingerprint:
             return False
+        if self.ledger_fingerprint_version != self.current_fingerprint_version():
+            return False
         return (
             self.current_ledger_fingerprint() == self.ledger_fingerprint
             and self.current_portal_balance_cents() == self.portal_trust_balance_cents
@@ -1453,6 +1460,8 @@ class TrustMigrationReview(models.Model):
         if self.approved:
             if not self.ledger_fingerprint:
                 return 'Review Required — ledger snapshot missing'
+            if self.ledger_fingerprint_version != self.current_fingerprint_version():
+                return 'Review Required — ledger snapshot version outdated'
             if self.approval_is_current():
                 return 'Approved'
             return 'Review Required — financial ledger changed since approval'
@@ -1511,6 +1520,7 @@ class QuickBooksReconciliation(models.Model):
     )
     notes = models.TextField(blank=True)
     ledger_fingerprint = models.CharField(max_length=64, blank=True)
+    ledger_fingerprint_version = models.PositiveSmallIntegerField(default=1)
     requires_review = models.BooleanField(default=False)
     reviewed_at = models.DateTimeField(null=True, blank=True)
     reviewed_by = models.ForeignKey(
@@ -1581,6 +1591,9 @@ class QuickBooksReconciliation(models.Model):
         # never verified under the ledger-revision workflow and require review.
         if not self.ledger_fingerprint or not self.reviewed_by_id or not self.reviewed_at:
             return 'Review Required'
+        from transactions.trust_workflow import LEDGER_FINGERPRINT_VERSION
+        if self.ledger_fingerprint_version != LEDGER_FINGERPRINT_VERSION:
+            return 'Review Required'
         if getattr(self.reviewed_by, 'role', None) != 'admin':
             return 'Review Required'
         if current_fingerprint is None:
@@ -1618,6 +1631,7 @@ class QuickBooksReconciliationHistory(models.Model):
     )
     notes = models.TextField(blank=True)
     ledger_fingerprint = models.CharField(max_length=64, blank=True)
+    ledger_fingerprint_version = models.PositiveSmallIntegerField(default=1)
     reviewed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',

@@ -130,8 +130,10 @@
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Authorized listing brokerage</dt><dd class="num font-semibold">{{ buyer_trust_summary.authorized_listing_brokerage|default:'Not added' }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Transfer status</dt><dd class="num font-semibold">{{ buyer_trust_summary.listing_transfer_status }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Refund outstanding</dt><dd class="num font-semibold">{{ buyer_trust_summary.refund_outstanding_cents|money }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission received into chequing</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_received_cents|money }}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission received into chequing (eligible buyer commission)</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_received_cents|money }}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-ink-3">Other non-trust receipts (not commission)</dt><dd class="num font-semibold">{{ buyer_trust_summary.other_non_trust_receipts_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission outstanding</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_outstanding_cents|money }}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission collection status</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_collection_status|default:'—' }}{% if buyer_trust_summary.commission_collection_date %} · {{ buyer_trust_summary.commission_collection_date|date:'M j, Y' }}{% endif %}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Agent payment status</dt><dd class="num font-semibold">{{ buyer_trust_summary.agent_payment_status }}</dd></div>
         </dl>
         {% if buyer_trust_summary.listing_transfer_overdue_days %}
@@ -178,8 +180,8 @@
   {% if not commission_payout.is_new_home %}
   <section class="card overflow-hidden" aria-label="Commission received into chequing">
     <div class="card-head">
-      <div><h2 class="section-title">Commission received into chequing</h2><p class="section-hint">Non-trust receipts only. They appear in the file summary and office collection check, never as trust ledger receipts or trial-balance items.</p></div>
-      {% if not read_only and not file.is_completed %}<a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-secondary btn-sm">Record Commission Received</a>{% endif %}
+      <div><h2 class="section-title">Commission received into chequing</h2><p class="section-hint">Only receipts classified as Buyer-side commission count toward commission collection and agent payout eligibility. Other non-trust receipts remain visible here but never satisfy commission collection. Neither creates a trust ledger credit or trial-balance item.</p></div>
+      {% if not read_only and not file.is_completed %}<a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-secondary btn-sm">Record Receipt</a>{% endif %}
     </div>
     <div class="card-body space-y-2 text-xs">
       {% for receipt in non_trust_receipts %}

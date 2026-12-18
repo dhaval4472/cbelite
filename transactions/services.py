@@ -625,6 +625,74 @@ def _posted_payout_cents_since(transaction_file, since) -> int:
     return total
 
 
+def buyer_commission_collection_summary(transaction_file, expected_cents=None) -> dict:
+    """Authoritative buyer-resale commission collection calculation.
+
+    Only explicit ``source='buyer_commission'`` non-trust receipts are eligible
+    commission collected into brokerage chequing. ``source='other'`` receipts
+    remain visible for history but never satisfy or delay commission
+    collection. The collection date is the date on which cumulative eligible
+    receipts first reached the expected commission including GST.
+    """
+    from billing.services import billing_sides_summary, billing_totals_summary
+    from transactions.models import NonTrustReceipt
+
+    if expected_cents is None:
+        sides = billing_sides_summary(transaction_file)
+        totals = billing_totals_summary(transaction_file, sides)
+        expected_cents = totals.get('total_cents') or 0
+    expected_cents = max(0, int(expected_cents or 0))
+    receipts = list(
+        NonTrustReceipt.objects.filter(file=transaction_file).order_by(
+            'received_on', 'pk',
+        )
+    )
+    eligible_receipts = [
+        receipt for receipt in receipts
+        if receipt.source == 'buyer_commission' and (receipt.amount_cents or 0) > 0
+    ]
+    other_receipts = [
+        receipt for receipt in receipts
+        if receipt.source != 'buyer_commission' and (receipt.amount_cents or 0) > 0
+    ]
+    eligible_received_cents = sum(
+        receipt.amount_cents for receipt in eligible_receipts
+    )
+    other_receipts_cents = sum(
+        receipt.amount_cents for receipt in other_receipts
+    )
+    outstanding_cents = max(0, expected_cents - eligible_received_cents)
+    collection_date = None
+    if expected_cents > 0:
+        cumulative = 0
+        for receipt in eligible_receipts:
+            cumulative += receipt.amount_cents
+            if cumulative >= expected_cents:
+                collection_date = receipt.received_on
+                break
+    if expected_cents <= 0:
+        status = 'Commission not required'
+    elif not eligible_receipts:
+        status = 'Commission collection outstanding'
+    elif outstanding_cents > 0:
+        status = 'Commission collection incomplete'
+    else:
+        status = 'Commission collected into chequing'
+    return {
+        'expected_cents': expected_cents,
+        'eligible_received_cents': eligible_received_cents,
+        'other_receipts_cents': other_receipts_cents,
+        'outstanding_cents': outstanding_cents,
+        'collection_date': collection_date,
+        'status': status,
+        'eligible_receipts': eligible_receipts,
+        'other_receipts': other_receipts,
+        'has_eligible_receipt': bool(eligible_receipts),
+        'has_any_receipt': bool(receipts),
+        'collection_complete': expected_cents <= 0 or outstanding_cents == 0,
+    }
+
+
 def _payout_stale_reason(transaction_file, state, expected_cents,
                          outside_required_cents) -> str:
     """Why a started payout must be reviewed before it continues."""
