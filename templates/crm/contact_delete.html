@@ -14,14 +14,14 @@
   <header class="mb-6">
     <p class="dashboard-eyebrow">Private CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Delete voided Contact {{ contact.name }}</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Deletion soft-deletes (archives) this contact and hides it from the active CRM while preserving its history, notes, activities and referrals.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Archives this Contact and keeps its history.</p>
   </header>
   {% if linked_file_count %}
     <div class="notice notice-warn mb-5" role="alert" data-linked-files-warning>
       <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
       <div>
         <p class="font-semibold">This contact is linked to {{ linked_file_count }} transaction file(s).</p>
-        <p class="mt-1 text-xs">Deletion is unavailable while linked transaction files exist. No linked file or contact data has been changed.</p>
+        <p class="mt-1 text-xs">Deletion is unavailable while linked files exist. No data was changed.</p>
         {% if linked_files %}
           <ul class="mt-2 text-xs list-disc ml-4 space-y-1">
             {% for file in linked_files %}<li><a href="{% url 'agent_file_detail' pk=file.pk %}" class="font-semibold text-accent hover:underline">{{ file.file_number }}</a> — {{ file.address }} ({{ file.get_review_status_display }}, {{ file.get_status_display }})</li>{% endfor %}
@@ -33,7 +33,7 @@
   {% endif %}
   <form method="post" class="card p-6 space-y-5">
     {% csrf_token %}
-    <p class="text-sm text-ink-2">The Contact record remains in the database for audit/history with its A–D label, notes, activities and referrals; it will no longer appear in active CRM lists or reminders.</p>
+    <p class="text-sm text-ink-2">History, A–D label, notes, activities and referrals are retained. The Contact will no longer appear in active lists or reminders.</p>
     <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
       <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="btn btn-secondary">Back to profile</a>
       {% if not linked_file_count %}

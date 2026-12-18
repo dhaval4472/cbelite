@@ -235,7 +235,7 @@ class CrmActivityHistoryLockTests(TestCase):
         self.assertContains(page, 'Direct contact activity')
         self.assertContains(page, 'Legacy lead follow-up')
         self.assertContains(page, 'Legacy follow-up notes preserved.')
-        self.assertContains(page, 'Linked legacy lead')
+        self.assertContains(page, 'From Linked Lead')
         self.assertContains(page, 'Shared contact and lead activity', count=1)
         self.assertContains(page, f'/crm/activities/{legacy.pk}/edit/')
         self.assertNotContains(page, 'Unlinked lookalike activity')

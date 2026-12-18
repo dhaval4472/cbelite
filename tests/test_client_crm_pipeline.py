@@ -98,13 +98,13 @@ class CrmPipelineStatusTests(TestCase):
         self.assertContains(home, 'side-rail-link side-rail-link-active" aria-label="CRM"')
         # Contact-first actions/navigation and search/filter access remain clear.
         self.assertContains(home, 'Add Contact')
-        self.assertContains(home, 'Search &amp; filter contacts')
+        self.assertContains(home, 'Search contacts')
         self.assertContains(home, '/crm/contacts/?pipeline=active')
-        # Legacy lead pipeline is no longer a second prominent CRM/pipeline.
+        # Previous leads remain accessible without a second CRM workflow.
         self.assertNotContains(home, 'Legacy lead pipeline')
         self.assertNotContains(home, 'Add legacy lead')
         self.assertNotContains(home, 'href="/crm/leads/add/"')
-        self.assertContains(home, 'Existing legacy leads')
+        self.assertContains(home, 'Previous Leads')
         self.assertContains(home, 'Alice Buyer Legacy')
 
         # Existing legacy lead stays accessible to its owner and isn't duplicated/removed.
@@ -175,22 +175,26 @@ class CrmPipelineStatusTests(TestCase):
         self.assertEqual(home.context['pipeline_counts']['active'], 2)
         self.assertEqual(home.context['pipeline_counts']['pending'], 1)
         self.assertEqual(home.context['pipeline_counts']['closed'], 1)
-        self.assertContains(home, 'Active contacts')
-        self.assertContains(home, 'CRM contacts, not legacy leads')
-        self.assertContains(home, 'Pipeline · Active')
-        self.assertContains(home, 'Pipeline · Pending')
-        self.assertContains(home, 'Pipeline · Closed')
-        self.assertContains(home, 'Pipeline · Cancelled')
-        self.assertContains(home, 'aria-label="Active contacts: 2 contacts"')
+        self.assertEqual(home.context['contact_total_count'], 4)
+        self.assertContains(home, 'Relationship Stage')
+        self.assertContains(home, 'Pipeline Status')
+        self.assertContains(home, 'A–D Labels')
+        self.assertContains(home, 'aria-label="All Contacts: 4 contacts"')
+        self.assertContains(home, 'aria-label="Contact: 1 contact"')
+        self.assertContains(home, 'aria-label="Lead: 2 contacts"')
+        self.assertContains(home, 'aria-label="Customer: 0 contacts"')
+        self.assertContains(home, 'aria-label="Closed: 1 contact"')
+        self.assertContains(home, 'aria-label="Cancelled: 0 contacts"')
         self.assertContains(home, 'aria-label="Pipeline Active: 2 contacts"')
         self.assertContains(home, 'aria-label="Pipeline Pending: 1 contact"')
         self.assertContains(home, 'aria-label="Pipeline Closed: 1 contact"')
         self.assertContains(home, 'aria-label="Pipeline Cancelled: 0 contacts"')
-        self.assertContains(home, 'aria-label="Relationship stage Contact: 1 contact"')
-        self.assertContains(home, 'aria-label="Relationship stage Lead: 2 contacts"')
-        self.assertContains(home, 'aria-label="Relationship stage Customer: 0 contacts"')
-        self.assertContains(home, 'aria-label="Relationship stage Closed: 1 contact"')
-        self.assertContains(home, 'aria-label="Relationship stage Cancelled: 0 contacts"')
+        self.assertContains(home, 'aria-label="Label A: 1 contact"')
+        self.assertContains(home, 'aria-label="Label B: 1 contact"')
+        self.assertContains(home, 'aria-label="Label C: 0 contacts"')
+        self.assertContains(home, 'aria-label="Label D: 0 contacts"')
+        self.assertNotContains(home, 'Active Contacts')
+        self.assertNotContains(home, 'CRM contacts, not legacy leads')
         for filter_url in (
             '/crm/contacts/?pipeline=active',
             '/crm/contacts/?pipeline=pending',
@@ -201,6 +205,10 @@ class CrmPipelineStatusTests(TestCase):
             '/crm/contacts/?classification=customer',
             '/crm/contacts/?classification=closed',
             '/crm/contacts/?classification=cancelled',
+            '/crm/contacts/?level=A',
+            '/crm/contacts/?level=B',
+            '/crm/contacts/?level=C',
+            '/crm/contacts/?level=D',
         ):
             self.assertContains(home, f'href="{filter_url}"')
         self.assertNotContains(home, 'Other Agent Secret')

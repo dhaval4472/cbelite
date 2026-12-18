@@ -73,6 +73,8 @@ class ContactLifecycleTests(TestCase):
         page = self.client.get('/crm/contacts/add/')
         self.assertEqual(page.status_code, 200)
         self.assertEqual(page.context['form'].initial['classification'], 'database')
+        self.assertEqual(page.context['form'].initial['pipeline_status'], 'active')
+        self.assertEqual(page.context['form'].initial['database_level'], '')
         response = self.client.post('/crm/contacts/add/', self.contact_payload(
             name='Default Contact', email='default.contact@example.ca',
             classification='database', database_level='', role_tags=[],
@@ -80,6 +82,8 @@ class ContactLifecycleTests(TestCase):
         self.assertEqual(response.status_code, 302)
         default_contact = CrmContact.objects.get(name='Default Contact')
         self.assertEqual(default_contact.classification, 'database')
+        self.assertEqual(default_contact.pipeline_status, 'active')
+        self.assertEqual(default_contact.database_level, '')
         self.assertEqual(default_contact.get_classification_display(), 'Contact')
 
         self.client.post('/crm/contacts/add/', self.contact_payload(
@@ -181,14 +185,15 @@ class ContactLifecycleTests(TestCase):
         self.client.post('/crm/contacts/add/', self.contact_payload())
         page = self.client.get('/crm/contacts/?level=B')
         self.assertContains(page, 'Dhaval Contact')
-        self.assertContains(page, 'A–D label folders')
+        self.assertContains(page, 'A–D Labels')
         self.assertContains(page, 'Optional A–D label, chosen by you')
         self.assertNotContains(page, 'highest priority')
         self.assertNotContains(page, 'newly met')
         self.assertContains(page, 'Prepare level calendar event')
         self.assertContains(page, 'data-row-href="/crm/contacts/')
         self.assertNotContains(page, '>Open</a>')
-        self.assertContains(page, 'Change status')
+        self.assertContains(page, 'Log Activity')
+        self.assertContains(page, 'Change A–D Label')
 
         other = Client()
         other.force_login(self.other.user)

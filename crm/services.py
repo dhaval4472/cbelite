@@ -28,6 +28,27 @@ def active_contacts(agent=None):
     return qs
 
 
+def contact_dashboard_counts(agent):
+    """All normal CRM summary counts in one aggregate query."""
+    classifications = [value for value, _ in CrmContact._meta.get_field('classification').choices]
+    pipelines = [value for value, _ in PIPELINE_STATUS_CHOICES]
+    levels = ['A', 'B', 'C', 'D']
+    aggregates = {'total': Count('pk')}
+    for value in classifications:
+        aggregates[f'stage_{value}'] = Count('pk', filter=Q(classification=value))
+    for value in pipelines:
+        aggregates[f'pipeline_{value}'] = Count('pk', filter=Q(pipeline_status=value))
+    for value in levels:
+        aggregates[f'level_{value}'] = Count('pk', filter=Q(database_level=value))
+    row = active_contacts(agent).aggregate(**aggregates)
+    return {
+        'total': row['total'] or 0,
+        'classification': {value: row[f'stage_{value}'] or 0 for value in classifications},
+        'pipeline': {value: row[f'pipeline_{value}'] or 0 for value in pipelines},
+        'levels': {value: row[f'level_{value}'] or 0 for value in levels},
+    }
+
+
 def lead_queryset(agent):
     return Lead.objects.filter(agent=agent)
 
@@ -360,6 +381,58 @@ def set_contact_status(contact, new_status=None, actor=None, *, reason='',
             actor, 'CRM contact status changed', 'CRMContact', contact.pk, summary,
         )
     return True, previous_stage, previous_pipeline
+
+
+_UNSET = object()
+
+
+def normalize_contact_label(value):
+    """Return a valid stored A–D label, including blank for no label."""
+    value = (value or '').strip().upper()
+    if value not in {'', 'A', 'B', 'C', 'D'}:
+        raise ValueError('Choose a valid A–D label.')
+    return value
+
+
+def update_contact_quick_fields(contact, actor=None, *, classification=None,
+                                pipeline_status=None, database_level=_UNSET,
+                                reason=''):
+    """Apply quick stage/pipeline/label edits consistently.
+
+    Status changes use the same shared transition service as full forms.
+    A–D label changes are independent and never touch stage, pipeline,
+    reminders, activities, files or any other CRM data.
+    """
+    update_label = database_level is not _UNSET
+    new_label = normalize_contact_label(database_level) if update_label else None
+    previous_stage = contact.classification
+    previous_pipeline = contact.pipeline_status
+    previous_label = contact.database_level
+    status_changed = False
+    label_changed = False
+    with transaction.atomic():
+        if classification is not None or pipeline_status is not None:
+            status_changed, _, _ = set_contact_status(
+                contact, classification, actor,
+                pipeline_status=pipeline_status, reason=reason,
+            )
+        if update_label and new_label != contact.database_level:
+            contact.database_level = new_label
+            contact.save(update_fields=['database_level', 'updated_at'])
+            label_changed = True
+            AuditLog.record(
+                actor, 'CRM contact label changed', 'CRMContact', contact.pk,
+                'A–D label changed; stage, reminders, activities, files and '
+                'other contact details were not changed.',
+            )
+    return {
+        'changed': status_changed or label_changed,
+        'status_changed': status_changed,
+        'label_changed': label_changed,
+        'previous_stage': previous_stage,
+        'previous_pipeline': previous_pipeline,
+        'previous_label': previous_label,
+    }
 
 
 def normalize_void_resulting_stage(value):

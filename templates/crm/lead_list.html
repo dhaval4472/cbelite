@@ -1,16 +1,16 @@
 {% extends 'base.html' %}
 {% load portal_tags %}
-{% block title %}Existing legacy leads — CRM — CB Elite{% endblock %}
+{% block title %}Previous Leads — CRM — CB Elite{% endblock %}
 {% block breadcrumb %}
   <a href="{% url 'crm_home' %}">CRM</a>
   <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
-  <span class="font-semibold text-accent">Existing legacy leads</span>
+  <span class="font-semibold text-accent">Previous Leads</span>
 {% endblock %}
 {% block content %}
-<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+<header class="flex flex-wrap items-end justify-between gap-4 mb-5">
   <div>
-    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Existing legacy leads</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Older Lead records preserved from the previous CRM flow. Only you can see them. Add new people as CRM Contacts and use the contact profile as the ongoing record.</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Previous Leads</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Older leads. Private to you.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_home' %}" class="btn btn-secondary">Back to CRM</a>
@@ -18,10 +18,7 @@
   </div>
 </header>
 
-<div class="notice notice-info mb-5" role="note">
-  <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
-  <span>These legacy records are not automatically merged with CRM contacts: matching by name or email alone is not enough to prove the same person. Review a lead and link it to the right CRM contact when you confirm the match. Legacy detail/edit pages remain available; use <a href="{% url 'crm_contact_add' %}" class="font-semibold text-accent hover:underline">Add Contact</a> for new people.</span>
-</div>
+<p class="text-xs text-ink-2 mb-4">Link a lead to the right Contact when you confirm it is the same person. Add new people as Contacts.</p>
 
 <section class="card mb-5">
   <div class="card-body">
@@ -44,7 +41,7 @@
 
 <section class="card overflow-hidden">
   <div class="card-head">
-    <div><h2 class="section-title">Legacy lead records</h2><p class="section-hint">Active {{ counts.active }} · Pending {{ counts.pending }} · Closed {{ counts.closed }} · Cancelled {{ counts.cancelled }}. Preserved for access; private to you.</p></div>
+    <div><h2 class="section-title">Previous Lead Records</h2><p class="section-hint">Active {{ counts.active }} · Pending {{ counts.pending }} · Closed {{ counts.closed }} · Cancelled {{ counts.cancelled }}</p></div>
     <span class="badge badge-neutral">{{ leads|length }} shown</span>
   </div>
   {% if leads %}
@@ -57,7 +54,6 @@
               <td>
                 <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="font-semibold text-accent hover:underline">{{ lead.name }}</a>
                 {% if lead.company %}<p class="text-xs text-ink-2">{{ lead.company }}</p>{% endif %}
-                {% if lead.lifecycle_mapping_flagged %}<p class="text-[11px] text-amber-700 mt-1">Mapping review needed: legacy {{ lead.get_status_display }} status</p>{% endif %}
               </td>
               <td><span class="badge {{ lead.status_badge_class }}">{{ lead.get_status_display }}</span></td>
               <td class="text-xs">{{ lead.get_source_display }}</td>
@@ -76,7 +72,7 @@
     </div>
   {% else %}
     <div class="card-body">
-      {% include 'components/empty_state.html' with title='No matching legacy leads' description='Clear the filters or add a new person as a CRM Contact.' action_url='/crm/contacts/add/' action_label='Add Contact' %}
+      {% include 'components/empty_state.html' with title='No matching leads' description='Clear the filters or add a new Contact.' action_url='/crm/contacts/add/' action_label='Add Contact' %}
     </div>
   {% endif %}
 </section>

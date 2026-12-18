@@ -9,7 +9,7 @@
 <div class="max-w-3xl mx-auto">
   <header class="mb-6">
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ title }}</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Activities are private to you. Completing one never changes a transaction file.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Private to you.</p>
   </header>
 
   {% include 'components/error_summary.html' with form=form %}
@@ -35,7 +35,7 @@
       {% else %}
         <a href="{% url 'crm_home' %}" class="btn btn-secondary">Cancel</a>
       {% endif %}
-      <button type="submit" class="btn btn-primary">{% if activity %}Save Changes{% else %}Add Activity{% endif %}</button>
+      <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>{% if activity %}Save Changes{% else %}Add Activity{% endif %}</span></button>
     </div>
   </form>
 </div>

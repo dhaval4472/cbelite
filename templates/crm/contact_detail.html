@@ -53,32 +53,35 @@
 
 <div class="grid lg:grid-cols-3 gap-5">
   <div class="lg:col-span-2 space-y-5">
-    <section class="card overflow-hidden" aria-label="Relationship status and A–D label">
-      <div class="card-head"><div><h2 class="section-title">Relationship stage, pipeline status &amp; A–D label</h2><p class="section-hint">Relationship stage shows where the person is in your CRM; pipeline status shows the follow-up state. Closed and Cancelled stay in sync, and reopening sets the other to Active/Customer. Optional A–D label is chosen by you and never changes stage or linked files.</p></div></div>
+    <section class="card overflow-hidden" aria-label="Relationship Stage, Pipeline Status and A–D Label">
+      <div class="card-head"><h2 class="section-title">Stage, Pipeline &amp; A–D Label</h2></div>
       <div class="card-body grid md:grid-cols-2 gap-5">
         {% if not contact.voided_at and not contact.archived_at %}
         <form method="post" action="{% url 'crm_contact_status' pk=contact.pk %}" class="space-y-2">
           {% csrf_token %}
-          <label class="field-label" for="profile-status">Relationship stage</label>
+          <label class="field-label" for="profile-status">Relationship Stage</label>
+          {% include 'components/help_tip.html' with label='About relationship stage' tip='Current relationship with this person.' %}
           <select name="classification" id="profile-status" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm w-full">
             {% for value, label in status_form.fields.classification.choices %}<option value="{{ value }}" {% if contact.classification == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
-          <label class="field-label" for="profile-pipeline">Pipeline status</label>
+          <label class="field-label" for="profile-pipeline">Pipeline Status</label>
+          {% include 'components/help_tip.html' with label='About pipeline status' tip='Current progress of this contact.' %}
           <select name="pipeline_status" id="profile-pipeline" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm w-full">
             {% for value, label in status_form.fields.pipeline_status.choices %}<option value="{{ value }}" {% if contact.pipeline_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
-          <button type="submit" class="btn btn-secondary btn-sm">Update status</button>
+          <button type="submit" class="btn btn-secondary btn-sm" data-submit-button><span data-submit-label>Update status</span></button>
         </form>
         {% else %}
           <p class="text-xs text-ink-2">Status is read-only for a voided or deleted Contact. History is preserved.</p>
         {% endif %}
         <div>
-          <p class="field-label">A–D label</p>
-          <p class="mt-2 text-sm font-semibold">{% if contact.database_level %}Label {{ contact.database_level }}{% else %}No A–D label{% endif %}</p>
+          <p class="field-label">A–D Label</p>
+          {% include 'components/help_tip.html' with label='About A–D label' tip='Your personal classification. This does not affect other CRM information.' %}
+          <p class="mt-2 text-sm font-semibold">{% if contact.database_level %}Label {{ contact.database_level }}{% else %}No Label{% endif %}</p>
           {% if contact.voided_at or contact.archived_at %}
-            <p class="field-hint mt-1">This Contact is read-only, so its A–D label cannot be changed here.</p>
+            <p class="field-hint mt-1">Read-only.</p>
           {% else %}
-            <p class="field-hint mt-1">Optional A–D label, chosen by you. Change it in Edit Contact; labels are available for every lifecycle stage.</p>
+            <p class="field-hint mt-1">Change in Edit Contact.</p>
           {% endif %}
         </div>
       </div>
@@ -100,7 +103,7 @@
           <div class="detail-row"><dt>Source</dt><dd class="detail-value">{{ contact.display_source }}</dd></div>
         </dl>
         {% if contact.notes %}
-          <div class="mt-5 border-t border-line pt-4"><p class="text-xs font-bold uppercase tracking-wide text-ink-3">Private notes</p><p class="text-sm mt-2 whitespace-pre-line">{{ contact.notes }}</p><p class="field-hint mt-2">Private to you. Never copied to shared office contacts or shown in admin reports.</p></div>
+          <div class="mt-5 border-t border-line pt-4"><p class="text-xs font-bold uppercase tracking-wide text-ink-3">Private notes</p><p class="text-sm mt-2 whitespace-pre-line">{{ contact.notes }}</p><p class="field-hint mt-2">Private to you.</p></div>
         {% endif %}
       </div>
     </section>
@@ -108,7 +111,7 @@
     {% if not contact.voided_at and not contact.archived_at %}
     <section class="card overflow-hidden" aria-label="Log completed activity">
       <div class="card-head">
-        <div><h2 class="section-title">Log completed activity</h2><p class="section-hint">Simple completed-interaction log. The current contact is attached automatically; no due date is needed. Use Schedule follow-up for future tasks.</p></div>
+        <div><h2 class="section-title">Log Activity</h2><p class="section-hint">Log a completed interaction.</p></div>
         <a href="{% url 'crm_activity_add' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary btn-sm">Schedule follow-up</a>
       </div>
       <div class="card-body">
@@ -121,7 +124,7 @@
           <div class="md:col-span-2">{% include 'components/form_field.html' with field=activity_form.notes %}</div>
           <div class="md:col-span-2 flex items-center justify-between gap-3">
             <label class="flex items-center gap-2 text-sm">{{ activity_form.is_referral }} <span>{{ activity_form.is_referral.label }}</span></label>
-            <button type="submit" class="btn btn-primary">Log completed activity</button>
+            <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Log completed activity</span></button>
           </div>
         </form>
       </div>
@@ -130,7 +133,7 @@
     {% endif %}
 
     <section class="card overflow-hidden" aria-label="Activity history">
-      <div class="card-head"><div><h2 class="section-title">Activity history</h2><p class="section-hint">{% if contact.voided_at or contact.archived_at %}Read-only history for this {% if contact.archived_at %}deleted{% else %}voided{% endif %} Contact. Activities stay linked and cannot be edited, completed or reopened.{% else %}Private CRM activities linked to this contact. Notes are revealed on hover/focus or by click/tap.{% endif %}</p></div><span class="badge badge-neutral">{{ activities|length }} item{{ activities|length|pluralize }}</span></div>
+      <div class="card-head"><div><h2 class="section-title">Activity History</h2><p class="section-hint">{% if contact.voided_at or contact.archived_at %}Read-only history.{% else %}Private to you. Notes open on click or tap.{% endif %}</p></div><span class="badge badge-neutral">{{ activities|length }} item{{ activities|length|pluralize }}</span></div>
       <div class="card-body">
         {% if activities %}
           <ul class="divide-y divide-line">
@@ -140,10 +143,10 @@
                   <div class="flex flex-wrap items-center gap-2">
                     <p class="text-sm font-semibold">{{ activity.subject }}</p>
                     <span class="badge badge-neutral">{{ activity.get_kind_display }}</span>
-                    {% if activity.lead and activity.crm_contact_id != contact.pk %}<span class="badge badge-neutral">Linked legacy lead</span>{% endif %}
+                    {% if activity.lead and activity.crm_contact_id != contact.pk %}<span class="badge badge-neutral">From Linked Lead</span>{% endif %}
                     {% if activity.is_referral %}<span class="badge badge-pending">Referral</span>{% endif %}
                   </div>
-                  <p class="text-xs text-ink-2 mt-1">{% if activity.completed_on %}Completed {{ activity.completed_on|date:'M j, Y' }}{% elif activity.due_date %}Due {{ activity.due_date|date:'M j, Y' }}{% else %}No date{% endif %}{% if activity.completed_by %} by {{ activity.completed_by.get_full_name|default:activity.completed_by.username }}{% endif %}{% if activity.lead %} · {{ activity.lead.name }}{% endif %}</p>
+                  <p class="text-xs text-ink-2 mt-1">{% if activity.completed_on %}Completed {{ activity.completed_on|date:'M j, Y' }}{% if activity.completed_at %} at {{ activity.completed_at|date:'g:i A' }}{% endif %}{% elif activity.due_date %}Due {{ activity.due_date|date:'M j, Y' }}{% else %}No date{% endif %}{% if activity.completed_by %} by {{ activity.completed_by.get_full_name|default:activity.completed_by.username }}{% endif %}{% if activity.lead %} · {{ activity.lead.name }}{% endif %}</p>
                   {% if activity.notes %}
                     <div class="note-reveal mt-2" data-note-reveal>
                       <button type="button" class="note-reveal-btn text-xs font-semibold text-accent hover:underline" aria-expanded="false" data-note-reveal-btn>View notes / feedback</button>
@@ -245,11 +248,11 @@
     {% endif %}
 
     <section class="card overflow-hidden">
-      <div class="card-head"><h2 class="section-title">Linked leads (legacy)</h2></div>
+      <div class="card-head"><h2 class="section-title">Linked Leads</h2></div>
       <div class="card-body space-y-2">
         {% for lead in leads %}
           <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="block border border-line rounded-md p-3 hover:border-accent"><p class="text-sm font-semibold">{{ lead.name }}</p><p class="text-xs text-ink-2">{{ lead.get_status_display }}{% if lead.file %} · {{ lead.file.file_number }}{% endif %}</p></a>
-        {% empty %}<p class="field-hint">No legacy leads linked.</p>{% endfor %}
+        {% empty %}<p class="field-hint">No leads linked.</p>{% endfor %}
       </div>
     </section>
     <section class="card overflow-hidden">
@@ -267,7 +270,7 @@
         {% empty %}<p class="field-hint">Not linked to a draft, approved or void file yet.</p>{% endfor %}
       </div>
     </section>
-    <div class="notice notice-info"><span class="material-symbols-outlined text-[18px] mt-0.5">lock</span><span>Private CRM contact. Admins cannot open this page or its notes. Linking a contact to a file never copies these notes or tags to the shared address book.</span></div>
+    <div class="notice notice-info"><span class="material-symbols-outlined text-[18px] mt-0.5">lock</span><span>Private to you. Admins cannot open this page or its notes.</span></div>
   </div>
 </div>
 {% endblock %}

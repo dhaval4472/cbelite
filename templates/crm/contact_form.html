@@ -12,11 +12,12 @@
   <header class="mb-6">
     <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ title }}</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private to you. Administrators cannot open this contact or its notes through CRM.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Private to you.</p>
   </header>
   {% include 'components/error_summary.html' with form=form %}
   <form method="post" class="space-y-5">
     {% csrf_token %}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <section class="card overflow-hidden">
       <div class="card-head bg-inset"><h2 class="section-title">Contact details</h2></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
@@ -30,7 +31,7 @@
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head bg-inset"><div><h2 class="section-title">Lifecycle, A–D label &amp; referrals</h2><p class="section-hint">Relationship stage shows where the person is in your CRM. Pipeline status shows the follow-up state; Closed and Cancelled stay in sync. Optional A–D label is chosen by you and independent.</p></div></div>
+      <div class="card-head bg-inset"><h2 class="section-title">Stage, Pipeline &amp; A–D Label</h2></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
         <div>{% include 'components/form_field.html' with field=form.classification %}</div>
         <div>{% include 'components/form_field.html' with field=form.pipeline_status %}</div>
@@ -46,7 +47,7 @@
               <label class="flex items-center gap-2 text-sm border border-line rounded-md px-3 py-2 cursor-pointer">{{ checkbox.tag }}<span>{{ checkbox.choice_label }}</span></label>
             {% endfor %}
           </div>
-          <p class="field-hint mt-2">Role tags are optional and preserved when the relationship status changes.</p>
+          <p class="field-hint mt-2">Optional.</p>
         </div>
       </div>
     </section>
@@ -54,12 +55,12 @@
       <div class="card-head bg-inset"><h2 class="section-title">Private notes</h2></div>
       <div class="card-body">
         {% include 'components/form_field.html' with field=form.notes %}
-        <p class="field-hint mt-2">Notes remain private and are never written to the audit log, shared office contacts, or admin reports.</p>
+        <p class="field-hint mt-2">Private to you.</p>
       </div>
     </section>
     <div class="flex justify-end gap-2">
-      <a href="{% if contact %}{% url 'crm_contact_detail' pk=contact.pk %}{% else %}{% url 'crm_contact_list' %}{% endif %}" class="btn btn-secondary">Cancel</a>
-      <button type="submit" class="btn btn-primary">{% if contact %}Save Changes{% else %}Add Contact{% endif %}</button>
+      <a href="{% if next %}{{ next }}{% elif contact %}{% url 'crm_contact_detail' pk=contact.pk %}{% else %}{% url 'crm_contact_list' %}{% endif %}" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>{% if contact %}Save Changes{% else %}Add Contact{% endif %}</span></button>
     </div>
   </form>
 </div>

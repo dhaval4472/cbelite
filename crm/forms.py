@@ -54,11 +54,14 @@ class CrmContactForm(forms.ModelForm):
         self.agent = agent
         super().__init__(*args, **kwargs)
         if not self.instance.pk:
-            # Ordinary Add Contact starts as Contact; explicit Lead/Customer
-            # choices and other creation paths (imports, file contacts, open
-            # house) remain unchanged.
+            # Ordinary Add Contact starts as Contact / Active / No Label;
+            # explicit choices and other creation paths remain unchanged.
             self.initial['classification'] = 'database'
+            self.initial['pipeline_status'] = 'active'
+            self.initial['database_level'] = ''
             self.fields['classification'].initial = 'database'
+            self.fields['pipeline_status'].initial = 'active'
+            self.fields['database_level'].initial = ''
         if self.instance.pk:
             self.initial.setdefault('role_tags', self.instance.role_tags or [])
         if agent is None:
@@ -175,11 +178,28 @@ class ContactStatusForm(forms.Form):
         required=False,
         widget=forms.Select(attrs={'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs'}),
     )
+    database_level = forms.ChoiceField(
+        label='A–D label',
+        choices=[
+            ('', 'No Label'),
+            ('A', 'Label A'),
+            ('B', 'Label B'),
+            ('C', 'Label C'),
+            ('D', 'Label D'),
+        ],
+        required=False,
+        widget=forms.Select(attrs={'class': 'h-9 px-2 rounded-md border border-line-strong bg-white text-xs'}),
+    )
 
     def clean(self):
         cleaned = super().clean()
-        if not cleaned.get('classification') and not cleaned.get('pipeline_status'):
-            raise ValidationError('Choose a relationship stage or pipeline status.')
+        if not any(
+            field in self.data
+            for field in ('classification', 'pipeline_status', 'database_level')
+        ):
+            raise ValidationError(
+                'Choose a relationship stage, pipeline status or A–D label.',
+            )
         return cleaned
 
 
@@ -200,9 +220,8 @@ class ContactVoidForm(forms.Form):
             ('lead', 'Lead'),
         ],
         help_text=(
-            'Required when voiding a Lead or Customer: choose whether the same person '
-            'continues as a Contact or a Lead. Their A–D label, notes, activities, '
-            'referrals and linked files stay unchanged.'
+            'Required when voiding a Lead or Customer. The same person and all '
+            'history stay unchanged.'
         ),
         error_messages={
             'required': 'Choose whether the ongoing person record should be a Contact or a Lead.',
@@ -213,7 +232,7 @@ class ContactVoidForm(forms.Form):
         label='Reason (optional)',
         required=False,
         max_length=1000,
-        help_text='Private note saved on this CRM record and shown only to you.',
+        help_text='Private to you.',
         widget=forms.Textarea(attrs={
             'class': TEXTAREA, 'rows': 3, 'autocomplete': 'off',
             'placeholder': 'Optional private note about this void.',

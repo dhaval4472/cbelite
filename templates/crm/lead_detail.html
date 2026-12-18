@@ -14,7 +14,6 @@
     <div class="flex flex-wrap items-center gap-2">
       <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ lead.name }}</h1>
       <span class="badge {{ lead.status_badge_class }}">{{ lead.get_status_display }}</span>
-      {% if lead.lifecycle_mapping_flagged %}<span class="badge badge-pending">Lifecycle mapping review needed</span>{% endif %}
     </div>
     <p class="text-sm text-ink-2 mt-1.5">{% if lead.company %}{{ lead.company }} · {% endif %}{{ lead.get_source_display }} · updated {{ lead.updated_at|date:'M j, Y g:i A' }}</p>
   </div>
@@ -28,7 +27,7 @@
 <div class="grid lg:grid-cols-3 gap-5">
   <div class="lg:col-span-2 space-y-5">
     <section class="card overflow-hidden">
-      <div class="card-head"><div><h2 class="section-title">Lead information</h2><p class="section-hint">Private to you; never shown in administrator CRM pages.</p></div></div>
+      <div class="card-head"><h2 class="section-title">Lead Information</h2></div>
       <div class="card-body">
         <dl class="grid md:grid-cols-2 gap-x-8">
           <div class="detail-row"><dt>Email</dt><dd class="detail-value break-all">{{ lead.email|default:'—' }}</dd></div>
@@ -51,7 +50,7 @@
 
     <section class="card overflow-hidden">
       <div class="card-head">
-        <div><h2 class="section-title">Activity timeline</h2><p class="section-hint">Calls, emails, meetings, tasks and notes in one place.</p></div>
+        <div><h2 class="section-title">Activity timeline</h2><p class="section-hint">Private to you.</p></div>
         <span class="badge badge-neutral">{{ activities|length }} item{{ activities|length|pluralize }}</span>
       </div>
       <div class="card-body space-y-5">
@@ -129,7 +128,7 @@
     </section>
     <div class="notice notice-info">
       <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
-      <span>This record is visible only to you. Administrators receive counts, not this page.</span>
+      <span>Private to you.</span>
     </div>
   </div>
 </div>

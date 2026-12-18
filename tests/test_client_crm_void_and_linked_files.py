@@ -191,7 +191,11 @@ class CrmVoidAndDeleteTests(TestCase):
         self.assertTrue(AuditLog.objects.filter(
             action='CRM contact deleted', object_id=str(contact.pk),
         ).exists())
-        self.assertNotContains(self.client.get('/crm/contacts/'), 'Void Contact')
+        listing = self.client.get('/crm/contacts/')
+        self.assertNotIn(
+            contact.pk, [item.pk for item in listing.context['contacts']],
+        )
+        self.assertEqual(listing.context['voided_contact_count'], 0)
         self.assertEqual(self.client.get(f'/crm/contacts/{contact.pk}/').status_code, 200)
 
     def test_linked_file_warning_blocks_deletion_without_changing_file(self):

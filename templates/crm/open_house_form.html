@@ -12,7 +12,7 @@
   <header class="mb-6">
     <p class="dashboard-eyebrow">Private to {{ agent.full_name }}</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ title }}</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Link an existing CRM contact, or enter a new visitor. If similar contacts exist you will review them before anything is created.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Link an existing Contact or add a new visitor.</p>
   </header>
   {% include 'components/error_summary.html' with form=form %}
 
@@ -21,7 +21,7 @@
       <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
       <div>
         <p class="font-semibold">Possible duplicate contact in your CRM.</p>
-        <p class="mt-1 text-xs">Choose an existing contact above to link this log entry without creating a duplicate, or confirm below to create a new contact anyway.</p>
+        <p class="mt-1 text-xs">Choose an existing Contact above, or confirm to add a new one.</p>
         <ul class="mt-2 space-y-1 text-xs">
           {% for match in duplicate_matches %}
             <li><span class="font-semibold">{{ match.name }}</span>{% if match.email %} · {{ match.email }}{% endif %}{% if match.phone %} · {{ match.phone }}{% endif %}</li>
@@ -47,7 +47,7 @@
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head bg-inset"><div><h2 class="section-title">Visitor and CRM contact</h2><p class="section-hint">Selecting an existing contact links the log to that contact. Otherwise a new private contact is added after duplicate review.</p></div></div>
+      <div class="card-head bg-inset"><h2 class="section-title">Visitor &amp; Contact</h2></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
         <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.existing_contact %}</div>
         <div>{% include 'components/form_field.html' with field=form.visitor_name %}</div>
@@ -58,7 +58,7 @@
     </section>
     <div class="flex justify-end gap-2">
       <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary">Cancel</a>
-      <button type="submit" class="btn btn-primary">Save Open House Entry</button>
+      <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Open House Entry</span></button>
     </div>
   </form>
 </div>

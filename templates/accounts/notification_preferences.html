@@ -9,7 +9,7 @@
 <div class="max-w-2xl mx-auto">
   <header class="mb-6">
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Reminder preferences</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Choose which reminders appear in your portal and daily email{% if profile.user.email %} at <span class="font-semibold text-ink">{{ profile.user.email }}</span>{% endif %}. These settings never change your files, Google connection or account access. Portal reminders work even when Google is disconnected.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Choose portal and email reminders{% if profile.user.email %} for <span class="font-semibold text-ink">{{ profile.user.email }}</span>{% endif %}. Portal reminders work without Google Calendar.</p>
   </header>
 
   {% include 'components/error_summary.html' with form=form %}
@@ -17,7 +17,7 @@
   <form method="post" class="space-y-5">
     {% csrf_token %}
     <section class="card overflow-hidden">
-      <div class="card-head bg-inset"><div><h2 class="section-title">Email</h2><p class="section-hint">Email reminders require a verified email and daily job configured by the brokerage. Portal reminders still show without email.</p></div></div>
+      <div class="card-head bg-inset"><div><h2 class="section-title">Email</h2><p class="section-hint">Requires a verified email.</p></div></div>
       <div class="card-body">
         <label class="flex items-start gap-3 cursor-pointer">
           {{ form.email_reminders }}
@@ -37,15 +37,15 @@
     </section>
 
     <section class="card overflow-hidden">
-      <div class="card-head bg-inset"><div><h2 class="section-title">Prospect, lead and contact follow-ups</h2></div></div>
+      <div class="card-head bg-inset"><div><h2 class="section-title">Contact Follow-ups</h2></div></div>
       <div class="card-body space-y-4">
         <label class="flex items-start gap-3 cursor-pointer">
           {{ form.notify_lead_followups }}
-          <span><span class="text-sm font-semibold">{{ form.notify_lead_followups.label }}</span><span class="block field-hint mt-0.5">CRM activities, lead next actions and private contact follow-up dates.</span></span>
+          <span><span class="text-sm font-semibold">{{ form.notify_lead_followups.label }}</span><span class="block field-hint mt-0.5">Activities and follow-up dates.</span></span>
         </label>
         <label class="flex items-start gap-3 cursor-pointer">
           {{ form.notify_inactivity }}
-          <span><span class="text-sm font-semibold">{{ form.notify_inactivity.label }}</span><span class="block field-hint mt-0.5">Shown when a private CRM contact has no logged communication for the selected period.</span></span>
+          <span><span class="text-sm font-semibold">{{ form.notify_inactivity.label }}</span><span class="block field-hint mt-0.5">No logged contact for the selected period.</span></span>
         </label>
         <div class="max-w-[220px]">{% include 'components/form_field.html' with field=form.inactivity_reminder_days %}</div>
       </div>

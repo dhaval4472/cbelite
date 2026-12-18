@@ -7,6 +7,7 @@ counts only. Hidden buttons are never the authorization boundary.
 from datetime import date
 
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.db import IntegrityError, models, transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -28,11 +29,12 @@ from crm.models import (
 )
 from crm.services import (
     active_contact_count, active_contacts, admin_contact_lifecycle_summary,
-    admin_lead_summary, contact_level_counts, contact_lifecycle_counts,
-    contact_linked_file_ids, contact_pipeline_counts, contact_reminder_box,
-    contact_timeline_activities, delete_voided_crm_contact, find_crm_duplicates,
-    overdue_activities, pipeline_counts, pipeline_value, process_recurrence_action,
-    set_contact_status, upcoming_activities, void_crm_contact,
+    admin_lead_summary, contact_dashboard_counts, contact_level_counts,
+    contact_lifecycle_counts, contact_linked_file_ids, contact_pipeline_counts,
+    contact_reminder_box, contact_timeline_activities, delete_voided_crm_contact,
+    find_crm_duplicates, overdue_activities, pipeline_counts, pipeline_value,
+    process_recurrence_action, set_contact_status, update_contact_quick_fields,
+    upcoming_activities, void_crm_contact,
 )
 from integrations import google_api, services as google_services
 from integrations.calendar_actions import (
@@ -76,6 +78,7 @@ def crm_home(request):
         'crm_contact', 'contact', 'file',
     )
     contacts = active_contacts(agent).select_related('referred_by')
+    dashboard_counts = contact_dashboard_counts(agent)
     context = {
         'agent': agent,
         'counts': pipeline_counts(agent),
@@ -83,14 +86,15 @@ def crm_home(request):
         'overdue': overdue_activities(agent)[:8],
         'upcoming': upcoming_activities(agent)[:8],
         'recent_leads': leads[:8],
-        'contact_count': contacts.count(),
-        'active_contact_count': active_contact_count(agent),
-        'pipeline_counts': contact_pipeline_counts(agent),
+        'contact_count': dashboard_counts['total'],
+        'contact_total_count': dashboard_counts['total'],
+        'active_contact_count': dashboard_counts['pipeline']['active'],
+        'pipeline_counts': dashboard_counts['pipeline'],
         'pipeline_choices': CrmContact._meta.get_field('pipeline_status').choices,
         'classification_choices': CrmContact._meta.get_field('classification').choices,
         'recent_contacts': contacts.order_by('-updated_at', '-pk')[:6],
-        'lifecycle_counts': contact_lifecycle_counts(agent),
-        'level_counts': contact_level_counts(agent),
+        'lifecycle_counts': dashboard_counts['classification'],
+        'level_counts': dashboard_counts['levels'],
         'reminder_box': contact_reminder_box(agent),
         'recent_imports': CrmImportBatch.objects.filter(agent=agent)[:3],
         'voided_contact_count': CrmContact.objects.filter(
@@ -397,6 +401,20 @@ def _inactive_contact_redirect(request, contact):
     return None
 
 
+def _contact_list_url(request, **updates):
+    """Build a contact-list URL preserving current filters and sort."""
+    params = request.GET.copy()
+    params.pop('page', None)
+    for key, value in updates.items():
+        if value in (None, ''):
+            params.pop(key, None)
+        else:
+            params[key] = str(value)
+    query = params.urlencode()
+    base = reverse('crm_contact_list')
+    return f'{base}?{query}' if query else base
+
+
 def contact_list(request):
     response = _agent_redirect(request)
     if response:
@@ -407,6 +425,15 @@ def contact_list(request):
     pipeline = request.GET.get('pipeline', '')
     level = request.GET.get('level', '')
     tag = (request.GET.get('tag') or '').strip()
+    sort_options = [
+        ('name', 'Name A–Z'),
+        ('recent', 'Recently updated'),
+        ('follow_up', 'Next follow-up'),
+        ('stage', 'Relationship stage'),
+    ]
+    sort = (request.GET.get('sort') or 'name').strip()
+    if sort not in dict(sort_options):
+        sort = 'name'
     contacts = active_contacts(agent).select_related('referred_by')
     if q:
         contacts = contacts.filter(
@@ -414,19 +441,65 @@ def contact_list(request):
             | models.Q(phone__icontains=q) | models.Q(address__icontains=q)
         )
     status_choices = CrmContact._meta.get_field('classification').choices
+    pipeline_choices = CrmContact._meta.get_field('pipeline_status').choices
     if classification in dict(status_choices):
         contacts = contacts.filter(classification=classification)
-    if pipeline in dict(CrmContact._meta.get_field('pipeline_status').choices):
+    if pipeline in dict(pipeline_choices):
         contacts = contacts.filter(pipeline_status=pipeline)
     if level in {'A', 'B', 'C', 'D'}:
         contacts = contacts.filter(database_level=level)
-    contacts = contacts.order_by('name', 'pk')
+    if sort == 'recent':
+        contacts = contacts.order_by('-updated_at', '-pk')
+    elif sort == 'follow_up':
+        contacts = contacts.order_by(
+            models.F('next_follow_up_date').asc(nulls_last=True), 'name', 'pk',
+        )
+    elif sort == 'stage':
+        contacts = contacts.order_by('classification', 'name', 'pk')
+    else:
+        contacts = contacts.order_by('name', 'pk')
     if tag:
         contacts = [
             contact for contact in contacts if tag in (contact.role_tags or [])
         ]
+    paginator = Paginator(contacts, 25)
+    page_obj = paginator.get_page(request.GET.get('page'))
     write_available, write_reason = google_write_available(request.user)
-    lifecycle_counts = contact_lifecycle_counts(agent)
+    dashboard_counts = contact_dashboard_counts(agent)
+    lifecycle_counts = dashboard_counts['classification']
+    pipeline_counts_data = dashboard_counts['pipeline']
+    level_counts = dashboard_counts['levels']
+    level_choices = CrmContact._meta.get_field('database_level').choices
+    classification_filter_links = [
+        {
+            'value': value,
+            'label': label,
+            'count': lifecycle_counts.get(value, 0),
+            'selected': classification == value,
+            'url': _contact_list_url(request, classification=value),
+        }
+        for value, label in status_choices
+    ]
+    pipeline_filter_links = [
+        {
+            'value': value,
+            'label': label,
+            'count': pipeline_counts_data.get(value, 0),
+            'selected': pipeline == value,
+            'url': _contact_list_url(request, pipeline=value),
+        }
+        for value, label in pipeline_choices
+    ]
+    level_filter_links = [
+        {
+            'value': value,
+            'label': f'Label {value}',
+            'count': level_counts.get(value, 0),
+            'selected': level == value,
+            'url': _contact_list_url(request, level=value),
+        }
+        for value, _ in level_choices
+    ]
     voided_contacts = list(
         CrmContact.objects.filter(
             agent=agent, voided_at__isnull=False, archived_at__isnull=True,
@@ -434,6 +507,8 @@ def contact_list(request):
     )
     return render(request, 'crm/contact_list.html', {
         'contacts': contacts,
+        'page_obj': page_obj,
+        'filtered_contact_count': paginator.count,
         'voided_contacts': voided_contacts,
         'voided_contact_count': len(voided_contacts),
         'q': q,
@@ -442,15 +517,23 @@ def contact_list(request):
         'pipeline': pipeline,
         'level': level,
         'tag': tag,
+        'sort': sort,
+        'sort_options': sort_options,
         'classification_choices': status_choices,
-        'level_choices': CrmContact._meta.get_field('database_level').choices,
+        'level_choices': level_choices,
         'tag_choices': ROLE_TAG_CHOICES,
         'lifecycle_counts': lifecycle_counts,
-        'contact_total_count': sum(lifecycle_counts.values()),
-        'pipeline_counts': contact_pipeline_counts(agent),
-        'active_contact_count': active_contact_count(agent),
-        'pipeline_choices': CrmContact._meta.get_field('pipeline_status').choices,
-        'level_counts': contact_level_counts(agent),
+        'contact_total_count': dashboard_counts['total'],
+        'pipeline_counts': pipeline_counts_data,
+        'active_contact_count': dashboard_counts['pipeline']['active'],
+        'pipeline_choices': pipeline_choices,
+        'level_counts': level_counts,
+        'classification_filter_links': classification_filter_links,
+        'pipeline_filter_links': pipeline_filter_links,
+        'level_filter_links': level_filter_links,
+        'all_classification_url': _contact_list_url(request, classification=''),
+        'all_level_url': _contact_list_url(request, level=''),
+        'clear_filters_url': reverse('crm_contact_list'),
         'status_form': ContactStatusForm(),
         'google_connection': getattr(request.user, 'calendar_connection', None),
         'calendar_write_available': write_available,
@@ -574,6 +657,9 @@ def contact_edit(request, pk):
         return blocked
     form = CrmContactForm(request.POST or None, instance=contact, agent=contact.agent)
     form.actor = request.user
+    next_url = _safe_next(
+        request, reverse('crm_contact_detail', kwargs={'pk': contact.pk}),
+    )
     if request.method == 'POST' and form.is_valid():
         with transaction.atomic():
             saved = form.save()
@@ -582,10 +668,10 @@ def contact_edit(request, pk):
             'Private CRM contact updated; contact details and notes are not audited.',
         )
         messages.success(request, 'Contact updated.')
-        return redirect('crm_contact_detail', pk=saved.pk)
+        return redirect(next_url)
     return render(request, 'crm/contact_form.html', {
         'form': form, 'title': 'Edit CRM Contact', 'contact': contact,
-        'agent': contact.agent,
+        'agent': contact.agent, 'next': next_url,
     })
 
 
@@ -600,25 +686,39 @@ def contact_status_update(request, pk):
         return blocked
     form = ContactStatusForm(request.POST)
     if form.is_valid():
+        quick_kwargs = {
+            'classification': form.cleaned_data.get('classification') or None,
+            'pipeline_status': form.cleaned_data.get('pipeline_status') or None,
+            'reason': 'changed from contact list/profile',
+        }
+        if 'database_level' in request.POST:
+            quick_kwargs['database_level'] = form.cleaned_data.get('database_level') or ''
         try:
-            changed, previous, previous_pipeline = set_contact_status(
-                contact, form.cleaned_data.get('classification') or None, request.user,
-                pipeline_status=form.cleaned_data.get('pipeline_status') or None,
-                reason='changed from contact list/profile',
+            result = update_contact_quick_fields(
+                contact, request.user, **quick_kwargs,
             )
         except ValueError as exc:
             messages.error(request, str(exc))
         else:
-            if changed:
-                messages.success(
-                    request,
-                    f'Status changed: {previous} / {previous_pipeline} → '
-                    f'{contact.get_classification_display()} / {contact.get_pipeline_status_display()}.',
-                )
+            if result['changed']:
+                parts = []
+                if result['status_changed']:
+                    parts.append(
+                        f"Stage: {contact.get_classification_display()} · "
+                        f"Pipeline: {contact.get_pipeline_status_display()}",
+                    )
+                if result['label_changed']:
+                    parts.append(
+                        f"A–D label: {contact.database_level or 'No Label'}",
+                    )
+                messages.success(request, 'Contact updated. ' + ' | '.join(parts))
             else:
-                messages.info(request, 'Status was not changed.')
+                messages.info(request, 'No changes were saved.')
     else:
-        messages.error(request, 'Choose a valid relationship stage or pipeline status.')
+        messages.error(
+            request,
+            'Choose a valid relationship stage, pipeline status or A–D label.',
+        )
     if request.POST.get('return_to') == 'list':
         return redirect(_safe_next(request, reverse('crm_contact_list')))
     return redirect('crm_contact_detail', pk=contact.pk)
@@ -859,7 +959,7 @@ def contact_recurrence_action(request, pk):
         else:
             messages.success(
                 request,
-                'Recurring reminder stopped and the contact status changed from Lead to Database.',
+                'Recurring reminder stopped and the contact status changed from Lead to Contact.',
             )
     return redirect(_safe_next(request, reverse('crm_contact_detail', kwargs={'pk': contact.pk})))
 

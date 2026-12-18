@@ -262,6 +262,17 @@
       openDialog(dialog);
       try { sessionStorage.removeItem(scrollKey); } catch (error) { /* ignore */ }
     });
+
+    // Explicit dialog triggers (for example the contact-row quick actions menu).
+    document.querySelectorAll('[data-open-dialog]').forEach(function (trigger) {
+      trigger.addEventListener('click', function (event) {
+        var dialog = document.getElementById(trigger.getAttribute('data-open-dialog'));
+        if (!dialog) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openDialog(dialog);
+      });
+    });
     if (!autoOpenDialogs.length) {
       try { sessionStorage.removeItem(scrollKey); } catch (error) { /* ignore */ }
     }
