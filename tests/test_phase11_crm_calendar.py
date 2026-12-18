@@ -484,10 +484,44 @@ class CalendarActionTests(TestCase):
         self.client.post('/crm/levels/A/calendar/', payload)
         self.assertEqual(CalendarAction.objects.count(), 1)
 
+    def test_birthday_reminder_calendar_link_is_clear_and_works_without_google(self):
+        birthday_contact = CrmContact.objects.create(
+            agent=self.agent, name='Birthday Calendar Person',
+            birthday=timezone.localdate().replace(year=1990),
+        )
+        box = contact_reminder_box(self.agent, today=timezone.localdate())
+        for item in box['current'] + box['upcoming']:
+            if item['can_calendar']:
+                self.assertTrue(item['calendar_url'], item['title'])
+        item = next(
+            entry for entry in box['current'] + box['upcoming']
+            if entry['kind'] == 'birthday'
+            and entry['contact'].pk == birthday_contact.pk
+        )
+        self.assertTrue(item['can_calendar'])
+        self.assertIn('kind=birthday', item['calendar_url'])
+        page = self.client.get(item['calendar_url'])
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'not connected')
+        self.assertContains(page, 'Download calendar file')
+        self.assertContains(page, 'Google connection settings')
+        self.assertNotContains(page, 'Add to Google Calendar')
+        response = self.client.post(item['calendar_url'], {
+            'confirmed': '1', 'action': 'ics',
+            'title': 'Birthday Calendar Person — birthday',
+            'event_date': timezone.localdate().isoformat(),
+            'kind': 'birthday',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'text/calendar; charset=utf-8')
+        self.assertIn(b'Birthday Calendar Person', response.content)
+        self.assertIn(b'birthday', response.content)
+
     def test_contact_reminder_calendar_disconnected_is_graceful_and_uses_ics(self):
         page = self.client.get(f'/crm/contacts/{self.contact.pk}/calendar/')
         self.assertContains(page, 'not connected')
         self.assertContains(page, 'Download calendar file')
+        self.assertContains(page, 'Google connection settings')
         self.assertNotContains(page, 'Add to Google Calendar')
         response = self.client.post(f'/crm/contacts/{self.contact.pk}/calendar/', {
             'confirmed': '1', 'action': 'google',

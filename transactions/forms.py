@@ -524,22 +524,44 @@ class AgentDraftFileForm(TransactionFileForm):
 
         self.fields['primary_crm_contact'].label = 'Primary CRM contact'
         self.fields['primary_crm_contact'].help_text = (
-            'Search your own private CRM contacts by name, email or phone. '
-            'Other agents’ contacts are not available.'
+            'Search your own active CRM contacts by name, email or phone. '
+            'Voided and deleted contacts are not available for new files.'
         )
-        self.fields['primary_crm_contact'].label_from_instance = lambda c: (
-            f'{c.name} — {c.email or c.phone or "no email/phone"} — '
-            f'{c.get_classification_display()}/{c.get_pipeline_status_display()}'
-            + (f' — Label {c.database_level}' if c.database_level else '')
-        )
+
+        def contact_label(contact):
+            base = f'{contact.name} — {contact.email or contact.phone or "no email/phone"}'
+            if contact.archived_at is not None:
+                return f'{base} — Deleted Contact (history only)'
+            if contact.voided_at is not None:
+                return f'{base} — Void Contact (existing link only)'
+            return (
+                f'{base} — {contact.get_classification_display()}/'
+                f'{contact.get_pipeline_status_display()}'
+                + (f' — Label {contact.database_level}' if contact.database_level else '')
+            )
+
+        self.fields['primary_crm_contact'].label_from_instance = contact_label
         # Set the widget before assigning the queryset: ModelChoiceField's
         # queryset setter refreshes widget.choices on the current widget.
         self.fields['primary_crm_contact'].widget = forms.Select(
             attrs={'class': SELECT, 'data-primary-contact-select': 'true'},
         )
-        self.fields['primary_crm_contact'].queryset = CrmContact.objects.filter(
-            agent=agent,
-        ).order_by('name', 'pk')
+        active_contacts = Q(archived_at__isnull=True, voided_at__isnull=True)
+        contact_qs = CrmContact.objects.filter(agent=agent)
+        existing_contact_id = (
+            self.instance.primary_crm_contact_id if self.instance.pk else None
+        )
+        if existing_contact_id:
+            # Preserve an existing historical file-to-contact link while
+            # keeping voided/deleted contacts out of new selections.
+            contact_qs = contact_qs.filter(
+                Q(pk=existing_contact_id) | active_contacts,
+            )
+        else:
+            contact_qs = contact_qs.filter(active_contacts)
+        self.fields['primary_crm_contact'].queryset = contact_qs.order_by(
+            'name', 'pk',
+        )
         self.fields['primary_crm_contact_role'].label = 'Primary contact is the'
         # Keep the existing Select widget so its Buyer/Seller choices remain
         # attached; only add styling classes here.
@@ -573,6 +595,17 @@ class AgentDraftFileForm(TransactionFileForm):
             )
         if contact and contact.agent_id != self.agent_profile.pk:
             self.add_error('primary_crm_contact', 'That CRM contact is not yours.')
+        if contact and (
+            contact.voided_at is not None or contact.archived_at is not None
+        ):
+            existing_id = (
+                self.instance.primary_crm_contact_id if self.instance.pk else None
+            )
+            if contact.pk != existing_id:
+                self.add_error(
+                    'primary_crm_contact',
+                    'Voided or deleted contacts cannot be selected for a new file.',
+                )
         return cleaned
 
     def save(self, commit=True):

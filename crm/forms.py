@@ -541,7 +541,7 @@ class OpenHouseLogForm(forms.ModelForm):
                 status__in=['void', 'cancelled'],
             ).order_by('-created_at', 'file_number')
             self.fields['existing_contact'].queryset = CrmContact.objects.filter(
-                agent=agent,
+                agent=agent, voided_at__isnull=True, archived_at__isnull=True,
             ).order_by('name', 'pk')
 
     def clean_existing_contact(self):

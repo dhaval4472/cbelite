@@ -96,7 +96,7 @@
                   <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="passed"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-secondary btn-sm">Pass for later</button></form>
                   <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="opt_out"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-secondary btn-sm text-rose-700">Opt out</button></form>
                 {% endif %}
-                {% if item.can_calendar %}<a href="{{ item.calendar_url }}" class="btn btn-ghost btn-sm">Add to calendar (optional)</a>{% endif %}
+                {% if item.can_calendar and item.calendar_url %}<a href="{{ item.calendar_url }}" class="btn btn-ghost btn-sm">Add to calendar (.ics / Google)</a>{% endif %}
               </div>
             </li>
           {% endfor %}
@@ -123,7 +123,7 @@
                   <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="passed"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-secondary btn-sm">Pass for later</button></form>
                   <form method="post" action="{{ item.recurrence_action_url }}" class="inline">{% csrf_token %}<input type="hidden" name="action" value="opt_out"><input type="hidden" name="due_date" value="{{ item.occurrence_date }}"><input type="hidden" name="next" value="{% url 'agent_home' %}#reminder-box"><button type="submit" class="btn btn-secondary btn-sm text-rose-700">Opt out</button></form>
                 {% endif %}
-                {% if item.can_calendar %}<a href="{{ item.calendar_url }}" class="btn btn-ghost btn-sm">Add to calendar (optional)</a>{% endif %}
+                {% if item.can_calendar and item.calendar_url %}<a href="{{ item.calendar_url }}" class="btn btn-ghost btn-sm">Add to calendar (.ics / Google)</a>{% endif %}
               </div>
             </li>
           {% endfor %}

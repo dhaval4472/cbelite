@@ -496,6 +496,87 @@ class AgentFileVoidTests(TestCase):
         self.assertEqual(posted.status, 'pending')
 
 
+class VoidedContactFileSelectorTests(TestCase):
+    def setUp(self):
+        self.admin = create_admin()
+        self.agent = create_agent('selector.void@cbelite.ca', 'Selector', 'Agent')
+        self.other = create_agent('selector.other@cbelite.ca', 'Other', 'Agent')
+        self.client.force_login(self.agent.user)
+        self.active = CrmContact.objects.create(
+            agent=self.agent, name='Active Selector Person',
+            email='active.selector@example.ca', classification='database',
+            pipeline_status='active', database_level='A',
+        )
+        self.voided = CrmContact.objects.create(
+            agent=self.agent, name='Voided Selector Person',
+            email='voided.selector@example.ca', classification='database',
+            pipeline_status='active', database_level='B',
+        )
+        self.client.post(f'/crm/contacts/{self.voided.pk}/void/', {})
+        # Consume the flash message so later page assertions check only content.
+        self.client.get('/crm/contacts/')
+
+    def _payload(self, **extra):
+        payload = {
+            'agent': self.agent.pk, 'type': 'residential', 'deal_type': 'resale',
+            'mls_no': 'ML-VOID', 'address': '90 Selector Road',
+            'city': 'Winnipeg', 'postal_code': '', 'representation': 'buyer',
+            'primary_crm_contact': self.active.pk,
+            'primary_crm_contact_role': 'buyer',
+            'offer_date': '2026-11-01', 'condition_removal_date': '',
+            'mortgage_condition_date': '', 'inspection_condition_date': '',
+            'lawyer_condition_date': '', 'other_condition_date': '',
+            'other_condition_text': '', 'possession_date': '',
+            'list_date': '', 'sale_price': '',
+        }
+        payload.update(extra)
+        return payload
+
+    def test_voided_contact_excluded_from_new_file_selector_and_backend_validation(self):
+        page = self.client.get('/my-files/add/')
+        self.assertEqual(page.status_code, 200)
+        choices = page.context['form'].fields['primary_crm_contact'].queryset
+        self.assertIn(self.active, choices)
+        self.assertNotIn(self.voided, choices)
+        self.assertContains(page, 'Active Selector Person')
+        self.assertNotContains(page, 'Voided Selector Person')
+
+        response = self.client.post('/my-files/add/', self._payload(
+            primary_crm_contact=self.voided.pk,
+            address='91 Blocked Void Selector Road',
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(TransactionFile.objects.filter(
+            address='91 Blocked Void Selector Road',
+        ).exists())
+
+        prefill = self.client.get(f'/my-files/add/?crm_contact={self.voided.pk}')
+        self.assertIsNone(prefill.context['prefilled_contact'])
+        self.assertNotContains(prefill, 'Voided Selector Person')
+
+    def test_existing_draft_link_to_voided_contact_is_labelled_and_preserved(self):
+        draft = create_file(
+            self.agent, '92 Historical Selector Road', status='pending',
+            review_status='draft', created_by=self.agent.user,
+            primary_crm_contact=self.active, primary_crm_contact_role='buyer',
+        )
+        self.client.post(f'/crm/contacts/{self.active.pk}/void/', {})
+        self.active.refresh_from_db()
+        self.assertIsNotNone(self.active.voided_at)
+        page = self.client.get(f'/my-files/{draft.pk}/edit/')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Void Contact (existing link only)')
+        self.assertContains(page, 'This draft is linked to a voided Contact')
+        response = self.client.post(f'/my-files/{draft.pk}/edit/', self._payload(
+            primary_crm_contact=self.active.pk,
+            address='93 Updated Historical Selector Road',
+        ))
+        self.assertRedirects(response, f'/my-files/{draft.pk}/')
+        draft.refresh_from_db()
+        self.assertEqual(draft.primary_crm_contact_id, self.active.pk)
+        self.assertEqual(draft.address, '93 Updated Historical Selector Road')
+
+
 class LinkedFilesAndLegacyPreservationTests(TestCase):
     def setUp(self):
         self.admin = create_admin()

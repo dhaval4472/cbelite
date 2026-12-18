@@ -344,9 +344,11 @@ def activity_complete(request, pk):
             'Private CRM activity marked complete; content is not recorded.',
         )
         messages.success(request, 'Activity marked complete.')
-    return redirect(
-        'crm_lead_detail', pk=activity.lead_id,
-    ) if activity.lead_id else redirect('crm_home')
+    fallback = (
+        reverse('crm_lead_detail', kwargs={'pk': activity.lead_id})
+        if activity.lead_id else reverse('crm_home')
+    )
+    return redirect(_safe_next(request, fallback))
 
 
 @require_POST
@@ -369,9 +371,47 @@ def activity_reopen(request, pk):
             'Private CRM activity reopened; content is not recorded.',
         )
         messages.success(request, 'Activity reopened.')
-    return redirect(
-        'crm_lead_detail', pk=activity.lead_id,
-    ) if activity.lead_id else redirect('crm_home')
+    fallback = (
+        reverse('crm_lead_detail', kwargs={'pk': activity.lead_id})
+        if activity.lead_id else reverse('crm_home')
+    )
+    return redirect(_safe_next(request, fallback))
+
+
+@require_POST
+def activity_postpone(request, pk):
+    """Postpone an open scheduled follow-up activity without touching history."""
+    if not request.user.is_authenticated or request.user.role != 'agent':
+        return redirect('agent_login' if not request.user.is_authenticated else 'home')
+    activity = _owned_activity(request, pk)
+    blocked = _read_only_activity_redirect(request, activity, 'postponed')
+    if blocked:
+        return blocked
+    fallback = (
+        reverse('crm_lead_detail', kwargs={'pk': activity.lead_id})
+        if activity.lead_id
+        else reverse('crm_contact_detail', kwargs={'pk': activity.crm_contact_id})
+        if activity.crm_contact_id else reverse('crm_home')
+    )
+    if activity.completed_on is not None:
+        messages.error(request, 'Completed activities cannot be postponed.')
+        return redirect(_safe_next(request, fallback))
+    raw_due = (request.POST.get('due_date') or '').strip()
+    due = parse_date(raw_due) if raw_due else None
+    if due is None:
+        messages.error(request, 'Choose a valid follow-up date.')
+        return redirect(_safe_next(request, fallback))
+    if due < timezone.localdate():
+        messages.error(request, 'Choose today or a future date.')
+        return redirect(_safe_next(request, fallback))
+    activity.due_date = due
+    activity.save(update_fields=['due_date', 'updated_at'])
+    AuditLog.record(
+        request.user, 'CRM activity postponed', 'CRMActivity', activity.pk,
+        'Follow-up due date changed; private activity content is not recorded.',
+    )
+    messages.success(request, 'Follow-up date updated.')
+    return redirect(_safe_next(request, fallback))
 
 
 # -- private CRM contacts -------------------------------------------------
@@ -1149,7 +1189,33 @@ def contact_reminder_calendar(request, pk):
     parsed = parse_date(raw_date) if raw_date else None
     if parsed is None:
         parsed = contact.next_follow_up_date or timezone.localdate()
-    default_title = f'Follow up with {contact.name}'
+    kind = (request.GET.get('kind') or request.POST.get('kind') or '').strip()
+    reminder_copy = {
+        'birthday': (
+            f'{contact.name} — birthday',
+            f'Private CRM birthday reminder for {contact.name}.',
+        ),
+        'marriage_anniversary': (
+            f'{contact.name} — marriage anniversary',
+            f'Private CRM marriage anniversary reminder for {contact.name}.',
+        ),
+        'house_anniversary': (
+            f'{contact.name} — house anniversary',
+            f'Private CRM house anniversary reminder for {contact.name}.',
+        ),
+        'lead_recurrence': (
+            f'Recurring follow-up — {contact.name}',
+            f'Private CRM recurring follow-up reminder for {contact.name}.',
+        ),
+        'contact_followup': (
+            f'Follow up with {contact.name}',
+            f'Private CRM reminder for {contact.name}.',
+        ),
+    }
+    default_title, default_description = reminder_copy.get(
+        kind,
+        (f'Follow up with {contact.name}', f'Private CRM reminder for {contact.name}.'),
+    )
     if request.method == 'POST' and request.POST.get('confirmed') == '1':
         title = (request.POST.get('title') or default_title).strip()[:150]
         event_date = parse_date(request.POST.get('event_date') or '') or parsed
@@ -1164,7 +1230,8 @@ def contact_reminder_calendar(request, pk):
                 messages.error(request, 'Enter a valid time or leave it blank.')
                 return redirect(f"{reverse('crm_contact_reminder_calendar', kwargs={'pk': contact.pk})}?date={parsed.isoformat()}")
         source_key = (
-            f'contact_reminder:{contact.pk}:{event_date.isoformat()}:'
+            f'contact_reminder:{contact.pk}:{kind or "followup"}:'
+            f'{event_date.isoformat()}:'
             f'{start_time.isoformat() if start_time else "all-day"}'
         )
         event = {
@@ -1173,7 +1240,7 @@ def contact_reminder_calendar(request, pk):
             'title': title,
             'event_date': event_date,
             'start_time': start_time,
-            'description': f'Private CRM reminder for {contact.name}.',
+            'description': default_description,
             'location': '',
         }
         mode = request.POST.get('action') or 'ics'
@@ -1214,9 +1281,10 @@ def contact_reminder_calendar(request, pk):
         'event_title': title,
         'event_date': event_date,
         'start_time': start_time,
-        'event_description': f'Private CRM reminder for {contact.name}.',
+        'event_description': default_description,
         'event_location': '',
         'source_label': 'Contact reminder',
+        'kind': kind,
         'write_available': write_available,
         'write_reason': write_reason,
         'cancel_url': reverse('crm_contact_detail', kwargs={'pk': contact.pk}),

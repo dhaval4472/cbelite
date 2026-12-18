@@ -347,6 +347,85 @@ class CrmFilteringPaginationTests(TestCase):
         self.assertNotContains(second, 'Alice Wrong Stage')
 
 
+class ContactFollowupActionTests(TestCase):
+    def setUp(self):
+        self.agent = create_agent('followup.actions@cbelite.ca', 'Follow', 'Action')
+        self.other = create_agent('followup.other@cbelite.ca', 'Other', 'Agent')
+        self.client.force_login(self.agent.user)
+        self.today = timezone.localdate()
+        self.contact = CrmContact.objects.create(
+            agent=self.agent, name='Scheduled Followup Person',
+            classification='customer', pipeline_status='active',
+            database_level='A',
+        )
+
+    def test_schedule_postpone_complete_and_reopen_followup(self):
+        due = self.today + timedelta(days=3)
+        response = self.client.post(f'/crm/activities/add/?crm_contact={self.contact.pk}', {
+            'lead': '', 'kind': 'task', 'subject': 'Call about listing',
+            'due_date': due.isoformat(), 'completed_on': '',
+            'crm_contact': self.contact.pk, 'file': '', 'notes': 'Call later',
+        })
+        self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/')
+        activity = CrmActivity.objects.get(subject='Call about listing')
+        self.assertEqual(activity.crm_contact_id, self.contact.pk)
+        self.assertEqual(activity.due_date, due)
+        self.assertIsNone(activity.completed_on)
+
+        profile = self.client.get(f'/crm/contacts/{self.contact.pk}/')
+        self.assertContains(profile, 'Call about listing')
+        self.assertContains(profile, 'Complete')
+        self.assertContains(profile, 'Postpone')
+        self.assertContains(profile, f'/crm/activities/{activity.pk}/postpone/')
+        home = self.client.get('/crm/')
+        self.assertIn(activity.pk, [item.pk for item in home.context['upcoming']])
+
+        new_due = self.today + timedelta(days=6)
+        postponed = self.client.post(
+            f'/crm/activities/{activity.pk}/postpone/', {
+                'due_date': new_due.isoformat(),
+                'next': f'/crm/contacts/{self.contact.pk}/',
+            },
+        )
+        self.assertRedirects(postponed, f'/crm/contacts/{self.contact.pk}/')
+        activity.refresh_from_db()
+        self.assertEqual(activity.due_date, new_due)
+        profile = self.client.get(f'/crm/contacts/{self.contact.pk}/')
+        self.assertContains(profile, new_due.strftime('%b') + f' {new_due.day}, {new_due.year}')
+
+        completed = self.client.post(
+            f'/crm/activities/{activity.pk}/complete/', {
+                'next': f'/crm/contacts/{self.contact.pk}/',
+            },
+        )
+        self.assertRedirects(completed, f'/crm/contacts/{self.contact.pk}/')
+        activity.refresh_from_db()
+        self.assertEqual(activity.completed_on, self.today)
+        profile = self.client.get(f'/crm/contacts/{self.contact.pk}/')
+        self.assertContains(profile, 'Reopen')
+        home = self.client.get('/crm/')
+        self.assertNotIn(activity.pk, [item.pk for item in home.context['upcoming']])
+
+        reopened = self.client.post(
+            f'/crm/activities/{activity.pk}/reopen/', {
+                'next': f'/crm/contacts/{self.contact.pk}/',
+            },
+        )
+        self.assertRedirects(reopened, f'/crm/contacts/{self.contact.pk}/')
+        activity.refresh_from_db()
+        self.assertIsNone(activity.completed_on)
+
+        past = self.client.post(
+            f'/crm/activities/{activity.pk}/postpone/', {
+                'due_date': (self.today - timedelta(days=1)).isoformat(),
+                'next': f'/crm/contacts/{self.contact.pk}/',
+            },
+        )
+        self.assertRedirects(past, f'/crm/contacts/{self.contact.pk}/')
+        activity.refresh_from_db()
+        self.assertEqual(activity.due_date, new_due)
+
+
 class CrmDefaultAndTransitionTests(TestCase):
     def setUp(self):
         self.agent = create_agent('transitions.ui@cbelite.ca', 'Trans', 'Agent')

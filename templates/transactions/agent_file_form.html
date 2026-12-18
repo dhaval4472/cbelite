@@ -99,6 +99,12 @@
         </div>
         <div>{% include 'components/form_field.html' with field=form.primary_crm_contact %}</div>
         <div>{% include 'components/form_field.html' with field=form.primary_crm_contact_role %}</div>
+        {% if form.instance.primary_crm_contact.voided_at or form.instance.primary_crm_contact.archived_at %}
+          <div class="notice notice-warn md:col-span-2" role="status" data-voided-primary-contact>
+            <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+            <span>This draft is linked to a {% if form.instance.primary_crm_contact.voided_at %}voided{% else %}deleted{% endif %} Contact. The existing historical link can be kept; choose an active Contact to change it.</span>
+          </div>
+        {% endif %}
         <p class="field-hint md:col-span-2">One private CRM contact can be marked as the Buyer or Seller on this deal. Search only shows your own CRM contacts; server-side validation rejects any other agent's contact. Existing multiple file contacts remain managed by the office.</p>
       </div>
     </section>

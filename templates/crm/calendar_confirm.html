@@ -29,7 +29,10 @@
   </section>
 
   {% if not write_available %}
-    <div class="notice notice-info mb-5" role="note"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ write_reason }}</span></div>
+    <div class="notice notice-info mb-5" role="note">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+      <span>{{ write_reason }} <a href="{% url 'google_status' %}" class="font-semibold text-accent hover:underline">Google connection settings</a></span>
+    </div>
   {% endif %}
 
   <form method="post" class="card p-5 space-y-4">
@@ -38,6 +41,7 @@
     {% if is_contact_reminder %}
       <input type="hidden" name="title" value="{{ event_title }}">
       <input type="hidden" name="event_date" value="{{ event_date|date:'Y-m-d' }}">
+      <input type="hidden" name="kind" value="{{ kind }}">
       <div class="grid sm:grid-cols-2 gap-4">
         <div>
           <label class="field-label" for="confirm-time">Time (optional)</label>

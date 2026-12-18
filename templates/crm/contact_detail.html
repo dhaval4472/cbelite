@@ -157,7 +157,28 @@
                 {% if activity.is_read_only_history %}
                   <span class="text-xs font-semibold text-ink-3 shrink-0">Read-only</span>
                 {% else %}
-                  <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="text-xs font-semibold text-accent hover:underline shrink-0">Edit</a>
+                  <div class="flex flex-col items-end gap-1.5 shrink-0" data-no-row-link>
+                    <div class="flex flex-wrap items-center justify-end gap-1.5">
+                      <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="text-xs font-semibold text-accent hover:underline">Edit</a>
+                      {% if activity.completed_on %}
+                        <button type="submit" form="activity-reopen-{{ activity.pk }}" class="text-xs font-semibold text-accent hover:underline">Reopen</button>
+                      {% else %}
+                        <button type="submit" form="activity-complete-{{ activity.pk }}" class="text-xs font-semibold text-accent hover:underline">Complete</button>
+                      {% endif %}
+                    </div>
+                    {% if not activity.completed_on %}
+                      <details class="inline-details text-right">
+                        <summary class="cursor-pointer text-xs font-semibold text-accent">Postpone</summary>
+                        <form method="post" action="{% url 'crm_activity_postpone' pk=activity.pk %}" class="mt-1 flex items-center justify-end gap-1.5">
+                          {% csrf_token %}
+                          <input type="hidden" name="next" value="{{ request.path }}">
+                          <label class="sr-only" for="postpone-activity-{{ activity.pk }}">New follow-up date</label>
+                          <input type="date" name="due_date" id="postpone-activity-{{ activity.pk }}" value="{{ activity.due_date|date:'Y-m-d' }}" required class="h-8 px-2 rounded-md border border-line-strong bg-white text-xs">
+                          <button type="submit" class="btn btn-secondary btn-sm">Save</button>
+                        </form>
+                      </details>
+                    {% endif %}
+                  </div>
                 {% endif %}
               </li>
             {% endfor %}
@@ -229,9 +250,9 @@
     <section class="card overflow-hidden">
       <div class="card-head"><h2 class="section-title">Calendar reminder</h2></div>
       <div class="card-body">
-        <p class="text-xs text-ink-2">Optionally prepare a calendar reminder for your own calendar. This is a single explicit action; no message is sent to the contact.</p>
+        <p class="text-xs text-ink-2">Download a calendar file (.ics) or add to Google Calendar if connected. No message is sent to the contact.</p>
         <a href="{% url 'crm_contact_reminder_calendar' pk=contact.pk %}" class="btn btn-secondary btn-block mt-3"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">calendar_add_on</span>Add reminder to calendar</a>
-        {% if not calendar_write_available %}<p class="field-hint mt-2">{{ calendar_write_reason }}</p>{% endif %}
+        {% if not calendar_write_available %}<p class="field-hint mt-2">{{ calendar_write_reason }} <a href="{% url 'google_status' %}" class="font-semibold text-accent hover:underline">Google connection settings</a></p>{% endif %}
       </div>
     </section>
     {% endif %}
@@ -273,4 +294,13 @@
     <div class="notice notice-info"><span class="material-symbols-outlined text-[18px] mt-0.5">lock</span><span>Private to you. Admins cannot open this page or its notes.</span></div>
   </div>
 </div>
+
+{% for activity in activities %}
+  {% if not activity.is_read_only_history and not activity.completed_on %}
+    <form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}"></form>
+  {% endif %}
+  {% if not activity.is_read_only_history and activity.completed_on %}
+    <form id="activity-reopen-{{ activity.pk }}" method="post" action="{% url 'crm_activity_reopen' pk=activity.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}"></form>
+  {% endif %}
+{% endfor %}
 {% endblock %}

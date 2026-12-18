@@ -97,7 +97,9 @@ def file_contact_add(request, pk):
         )
     )
     crm_contacts = list(
-        CrmContact.objects.filter(agent=agent).order_by('name', 'pk')
+        CrmContact.objects.filter(
+            agent=agent, voided_at__isnull=True, archived_at__isnull=True,
+        ).order_by('name', 'pk')
     ) if agent is not None else []
     role_form = RoleChoiceForm(request.POST or None)
     contact_form = ContactFieldsForm(request.POST or None)

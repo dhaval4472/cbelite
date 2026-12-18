@@ -742,7 +742,7 @@ def _reminder_item(*, kind, kind_label, title, due_date, contact, detail='',
         'source_type': source_type,
         'source_id': source_id or contact.pk,
         'overdue': due_date < timezone.localdate(),
-        'can_calendar': True,
+        'can_calendar': bool(extra.get('calendar_url')),
     }
     item.update(extra)
     return item
@@ -788,7 +788,10 @@ def contact_reminder_box(agent, today=None, days=7):
                 url=base_url,
                 source_type='contact_followup',
                 source_id=contact.pk,
-                calendar_url=f'/crm/contacts/{contact.pk}/calendar/?date={contact.next_follow_up_date.isoformat()}',
+                calendar_url=(
+                    f'/crm/contacts/{contact.pk}/calendar/'
+                    f'?date={contact.next_follow_up_date.isoformat()}&kind=contact_followup'
+                ),
             ))
         rule = getattr(contact, 'recurrence_rule', None)
         if (
@@ -810,7 +813,10 @@ def contact_reminder_box(agent, today=None, days=7):
                 rule=rule,
                 occurrence_date=rule.next_due_date.isoformat(),
                 recurrence_action_url=f'/crm/contacts/{contact.pk}/recurrence/action/',
-                calendar_url=f'/crm/contacts/{contact.pk}/calendar/?date={rule.next_due_date.isoformat()}&kind=recurrence',
+                calendar_url=(
+                    f'/crm/contacts/{contact.pk}/calendar/'
+                    f'?date={rule.next_due_date.isoformat()}&kind=lead_recurrence'
+                ),
             ))
         if contact.birthday:
             occurrence = _next_occurrence(
@@ -825,6 +831,10 @@ def contact_reminder_box(agent, today=None, days=7):
                     contact=contact,
                     detail='Customer birthday reminder',
                     url=base_url,
+                    calendar_url=(
+                        f'/crm/contacts/{contact.pk}/calendar/'
+                        f'?date={occurrence.isoformat()}&kind=birthday'
+                    ),
                 ))
         if contact.marriage_anniversary:
             occurrence = _next_occurrence(
@@ -841,6 +851,10 @@ def contact_reminder_box(agent, today=None, days=7):
                     contact=contact,
                     detail='Customer anniversary reminder',
                     url=base_url,
+                    calendar_url=(
+                        f'/crm/contacts/{contact.pk}/calendar/'
+                        f'?date={occurrence.isoformat()}&kind=marriage_anniversary'
+                    ),
                 ))
         if contact.house_anniversary:
             # Avoid duplicating an existing file-derived home anniversary for
@@ -872,6 +886,10 @@ def contact_reminder_box(agent, today=None, days=7):
                         contact=contact,
                         detail='Customer house anniversary reminder',
                         url=base_url,
+                        calendar_url=(
+                            f'/crm/contacts/{contact.pk}/calendar/'
+                            f'?date={occurrence.isoformat()}&kind=house_anniversary'
+                        ),
                     ))
 
     kind_order = {

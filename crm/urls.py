@@ -55,5 +55,9 @@ urlpatterns = [
         'activities/<int:pk>/reopen/', views.activity_reopen,
         name='crm_activity_reopen',
     ),
+    path(
+        'activities/<int:pk>/postpone/', views.activity_postpone,
+        name='crm_activity_postpone',
+    ),
     path('summary/', views.admin_summary, name='crm_admin_summary'),
 ]

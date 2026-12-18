@@ -585,6 +585,7 @@ def agent_file_create(request):
         if raw_contact.isdigit():
             prefilled_contact = CrmContact.objects.filter(
                 pk=int(raw_contact), agent=agent,
+                voided_at__isnull=True, archived_at__isnull=True,
             ).first()
             if prefilled_contact is not None:
                 initial['primary_crm_contact'] = prefilled_contact.pk

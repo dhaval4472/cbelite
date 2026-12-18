@@ -115,6 +115,17 @@ class CrmActivityHistoryLockTests(TestCase):
         open_activity.refresh_from_db()
         self.assertIsNone(open_activity.completed_on)
         self.assertEqual(open_activity.crm_contact_id, contact.pk)
+        original_due = open_activity.due_date
+        postpone = self.client.post(
+            f'/crm/activities/{open_activity.pk}/postpone/', {
+                'due_date': (self.today + timedelta(days=5)).isoformat(),
+            }, follow=True,
+        )
+        self.assertEqual(postpone.redirect_chain[-1][0], contact_url)
+        self.assertContains(postpone, 'cannot be postponed')
+        open_activity.refresh_from_db()
+        self.assertEqual(open_activity.due_date, original_due)
+        self.assertEqual(open_activity.crm_contact_id, contact.pk)
 
         reopen = self.client.post(
             f'/crm/activities/{activity.pk}/reopen/', follow=True,
@@ -321,6 +332,12 @@ class CrmActivityHistoryLockTests(TestCase):
         )
         self.assertEqual(
             other.post(f'/crm/activities/{activity.pk}/reopen/').status_code, 404,
+        )
+        self.assertEqual(
+            other.post(f'/crm/activities/{activity.pk}/postpone/', {
+                'due_date': (self.today + timedelta(days=5)).isoformat(),
+            }).status_code,
+            404,
         )
         activity.refresh_from_db()
         self.assertEqual(activity.subject, 'Original activity subject')
