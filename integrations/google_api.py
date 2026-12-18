@@ -47,7 +47,7 @@ def _client_config(redirect_uri):
     }
 
 
-def build_flow(redirect_uri, state=None):
+def build_flow(redirect_uri, state=None, code_verifier=None):
     try:
         from google_auth_oauthlib.flow import Flow
     except ImportError as error:
@@ -59,6 +59,7 @@ def build_flow(redirect_uri, state=None):
         scopes=SCOPES,
         redirect_uri=redirect_uri,
         state=state,
+        code_verifier=code_verifier,
     )
 
 

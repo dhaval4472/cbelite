@@ -61,31 +61,69 @@ class GoogleConnectionTests(TestCase):
         self.client.force_login(agent.user)
 
         class FakeFlow:
-            credentials = type('Credentials', (), {
-                'refresh_token': 'refresh-secret',
-                'token': 'access-secret',
-                'scopes': [
-                    'https://www.googleapis.com/auth/calendar.readonly',
-                    'https://www.googleapis.com/auth/contacts.readonly',
-                ],
-                'expiry': timezone.now() + timedelta(hours=1),
-            })()
+            def __init__(self, code_verifier=None):
+                self.code_verifier = code_verifier
+                self.fetched_code = None
+                self.fetched_verifier = None
+                self.credentials = type('Credentials', (), {
+                    'refresh_token': 'refresh-secret',
+                    'token': 'access-secret',
+                    'scopes': [
+                        'https://www.googleapis.com/auth/calendar.readonly',
+                        'https://www.googleapis.com/auth/contacts.readonly',
+                    ],
+                    'expiry': timezone.now() + timedelta(hours=1),
+                })()
 
             def authorization_url(self, **kwargs):
-                return 'https://accounts.google.com/o/oauth2/auth?state=fake-state', 'fake-state'
+                if not self.code_verifier:
+                    self.code_verifier = (
+                        'fake-pkce-verifier-1234567890123456789012345678901234567890'
+                    )
+                return (
+                    'https://accounts.google.com/o/oauth2/auth?state=fake-state'
+                    f'&code_challenge={self.code_verifier}',
+                    'fake-state',
+                )
 
             def fetch_token(self, code):
-                self.code = code
+                self.fetched_code = code
+                self.fetched_verifier = self.code_verifier
 
-        with patch('integrations.views.google_api.build_flow', return_value=FakeFlow()), \
-                patch('integrations.views.google_api.userinfo_email', return_value='google@example.com'):
+        connected_flows = []
+
+        def fake_build_flow(redirect_uri, state=None, code_verifier=None):
+            flow = FakeFlow(code_verifier=code_verifier)
+            connected_flows.append((redirect_uri, state, code_verifier, flow))
+            return flow
+
+        with patch(
+            'integrations.views.google_api.build_flow',
+            side_effect=fake_build_flow,
+        ), patch(
+            'integrations.views.google_api.userinfo_email',
+            return_value='google@example.com',
+        ):
             response = self.client.get('/integrations/google/connect/')
             self.assertEqual(response.status_code, 302)
             self.assertIn('accounts.google.com', response['Location'])
+            verifier = self.client.session['google_oauth_code_verifier']
+            self.assertTrue(verifier)
             response = self.client.get(
                 '/integrations/google/callback/?state=fake-state&code=auth-code',
             )
             self.assertRedirects(response, '/integrations/google/')
+        self.assertEqual(len(connected_flows), 2)
+        callback_redirect, callback_state, callback_verifier, callback_flow = (
+            connected_flows[1]
+        )
+        self.assertEqual(callback_state, 'fake-state')
+        self.assertEqual(callback_verifier, verifier)
+        self.assertEqual(callback_flow.fetched_code, 'auth-code')
+        self.assertEqual(callback_flow.fetched_verifier, verifier)
+        self.assertNotIn('google_oauth_state', self.client.session)
+        self.assertNotIn('google_oauth_redirect_uri', self.client.session)
+        self.assertNotIn('google_oauth_code_verifier', self.client.session)
         connection = CalendarConnection.objects.get(user=agent.user)
         self.assertEqual(connection.google_account_email, 'google@example.com')
         self.assertEqual(connection.get_refresh_token(), 'refresh-secret')
@@ -93,6 +131,72 @@ class GoogleConnectionTests(TestCase):
         self.assertTrue(connection.has_calendar_scope)
         self.assertTrue(connection.has_contacts_scope)
         self.assertTrue(AuditLog.objects.filter(action='Google account connected').exists())
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID='client-id.apps.googleusercontent.com',
+        GOOGLE_OAUTH_CLIENT_SECRET='client-secret',
+        GOOGLE_OAUTH_REDIRECT_URI='http://testserver/integrations/google/callback/',
+    )
+    def test_pkce_code_verifier_round_trips_between_connect_and_callback_flows(self):
+        flow = google_api.build_flow(
+            'http://testserver/integrations/google/callback/',
+        )
+        auth_url, state = flow.authorization_url(
+            access_type='offline',
+            include_granted_scopes='true',
+            prompt='consent',
+        )
+        self.assertTrue(flow.code_verifier)
+        self.assertIn('code_challenge=', auth_url)
+        rebuilt = google_api.build_flow(
+            'http://testserver/integrations/google/callback/',
+            state=state,
+            code_verifier=flow.code_verifier,
+        )
+        self.assertEqual(rebuilt.code_verifier, flow.code_verifier)
+
+    @override_settings(
+        GOOGLE_OAUTH_CLIENT_ID='client-id',
+        GOOGLE_OAUTH_CLIENT_SECRET='client-secret',
+        GOOGLE_OAUTH_REDIRECT_URI='http://testserver/integrations/google/callback/',
+    )
+    def test_callback_failure_logs_safe_reason_and_clears_oauth_session(self):
+        agent = create_agent('oauth.fail@cbelite.ca')
+        self.client.force_login(agent.user)
+        session = self.client.session
+        session['google_oauth_state'] = 'expected-state'
+        session['google_oauth_redirect_uri'] = (
+            'http://testserver/integrations/google/callback/'
+        )
+        session['google_oauth_code_verifier'] = 'secret-verifier-value'
+        session.save()
+
+        class FailingFlow:
+            code_verifier = 'secret-verifier-value'
+
+            def fetch_token(self, code):
+                raise RuntimeError(f'token exchange failed for {code}')
+
+        with patch(
+            'integrations.views.google_api.build_flow',
+            return_value=FailingFlow(),
+        ), self.assertLogs('integrations.views', level='WARNING') as logs:
+            response = self.client.get(
+                '/integrations/google/callback/?state=expected-state&code=secret-code',
+                follow=True,
+            )
+        self.assertRedirects(
+            response, '/integrations/google/',
+            fetch_redirect_response=False,
+        )
+        self.assertContains(response, 'Google could not be connected')
+        logged = '\n'.join(logs.output)
+        self.assertIn('RuntimeError', logged)
+        self.assertNotIn('secret-code', logged)
+        self.assertNotIn('secret-verifier-value', logged)
+        self.assertNotIn('google_oauth_state', self.client.session)
+        self.assertNotIn('google_oauth_redirect_uri', self.client.session)
+        self.assertNotIn('google_oauth_code_verifier', self.client.session)
 
     def test_admin_cannot_open_google_or_calendar_pages(self):
         admin = create_admin()
