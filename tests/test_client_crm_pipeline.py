@@ -85,6 +85,52 @@ class CrmPipelineStatusTests(TestCase):
             self.assertNotIn('PRIVATE CRM NOTE', audit.summary)
             self.assertNotIn('Alice Buyer', audit.summary)
 
+    def test_agent_has_single_crm_sidebar_entry_and_legacy_leads_stay_accessible(self):
+        legacy = Lead.objects.create(
+            agent=self.agent, name='Alice Buyer Legacy', email='alice@example.ca',
+            status='active', crm_contact=self.contact, notes='Legacy private note',
+        )
+        home = self.client.get('/crm/')
+        self.assertEqual(home.status_code, 200)
+        # One primary CRM sidebar entry; standalone CRM Contacts item removed.
+        self.assertContains(home, 'aria-label="CRM" title="CRM"')
+        self.assertNotContains(home, 'aria-label="CRM Contacts"')
+        self.assertContains(home, 'side-rail-link side-rail-link-active" aria-label="CRM"')
+        # Contact-first actions/navigation and search/filter access remain clear.
+        self.assertContains(home, 'Add Contact')
+        self.assertContains(home, 'Search &amp; filter contacts')
+        self.assertContains(home, '/crm/contacts/?pipeline=active')
+        # Legacy lead pipeline is no longer a second prominent CRM/pipeline.
+        self.assertNotContains(home, 'Legacy lead pipeline')
+        self.assertNotContains(home, 'Add legacy lead')
+        self.assertNotContains(home, 'href="/crm/leads/add/"')
+        self.assertContains(home, 'Existing legacy leads')
+        self.assertContains(home, 'Alice Buyer Legacy')
+
+        # Existing legacy lead stays accessible to its owner and isn't duplicated/removed.
+        lead_list = self.client.get('/crm/leads/')
+        self.assertContains(lead_list, 'Alice Buyer Legacy')
+        self.assertContains(lead_list, 'Add Contact')
+        self.assertNotContains(lead_list, 'href="/crm/leads/add/"')
+        detail = self.client.get(f'/crm/leads/{legacy.pk}/')
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, 'Alice Buyer Legacy')
+        self.assertEqual(Lead.objects.filter(agent=self.agent).count(), 1)
+        self.assertEqual(CrmContact.objects.filter(agent=self.agent).count(), 1)
+
+        # Contact page uses the same single active CRM sidebar entry.
+        contacts_page = self.client.get('/crm/contacts/')
+        self.assertContains(contacts_page, 'id="q"')
+        self.assertContains(contacts_page, 'Search contacts')
+        self.assertContains(contacts_page, 'side-rail-link side-rail-link-active" aria-label="CRM"')
+        self.assertNotContains(contacts_page, 'aria-label="CRM Contacts"')
+
+        # Another agent still cannot see the legacy lead or its contact.
+        other_client = Client()
+        other_client.force_login(self.other.user)
+        self.assertEqual(other_client.get(f'/crm/leads/{legacy.pk}/').status_code, 404)
+        self.assertEqual(other_client.get(f'/crm/contacts/{self.contact.pk}/').status_code, 404)
+
     def test_contact_edit_form_also_synchronizes_stage_and_pipeline(self):
         payload = {
             'name': 'Alice Buyer', 'email': 'alice@example.ca', 'phone': '204-555-0111',
@@ -189,6 +235,11 @@ class QuickContactActivityTests(TestCase):
         self.assertEqual(get_page.status_code, 200)
         self.assertEqual(get_page.context['form'].fields['completed_on'].initial, self.today)
         self.assertContains(get_page, 'Log activity — Open House Visitor')
+        self.assertContains(
+            get_page,
+            f"today ({self.today.strftime('%b')} {self.today.day}, {self.today.year})",
+        )
+        self.assertNotContains(get_page, 'today ()')
         self.assertNotContains(get_page, 'PRIVATE VISITOR NOTE')
         # Compact form has no lead/file/contact selectors and no due date.
         self.assertNotContains(get_page, 'name="lead"')
@@ -329,6 +380,68 @@ class CreateFileFromCrmContactTests(TestCase):
         edit_page = self.client.get(f'/my-files/{draft.pk}/edit/')
         self.assertEqual(edit_page.status_code, 200)
         self.assertEqual(edit_page.context['form'].instance.primary_crm_contact, self.contact)
+
+    def test_new_draft_role_dropdown_has_buyer_seller_and_saves_selected_role(self):
+        self.client.force_login(self.agent.user)
+        page = self.client.get(f'/my-files/add/?crm_contact={self.contact.pk}')
+        self.assertEqual(page.status_code, 200)
+        role_field = page.context['form'].fields['primary_crm_contact_role']
+        self.assertEqual(
+            list(role_field.choices),
+            [('', '---------'), ('buyer', 'Buyer'), ('seller', 'Seller')],
+        )
+        self.assertContains(page, 'id="id_primary_crm_contact_role"')
+        content = page.content.decode()
+        select_start = content.index('id="id_primary_crm_contact_role"')
+        role_html = content[select_start:content.index('</select>', select_start)]
+        self.assertIn('value="buyer"', role_html)
+        self.assertIn('>Buyer</option>', role_html)
+        self.assertIn('value="seller"', role_html)
+        self.assertIn('>Seller</option>', role_html)
+
+        response = self.client.post('/my-files/add/', self._payload(
+            address='74 Seller Role Road', primary_crm_contact_role='seller',
+        ))
+        self.assertEqual(response.status_code, 302)
+        from transactions.models import TransactionFile
+        draft = TransactionFile.objects.get(address='74 Seller Role Road')
+        self.assertEqual(draft.primary_crm_contact, self.contact)
+        self.assertEqual(draft.primary_crm_contact_role, 'seller')
+        self.assertEqual(draft.created_by, self.agent.user)
+        self.assertEqual(draft.review_status, 'draft')
+        listing = self.client.get('/my-files/')
+        self.assertContains(listing, '74 Seller Role Road')
+
+    def test_create_file_shortcut_is_only_for_customer_stage_contacts(self):
+        lead_contact = CrmContact.objects.create(
+            agent=self.agent, name='Active Lead Person', classification='lead',
+            pipeline_status='active',
+        )
+        database_contact = CrmContact.objects.create(
+            agent=self.agent, name='Active Database Person',
+            classification='database', database_level='A',
+            pipeline_status='active',
+        )
+        self.client.force_login(self.agent.user)
+        for contact in (lead_contact, database_contact):
+            profile = self.client.get(f'/crm/contacts/{contact.pk}/')
+            self.assertNotContains(
+                profile, f'/my-files/add/?crm_contact={contact.pk}',
+            )
+            self.assertNotContains(profile, 'Create File')
+        listing = self.client.get('/crm/contacts/')
+        self.assertNotContains(
+            listing, f'/my-files/add/?crm_contact={lead_contact.pk}',
+        )
+        self.assertNotContains(
+            listing, f'/my-files/add/?crm_contact={database_contact.pk}',
+        )
+        customer_profile = self.client.get(f'/crm/contacts/{self.contact.pk}/')
+        self.assertContains(
+            customer_profile, f'/my-files/add/?crm_contact={self.contact.pk}',
+        )
+        # Manual New File remains available from My Files.
+        self.assertEqual(self.client.get('/my-files/add/').status_code, 200)
 
     def test_contact_search_is_scoped_and_other_agent_contact_is_rejected_server_side(self):
         # Same display name, distinguishable by email in the option label.

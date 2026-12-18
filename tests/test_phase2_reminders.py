@@ -10,6 +10,7 @@ from django.utils import timezone
 from agents.models import AgentProfile, ReminderDispatch
 from agents.reminders import month_events, today_events_for_agent
 from contacts.models import Contact, FileContact
+from crm.models import CrmContact
 from core.models import AuditLog
 from tests.helpers import (
     contact_form_payload, create_admin, create_agent, create_file,
@@ -113,6 +114,36 @@ class ReminderCalculationTests(TestCase):
         self.agent.email_reminders = False
         self.agent.save(update_fields=['email_reminders'])
         self.assertEqual(today_events_for_agent(self.agent), [])
+
+
+class CrmHouseAnniversaryHomeCountTests(TestCase):
+    def test_agent_home_home_anniversary_count_matches_displayed_house_event(self):
+        agent = create_agent('house.count@cbelite.ca', 'House', 'Count')
+        today = timezone.localdate()
+        anniversary = date(2018, today.month, min(today.day, 28))
+        CrmContact.objects.create(
+            agent=agent, name='House Anniversary Contact',
+            house_anniversary=anniversary,
+        )
+        client = self.client
+        client.force_login(agent.user)
+        page = client.get('/my-home/')
+        self.assertEqual(page.status_code, 200)
+        events = page.context['this_month_events']
+        house_events = [event for event in events if event['kind'] == 'house_anniversary']
+        self.assertEqual(len(house_events), 1)
+        self.assertEqual(house_events[0]['title'], 'House Anniversary Contact — house anniversary')
+        displayed_home_events = [
+            event for event in events
+            if event['kind'] in {'home_anniversary', 'house_anniversary'}
+        ]
+        self.assertEqual(
+            page.context['this_month_counts']['home_anniversary'],
+            len(displayed_home_events),
+        )
+        self.assertEqual(page.context['this_month_counts']['home_anniversary'], 1)
+        self.assertContains(page, 'House Anniversary Contact')
+        self.assertContains(page, 'Home anniversaries')
 
 
 class ContactBirthdayTests(TestCase):

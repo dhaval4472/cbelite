@@ -428,7 +428,7 @@ def _contact_detail_context(request, contact, activity_form=None, recurrence_for
             'classification': contact.classification,
             'pipeline_status': contact.pipeline_status,
         }),
-        'can_create_file': contact.classification == 'customer' or contact.pipeline_status == 'active',
+        'can_create_file': contact.classification == 'customer',
         'recurrence_form': recurrence_form or ContactRecurrenceForm(
             initial={
                 'interval_value': getattr(contact.recurrence_rule, 'interval_value', 1)
@@ -560,6 +560,7 @@ def contact_activity_create(request, pk):
             'form': form,
             'title': f'Log activity — {contact.name}',
             'next': _safe_next(request, reverse('crm_contact_list')),
+            'today': timezone.localdate(),
         })
     context = _contact_detail_context(request, contact, activity_form=form)
     return render(request, 'crm/contact_detail.html', context)

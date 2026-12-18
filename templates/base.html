@@ -79,13 +79,9 @@
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">topic</span>
         <span class="side-rail-label" role="tooltip">My Files</span>
       </a>
-      <a href="{% url 'crm_home' %}" class="side-rail-link {% if request.resolver_match.url_name in 'crm_home,crm_lead_list,crm_lead_add,crm_lead_detail,crm_lead_edit,crm_activity_add,crm_activity_edit' %}side-rail-link-active{% endif %}" aria-label="CRM" title="CRM" {% if request.resolver_match.url_name in 'crm_home,crm_lead_list,crm_lead_add,crm_lead_detail,crm_lead_edit,crm_activity_add,crm_activity_edit' %}aria-current="page"{% endif %}>
+      <a href="{% url 'crm_home' %}" class="side-rail-link {% if request.path|slice:':5' == '/crm/' %}side-rail-link-active{% endif %}" aria-label="CRM" title="CRM" {% if request.path|slice:':5' == '/crm/' %}aria-current="page"{% endif %}>
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">handshake</span>
         <span class="side-rail-label" role="tooltip">CRM</span>
-      </a>
-      <a href="{% url 'crm_contact_list' %}" class="side-rail-link {% if request.resolver_match.url_name in 'crm_contact_list,crm_contact_add,crm_contact_detail,crm_contact_edit,crm_google_import_start,crm_google_import_review' %}side-rail-link-active{% endif %}" aria-label="CRM Contacts" title="CRM Contacts" {% if request.resolver_match.url_name in 'crm_contact_list,crm_contact_add,crm_contact_detail,crm_contact_edit,crm_google_import_start,crm_google_import_review' %}aria-current="page"{% endif %}>
-        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">contacts</span>
-        <span class="side-rail-label" role="tooltip">CRM Contacts</span>
       </a>
       <a href="{% url 'calendar_events' %}" class="side-rail-link {% if request.resolver_match.url_name in 'calendar_events,google_status' %}side-rail-link-active{% endif %}" aria-label="Calendar" title="Calendar" {% if request.resolver_match.url_name in 'calendar_events,google_status' %}aria-current="page"{% endif %}>
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">calendar_month</span>

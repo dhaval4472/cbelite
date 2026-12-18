@@ -292,6 +292,12 @@ def month_event_counts(events):
     counts = {kind: 0 for kind in EVENT_LABELS}
     for event in events:
         counts[event['kind']] = counts.get(event['kind'], 0) + 1
+    # The dashboard "Home anniversaries" card covers both file home-purchase
+    # anniversaries and private CRM house anniversaries listed in This month.
+    counts[EVENT_HOME_ANNIVERSARY] = (
+        counts.get(EVENT_HOME_ANNIVERSARY, 0)
+        + counts.get(EVENT_HOUSE_ANNIVERSARY, 0)
+    )
     return counts
 
 

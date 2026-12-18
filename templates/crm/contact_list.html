@@ -11,7 +11,7 @@
   <div>
     <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM contacts</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private to you. Relationship stage (Database / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are saved together in one CRM list; priority A–D and role tags are independent.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Private to you. Relationship stage (Database / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are separate saved fields; Closed and Cancelled stay synchronized across both controls, and reopening sets the other control to Active/Customer. Priority A–D and role tags are independent.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
@@ -156,7 +156,7 @@
               <td class="whitespace-nowrap">
                 <div class="flex flex-wrap gap-1.5" data-no-row-link>
                   <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.get_full_path|urlencode }}" class="btn btn-secondary btn-sm">Log activity</a>
-                  {% if contact.classification == 'customer' or contact.pipeline_status == 'active' %}
+                  {% if contact.classification == 'customer' %}
                     <a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-primary btn-sm">Create File</a>
                   {% endif %}
                 </div>

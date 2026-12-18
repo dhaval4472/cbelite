@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}{{ title }} — CB Elite{% endblock %}
 {% block breadcrumb %}
-  <a href="{% url 'crm_contact_list' %}">CRM Contacts</a>
+  <a href="{% url 'crm_contact_list' %}">Contacts</a>
   <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
   <a href="{% url 'crm_contact_detail' pk=contact.pk %}">{{ contact.name }}</a>
   <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
@@ -12,7 +12,7 @@
   <header class="mb-6">
     <p class="dashboard-eyebrow">Quick follow-up</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Log activity — {{ contact.name }}</h1>
-    <p class="text-sm text-ink-2 mt-1.5">The selected contact is attached automatically. Completed date defaults to today ({{ "now"|date:"M j, Y" }}) and can be corrected. No message is sent to the contact.</p>
+    <p class="text-sm text-ink-2 mt-1.5">The selected contact is attached automatically. Completed date defaults to today ({{ today|date:"M j, Y" }}) and can be corrected. No message is sent to the contact.</p>
   </header>
   {% include 'components/error_summary.html' with form=form %}
   <form method="post" class="card p-6 space-y-5">

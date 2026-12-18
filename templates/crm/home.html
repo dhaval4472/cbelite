@@ -7,7 +7,7 @@
   <div>
     <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM pipeline</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private contacts, reminders and legacy leads for {{ agent.full_name }}. Other agents and administrators cannot open this list.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Manage your private contacts, relationship stages, pipeline statuses, follow-ups and activity history for {{ agent.full_name }}. Other agents and administrators cannot open this list.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
@@ -34,7 +34,7 @@
     </a>
   {% endfor %}
 </section>
-<p class="text-xs text-ink-3 mb-5">Relationship stage (Database / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are separate saved fields. The active count uses CRM contacts only; legacy Lead records are shown separately below and are not added again, so one person is not double-counted.</p>
+<p class="text-xs text-ink-3 mb-5">Relationship stage (Database / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are two separate saved fields. Closed and Cancelled stay synchronized across both controls; reopening a Closed/Cancelled contact sets the other control to Active/Customer. Priority levels are independent. The active count uses CRM contacts only; existing legacy Lead records are kept separately below and are not added again, so one person is not double-counted.</p>
 
 <section class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5" aria-label="Priority level folders">
   {% for level, count in level_counts.items %}
@@ -116,7 +116,10 @@
   <section class="card overflow-hidden lg:col-span-2">
     <div class="card-head">
       <div><h2 class="section-title">Overdue &amp; upcoming scheduled activities</h2><p class="section-hint">Follow-ups with due dates remain available for future tasks and reminders. Next 7 days plus overdue.</p></div>
-      <a href="{% url 'crm_lead_list' %}" class="text-xs font-semibold text-accent hover:underline">Legacy leads</a>
+      <div class="flex flex-wrap items-center gap-3 text-xs">
+        <a href="{% url 'crm_activity_add' %}" class="font-semibold text-accent hover:underline">Schedule activity</a>
+        <a href="{% url 'crm_lead_list' %}" class="font-semibold text-accent hover:underline">Existing legacy leads</a>
+      </div>
     </div>
     <div class="card-body space-y-4">
       <div>
@@ -176,30 +179,34 @@
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head"><div><h2 class="section-title">Legacy lead pipeline</h2><p class="section-hint">Existing Lead records are preserved; their statuses are separate from contact lifecycle.</p></div></div>
-      <div class="card-body space-y-2">
-        <div class="grid grid-cols-2 gap-2">
-          {% for value, label in counts.items %}
-            <a href="{% url 'crm_lead_list' %}?status={{ value }}" class="rounded-lg border border-line p-3 hover:border-accent/40"><p class="text-xs text-ink-2">{{ label }}</p><p class="num text-xl font-semibold">{{ counts|get_item:value }}</p></a>
-          {% endfor %}
-        </div>
-        <p class="text-xs text-ink-2 mt-2">Open pipeline value: <span class="num font-semibold">{{ pipeline_value|cad_amount }}</span></p>
-        <div class="flex flex-wrap gap-2 pt-1">
-          <a href="{% url 'crm_activity_add' %}" class="btn btn-secondary btn-sm">Schedule activity</a>
-          <a href="{% url 'crm_lead_add' %}" class="btn btn-secondary btn-sm">Add legacy lead</a>
-        </div>
-        {% for lead in recent_leads|slice:':5' %}
-          <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="block border border-line rounded-md p-2.5 hover:border-accent transition-colors">
-            <p class="text-sm font-semibold">{{ lead.name }}</p>
-            <p class="text-xs text-ink-2">{{ lead.get_status_display }} · {{ lead.get_source_display }}{% if lead.lifecycle_mapping_flagged %} · mapping review needed{% endif %}</p>
-          </a>
-        {% empty %}
-          <p class="field-hint">No legacy leads yet.</p>
-        {% endfor %}
+      <div class="card-head"><div><h2 class="section-title">Contact list &amp; search</h2><p class="section-hint">Open your full contact list to filter by relationship stage, pipeline status, priority level, role tag, name, email or phone.</p></div></div>
+      <div class="card-body">
+        <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary btn-block"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">search</span>Search &amp; filter contacts</a>
       </div>
     </section>
   </div>
 </div>
+
+<section class="card overflow-hidden mb-5" aria-label="Existing legacy leads">
+  <div class="card-head">
+    <div>
+      <h2 class="section-title">Existing legacy leads</h2>
+      <p class="section-hint">Older Lead records are preserved for your access while you review them. Add new people as CRM contacts; a legacy lead is not merged automatically because a matching name or email alone does not prove it is the same person.</p>
+    </div>
+    <a href="{% url 'crm_lead_list' %}" class="btn btn-secondary btn-sm">Open existing legacy leads</a>
+  </div>
+  <div class="card-body space-y-2">
+    <p class="text-xs text-ink-2">Recommended transition: review each legacy lead, link it to the correct CRM contact when you confirm it is the same person, and use the contact profile as the ongoing record. Legacy lead edit/detail pages remain available until you finish reviewing them.</p>
+    {% for lead in recent_leads|slice:':5' %}
+      <a href="{% url 'crm_lead_detail' pk=lead.pk %}" class="block border border-line rounded-md p-2.5 hover:border-accent transition-colors">
+        <p class="text-sm font-semibold">{{ lead.name }}</p>
+        <p class="text-xs text-ink-2">{{ lead.get_status_display }} · {{ lead.get_source_display }}{% if lead.lifecycle_mapping_flagged %} · mapping review needed{% endif %}</p>
+      </a>
+    {% empty %}
+      <p class="field-hint">No existing legacy leads.</p>
+    {% endfor %}
+  </div>
+</section>
 
 <div class="notice notice-info">
   <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>

@@ -32,7 +32,7 @@
 <div class="grid lg:grid-cols-3 gap-5">
   <div class="lg:col-span-2 space-y-5">
     <section class="card overflow-hidden" aria-label="Relationship status and priority">
-      <div class="card-head"><div><h2 class="section-title">Relationship status &amp; priority</h2><p class="section-hint">Status changes never change a transaction file. Priority level is independent of status.</p></div></div>
+      <div class="card-head"><div><h2 class="section-title">Relationship stage, pipeline status &amp; priority</h2><p class="section-hint">Relationship stage and pipeline status are separate saved controls. Changing either to Closed or Cancelled synchronizes both; reopening sets the other to Active/Customer. Priority level is independent and status changes never change a transaction file.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-5">
         <form method="post" action="{% url 'crm_contact_status' pk=contact.pk %}" class="space-y-2">
           {% csrf_token %}

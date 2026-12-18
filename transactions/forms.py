@@ -478,9 +478,6 @@ class AgentDraftFileForm(TransactionFileForm):
         self.fields['agent'].widget = forms.HiddenInput()
         from crm.models import CrmContact
 
-        self.fields['primary_crm_contact_role'].widget = forms.Select(
-            attrs={'class': SELECT},
-        )
         self.fields['primary_crm_contact'].label = 'Primary CRM contact'
         self.fields['primary_crm_contact'].help_text = (
             'Search your own private CRM contacts by name, email or phone. '
@@ -500,9 +497,9 @@ class AgentDraftFileForm(TransactionFileForm):
             agent=agent,
         ).order_by('name', 'pk')
         self.fields['primary_crm_contact_role'].label = 'Primary contact is the'
-        self.fields['primary_crm_contact_role'].widget = forms.Select(
-            attrs={'class': SELECT},
-        )
+        # Keep the existing Select widget so its Buyer/Seller choices remain
+        # attached; only add styling classes here.
+        self.fields['primary_crm_contact_role'].widget.attrs.update({'class': SELECT})
         self.fields['deal_type'].label = 'Deal type (New / Resale)'
         self.fields['other_condition_text'].label = 'Other condition name / details'
         for name in (
