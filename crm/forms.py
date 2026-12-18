@@ -57,14 +57,17 @@ class CrmContactForm(forms.ModelForm):
         if agent is None:
             self.fields['referred_by'].queryset = CrmContact.objects.none()
         else:
-            qs = CrmContact.objects.filter(agent=agent).order_by('name', 'pk')
+            qs = CrmContact.objects.filter(
+                agent=agent, archived_at__isnull=True, voided_at__isnull=True,
+            ).order_by('name', 'pk')
             self.fields['referred_by'].queryset = qs
             self.fields['referred_by'].label_from_instance = (
                 lambda c: f'{c.name}' + (f' — {c.phone}' if c.phone else '')
             )
-        self.fields['database_level'].label = 'Priority level'
+        self.fields['database_level'].label = 'A–D label (priority level)'
         self.fields['database_level'].help_text = (
-            'Optional A–D priority level. It is independent of relationship status.'
+            'Optional A–D label chosen by you. May be left blank. It is independent '
+            'of relationship stage, pipeline status, reminders, linked files and void actions.'
         )
         self.fields['house_anniversary'].help_text = (
             'Optional manual date. A file possession date never overwrites this field.'
@@ -100,8 +103,8 @@ class CrmContactForm(forms.ModelForm):
         if self.instance.pk and cleaned.get('referred_by') and \
                 cleaned['referred_by'].pk == self.instance.pk:
             self.add_error('referred_by', 'A contact cannot be their own referrer.')
-        if cleaned.get('classification') == 'database' and not cleaned.get('database_level'):
-            self.add_error('database_level', 'Choose a level for a Database contact.')
+        # A–D labels are optional for every stage, including Contact (stored as
+        # database). They are agent-chosen labels and never required or derived.
         if not cleaned.get('source'):
             cleaned['source'] = 'personal'
         if not cleaned.get('pipeline_status'):
@@ -151,6 +154,43 @@ class ContactStatusForm(forms.Form):
         if not cleaned.get('classification') and not cleaned.get('pipeline_status'):
             raise ValidationError('Choose a relationship stage or pipeline status.')
         return cleaned
+
+
+class ContactVoidForm(forms.Form):
+    """Agent void form for a Contact, Lead or Customer.
+
+    For a Lead or Customer the agent must choose the ongoing person stage
+    (Contact or Lead). A Contact record is marked Void separately and may then
+    be soft-deleted. A–D labels and history are never changed by this form.
+    """
+
+    resulting_stage = forms.ChoiceField(
+        label='Ongoing person record should be',
+        required=False,
+        choices=[
+            ('', '---------'),
+            ('contact', 'Contact'),
+            ('lead', 'Lead'),
+        ],
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    reason = forms.CharField(
+        label='Reason (optional)',
+        required=False,
+        max_length=1000,
+        widget=forms.Textarea(attrs={
+            'class': TEXTAREA, 'rows': 3, 'autocomplete': 'off',
+            'placeholder': 'Optional note for the void audit record.',
+        }),
+    )
+
+    def clean_resulting_stage(self):
+        value = (self.cleaned_data.get('resulting_stage') or '').strip().lower()
+        if value in {'contact', 'database'}:
+            return 'contact'
+        if value == 'lead':
+            return 'lead'
+        return ''
 
 
 class ContactRecurrenceForm(forms.Form):
@@ -254,7 +294,7 @@ class LeadForm(forms.ModelForm):
         files = files_for_user(agent.user).filter(review_status='approved')
         self.fields['file'].queryset = files
         self.fields['crm_contact'].queryset = CrmContact.objects.filter(
-            agent=agent,
+            agent=agent, archived_at__isnull=True, voided_at__isnull=True,
         ).order_by('name', 'pk')
         if self.instance.pk and self.instance.value_cents is not None:
             self.initial.setdefault('value', from_cents(self.instance.value_cents))
@@ -328,7 +368,7 @@ class CrmActivityForm(forms.ModelForm):
         self.fields['lead'].queryset = leads
         self.fields['file'].queryset = files
         self.fields['crm_contact'].queryset = CrmContact.objects.filter(
-            agent=agent,
+            agent=agent, archived_at__isnull=True, voided_at__isnull=True,
         ).order_by('name', 'pk')
         if self.instance.pk:
             self.initial.setdefault('lead', self.instance.lead_id)

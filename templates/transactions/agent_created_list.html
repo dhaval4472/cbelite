@@ -9,10 +9,17 @@
 {% block content %}
 <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
   <div>
-    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Agent-Created Files</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Drafts and submissions from agents. Only approved files appear in the main Files list.</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{% if show_voided %}Voided Agent-Created Files{% else %}Agent-Created Files{% endif %}</h1>
+    <p class="text-sm text-ink-2 mt-1.5">{% if show_voided %}Voided agent drafts are kept with their data and action history for authorized office review.{% else %}Drafts and submissions from agents. Only approved files appear in the main Files list.{% endif %}</p>
   </div>
-  <a href="{% url 'file_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">folder_open</span>All approved files</a>
+  <div class="flex flex-wrap gap-2">
+    {% if show_voided %}
+      <a href="{% url 'agent_created_files' %}" class="btn btn-secondary">Back to active agent files</a>
+    {% else %}
+      <a href="{% url 'agent_created_files' %}?show_voided=1" class="btn btn-secondary">Voided agent files</a>
+    {% endif %}
+    <a href="{% url 'file_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">folder_open</span>All approved files</a>
+  </div>
 </header>
 
 <section class="card mb-5">

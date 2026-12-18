@@ -11,7 +11,9 @@ from django.utils import timezone
 from core.money import format_cad_cents
 
 CONTACT_CLASSIFICATION_CHOICES = [
-    ('database', 'Database'),
+    # Stored value remains 'database' for backward compatibility; agent-facing
+    # label is now Contact.
+    ('database', 'Contact'),
     ('lead', 'Lead'),
     ('customer', 'Customer'),
     ('closed', 'Closed'),
@@ -98,6 +100,19 @@ class CrmContact(models.Model):
         help_text='Shared office/file contact created from or linked to this CRM contact. Notes are never copied.',
     )
     role_tags = models.JSONField(default=list, blank=True)
+    # Separate void/archive state: do not overload Closed/Cancelled. A voided
+    # Contact is retained for history and may later be soft-deleted/archived.
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+',
+    )
+    void_reason = models.TextField(blank=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+',
+    )
     google_resource_name = models.CharField(max_length=255, blank=True)
     google_last_imported_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
@@ -117,6 +132,14 @@ class CrmContact(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def is_voided(self):
+        return self.voided_at is not None
+
+    @property
+    def is_archived(self):
+        return self.archived_at is not None
 
     @property
     def roles_display(self):

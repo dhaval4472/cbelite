@@ -55,6 +55,38 @@ class FileStatusReasonForm(forms.Form):
         return reason
 
 
+class AgentFileVoidForm(forms.Form):
+    """Agent draft-file Void confirmation with linked-Customer stage choice."""
+
+    resulting_stage = forms.ChoiceField(
+        label='Ongoing linked person record should be',
+        required=False,
+        choices=[
+            ('', '---------'),
+            ('contact', 'Contact'),
+            ('lead', 'Lead'),
+        ],
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    reason = forms.CharField(
+        label='Reason (optional)',
+        required=False,
+        max_length=1000,
+        widget=forms.Textarea(attrs={
+            'class': TEXTAREA, 'rows': 3, 'autocomplete': 'off',
+            'placeholder': 'Optional note for the void audit record.',
+        }),
+    )
+
+    def clean_resulting_stage(self):
+        value = (self.cleaned_data.get('resulting_stage') or '').strip().lower()
+        if value in {'contact', 'database'}:
+            return 'contact'
+        if value == 'lead':
+            return 'lead'
+        return ''
+
+
 class AgentChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, obj):
         return obj.display_label  # "Full Name — Email"

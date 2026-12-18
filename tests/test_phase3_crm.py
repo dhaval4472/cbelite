@@ -84,14 +84,16 @@ class CrmContactPrivacyTests(CrmTestBase):
         self.assertNotIn('Private note', audit.summary)
         self.assertNotIn('private@example.ca', audit.summary)
 
-    def test_database_contact_requires_a_level(self):
+    def test_contact_can_be_saved_without_an_a_d_label(self):
         self.client.force_login(self.agent.user)
         response = self.client.post('/crm/contacts/add/', self.contact_payload(
             database_level='',
         ))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Choose a level for a Database contact')
-        self.assertFalse(CrmContact.objects.filter(name='Private Person').exists())
+        self.assertEqual(response.status_code, 302)
+        contact = CrmContact.objects.get(name='Private Person')
+        self.assertEqual(contact.classification, 'database')
+        self.assertEqual(contact.get_classification_display(), 'Contact')
+        self.assertEqual(contact.database_level, '')
 
     def test_other_agent_and_admin_cannot_open_private_contact(self):
         self.client.force_login(self.agent.user)

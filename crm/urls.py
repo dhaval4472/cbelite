@@ -12,6 +12,8 @@ urlpatterns = [
         'contacts/<int:pk>/status/', views.contact_status_update,
         name='crm_contact_status',
     ),
+    path('contacts/<int:pk>/void/', views.contact_void, name='crm_contact_void'),
+    path('contacts/<int:pk>/delete/', views.contact_delete, name='crm_contact_delete'),
     path(
         'contacts/<int:pk>/activity/', views.contact_activity_create,
         name='crm_contact_activity_add',

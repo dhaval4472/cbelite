@@ -34,7 +34,7 @@
     </a>
   {% endfor %}
 </section>
-<p class="text-xs text-ink-3 mb-5">Relationship stage (Database / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are two separate saved fields. Closed and Cancelled stay synchronized across both controls; reopening a Closed/Cancelled contact sets the other control to Active/Customer. Priority levels are independent. The active count uses CRM contacts only; existing legacy Lead records are kept separately below and are not added again, so one person is not double-counted.</p>
+<p class="text-xs text-ink-3 mb-5">Relationship stage (Contact / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are two separate saved fields. Closed and Cancelled stay synchronized across both controls; reopening a Closed/Cancelled contact sets the other control to Active/Customer. A–D labels are optional, agent-chosen and independent of stage/void actions. The active count uses CRM contacts only; existing legacy Lead records are kept separately below and are not added again, so one person is not double-counted.</p>
 
 <section class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5" aria-label="Priority level folders">
   {% for level, count in level_counts.items %}
@@ -47,9 +47,9 @@
 
 <section class="card overflow-hidden mb-5" id="reminder-box" aria-label="Contact reminders">
   <div class="card-head">
-    <div><h2 class="section-title">Reminder box — current &amp; next 7 days</h2><p class="section-hint">Database and Lead reminders use distinct labels and colours. Birthdays and anniversaries are included in customer reminders. Actions update the contact record safely.</p></div>
+    <div><h2 class="section-title">Reminder box — current &amp; next 7 days</h2><p class="section-hint">Contact and Lead reminders use distinct labels and colours. Birthdays and anniversaries are included in customer reminders. Actions update the contact record safely.</p></div>
     <div class="flex flex-wrap gap-2">
-      <span class="badge reminder-database">Database · {{ reminder_box.database_count }}</span>
+      <span class="badge reminder-database">Contact · {{ reminder_box.database_count }}</span>
       <span class="badge reminder-lead">Lead · {{ reminder_box.lead_count }}</span>
     </div>
   </div>

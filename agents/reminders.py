@@ -155,7 +155,7 @@ def _home_anniversary_events(files, year, month):
 
 def _crm_contact_anniversary_events(agent, year, month):
     events = []
-    for contact in CrmContact.objects.filter(agent=agent):
+    for contact in CrmContact.objects.filter(agent=agent, voided_at__isnull=True, archived_at__isnull=True):
         for field, kind, label in (
             ('house_anniversary', EVENT_HOUSE_ANNIVERSARY, 'House anniversary'),
             ('marriage_anniversary', EVENT_MARRIAGE_ANNIVERSARY, 'Marriage anniversary'),
@@ -211,7 +211,7 @@ def _contact_birthday_events(files, year, month):
 
 def _crm_contact_birthday_events(agent, year, month):
     events = []
-    for contact in CrmContact.objects.filter(agent=agent, birthday__isnull=False):
+    for contact in CrmContact.objects.filter(agent=agent, birthday__isnull=False, voided_at__isnull=True, archived_at__isnull=True):
         if contact.birthday.month != month:
             continue
         events.append(_event(
@@ -426,6 +426,7 @@ def agent_action_items(agent, today=None, horizon_days=60):
             items[key]['file_id'] = activity.file_id
         for contact in CrmContact.objects.filter(
             agent=agent, next_follow_up_date__isnull=False,
+            voided_at__isnull=True, archived_at__isnull=True,
         ):
             if contact.next_follow_up_date > horizon:
                 continue
@@ -458,7 +459,7 @@ def agent_action_items(agent, today=None, horizon_days=60):
             )
 
     if agent.notify_birthdays:
-        for contact in CrmContact.objects.filter(agent=agent, birthday__isnull=False):
+        for contact in CrmContact.objects.filter(agent=agent, birthday__isnull=False, voided_at__isnull=True, archived_at__isnull=True):
             occurrence = _next_occurrence(
                 contact.birthday.month, contact.birthday.day, today,
             )
@@ -549,7 +550,7 @@ def agent_action_items(agent, today=None, horizon_days=60):
                     )
 
     if agent.notify_home_anniversaries:
-        for contact in CrmContact.objects.filter(agent=agent):
+        for contact in CrmContact.objects.filter(agent=agent, voided_at__isnull=True, archived_at__isnull=True):
             for field, kind, label in (
                 ('house_anniversary', EVENT_HOUSE_ANNIVERSARY, 'House anniversary'),
                 ('marriage_anniversary', EVENT_MARRIAGE_ANNIVERSARY, 'Marriage anniversary'),
@@ -579,7 +580,7 @@ def agent_action_items(agent, today=None, horizon_days=60):
                 )
 
     if agent.notify_inactivity:
-        for contact in CrmContact.objects.filter(agent=agent):
+        for contact in CrmContact.objects.filter(agent=agent, voided_at__isnull=True, archived_at__isnull=True):
             last_touch = _contact_last_touch(contact)
             days_since = (today - last_touch).days
             if days_since < agent.inactivity_reminder_days:

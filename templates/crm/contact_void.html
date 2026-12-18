@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}Void {{ contact.name }} — CRM{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'crm_home' %}">CRM</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'crm_contact_list' %}">Contacts</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'crm_contact_detail' pk=contact.pk %}">{{ contact.name }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Void</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <header class="mb-6">
+    <p class="dashboard-eyebrow">Private CRM</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Void {{ contact.name }}</h1>
+    <p class="text-sm text-ink-2 mt-1.5">Current stage: <span class="font-semibold text-ink">{{ contact.get_classification_display }}</span>. Voiding preserves the person record, notes, activities, referrals, A–D label and linked files; it is separate from Closed and Cancelled.</p>
+  </header>
+  {% include 'components/error_summary.html' with form=form %}
+  <div class="notice notice-warn mb-5" role="note">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+    <div>
+      {% if requires_choice %}
+        <p class="font-semibold">Choose the ongoing person record</p>
+        <p class="mt-1 text-xs">After voiding this {{ contact.get_classification_display }}, the person stays in your CRM as either a Contact or a Lead. Their A–D label, notes, activities, referrals and linked files stay unchanged.</p>
+      {% else %}
+        <p class="font-semibold">Void this Contact</p>
+        <p class="mt-1 text-xs">This marks the Contact as Void so it can be deleted later if appropriate. Its A–D label, notes, activities, referrals and linked files stay unchanged.</p>
+      {% endif %}
+      {% if linked_file_count %}<p class="mt-1 text-xs">This contact is linked to {{ linked_file_count }} transaction file(s); those files will not be changed.</p>{% endif %}
+    </div>
+  </div>
+  <form method="post" class="card p-6 space-y-5">
+    {% csrf_token %}
+    {% if requires_choice %}
+      <div>{% include 'components/form_field.html' with field=form.resulting_stage %}</div>
+    {% endif %}
+    <div>{% include 'components/form_field.html' with field=form.reason %}</div>
+    <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+      <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Confirm Void</span></button>
+    </div>
+  </form>
+</div>
+{% endblock %}

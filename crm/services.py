@@ -18,6 +18,16 @@ from crm.models import (
 )
 
 
+def active_contacts(agent=None):
+    """Non-voided, non-archived private CRM contacts (optionally for one agent)."""
+    qs = CrmContact.objects.filter(
+        archived_at__isnull=True, voided_at__isnull=True,
+    )
+    if agent is not None:
+        qs = qs.filter(agent=agent)
+    return qs
+
+
 def lead_queryset(agent):
     return Lead.objects.filter(agent=agent)
 
@@ -57,7 +67,7 @@ def upcoming_activities(agent, days=7, today=None):
 
 def contact_pipeline_counts(agent):
     counts = {value: 0 for value, _ in PIPELINE_STATUS_CHOICES}
-    rows = CrmContact.objects.filter(agent=agent).values(
+    rows = active_contacts(agent).values(
         'pipeline_status',
     ).annotate(total=Count('pk'))
     for row in rows:
@@ -73,12 +83,12 @@ def active_contact_count(agent):
     represented by both a CRM contact and a legacy linked lead is never
     double-counted. The legacy lead pipeline remains a separate count.
     """
-    return CrmContact.objects.filter(agent=agent, pipeline_status='active').count()
+    return active_contacts(agent).filter(pipeline_status='active').count()
 
 
 def contact_lifecycle_counts(agent):
     counts = {value: 0 for value, _ in CrmContact._meta.get_field('classification').choices}
-    rows = CrmContact.objects.filter(agent=agent).values(
+    rows = active_contacts(agent).values(
         'classification',
     ).annotate(total=Count('pk'))
     for row in rows:
@@ -88,7 +98,7 @@ def contact_lifecycle_counts(agent):
 
 def contact_level_counts(agent):
     counts = {level: 0 for level in ('A', 'B', 'C', 'D')}
-    rows = CrmContact.objects.filter(agent=agent).exclude(
+    rows = active_contacts(agent).exclude(
         database_level='',
     ).values('database_level').annotate(total=Count('pk'))
     for row in rows:
@@ -113,7 +123,7 @@ def find_crm_duplicates(agent, *, name='', email='', phone='', exclude_pk=None):
         query |= Q(name__iexact=name)
     if not query:
         return []
-    qs = CrmContact.objects.filter(agent=agent).filter(query)
+    qs = active_contacts(agent).filter(query)
     if exclude_pk:
         qs = qs.exclude(pk=exclude_pk)
     return list(qs.order_by('name', 'pk')[:10])
@@ -310,6 +320,144 @@ def set_contact_status(contact, new_status=None, actor=None, *, reason='',
     return True, previous_stage, previous_pipeline
 
 
+def normalize_void_resulting_stage(value):
+    """Return the stored stage for a Contact/Lead void choice, or None."""
+    value = (value or '').strip().lower()
+    if value in {'contact', 'database'}:
+        return 'database'
+    if value == 'lead':
+        return 'lead'
+    return None
+
+
+def contact_linked_file_ids(contact):
+    """Files linked to a CRM contact through primary-file or legacy Lead links."""
+    linked = set(contact.primary_files.values_list('pk', flat=True))
+    linked.update(
+        contact.leads.exclude(file__isnull=True).values_list('file_id', flat=True)
+    )
+    return linked
+
+
+def _require_owning_agent(contact, actor):
+    if actor is None or getattr(actor, 'role', None) != 'agent':
+        raise PermissionError('Only the owning agent can change this private CRM record.')
+    profile = getattr(actor, 'agent_profile', None)
+    if profile is None or profile.pk != contact.agent_id:
+        raise PermissionError('Only the owning agent can change this private CRM record.')
+
+
+def void_crm_contact(contact, actor, *, resulting_stage='', reason=''):
+    """Void a Contact, Lead or Customer without deleting history or changing files.
+
+    - Contact (stored as database): marked voided separately from Closed/Cancelled;
+      A-D label, notes, activities, referrals and linked files stay unchanged;
+      the record can later be soft-deleted by the owning agent.
+    - Lead / Customer: the agent must choose the ongoing person record stage
+      Contact (database) or Lead. The record continues with that stage; the
+      void action is audited and all other data/labels/links stay unchanged.
+    """
+    _require_owning_agent(contact, actor)
+    if contact.archived_at is not None:
+        raise ValueError('This contact has already been deleted.')
+    if contact.voided_at is not None:
+        raise ValueError('This contact is already voided.')
+    stage = contact.classification
+    reason = (reason or '').strip()
+    if stage == 'database':
+        now = timezone.now()
+        with transaction.atomic():
+            contact.voided_at = now
+            contact.voided_by = actor
+            contact.void_reason = reason
+            contact.save(update_fields=[
+                'voided_at', 'voided_by', 'void_reason', 'updated_at',
+            ])
+            summary = (
+                'Contact voided (stored stage database); A–D label, notes, '
+                'activities, referrals and linked files preserved.'
+            )
+            if reason:
+                summary += f' Reason: {reason}'
+            summary += ' Private contact content is not recorded.'
+            AuditLog.record(
+                actor, 'CRM contact voided', 'CRMContact', contact.pk, summary,
+            )
+        return {
+            'voided_contact': True,
+            'resulting_stage': 'database',
+            'resulting_stage_label': 'Contact (voided)',
+        }
+    if stage not in {'lead', 'customer'}:
+        raise ValueError(
+            'Only Contact, Lead or Customer records can be voided. '
+            'Closed and Cancelled records keep their existing status controls.'
+        )
+    target = normalize_void_resulting_stage(resulting_stage)
+    if target not in {'database', 'lead'}:
+        raise ValueError(
+            'Choose whether the ongoing person record should be a Contact or a Lead.'
+        )
+    previous_pipeline = contact.pipeline_status
+    new_pipeline = (
+        previous_pipeline if previous_pipeline in {'active', 'pending'} else 'active'
+    )
+    with transaction.atomic():
+        contact.classification = target
+        contact.pipeline_status = new_pipeline
+        contact.save(update_fields=['classification', 'pipeline_status', 'updated_at'])
+        if stage == 'lead' and target != 'lead':
+            ContactRecurrenceRule.objects.filter(
+                contact=contact, active=True,
+            ).update(active=False, updated_at=timezone.now())
+        target_label = 'Contact' if target == 'database' else 'Lead'
+        summary = (
+            f'Voided {stage} stage; ongoing person record set to {target_label}. '
+            'A–D label, notes, activities, referrals and linked files preserved.'
+        )
+        if reason:
+            summary += f' Reason: {reason}'
+        summary += ' Private contact content is not recorded.'
+        AuditLog.record(
+            actor, 'CRM contact voided', 'CRMContact', contact.pk, summary,
+        )
+    return {
+        'voided_contact': False,
+        'resulting_stage': target,
+        'resulting_stage_label': target_label,
+    }
+
+
+def delete_voided_crm_contact(contact, actor):
+    """Soft-delete (archive) a voided Contact; never hard-delete history.
+
+    Linked files are presently blocked with an explicit warning because the
+    owner has not confirmed whether linked files should block deletion or only
+    require a warning.
+    """
+    _require_owning_agent(contact, actor)
+    if contact.archived_at is not None:
+        raise ValueError('This contact has already been deleted.')
+    if contact.classification != 'database' or contact.voided_at is None:
+        raise ValueError('Only a voided Contact can be deleted. Void the Contact first.')
+    linked_ids = contact_linked_file_ids(contact)
+    if linked_ids:
+        raise ValueError(
+            f'This contact is linked to {len(linked_ids)} transaction file(s). '
+            'Deletion is blocked pending confirmation of whether linked files '
+            'block deletion or only require a warning. No data was changed.'
+        )
+    with transaction.atomic():
+        contact.archived_at = timezone.now()
+        contact.archived_by = actor
+        contact.save(update_fields=['archived_at', 'archived_by', 'updated_at'])
+        AuditLog.record(
+            actor, 'CRM contact deleted', 'CRMContact', contact.pk,
+            'Voided Contact soft-deleted (archived); history, notes, activities '
+            'and referrals preserved. No linked file changed. Private content is not recorded.',
+        )
+    return contact
+
 def process_recurrence_action(rule, action, actor, *, due_date=None, note=''):
     """Idempotently complete/pass/opt-out one recurring reminder occurrence.
 
@@ -460,7 +608,7 @@ def _status_language(contact):
 def _reminder_item(*, kind, kind_label, title, due_date, contact, detail='',
                    url='', source_type='crm_contact', source_id=None, **extra):
     status, status_label = _status_language(contact)
-    # Database and Lead reminders carry distinct labels and CSS classes; colour
+    # Contact and Lead reminders carry distinct labels and CSS classes; colour
     # is never the only differentiator.
     group = status if status in {'database', 'lead'} else 'customer'
     item = {
@@ -475,7 +623,7 @@ def _reminder_item(*, kind, kind_label, title, due_date, contact, detail='',
         'contact_status_label': status_label,
         'reminder_group': group,
         'reminder_group_label': {
-            'database': 'Database reminder',
+            'database': 'Contact reminder',
             'lead': 'Lead reminder',
             'customer': f'{status_label} reminder',
         }.get(group, 'Customer reminder'),
@@ -502,7 +650,7 @@ def contact_reminder_box(agent, today=None, days=7):
     horizon = today + timedelta(days=days)
     current, upcoming = [], []
     contacts = list(
-        CrmContact.objects.filter(agent=agent).select_related('referred_by')
+        active_contacts(agent).select_related('referred_by')
         .prefetch_related('primary_files')
     )
 

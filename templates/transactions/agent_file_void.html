@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}Void {{ file.file_number }} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'agent_files' %}">My Files</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'agent_file_detail' pk=file.pk %}" class="num">{{ file.file_number }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Void</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <header class="mb-6">
+    <p class="dashboard-eyebrow">Draft file action</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Void draft {{ file.file_number }}</h1>
+    <p class="text-sm text-ink-2 mt-1.5">{{ file.address }}. Voiding keeps the file in the system with Void status, all original file data and its history. It does not post, delete or change any financial, trust, payout or billing records.</p>
+  </header>
+  {% include 'components/error_summary.html' with form=form %}
+  <div class="notice notice-warn mb-5" role="note">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+    <div>
+      {% if linked_is_customer %}
+        <p class="font-semibold">Linked Customer: {{ linked_contact.name }}</p>
+        <p class="mt-1 text-xs">Choose whether the ongoing person record should become a Contact or a Lead. The contact’s A–D label, notes, activities, referrals and other linked files will stay unchanged.</p>
+      {% elif linked_contact %}
+        <p class="font-semibold">Linked CRM person: {{ linked_contact.name }} ({{ linked_contact.get_classification_display }})</p>
+        <p class="mt-1 text-xs">This file is not linked to a Customer-stage person, so voiding it will not change the linked person’s stage or any of their data.</p>
+      {% else %}
+        <p class="font-semibold">No linked CRM contact</p>
+        <p class="mt-1 text-xs">No linked person record will be changed. The file will remain available in Voided Files.</p>
+      {% endif %}
+    </div>
+  </div>
+  <form method="post" class="card p-6 space-y-5">
+    {% csrf_token %}
+    {% if linked_is_customer %}
+      <div>{% include 'components/form_field.html' with field=form.resulting_stage %}</div>
+    {% endif %}
+    <div>{% include 'components/form_field.html' with field=form.reason %}</div>
+    <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+      <a href="{% url 'agent_file_detail' pk=file.pk %}" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-danger-solid" data-submit-button data-confirm="Void this draft? It will remain stored as Void and cannot be undone." data-confirm-label="Void draft"><span data-submit-label>Confirm Void File</span></button>
+    </div>
+  </form>
+</div>
+{% endblock %}

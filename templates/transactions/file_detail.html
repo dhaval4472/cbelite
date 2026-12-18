@@ -39,7 +39,8 @@
       </span>
       {% if read_only %}
         <span class="text-[11px] text-ink-3">
-          {% if file.created_by_id == request.user.id and file.review_status == 'draft' %}Draft — editable
+          {% if file.status == 'void' %}Void — read-only
+          {% elif file.created_by_id == request.user.id and file.review_status == 'draft' %}Draft — editable
           {% elif file.review_status == 'corrections_requested' %}Corrections requested — editable
           {% elif file.review_status == 'under_review' %}Need Review — read-only
           {% elif file.created_by_id == request.user.id and file.review_status == 'approved' %}Approved — read-only
@@ -72,19 +73,20 @@
         <a href="?tab=details&amp;cancel=1" data-modal-link class="btn btn-secondary text-amber-700"><span class="material-symbols-outlined text-[18px]">cancel</span>Cancel File</a>
       {% endif %}
     </div>
-  {% elif file.created_by_id == request.user.id and file.review_status == 'draft' %}
+  {% elif file.created_by_id == request.user.id and file.review_status == 'draft' and not is_void %}
     <div class="flex flex-wrap items-center gap-2">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Draft</a>
       <form method="post" action="{% url 'agent_file_submit' pk=file.pk %}">
         {% csrf_token %}
         <button type="submit" class="btn btn-primary" data-confirm="Submit this draft for review? You will not be able to edit or delete it after submission." data-confirm-label="Submit for review"><span class="material-symbols-outlined text-[18px]">send</span>Submit for Review</button>
       </form>
+      {% if agent_can_void_file %}<a href="{% url 'agent_file_void' pk=file.pk %}" class="btn btn-secondary text-rose-700"><span class="material-symbols-outlined text-[18px]">block</span>Void File</a>{% endif %}
       <form method="post" action="{% url 'agent_file_delete' pk=file.pk %}">
         {% csrf_token %}
-        <button type="submit" class="btn btn-danger" data-confirm="Delete this draft? The file will be removed, but its action history will be kept." data-confirm-label="Delete draft"><span class="material-symbols-outlined text-[18px]">delete</span>Delete Draft</button>
+        <button type="submit" class="btn btn-danger" data-confirm="Delete this draft? The file will be removed, but its action history will be kept. To retain the file as Void, use Void File instead." data-confirm-label="Delete draft"><span class="material-symbols-outlined text-[18px]">delete</span>Delete Draft</button>
       </form>
     </div>
-  {% elif file.created_by_id == request.user.id and file.review_status == 'corrections_requested' %}
+  {% elif file.created_by_id == request.user.id and file.review_status == 'corrections_requested' and not is_void %}
     <div class="flex flex-wrap items-center gap-2">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit after corrections</a>
       <form method="post" action="{% url 'agent_file_submit' pk=file.pk %}">
@@ -99,9 +101,10 @@
   <div class="notice notice-error mb-4" role="status" data-void-banner>
     <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
     <div>
-      <p class="font-semibold">This file is Void and hidden from normal lists, reports and agents.</p>
+      <p class="font-semibold">This file is Void and retained for history.</p>
       {% if file.status_reason %}<p class="mt-1"><span class="font-semibold">Reason:</span> {{ file.status_reason }}</p>{% endif %}
       {% if file.status_changed_at %}<p class="mt-1 text-[11px]">{{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} · {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</p>{% endif %}
+      {% if agent_owned_voided_file %}<p class="mt-1 text-xs"><a href="{% url 'agent_voided_files' %}" class="font-semibold text-accent hover:underline">View Voided Files</a></p>{% endif %}
     </div>
   </div>
 {% elif file.status == 'cancelled' %}

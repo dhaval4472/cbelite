@@ -340,6 +340,8 @@ class AgentFileAction(models.Model):
         ('resubmitted', 'Resubmitted after corrections'),
         ('comment_added', 'Office comment added'),
         ('approved', 'Approved by admin'),
+        ('voided', 'Draft voided by agent'),
+        ('void_blocked', 'Void blocked'),
     ]
 
     file = models.ForeignKey(

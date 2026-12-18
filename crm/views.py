@@ -18,7 +18,7 @@ from django.views.decorators.http import require_POST
 
 from core.models import AuditLog
 from crm.forms import (
-    ContactRecurrenceForm, ContactStatusForm, CrmActivityForm,
+    ContactRecurrenceForm, ContactStatusForm, ContactVoidForm, CrmActivityForm,
     CrmContactActivityForm, CrmContactForm, CrmLevelCalendarForm, LeadForm,
     OpenHouseLogForm,
 )
@@ -27,16 +27,19 @@ from crm.models import (
     Lead, OpenHouseLog, ROLE_TAG_CHOICES,
 )
 from crm.services import (
-    active_contact_count, admin_contact_lifecycle_summary, admin_lead_summary,
-    contact_level_counts, contact_lifecycle_counts, contact_pipeline_counts,
-    contact_reminder_box, find_crm_duplicates,
-    overdue_activities, pipeline_counts, pipeline_value, process_recurrence_action,
-    set_contact_status, upcoming_activities,
+    active_contact_count, active_contacts, admin_contact_lifecycle_summary,
+    admin_lead_summary, contact_level_counts, contact_lifecycle_counts,
+    contact_linked_file_ids, contact_pipeline_counts, contact_reminder_box,
+    delete_voided_crm_contact, find_crm_duplicates, overdue_activities,
+    pipeline_counts, pipeline_value, process_recurrence_action,
+    set_contact_status, upcoming_activities, void_crm_contact,
 )
 from integrations import google_api, services as google_services
 from integrations.calendar_actions import (
     CalendarActionError, build_ics, google_write_available, prepare_calendar_actions,
 )
+from transactions.models import TransactionFile
+from transactions.services import files_for_user
 
 
 def _agent_profile(request):
@@ -72,7 +75,7 @@ def crm_home(request):
     leads = Lead.objects.filter(agent=agent).select_related(
         'crm_contact', 'contact', 'file',
     )
-    contacts = CrmContact.objects.filter(agent=agent).select_related('referred_by')
+    contacts = active_contacts(agent).select_related('referred_by')
     context = {
         'agent': agent,
         'counts': pipeline_counts(agent),
@@ -88,6 +91,9 @@ def crm_home(request):
         'level_counts': contact_level_counts(agent),
         'reminder_box': contact_reminder_box(agent),
         'recent_imports': CrmImportBatch.objects.filter(agent=agent)[:3],
+        'voided_contact_count': CrmContact.objects.filter(
+            agent=agent, voided_at__isnull=False, archived_at__isnull=True,
+        ).count(),
         'today': timezone.localdate(),
     }
     return render(request, 'crm/home.html', context)
@@ -344,6 +350,23 @@ def _owned_contact(request, pk):
     )
 
 
+def _inactive_contact_redirect(request, contact):
+    """Archived/voided CRM records are read-only for history retention."""
+    if contact.archived_at is not None:
+        messages.error(
+            request,
+            'This deleted contact is retained for history and cannot be changed.',
+        )
+        return redirect('crm_contact_detail', pk=contact.pk)
+    if contact.voided_at is not None:
+        messages.error(
+            request,
+            'This voided Contact is read-only and can only be deleted from its profile.',
+        )
+        return redirect('crm_contact_detail', pk=contact.pk)
+    return None
+
+
 def contact_list(request):
     response = _agent_redirect(request)
     if response:
@@ -353,8 +376,8 @@ def contact_list(request):
     classification = request.GET.get('classification') or request.GET.get('status', '')
     pipeline = request.GET.get('pipeline', '')
     level = request.GET.get('level', '')
-    tag = request.GET.get('tag', '')
-    contacts = CrmContact.objects.filter(agent=agent).select_related('referred_by')
+    tag = (request.GET.get('tag') or '').strip()
+    contacts = active_contacts(agent).select_related('referred_by')
     if q:
         contacts = contacts.filter(
             models.Q(name__icontains=q) | models.Q(email__icontains=q)
@@ -373,8 +396,15 @@ def contact_list(request):
             contact for contact in contacts if tag in (contact.role_tags or [])
         ]
     write_available, write_reason = google_write_available(request.user)
+    voided_contacts = list(
+        CrmContact.objects.filter(
+            agent=agent, voided_at__isnull=False, archived_at__isnull=True,
+        ).select_related('voided_by').order_by('-voided_at', 'name', 'pk')
+    )
     return render(request, 'crm/contact_list.html', {
         'contacts': contacts,
+        'voided_contacts': voided_contacts,
+        'voided_contact_count': len(voided_contacts),
         'q': q,
         'classification': classification,
         'status': classification,
@@ -418,6 +448,28 @@ def contact_create(request):
     })
 
 
+def _contact_authorized_files(user, contact, limit=10):
+    """Files linked to this private CRM contact that this agent may open.
+
+    Includes draft/under-review/approved/corrections files and the agent's own
+    created Void files; never exposes another agent's private files.
+    """
+    accessible_ids = set(
+        files_for_user(user).values_list('pk', flat=True)
+    )
+    accessible_ids.update(
+        TransactionFile.objects.filter(
+            primary_crm_contact=contact, created_by=user, status='void',
+        ).values_list('pk', flat=True)
+    )
+    qs = TransactionFile.objects.filter(
+        primary_crm_contact=contact, pk__in=accessible_ids,
+    ).select_related('agent').order_by('-updated_at', '-pk')
+    if limit:
+        qs = qs[:limit]
+    return list(qs)
+
+
 def _contact_detail_context(request, contact, activity_form=None, recurrence_form=None):
     activities = contact.activities.select_related(
         'lead', 'file', 'completed_by',
@@ -448,7 +500,15 @@ def _contact_detail_context(request, contact, activity_form=None, recurrence_for
         'leads': contact.leads.select_related('file').order_by('-updated_at', '-pk'),
         'activities': activities,
         'referrals': contact.referrals.all().order_by('name', 'pk'),
-        'files': contact.primary_files.filter(review_status='approved').order_by('-updated_at')[:10],
+        'files': _contact_authorized_files(request.user, contact),
+        'can_void_contact': (
+            contact.classification in {'database', 'lead', 'customer'}
+            and not contact.voided_at and not contact.archived_at
+        ),
+        'can_delete_voided_contact': (
+            contact.classification == 'database'
+            and contact.voided_at is not None and not contact.archived_at
+        ),
         'open_house_entries': contact.open_house_entries.select_related('file')[:5],
         'calendar_write_available': google_write_available(request.user)[0],
         'calendar_write_reason': google_write_available(request.user)[1],
@@ -479,6 +539,9 @@ def contact_edit(request, pk):
     if response:
         return response
     contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
     form = CrmContactForm(request.POST or None, instance=contact, agent=contact.agent)
     form.actor = request.user
     if request.method == 'POST' and form.is_valid():
@@ -502,6 +565,9 @@ def contact_status_update(request, pk):
     if response:
         return response
     contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
     form = ContactStatusForm(request.POST)
     if form.is_valid():
         try:
@@ -528,11 +594,119 @@ def contact_status_update(request, pk):
     return redirect('crm_contact_detail', pk=contact.pk)
 
 
+def contact_void(request, pk):
+    """Agent workflow to void a Contact, Lead or Customer without erasing history."""
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    if contact.archived_at is not None:
+        messages.error(request, 'This contact has already been deleted.')
+        return redirect('crm_contact_detail', pk=contact.pk)
+    if contact.voided_at is not None:
+        messages.info(request, 'This Contact is already voided.')
+        return redirect('crm_contact_detail', pk=contact.pk)
+    if contact.classification not in {'database', 'lead', 'customer'}:
+        messages.error(
+            request,
+            'Only Contact, Lead or Customer records can be voided. Closed and '
+            'Cancelled records keep their existing status controls.',
+        )
+        return redirect('crm_contact_detail', pk=contact.pk)
+    requires_choice = contact.classification in {'lead', 'customer'}
+    linked_file_count = len(contact_linked_file_ids(contact))
+    if request.method == 'POST':
+        form = ContactVoidForm(request.POST)
+        if form.is_valid():
+            try:
+                result = void_crm_contact(
+                    contact, request.user,
+                    resulting_stage=form.cleaned_data.get('resulting_stage') or '',
+                    reason=form.cleaned_data.get('reason') or '',
+                )
+            except (ValueError, PermissionError) as exc:
+                form.add_error(None, str(exc))
+            else:
+                if result['voided_contact']:
+                    messages.success(
+                        request,
+                        f'{contact.name} is marked Void as a Contact. Its A–D label, '
+                        'notes, activities, referrals and linked files are unchanged. '
+                        'You can delete this voided Contact from its profile.',
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f'{contact.name} was voided from the previous stage. The ongoing '
+                        f'person record is now {result["resulting_stage_label"]}; its A–D '
+                        'label, notes, activities, referrals and linked files are unchanged.',
+                    )
+                return redirect('crm_contact_detail', pk=contact.pk)
+    else:
+        form = ContactVoidForm()
+    return render(request, 'crm/contact_void.html', {
+        'contact': contact,
+        'form': form,
+        'requires_choice': requires_choice,
+        'linked_file_count': linked_file_count,
+    })
+
+
+def contact_delete(request, pk):
+    """Soft-delete a voided Contact with a linked-file warning/block."""
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    if contact.archived_at is not None:
+        messages.info(request, 'This contact has already been deleted.')
+        return redirect('crm_contact_list')
+    if contact.classification != 'database' or contact.voided_at is None:
+        messages.error(
+            request,
+            'Only a voided Contact can be deleted. Void the Contact first; Lead and '
+            'Customer void actions keep the ongoing person record.',
+        )
+        return redirect('crm_contact_detail', pk=contact.pk)
+    linked_ids = contact_linked_file_ids(contact)
+    accessible_ids = set(files_for_user(request.user).values_list('pk', flat=True))
+    accessible_ids.update(
+        TransactionFile.objects.filter(
+            created_by=request.user, status='void',
+        ).values_list('pk', flat=True)
+    )
+    visible_linked_files = list(
+        TransactionFile.objects.filter(
+            pk__in=linked_ids & accessible_ids,
+        ).order_by('file_number')
+    )
+    if request.method == 'POST':
+        try:
+            delete_voided_crm_contact(contact, request.user)
+        except (ValueError, PermissionError) as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(
+                request,
+                f'{contact.name} was soft-deleted (archived). Its history remains '
+                'available and no linked file was changed.',
+            )
+            return redirect('crm_contact_list')
+    return render(request, 'crm/contact_delete.html', {
+        'contact': contact,
+        'linked_file_count': len(linked_ids),
+        'linked_files': visible_linked_files,
+        'has_hidden_linked_files': len(linked_ids) > len(visible_linked_files),
+    })
+
 def contact_activity_create(request, pk):
     response = _agent_redirect(request)
     if response:
         return response
     contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
     form = CrmContactActivityForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
         with transaction.atomic():
@@ -572,6 +746,9 @@ def contact_recurrence_set(request, pk):
     if response:
         return response
     contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
     form = ContactRecurrenceForm(request.POST)
     if contact.classification != 'lead':
         messages.error(
@@ -614,6 +791,9 @@ def contact_recurrence_action(request, pk):
     if response:
         return response
     contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
     rule = ContactRecurrenceRule.objects.filter(
         contact=contact, agent=contact.agent,
     ).first()
@@ -831,6 +1011,9 @@ def contact_reminder_calendar(request, pk):
     if response:
         return response
     contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
     raw_date = request.GET.get('date') or request.POST.get('event_date') or ''
     parsed = parse_date(raw_date) if raw_date else None
     if parsed is None:

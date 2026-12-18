@@ -29,7 +29,7 @@ from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
 from core.money import from_cents, to_cents
 from transactions.forms import (
-    AgentDraftFileForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
+    AgentDraftFileForm, AgentFileVoidForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
     FileConditionForm, FileDetailsForm, FileStatusReasonForm,
     OutsideBrokerageForm, PayoutCorrectionForm, PayoutPushForm,
     ReviewFinalizeForm, TaskTemplateForm, TaskTemplateItemForm,
@@ -58,7 +58,7 @@ from transactions.operations import (
     agent_allocations_plan, agent_payout_status, approve_and_finalize_file,
     complete_file, correct_agent_payout, file_completion_blockers,
     payout_push_preview, push_file_payout, reopen_file_completion,
-    save_agent_allocation, sync_file_assignments,
+    save_agent_allocation, sync_file_assignments, void_agent_draft_file,
 )
 from transactions.services import (
     allocate_file_number, apply_task_template, commission_payout_summary,
@@ -229,6 +229,9 @@ class AgentFileListView(AgentRequiredMixin, ListView):
         context['show_review_status'] = True
         context['add_url'] = reverse('agent_file_create')
         context['add_label'] = 'New File'
+        context['voided_file_count'] = TransactionFile.objects.filter(
+            created_by=self.request.user, status='void',
+        ).count()
         return context
 
     def render_to_response(self, context, **response_kwargs):
@@ -236,6 +239,34 @@ class AgentFileListView(AgentRequiredMixin, ListView):
             return render(self.request, 'transactions/partials/file_results.html', context)
         return super().render_to_response(context, **response_kwargs)
 
+
+class AgentVoidedFileListView(AgentRequiredMixin, ListView):
+    """Void files created by the signed-in agent, retained for history."""
+
+    model = TransactionFile
+    template_name = 'transactions/agent_voided_list.html'
+    context_object_name = 'files'
+    paginate_by = 12
+
+    def get_queryset(self):
+        return TransactionFile.objects.filter(
+            created_by=self.request.user, status='void',
+        ).select_related(
+            'agent__user', 'buyer_agent__user', 'seller_agent__user',
+            'created_by', 'reviewed_by',
+        ).order_by('-status_changed_at', '-pk')
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update({
+            'show_voided': True,
+            'show_review_status': True,
+            'is_admin_view': False,
+            'add_url': reverse('agent_file_create'),
+            'add_label': 'New File',
+            'voided_file_count': self.get_queryset().count(),
+        })
+        return context
 
 class AgentCreatedFileListView(AdminRequiredMixin, ListView):
     """Administrator review queue for files created by agents."""
@@ -246,10 +277,15 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
     paginate_by = 20
 
     def get_queryset(self):
+        self.show_voided = self.request.GET.get('show_voided') == '1'
         qs = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by',
-        ).filter(created_by__role='agent').exclude(status='void')
+        ).filter(created_by__role='agent')
+        if self.show_voided:
+            qs = qs.filter(status='void')
+        else:
+            qs = qs.exclude(status='void')
         review = (self.request.GET.get('review') or '').strip()
         if review in dict(TransactionFile.REVIEW_STATUS_CHOICES):
             qs = qs.filter(review_status=review)
@@ -266,6 +302,7 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
         ]
         context['review_filter'] = self.review_filter
         context['review_choices'] = TransactionFile.REVIEW_STATUS_CHOICES
+        context['show_voided'] = getattr(self, 'show_voided', False)
         context['recent_actions'] = AgentFileAction.objects.select_related(
             'agent__user', 'actor',
         )[:40]
@@ -755,6 +792,122 @@ def agent_file_delete(request, pk):
     messages.success(request, f'Draft {file_number} deleted.')
     return redirect('agent_files')
 
+
+def _agent_owned_created_file(request, pk):
+    """Own-agent created file lookup; includes own created Void files."""
+    if not request.user.is_authenticated or request.user.role != 'agent':
+        return None, redirect('agent_login')
+    transaction_file = get_object_or_404(
+        TransactionFile.objects.select_related(
+            'primary_crm_contact', 'agent__user', 'created_by',
+        ),
+        pk=pk,
+    )
+    if transaction_file.created_by_id != request.user.id:
+        raise Http404
+    if transaction_file.status != 'void' and not files_for_user(
+        request.user,
+    ).filter(pk=pk).exists():
+        raise Http404
+    return transaction_file, None
+
+
+def agent_file_void(request, pk):
+    """Agent-only explicit Void action for an own draft file.
+
+    Draft files only: submitted/finalized/posted files remain protected and are
+    directed to the office workflow. The file stays stored with Void status.
+    """
+    transaction_file, denied = _agent_owned_created_file(request, pk)
+    if denied:
+        return denied
+    agent = getattr(request.user, 'agent_profile', None)
+    if agent is None:
+        return redirect('agent_login')
+    if transaction_file.status == 'void':
+        messages.info(
+            request,
+            'This file is already Void. It remains available in your Voided Files view.',
+        )
+        return redirect('agent_file_detail', pk=transaction_file.pk)
+    if (
+        transaction_file.review_status != 'draft'
+        or transaction_file.status != 'pending'
+        or transaction_file.is_completed
+    ):
+        if request.method == 'POST':
+            AgentFileAction.record(
+                transaction_file, 'void_blocked', actor=request.user, agent=agent,
+                detail=(
+                    f'Void blocked: review status '
+                    f'{transaction_file.get_review_status_display()}, transaction '
+                    f'status {transaction_file.get_status_display()}. Only draft '
+                    'files can be voided by an agent.'
+                ),
+            )
+            AuditLog.record(
+                request.user, 'Agent draft void blocked', 'TransactionFile',
+                transaction_file.pk,
+                f'{transaction_file.file_number} — only draft files can be voided by an agent',
+            )
+        messages.error(
+            request,
+            'Only draft files that have not been submitted, reviewed, finalized or '
+            'completed can be voided by an agent. Submitted or finalized files remain '
+            'protected for office review.',
+        )
+        return redirect('agent_file_detail', pk=transaction_file.pk)
+
+    linked_contact = transaction_file.primary_crm_contact
+    linked_is_customer = bool(
+        linked_contact is not None
+        and linked_contact.classification == 'customer'
+        and linked_contact.archived_at is None
+    )
+    if request.method == 'POST':
+        form = AgentFileVoidForm(request.POST)
+        if form.is_valid():
+            if linked_is_customer and not form.cleaned_data.get('resulting_stage'):
+                form.add_error(
+                    'resulting_stage',
+                    'Choose whether the linked Customer should become a Contact or a Lead.',
+                )
+            else:
+                try:
+                    result = void_agent_draft_file(
+                        transaction_file, actor=request.user,
+                        reason=form.cleaned_data.get('reason') or '',
+                        resulting_stage=form.cleaned_data.get('resulting_stage') or '',
+                    )
+                except (ValueError, PermissionError) as exc:
+                    form.add_error(None, str(exc))
+                else:
+                    if result['already_voided']:
+                        messages.info(
+                            request,
+                            'This file was already Void. No duplicate void action was recorded.',
+                        )
+                        return redirect('agent_file_detail', pk=transaction_file.pk)
+                    message = (
+                        f'File {transaction_file.file_number} is now Void. Its data and '
+                        'history remain available in Voided Files.'
+                    )
+                    if result['resulting_stage_label']:
+                        message += (
+                            f' Linked person record is now {result["resulting_stage_label"]}; '
+                            'A–D label, notes, activities, referrals and linked files were preserved.'
+                        )
+                    message += ' No financial or trust records were changed.'
+                    messages.success(request, message)
+                    return redirect('agent_file_detail', pk=transaction_file.pk)
+    else:
+        form = AgentFileVoidForm()
+    return render(request, 'transactions/agent_file_void.html', {
+        'file': transaction_file,
+        'form': form,
+        'linked_contact': linked_contact,
+        'linked_is_customer': linked_is_customer,
+    })
 
 @require_POST
 def file_finalize(request, pk):
@@ -2360,6 +2513,16 @@ def _detail_context(request, file, read_only):
         'completion_blockers': completion_blockers,
         'split_waivers': split_waivers,
         'can_reply_review': read_only and not is_void and not is_cancelled,
+        'agent_can_void_file': (
+            read_only and not is_void
+            and file.created_by_id == request.user.id
+            and file.review_status == 'draft'
+            and file.status == 'pending'
+            and not file.is_completed
+        ),
+        'agent_owned_voided_file': (
+            read_only and is_void and file.created_by_id == request.user.id
+        ),
     }
 
 
@@ -2377,11 +2540,16 @@ def file_detail(request, pk):
 
 
 def agent_file_detail(request, pk):
-    """Object-level permission: any file where this agent represents a side."""
+    """Object-level permission: any file where this agent represents a side,
+    plus Void files the agent created themselves for history viewing."""
     if not request.user.is_authenticated or request.user.role != 'agent':
         return redirect('agent_login')
+    visible_ids = files_for_user(request.user).values_list('pk', flat=True)
     file = get_object_or_404(
-        files_for_user(request.user).select_related(
+        TransactionFile.objects.filter(
+            Q(pk__in=visible_ids)
+            | Q(created_by=request.user, status='void')
+        ).select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by',
         ),

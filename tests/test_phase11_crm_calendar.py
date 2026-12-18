@@ -264,7 +264,7 @@ class RecurringReminderTests(TestCase):
     def test_home_reminder_box_shows_multiple_reminders_with_distinct_labels(self):
         response = self.client.get('/my-home/')
         self.assertContains(response, 'Reminder box')
-        self.assertContains(response, 'Database reminder')
+        self.assertContains(response, 'Contact reminder')
         self.assertContains(response, 'Lead reminder')
         self.assertContains(response, 'data-reminder-group="database"')
         self.assertContains(response, 'data-reminder-group="lead"')

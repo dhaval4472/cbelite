@@ -856,3 +856,139 @@ def reopen_file_completion(transaction_file, *, actor, reason):
             f'{transaction_file.file_number}: completion reopened. Reason: {reason}',
         )
     return transaction_file
+
+
+# -- agent draft file void -------------------------------------------------
+
+def void_agent_draft_file(transaction_file, *, actor, reason='', resulting_stage=''):
+    """Void an agent's eligible draft file and preserve all history.
+
+    Only draft files created by the signed-in agent can be voided here. The
+    file stays in the database with status Void and its original data/actions.
+    If the file is linked to a Customer CRM contact, the agent's explicit
+    Contact/Lead choice updates the linked person's stage while preserving the
+    A-D label, notes, activities, referrals and linked files.
+    """
+    from crm.models import CrmContact
+    from crm.services import normalize_void_resulting_stage
+    from transactions.models import AgentFileAction, TransactionFile
+    from transactions.services import files_for_user, void_file_blocker
+
+    if actor is None or getattr(actor, 'role', None) != 'agent':
+        raise PermissionError('Only the owning agent can void this draft file.')
+    agent = getattr(actor, 'agent_profile', None)
+    if agent is None or transaction_file.created_by_id != actor.id:
+        raise PermissionError('Only the owning agent can void this draft file.')
+    if not files_for_user(actor).filter(pk=transaction_file.pk).exists():
+        raise PermissionError('This file is not assigned to you.')
+
+    with transaction.atomic():
+        locked = TransactionFile.objects.select_for_update().select_related(
+            'primary_crm_contact',
+        ).get(pk=transaction_file.pk)
+        if locked.created_by_id != actor.id:
+            raise PermissionError('Only the owning agent can void this draft file.')
+        if locked.status == 'void':
+            return {
+                'already_voided': True,
+                'file': locked,
+                'resulting_stage': '',
+                'resulting_stage_label': '',
+            }
+        if (
+            locked.review_status != 'draft'
+            or locked.status != 'pending'
+            or locked.is_completed
+        ):
+            raise ValueError(
+                'Only draft files that have not been submitted, reviewed, finalized '
+                'or completed can be voided by an agent.'
+            )
+        blocker = void_file_blocker(locked)
+        if blocker:
+            raise ValueError(blocker)
+
+        contact = locked.primary_crm_contact
+        linked_customer = bool(
+            contact is not None
+            and contact.classification == 'customer'
+            and contact.archived_at is None
+        )
+        target_stage = None
+        target_label = ''
+        if linked_customer:
+            target_stage = normalize_void_resulting_stage(resulting_stage)
+            if target_stage not in {'database', 'lead'}:
+                raise ValueError(
+                    'Choose whether the ongoing linked person should be a Contact or a Lead.'
+                )
+            target_label = 'Contact' if target_stage == 'database' else 'Lead'
+        reason = (reason or '').strip()
+        now = timezone.now()
+        updated = TransactionFile.objects.filter(
+            pk=locked.pk, status='pending', review_status='draft',
+        ).update(
+            status='void',
+            status_reason=reason,
+            status_changed_at=now,
+            status_changed_by=actor,
+            updated_at=now,
+        )
+        if updated != 1:
+            locked.refresh_from_db()
+            if locked.status == 'void':
+                return {
+                    'already_voided': True,
+                    'file': locked,
+                    'resulting_stage': '',
+                    'resulting_stage_label': '',
+                }
+            raise ValueError('This file changed before it could be voided. Refresh and try again.')
+        locked.refresh_from_db()
+
+        if linked_customer and contact is not None:
+            contact = CrmContact.objects.get(pk=contact.pk)
+            previous_pipeline = contact.pipeline_status
+            contact.classification = target_stage
+            if previous_pipeline not in {'active', 'pending'}:
+                contact.pipeline_status = 'active'
+                contact.save(update_fields=['classification', 'pipeline_status', 'updated_at'])
+            else:
+                contact.save(update_fields=['classification', 'updated_at'])
+            AuditLog.record(
+                actor, 'CRM contact stage changed after file void', 'CRMContact',
+                contact.pk,
+                f'Linked Customer changed to {target_label} after voiding file '
+                f'{locked.file_number}. A–D label, notes, activities, referrals and '
+                'linked files preserved; private contact content is not recorded.',
+            )
+
+        AgentFileAction.record(
+            locked, 'voided', actor=actor, agent=agent,
+            detail=(
+                f'Draft voided by agent: {locked.address}. '
+                f'Linked person resulting stage: {target_label or "unchanged"}.'
+            ),
+            snapshot={
+                'resulting_crm_stage': target_stage or '',
+                'resulting_crm_stage_label': target_label,
+                'primary_crm_contact': (
+                    locked.primary_crm_contact.name
+                    if locked.primary_crm_contact else ''
+                ),
+                'primary_crm_contact_role': locked.primary_crm_contact_role,
+            },
+        )
+        AuditLog.record(
+            actor, 'Agent draft file voided', 'TransactionFile', locked.pk,
+            f'{locked.file_number} — {locked.address}. '
+            f'Reason: {reason or "not provided"}. '
+            f'Resulting linked person stage: {target_label or "unchanged"}. '
+            'File retained with Void status; no financial or trust records changed.',
+        )
+    return {
+        'already_voided': False,
+        'file': locked,
+        'resulting_stage': target_stage or '',
+        'resulting_stage_label': target_label,
+    }

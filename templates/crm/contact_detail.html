@@ -16,6 +16,8 @@
       <span class="badge {{ contact.pipeline_status_badge_class }}">Pipeline: {{ contact.get_pipeline_status_display }}</span>
       {% if contact.database_level %}<span class="badge badge-neutral">Level {{ contact.database_level }}</span>{% endif %}
     </div>
+    {% if contact.voided_at %}<span class="badge badge-void">Voided Contact</span>{% endif %}
+    {% if contact.archived_at %}<span class="badge badge-neutral">Deleted — history retained</span>{% endif %}
     <p class="text-sm text-ink-2 mt-1.5">{{ contact.roles_display|default:'No role tags' }}{% if contact.source %} · {{ contact.display_source }}{% endif %}</p>
     {% if contact.referred_by %}
       <p class="text-xs text-ink-2 mt-1">Referred by <a href="{% url 'crm_contact_detail' pk=contact.referred_by.pk %}" class="font-semibold text-accent hover:underline">{{ contact.referred_by.name }}</a></p>
@@ -23,17 +25,38 @@
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary">All contacts</a>
-    <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.path|urlencode }}" class="btn btn-secondary">Log activity</a>
-    {% if can_create_file %}<a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary">Create File</a>{% endif %}
-    <a href="{% url 'crm_contact_edit' pk=contact.pk %}" class="btn btn-primary">Edit Contact</a>
+    {% if not contact.voided_at and not contact.archived_at %}
+      <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.path|urlencode }}" class="btn btn-secondary">Log activity</a>
+      {% if can_create_file %}<a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary">Create File</a>{% endif %}
+      <a href="{% url 'crm_contact_edit' pk=contact.pk %}" class="btn btn-primary">Edit Contact</a>
+      {% if can_void_contact %}<a href="{% url 'crm_contact_void' pk=contact.pk %}" class="btn btn-secondary text-rose-700">Void {{ contact.get_classification_display }}</a>{% endif %}
+    {% endif %}
+    {% if can_delete_voided_contact %}<a href="{% url 'crm_contact_delete' pk=contact.pk %}" class="btn btn-danger-solid">Delete voided Contact</a>{% endif %}
   </div>
 </header>
+
+{% if contact.archived_at %}
+  <div class="notice notice-info mb-4" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">inventory_2</span>
+    <div><p class="font-semibold">This contact was deleted (archived) {{ contact.archived_at|date:'M j, Y g:i a' }}.</p><p class="mt-1 text-xs">Its history, notes, activities and referrals are retained and it is hidden from active CRM lists and reminders.</p></div>
+  </div>
+{% elif contact.voided_at %}
+  <div class="notice notice-warn mb-4" role="status">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
+    <div>
+      <p class="font-semibold">This Contact is Void.</p>
+      <p class="mt-1 text-xs">Void is separate from Closed and Cancelled. Its A–D label, notes, activities, referrals and linked files are unchanged. It is read-only and can be deleted as a voided Contact from this profile.</p>
+      {% if contact.void_reason %}<p class="mt-1 text-xs"><span class="font-semibold">Reason:</span> {{ contact.void_reason }}</p>{% endif %}
+    </div>
+  </div>
+{% endif %}
 
 <div class="grid lg:grid-cols-3 gap-5">
   <div class="lg:col-span-2 space-y-5">
     <section class="card overflow-hidden" aria-label="Relationship status and priority">
-      <div class="card-head"><div><h2 class="section-title">Relationship stage, pipeline status &amp; priority</h2><p class="section-hint">Relationship stage and pipeline status are separate saved controls. Changing either to Closed or Cancelled synchronizes both; reopening sets the other to Active/Customer. Priority level is independent and status changes never change a transaction file.</p></div></div>
+      <div class="card-head"><div><h2 class="section-title">Relationship stage, pipeline status &amp; priority</h2><p class="section-hint">Relationship stage and pipeline status are separate saved controls. Changing either to Closed or Cancelled synchronizes both; reopening sets the other to Active/Customer. A–D label is optional, agent-chosen and independent; status changes or void actions never change it. Status changes never change a transaction file.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-5">
+        {% if not contact.voided_at and not contact.archived_at %}
         <form method="post" action="{% url 'crm_contact_status' pk=contact.pk %}" class="space-y-2">
           {% csrf_token %}
           <label class="field-label" for="profile-status">Relationship stage</label>
@@ -46,6 +69,9 @@
           </select>
           <button type="submit" class="btn btn-secondary btn-sm">Update status</button>
         </form>
+        {% else %}
+          <p class="text-xs text-ink-2">Status is read-only for a voided or deleted Contact. History is preserved.</p>
+        {% endif %}
         <div>
           <p class="field-label">Current priority</p>
           <p class="mt-2 text-sm font-semibold">{% if contact.database_level %}Level {{ contact.database_level }}{% else %}No level assigned{% endif %}</p>
@@ -75,6 +101,7 @@
       </div>
     </section>
 
+    {% if not contact.voided_at and not contact.archived_at %}
     <section class="card overflow-hidden" aria-label="Log completed activity">
       <div class="card-head">
         <div><h2 class="section-title">Log completed activity</h2><p class="section-hint">Simple completed-interaction log. The current contact is attached automatically; no due date is needed. Use Schedule follow-up for future tasks.</p></div>
@@ -95,6 +122,8 @@
         </form>
       </div>
     </section>
+
+    {% endif %}
 
     <section class="card overflow-hidden" aria-label="Activity history">
       <div class="card-head"><div><h2 class="section-title">Activity history</h2><p class="section-hint">Private CRM activities linked to this contact. Notes are revealed on hover/focus or by click/tap.</p></div><span class="badge badge-neutral">{{ activities|length }} item{{ activities|length|pluralize }}</span></div>
@@ -206,11 +235,18 @@
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head"><h2 class="section-title">Primary deal links</h2></div>
+      <div class="card-head"><div><h2 class="section-title">Linked files</h2><p class="section-hint">Drafts, files under review and approved/void files linked to this contact.</p></div></div>
       <div class="card-body space-y-2">
         {% for file in files %}
-          <a href="{% url 'agent_file_detail' pk=file.pk %}" class="block border border-line rounded-md p-3 hover:border-accent"><p class="text-sm font-semibold">{{ file.address }}</p><p class="text-xs text-ink-2">{{ file.file_number }} · {{ file.get_primary_crm_contact_role_display|default:'Primary contact' }}</p></a>
-        {% empty %}<p class="field-hint">Not linked as a primary deal contact yet.</p>{% endfor %}
+          <a href="{% url 'agent_file_detail' pk=file.pk %}" class="block border border-line rounded-md p-3 hover:border-accent">
+            <p class="text-sm font-semibold">{{ file.address }}</p>
+            <p class="text-xs text-ink-2">{{ file.file_number }} · {{ file.get_primary_crm_contact_role_display|default:'Primary contact' }}</p>
+            <div class="mt-2 flex flex-wrap items-center gap-1.5">
+              {% include 'components/status_badge.html' with status=file.status domain='agent' %}
+              {% include 'components/review_status_badge.html' with review_status=file.review_status %}
+            </div>
+          </a>
+        {% empty %}<p class="field-hint">Not linked to a draft, approved or void file yet.</p>{% endfor %}
       </div>
     </section>
     <div class="notice notice-info"><span class="material-symbols-outlined text-[18px] mt-0.5">lock</span><span>Private CRM contact. Admins cannot open this page or its notes. Linking a contact to a file never copies these notes or tags to the shared address book.</span></div>

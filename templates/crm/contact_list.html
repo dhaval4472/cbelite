@@ -11,7 +11,7 @@
   <div>
     <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM contacts</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Private to you. Relationship stage (Database / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are separate saved fields; Closed and Cancelled stay synchronized across both controls, and reopening sets the other control to Active/Customer. Priority A–D and role tags are independent.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Private to you. Relationship stage (Contact / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are separate saved fields; Closed and Cancelled stay synchronized across both controls, and reopening sets the other control to Active/Customer. A–D labels (optional, chosen by you) and role tags are independent.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
@@ -45,7 +45,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 class="section-title">Priority level folders</h2>
-        <p class="section-hint">A highest priority · B high priority · C closer relationship · D newly met. Levels are independent of lifecycle status.</p>
+        <p class="section-hint">Optional A–D labels chosen by you: A highest priority · B high priority · C closer relationship · D newly met. Leave blank if unlabelled; labels stay unchanged when a person changes stage or is voided.</p>
       </div>
       <nav class="flex flex-wrap gap-2" aria-label="Contact level folders">
         <a href="{% url 'crm_contact_list' %}{% if classification %}?classification={{ classification }}{% endif %}" class="btn btn-sm {% if not level %}btn-primary{% else %}btn-secondary{% endif %}">All levels</a>
@@ -172,6 +172,29 @@
     </div>
   {% endif %}
 </section>
+
+{% if voided_contacts %}
+<section class="card overflow-hidden mb-5" aria-label="Voided contacts">
+  <div class="card-head">
+    <div><h2 class="section-title">Voided contacts</h2><p class="section-hint">Voided Contacts are kept separate from Closed and Cancelled records and remain readable for history. Delete a voided Contact from its profile after reviewing any linked-file warning.</p></div>
+    <span class="badge badge-void">{{ voided_contact_count }} voided</span>
+  </div>
+  <div class="card-body space-y-2">
+    {% for contact in voided_contacts %}
+      <div class="flex flex-wrap items-center justify-between gap-2 border border-line rounded-md p-3">
+        <div>
+          <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="text-sm font-semibold text-accent hover:underline">{{ contact.name }}</a>
+          <p class="text-xs text-ink-2">Voided Contact{% if contact.database_level %} · Level {{ contact.database_level }}{% endif %}{% if contact.void_reason %} · {{ contact.void_reason }}{% endif %}</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="btn btn-secondary btn-sm">Open profile</a>
+          <a href="{% url 'crm_contact_delete' pk=contact.pk %}" class="btn btn-danger-solid btn-sm">Delete</a>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 
 {% if import_batches %}
 <section class="card overflow-hidden">
