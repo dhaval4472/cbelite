@@ -26,7 +26,7 @@
   </section>
   {% endif %}
   {% if holiday_warnings %}
-  <div class="notice notice-warn" role="alert" aria-label="Business holiday calendar warning">
+  <div class="notice notice-warn" role="alert" aria-label="Trust compliance warning">
     <span class="material-symbols-outlined text-[18px] mt-0.5">event_busy</span>
     <div>{% for warning in holiday_warnings %}<p class="text-xs">{{ warning }}</p>{% endfor %}</div>
   </div>
@@ -121,7 +121,7 @@
         <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Buyer Resale deposit &amp; commission summary</p>
         <dl class="mt-3 space-y-1.5 text-xs">
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Offer acceptance date</dt><dd class="num font-semibold">{{ buyer_trust_summary.acceptance_date|date:'M j, Y'|default:'Not recorded' }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-ink-3">Transfer deadline</dt><dd class="num font-semibold">{{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y'|default:'—' }}{% if buyer_trust_summary.listing_transfer_overdue_days %} · OVERDUE {{ buyer_trust_summary.listing_transfer_overdue_days }} day{{ buyer_trust_summary.listing_transfer_overdue_days|pluralize }}{% endif %}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-ink-3">Transfer deadline</dt><dd class="num font-semibold">{{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y'|default:'—' }}{% if buyer_trust_summary.listing_transfer_overdue_days %} · OVERDUE {{ buyer_trust_summary.listing_transfer_overdue_days }} day{{ buyer_trust_summary.listing_transfer_overdue_days|pluralize }}{% endif %}{% if buyer_trust_summary.listing_transfer_deadline_basis %} · {{ buyer_trust_summary.listing_transfer_deadline_basis }}{% endif %}{% if buyer_trust_summary.listing_transfer_deadline_basis == 'Corrected' and buyer_trust_summary.listing_transfer_deadline_original %} (original {{ buyer_trust_summary.listing_transfer_deadline_original|date:'M j, Y' }}){% endif %}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Total buyer deposit held</dt><dd class="num font-semibold">{{ buyer_trust_summary.total_buyer_deposit_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Cleared buyer deposit</dt><dd class="num font-semibold">{{ buyer_trust_summary.cleared_buyer_deposit_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Pending clearance</dt><dd class="num font-semibold">{{ buyer_trust_summary.pending_clearance_cents|money }}</dd></div>
@@ -450,7 +450,7 @@
       </div>
     {% elif not commission_payout.applies %}
       <div class="card-body">
-        <p class="text-sm text-ink-3">The commission payout workflow applies to Seller and Dual files. This file is a {{ file.get_representation_display|lower }} file.</p>
+        <p class="text-sm text-ink-3">The commission payout workflow applies to Seller, Dual and Buyer New Home files. This file is a {{ file.get_representation_display|lower }} / {{ file.get_deal_type_display|lower }} file.</p>
       </div>
     {% elif not commission_payout.complete %}
       <div class="card-body">
@@ -534,7 +534,7 @@
           {% if commission_payout.workflow == 'completed' %}
             <div class="notice notice-success mt-4" role="note">
               <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
-              <span class="text-xs">All trust steps are recorded. Any agent payout recorded from trust is shown above; otherwise the agent is paid from the appropriate brokerage account under the brokerage's confirmed workflow, not directly from trust by this system.</span>
+              <span class="text-xs">All trust steps are recorded and the commission has been transferred to brokerage chequing. Record the office-confirmed agent payout from chequing using Payout Push; this system never creates an agent trust debit.</span>
             </div>
           {% endif %}
 
@@ -826,9 +826,15 @@
       <div class="sm:col-span-3">
         <div class="notice notice-warn" role="note">
           <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
-          <span class="text-xs">No money is sent by this system and no agent is marked paid automatically. Agent commissions are paid from brokerage chequing via the audited payout Push record; direct agent payments from trust are disabled for new entries. Historical direct-trust payouts, if any, are preserved in history.</span>
+          <span class="text-xs">No money is sent by this system and no agent is marked paid automatically. Agent commissions are paid from brokerage chequing via the audited <a href="{% url 'file_payout_push' pk=file.pk %}" class="font-semibold underline">Payout Push</a> record; direct agent payments from trust are disabled. The applicable commission collection/trust-to-chequing transfer must be recorded before the payout Push is available.</span>
         </div>
       </div>
+      {% if not read_only and payout_preview.blockers %}
+        <div class="sm:col-span-3">
+          <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Agent payout prerequisites</p>
+          <ul class="mt-1 text-xs text-amber-800 list-disc ml-4 space-y-1">{% for blocker in payout_preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
+        </div>
+      {% endif %}
     </div>
   </section>
 

@@ -17,8 +17,9 @@
   </header>
 
   {% if preview.blockers %}
-    <div class="notice notice-error mb-5" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">error</span><div><p class="font-semibold">Payout Push is blocked until these items are resolved:</p><ul class="mt-1 text-xs list-disc ml-4 space-y-1">{% for blocker in preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul></div></div>
+    <div class="notice notice-error mb-5" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">error</span><div><p class="font-semibold">Payout Push is blocked until these items are resolved:</p><ul class="mt-1 text-xs list-disc ml-4 space-y-1">{% for blocker in preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>{% if 'commission' in preview.prerequisite_status|lower or 'transfer' in preview.prerequisite_status|lower or 'settlement' in preview.prerequisite_status|lower or 'outside' in preview.prerequisite_status|lower %}<p class="mt-2 text-xs"><a href="{% url 'file_detail' pk=file.pk %}?tab=trust" class="font-semibold underline">Open the Trust tab to complete the commission collection or trust-to-chequing step</a></p>{% endif %}</div></div>
   {% endif %}
+  <p class="field-hint mb-5">Collection / transfer prerequisite: <span class="font-semibold text-ink">{{ preview.prerequisite_status }}</span>{% if preview.required_collection_date %} · agent payout date cannot precede {{ preview.required_collection_date|date:'M j, Y' }}{% endif %}.</p>
 
   <section class="card overflow-hidden mb-5" aria-label="Payout preview">
     <div class="card-head"><div><h2 class="section-title">Payout breakdown preview</h2><p class="section-hint">All figures are shown before GST, GST, and total including GST. Gross and total reconcile; office split/other deductions are shown separately from net. Forecast/pending amounts are not shown as paid until posted.</p></div></div>

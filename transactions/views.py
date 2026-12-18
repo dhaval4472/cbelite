@@ -52,6 +52,7 @@ from transactions.trust_workflow import (
     allocate_receipt_number, authorized_listing_brokerage_name,
     buyer_deposit_transfer_figures, cleared_available_cents, close_trust_file,
     deposit_deadline, file_trust_summary, holiday_configuration_warnings,
+    reconciliation_configuration_warnings,
     mark_balance_payment_cleared, mark_deposit_cleared, mark_payout_cleared,
     period_is_locked, post_trust_payout, reconcile_to_quickbooks,
     record_non_trust_receipt, refund_deposit_for_payee, release_trust_hold,
@@ -2180,6 +2181,8 @@ def trust_profile_save(request, pk):
     profile = trust_profile_for(file)
     previous_status = profile.status
     previous_hold_reason = profile.hold_reason
+    previous_acceptance_date = profile.acceptance_date
+    previous_listing_deadline = profile.listing_transfer_deadline
     form = TrustFileProfileForm(request.POST, request.FILES or None, instance=profile)
     if form.is_valid():
         saved = form.save(commit=False)
@@ -2203,6 +2206,22 @@ def trust_profile_save(request, pk):
                 f'{file.file_number}: trust file status/header updated '
                 f'({previous_status} -> {saved.status}).',
             )
+            if (
+                saved.acceptance_date != previous_acceptance_date
+                or saved.listing_transfer_deadline != previous_listing_deadline
+            ):
+                AuditLog.record(
+                    request.user,
+                    'Trust listing transfer deadline recorded',
+                    'TrustFileProfile',
+                    saved.pk,
+                    f'{file.file_number}: acceptance date '
+                    f'{previous_acceptance_date or "not recorded"} -> '
+                    f'{saved.acceptance_date or "not recorded"}; listing transfer '
+                    f'deadline {previous_listing_deadline or "not recorded"} -> '
+                    f'{saved.listing_transfer_deadline or "not recorded"} '
+                    f'(holiday revision {saved.listing_transfer_deadline_holiday_revision or "legacy"}).',
+                )
             if saved.status == 'closed' and previous_status != 'closed':
                 AuditLog.record(
                     request.user, 'Trust file closed', 'TransactionFile', file.pk,
@@ -2717,10 +2736,22 @@ def _buyer_trust_summary(file, billing_totals):
     listing_outstanding = 0 if refused_or_collapsed else unsettled
     refund_outstanding = unsettled if refused_or_collapsed else 0
     deadline = None
+    deadline_basis = ''
+    deadline_original = None
     overdue_days = 0
     acceptance_date = profile.acceptance_date if profile is not None else None
     if acceptance_date:
-        deadline = deposit_deadline(acceptance_date)
+        if profile.listing_transfer_deadline_corrected_date:
+            deadline = profile.listing_transfer_deadline_corrected_date
+            deadline_original = profile.listing_transfer_deadline
+            deadline_basis = 'Corrected'
+        elif profile.listing_transfer_deadline:
+            deadline = profile.listing_transfer_deadline
+            deadline_original = deadline
+            deadline_basis = 'Recorded'
+        else:
+            deadline = deposit_deadline(acceptance_date)
+            deadline_basis = 'Inferred (legacy)'
         today = timezone.localdate()
         if deadline and today > deadline and (
             listing_outstanding > 0 or refund_outstanding > 0
@@ -2790,6 +2821,8 @@ def _buyer_trust_summary(file, billing_totals):
         'listing_transfer_remaining_cents': listing_outstanding,
         'remaining_transferable_cents': unsettled,
         'listing_transfer_deadline': deadline,
+        'listing_transfer_deadline_basis': deadline_basis,
+        'listing_transfer_deadline_original': deadline_original,
         'listing_transfer_overdue_days': overdue_days,
         'acceptance_date': acceptance_date,
         'authorized_listing_brokerage': authorized_brokerage,
@@ -2856,6 +2889,12 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
         if buyer_summary['commission_expected_cents'] > 0 and buyer_summary['commission_outstanding_cents'] > 0:
             return {'tone': 'info', 'title': 'Record commission received into chequing',
                     'detail': 'Buyer-side commission is a non-trust receipt and never increases trust.'}
+        if buyer_summary['commission_outstanding_cents'] == 0:
+            if buyer_summary['agent_payment_status'] != 'Paid':
+                return {'tone': 'success', 'title': 'Ready for agent payout',
+                        'detail': 'Commission has been collected into chequing. Record the office-confirmed agent payout Push from chequing.'}
+            return {'tone': 'success', 'title': 'Ready for completion',
+                    'detail': 'Commission collection and agent payout are recorded. Complete any remaining file requirements.'}
         return {'tone': 'success', 'title': 'Buyer Resale trust steps complete',
                 'detail': 'Complete agent payout from chequing and file completion requirements separately.'}
     if not trust_rows:
@@ -2900,6 +2939,17 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             return {'tone': 'info', 'title': 'Transfer remaining commission to chequing',
                     'detail': 'Record the brokerage transfer from cleared funds.'}
     if current_cents == 0:
+        if payout_summary.get('applies'):
+            agent_paid = file.agent_payouts.filter(kind='payout').exists()
+            if not agent_paid and (
+                payout_summary.get('workflow') == 'completed'
+                or (payout_summary.get('transfer_paid_cents') or 0) > 0
+            ):
+                return {'tone': 'success', 'title': 'Ready for agent payout',
+                        'detail': 'Commission has been transferred to brokerage chequing. Record the office-confirmed agent payout Push from chequing.'}
+            if agent_paid:
+                return {'tone': 'success', 'title': 'Ready for completion',
+                        'detail': 'Commission transfer and agent payout are recorded. Complete any remaining file requirements.'}
         return {'tone': 'success', 'title': 'Ready to complete',
                 'detail': 'Trust ledger is zero. Confirm agent payout from chequing and file completion requirements.'}
     return {'tone': 'info', 'title': 'Review outstanding trust items',
@@ -3225,7 +3275,9 @@ def _detail_context(request, file, read_only):
             'listing_transfer_outstanding_cents': 0, 'listing_paid_cents': 0,
             'transferred_cents': 0, 'remaining_transferable_cents': 0,
             'listing_transfer_remaining_cents': 0,
-            'listing_transfer_deadline': None, 'listing_transfer_overdue_days': 0,
+            'listing_transfer_deadline': None,
+            'listing_transfer_deadline_basis': '', 'listing_transfer_deadline_original': None,
+            'listing_transfer_overdue_days': 0,
             'acceptance_date': None, 'authorized_listing_brokerage': '',
             'listing_brokerage_authorized_name': '',
             'listing_transfer_block_reason': '', 'listing_transfer_status': '',
@@ -3306,7 +3358,10 @@ def _detail_context(request, file, read_only):
             )
             else (billing_totals['total_cents'] - trust_current_cents)
         ),
-        'holiday_warnings': [] if read_only else holiday_configuration_warnings(),
+        'holiday_warnings': (
+            [] if read_only
+            else holiday_configuration_warnings() + reconciliation_configuration_warnings()
+        ),
         'listing_brokerage_transfer_eligible': (
             listing_brokerage_transfer_applies(file) if not read_only else False
         ),

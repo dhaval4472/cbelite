@@ -28,10 +28,13 @@ from transactions.operations import (
     sync_file_assignments,
 )
 from transactions.services import (
-    side_agent_lists, trust_account_report, trust_current_balance_cents,
-    trust_ledger_trial_balance, trust_transactions,
+    side_agent_lists, start_commission_payout, trust_account_report,
+    trust_current_balance_cents, trust_ledger_trial_balance,
+    trust_transactions,
 )
-from transactions.trust_workflow import record_non_trust_receipt
+from transactions.trust_workflow import (
+    post_trust_deposit, post_trust_payout, record_non_trust_receipt,
+)
 
 
 def make_billing_side(file, side_name='seller', commission='6000',
@@ -60,6 +63,22 @@ def make_billing_side(file, side_name='seller', commission='6000',
             calculation_state='draft', incomplete_reason='',
         )
     return BillingSide.objects.get(file=file, side=side_name)
+
+
+def settle_trust_commission(file, admin, amount_cents, deposit_date, transfer_date):
+    """Complete the trusted commission collection/transfer prerequisite."""
+    post_trust_deposit(
+        file, amount_cents=amount_cents, date_received=deposit_date,
+        date_deposited=deposit_date, date_cleared=deposit_date,
+        payer='Settlement Depositor', method='cheque',
+        reference=f'SETTLE-DEP-{file.pk}', actor=admin,
+    )
+    start_commission_payout(file, actor=admin)
+    post_trust_payout(
+        file, payment_type='brokerage_account', amount_cents=amount_cents,
+        date_paid=transfer_date, paid_to='CB Elite Chequing', method='cheque',
+        reference=f'SETTLE-TRF-{file.pk}', actor=admin,
+    )
 
 
 class DealTypeTests(TestCase):
@@ -282,6 +301,12 @@ class CoAgentAllocationTests(TestCase):
             seller_agents=[], actor=None,
         )
         make_billing_side(self.file, 'buyer', '10000', agent=self.agent_a)
+        NonTrustReceipt.objects.create(
+            file=self.file, source='buyer_commission',
+            amount_cents=to_cents('10500'), received_on=date(2026, 12, 1),
+            payer='Listing Brokerage', payment_method='e_transfer',
+            reference='ALLOC-COM', created_by=self.admin,
+        )
 
     def test_allocations_are_validated_audited_and_never_duplicate_full_commission(self):
         plan = agent_allocations_plan(self.file)
@@ -438,6 +463,10 @@ class PeriodReportAndGstTests(TestCase):
             sale_price_cents=to_cents('400000'),
         )
         make_billing_side(self.sold_file, 'seller', '10000', agent=self.agent)
+        settle_trust_commission(
+            self.sold_file, self.admin, to_cents('10500'),
+            date(2026, 11, 10), date(2026, 11, 20),
+        )
 
         # Two agents share one side; report shares must use the allocation.
         self.co_file = create_file(
@@ -723,6 +752,12 @@ class PayoutPushTests(TestCase):
             sale_price_cents=to_cents('400000'),
         )
         make_billing_side(self.file, 'seller', '10000')
+        self.settlement_deposit_date = self.today - timedelta(days=10)
+        self.settlement_transfer_date = self.today - timedelta(days=9)
+        settle_trust_commission(
+            self.file, self.admin, to_cents('10500'),
+            self.settlement_deposit_date, self.settlement_transfer_date,
+        )
 
     def test_push_requires_explicit_confirmation_is_idempotent_locks_date_and_corrects(self):
         # Agent cannot view or post Push.
@@ -762,6 +797,8 @@ class PayoutPushTests(TestCase):
         self.assertFalse(AgentPayout.objects.exists())
 
         trust_before = trust_current_balance_cents(self.file)
+        trust_deposits_before = TrustDeposit.objects.filter(file=self.file).count()
+        trust_payouts_before = TrustPayout.objects.filter(file=self.file).count()
         response = self.admin_client.post(f'/files/{self.file.pk}/payout-push/', {
             'payout_date': self.today.isoformat(), 'payment_method': 'e_transfer',
             'reference': 'ET-100', 'notes': 'Funds sent by brokerage chequing',
@@ -782,10 +819,10 @@ class PayoutPushTests(TestCase):
         self.assertEqual(payout.created_by, self.admin)
         self.file.refresh_from_db()
         self.assertEqual(self.file.payout_date, self.today)
-        # No trust ledger/payment entries or real transfer were created.
+        # Payout Push creates no new trust ledger entry/debit or real transfer.
         self.assertEqual(trust_current_balance_cents(self.file), trust_before)
-        self.assertEqual(TrustDeposit.objects.filter(file=self.file).count(), 0)
-        self.assertEqual(TrustPayout.objects.filter(file=self.file).count(), 0)
+        self.assertEqual(TrustDeposit.objects.filter(file=self.file).count(), trust_deposits_before)
+        self.assertEqual(TrustPayout.objects.filter(file=self.file).count(), trust_payouts_before)
         audit = AuditLog.objects.get(action='Agent payout pushed')
         self.assertIn('Office-confirmed record only', audit.summary)
         self.assertIn('no bank transfer or trust debit', audit.summary.lower())
@@ -1018,14 +1055,24 @@ class CompletionWorkflowTests(TestCase):
     def test_completion_blockers_done_lock_reopen_and_audit(self):
         blockers = file_completion_blockers(self.file)
         self.assertTrue(any('payout Push' in b for b in blockers))
+        self.assertTrue(any('trust commission settlement' in b.lower() for b in blockers))
+        with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
+            push_file_payout(
+                self.file, actor=self.admin, payout_date=date(2026, 12, 10),
+                confirmed=True,
+            )
 
-        # Paying the agent alone is not enough; office collection proof is needed.
+        # Complete the trust-to-chequing collection, then pay the agent.
+        settle_trust_commission(
+            self.file, self.admin, to_cents('10500'),
+            date(2026, 11, 25), date(2026, 11, 26),
+        )
         push_file_payout(
             self.file, actor=self.admin, payout_date=date(2026, 12, 10),
             confirmed=True,
         )
         blockers = file_completion_blockers(self.file)
-        self.assertTrue(any('office collection proof' in b.lower() for b in blockers))
+        self.assertFalse(any('office collection proof' in b.lower() for b in blockers))
         # An unresolved correction request also blocks completion.
         unresolved = FileReviewComment.objects.create(
             file=self.file, author=self.admin, body='Resolve this',
@@ -1033,10 +1080,6 @@ class CompletionWorkflowTests(TestCase):
         )
         blockers = file_completion_blockers(self.file)
         self.assertTrue(any('correction requests' in b.lower() for b in blockers))
-        unresolved.is_resolved = True
-        unresolved.resolved_at = timezone.now()
-        unresolved.resolved_by = self.admin
-        unresolved.save(update_fields=['is_resolved', 'resolved_at', 'resolved_by'])
 
         # Agent cannot complete the file.
         agent_blocked = self.agent_client.post(f'/files/{self.file.pk}/complete/')
@@ -1045,13 +1088,17 @@ class CompletionWorkflowTests(TestCase):
         self.assertIsNone(self.file.completed_at)
         self.assertIsNone(self.file.completed_by)
 
-        # Admin Done is rejected while blockers remain and no partial state saved.
+        # Admin Done is rejected while the correction blocker remains.
         blocked = self.admin_client.post(f'/files/{self.file.pk}/complete/')
         self.assertEqual(blocked.status_code, 302)
         self.file.refresh_from_db()
         self.assertIsNone(self.file.completed_at)
         self.assertFalse(AuditLog.objects.filter(action='File completed').exists())
 
+        unresolved.is_resolved = True
+        unresolved.resolved_at = timezone.now()
+        unresolved.resolved_by = self.admin
+        unresolved.save(update_fields=['is_resolved', 'resolved_at', 'resolved_by'])
         record_non_trust_receipt(
             self.file, amount_cents=to_cents('500'),
             received_on=date(2026, 12, 9), source='buyer_commission',
@@ -1117,7 +1164,8 @@ class CompletionWorkflowTests(TestCase):
             self.agent_client.get(f'/my-files/{self.file.pk}/edit/'),
             f'/my-files/{self.file.pk}/',
         )
-        self.assertEqual(TrustDeposit.objects.filter(file=self.file).count(), 0)
+        self.assertEqual(TrustDeposit.objects.filter(file=self.file).count(), 1)
+        self.assertEqual(TrustPayout.objects.filter(file=self.file).count(), 1)
 
         # Reopening requires a reason, is audited, and restores authorized edits.
         missing_reason = self.admin_client.post(
@@ -1143,10 +1191,11 @@ class CompletionWorkflowTests(TestCase):
             file=self.file, amount_cents=to_cents('1234.56'),
             date_deposited=date(2026, 11, 1),
         )
-        push_file_payout(
-            self.file, actor=self.admin, payout_date=date(2026, 12, 10),
-            confirmed=True,
-        )
+        with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
+            push_file_payout(
+                self.file, actor=self.admin, payout_date=date(2026, 12, 10),
+                confirmed=True,
+            )
         record_non_trust_receipt(
             self.file, amount_cents=to_cents('500'),
             received_on=date(2026, 12, 9), source='buyer_commission', actor=self.admin,

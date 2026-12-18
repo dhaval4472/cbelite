@@ -25,8 +25,8 @@ from transactions.trust_workflow import (
     lock_period, mark_deposit_cleared, outstanding_items, period_is_locked,
     post_trust_deposit, post_trust_payout, receipts_journal,
     record_non_trust_receipt, reverse_deposit_nsf, reverse_payout,
-    set_trust_hold, stale_balances, trust_profile_for, unlock_period,
-    year_end_package,
+    save_reconciliation_record, set_trust_hold, stale_balances,
+    trust_profile_for, unlock_period, year_end_package,
 )
 
 
@@ -348,11 +348,14 @@ class TrustAcceptanceTests(TestCase):
         month_end = month_end.replace(
             day=monthrange(self.base.year, self.base.month)[1],
         )
-        QuickBooksReconciliation.objects.create(
+        save_reconciliation_record(
             month_end=month_end,
             trust_account_balance_cents=0,
-            trial_balance_cents=0,
-            uploaded_by=self.admin,
+            upload=SimpleUploadedFile(
+                'period-lock-evidence.pdf', b'%PDF-1.4 evidence',
+                content_type='application/pdf',
+            ),
+            actor=self.admin,
         )
         lock_period(self.base, actor=self.admin)
         self.assertTrue(period_is_locked(self.base))
@@ -497,7 +500,11 @@ class TrustReportTests(TestCase):
         reconciled = admin_client.post('/reports/trust-compliance/reconciliation/', {
             'month_end': '2026-06',
             'trust_account_balance': '11000.00', 'trial_balance': '0.00',
-            'notes': 'June balance review', 'uploaded_file': '',
+            'notes': 'June balance review',
+            'uploaded_file': SimpleUploadedFile(
+                'june-recon.pdf', b'%PDF-1.4 evidence',
+                content_type='application/pdf',
+            ),
         })
         self.assertRedirects(reconciled, '/reports/trust-compliance/')
         response = admin_client.post('/reports/trust-compliance/period-lock/', {

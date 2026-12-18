@@ -7,17 +7,20 @@ issues cheques or communicates with a bank/QuickBooks.
 """
 from calendar import monthrange
 from datetime import date, timedelta
+import hashlib
+import json
 
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from core.money import format_cad_cents, from_cents
 from core.models import AuditLog, BusinessConfig
 from transactions.models import (
-    BusinessHoliday, NonTrustReceipt, QuickBooksReconciliation,
-    TrustBalancePayment, TrustDeposit, TrustFileProfile, TrustMigrationReview,
-    TrustPeriodLock, TrustPayout, TrustReceiptCounter,
+    BusinessHoliday, BusinessHolidayCalendarReview, NonTrustReceipt,
+    QuickBooksReconciliation, QuickBooksReconciliationHistory,
+    TrustBalancePayment, TrustDeposit, TrustFileProfile,
+    TrustMigrationReview, TrustPeriodLock, TrustPayout, TrustReceiptCounter,
 )
 from transactions.services import (
     balance_type, outside_brokerage_required_cents, trust_current_balance_cents,
@@ -84,6 +87,222 @@ def actual_portal_trust_balance_cents(as_of_date):
     return trust_ledger_trial_balance(as_of=as_of_date)['all_total_cents']
 
 
+def ledger_fingerprint(as_of_date):
+    """Deterministic revision fingerprint of the authoritative trust ledger.
+
+    Includes every posted trust entry dated on or before ``as_of_date`` (and
+    legacy accepted trust records still used by the trial balance). It is not
+    based only on the net total or row count: offsetting entries, reversals,
+    NSF adjustments and clearance-date changes alter the fingerprint. Entries
+    dated after ``as_of_date`` are excluded, as are non-financial profile
+    changes and non-trust receipts.
+    """
+    if as_of_date is None:
+        return ''
+    from transactions.models import TransactionFile
+
+    def iso(value):
+        return value.isoformat() if value is not None else ''
+
+    deposit_rows = []
+    for row in TrustDeposit.objects.exclude(
+        file__status='void',
+    ).filter(
+        date_deposited__isnull=False,
+        date_deposited__lte=as_of_date,
+    ).exclude(amount_cents__isnull=True).exclude(amount_cents=0).order_by('pk').values_list(
+        'pk', 'file_id', 'amount_cents', 'date_received', 'date_deposited',
+        'date_cleared', 'cheque_date', 'payer', 'method', 'reference',
+        'receipt_no', 'migrated', 'reverses_payout_id', 'notes',
+    ):
+        deposit_rows.append([
+            row[0], row[1], row[2], iso(row[3]), iso(row[4]), iso(row[5]),
+            iso(row[6]), row[7] or '', row[8] or '', row[9] or '',
+            row[10], bool(row[11]), row[12], row[13] or '',
+        ])
+    balance_rows = []
+    for row in TrustBalancePayment.objects.exclude(
+        file__status='void',
+    ).filter(
+        date_deposited__isnull=False,
+        date_deposited__lte=as_of_date,
+    ).exclude(amount_cents__isnull=True).exclude(amount_cents=0).order_by('pk').values_list(
+        'pk', 'file_id', 'amount_cents', 'received_from', 'date_received',
+        'date_deposited', 'date_cleared', 'cheque_date', 'payer', 'method',
+        'reference', 'receipt_no', 'migrated', 'reverses_payout_id', 'notes',
+    ):
+        balance_rows.append([
+            row[0], row[1], row[2], row[3] or '', iso(row[4]), iso(row[5]),
+            iso(row[6]), iso(row[7]), row[8] or '', row[9] or '',
+            row[10] or '', row[11], bool(row[12]), row[13], row[14] or '',
+        ])
+    payout_rows = []
+    for row in TrustPayout.objects.exclude(
+        file__status='void',
+    ).filter(
+        date_paid__isnull=False,
+        date_paid__lte=as_of_date,
+    ).exclude(amount_cents__isnull=True).exclude(amount_cents=0).order_by('pk').values_list(
+        'pk', 'file_id', 'payment_type', 'side', 'amount_cents', 'paid_to',
+        'date_paid', 'cheque_date', 'date_cleared', 'reference', 'method',
+        'notes', 'migrated', 'reverses_deposit_id',
+        'reverses_balance_payment_id', 'refund_of_deposit_id',
+    ):
+        payout_rows.append([
+            row[0], row[1], row[2] or '', row[3] or '', row[4],
+            row[5] or '', iso(row[6]), iso(row[7]), iso(row[8]),
+            row[9] or '', row[10] or '', row[11] or '', bool(row[12]),
+            row[13], row[14], row[15],
+        ])
+    # Legacy accepted trust fields remain part of the trial balance when a file
+    # has no deposit rows. Include them so changes are detected there too.
+    legacy_rows = []
+    for row in TransactionFile.objects.exclude(
+        status='void',
+    ).filter(
+        trust_deposits__isnull=True,
+        trust_balance_cents__gt=0,
+        date_cheque_deposited__isnull=False,
+        date_cheque_deposited__lte=as_of_date,
+    ).order_by('pk').values_list(
+        'pk', 'trust_balance_cents', 'date_cheque_received',
+        'date_cheque_deposited',
+    ):
+        legacy_rows.append([
+            row[0], row[1], iso(row[2]), iso(row[3]),
+        ])
+    payload = {
+        'as_of': as_of_date.isoformat(),
+        'deposits': deposit_rows,
+        'balance_payments': balance_rows,
+        'payouts': payout_rows,
+        'legacy': legacy_rows,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
+
+
+def holiday_calendar_revision():
+    """Deterministic revision of confirmed business holiday dates."""
+    rows = []
+    for holiday in BusinessHoliday.objects.filter(confirmed=True).order_by('date', 'pk'):
+        rows.append([
+            holiday.date.isoformat(),
+            holiday.observed_date.isoformat() if holiday.observed_date else '',
+            holiday.name or '',
+        ])
+    raw = json.dumps(rows, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
+
+
+def deadline_context(source_date):
+    """Deadline plus the holiday-calendar context used when it was calculated."""
+    return {
+        'deadline': deposit_deadline(source_date),
+        'source_date': source_date,
+        'holiday_revision': holiday_calendar_revision(),
+        'calculated_at': timezone.now(),
+    }
+
+
+def entry_deadline_info(entry):
+    """Return preserved deadline metadata, or an explicitly marked inferred one."""
+    corrected = getattr(entry, 'deadline_corrected_date', None)
+    recorded = getattr(entry, 'deadline_date', None)
+    if corrected is not None:
+        return {
+            'deadline': corrected,
+            'original_deadline': recorded,
+            'basis': 'Corrected',
+            'source_date': getattr(entry, 'deadline_source_date', None)
+            or getattr(entry, 'date_received', None),
+            'holiday_revision': getattr(entry, 'deadline_holiday_revision', ''),
+        }
+    if recorded is not None:
+        return {
+            'deadline': recorded,
+            'original_deadline': recorded,
+            'basis': 'Recorded',
+            'source_date': getattr(entry, 'deadline_source_date', None)
+            or getattr(entry, 'date_received', None),
+            'holiday_revision': getattr(entry, 'deadline_holiday_revision', ''),
+        }
+    source = getattr(entry, 'date_received', None)
+    return {
+        'deadline': deposit_deadline(source),
+        'original_deadline': None,
+        'basis': 'Inferred (legacy)',
+        'source_date': source,
+        'holiday_revision': '',
+    }
+
+
+def correct_deadline(target, *, corrected_date, reason, actor=None):
+    """Record an authorized, audited historical deadline correction.
+
+    The original calculated deadline is never overwritten; the corrected date
+    is stored separately and shown beside it.
+    """
+    _require_admin_actor(actor)
+    reason = (reason or '').strip()
+    if not reason:
+        raise ValueError('Enter a reason for correcting the historical deadline.')
+    if corrected_date is None:
+        raise ValueError('Enter the corrected deadline date.')
+    now = timezone.now()
+    is_profile = isinstance(target, TrustFileProfile)
+    if is_profile:
+        original = target.listing_transfer_deadline
+        target.listing_transfer_deadline_corrected_date = corrected_date
+        target.listing_transfer_deadline_correction_reason = reason
+        target.listing_transfer_deadline_corrected_by = actor
+        target.listing_transfer_deadline_corrected_at = now
+        target.save(update_fields=[
+            'listing_transfer_deadline_corrected_date',
+            'listing_transfer_deadline_correction_reason',
+            'listing_transfer_deadline_corrected_by',
+            'listing_transfer_deadline_corrected_at',
+        ])
+        audit_object_type = 'TrustFileProfile'
+        summary = (
+            f'Listing transfer deadline corrected: original '
+            f'{original or "not recorded"}, corrected {corrected_date}. '
+            f'Reason: {reason}'
+        )
+    else:
+        original = getattr(target, 'deadline_date', None)
+        target.deadline_corrected_date = corrected_date
+        target.deadline_correction_reason = reason
+        target.deadline_corrected_by = actor
+        target.deadline_corrected_at = now
+        target.save(update_fields=[
+            'deadline_corrected_date', 'deadline_correction_reason',
+            'deadline_corrected_by', 'deadline_corrected_at',
+        ])
+        audit_object_type = type(target).__name__
+        summary = (
+            f'Deadline corrected for entry #{target.pk}: original '
+            f'{original or "not recorded (inferred)"}, corrected {corrected_date}. '
+            f'Reason: {reason}'
+        )
+    AuditLog.record(
+        actor, 'Trust deadline corrected', audit_object_type, target.pk, summary,
+    )
+    return target
+
+
+def reconciliation_configuration_warnings():
+    config = BusinessConfig.get_singleton()
+    if config.trust_reconciliation_evidence_required:
+        return []
+    return [
+        'Configuration warning: monthly reconciliation supporting-document '
+        'enforcement is marked disabled, but the approved workflow requires '
+        'evidence. Reconciliation completion and period locking still require '
+        'an attached supporting document.'
+    ]
+
+
 def _later_period_block_reason(value):
     """Block backdated postings that would alter a later locked/reconciled period."""
     if value is None:
@@ -107,10 +326,11 @@ def _later_period_block_reason(value):
             or recon.requires_review
         ):
             continue
-        if recon.trial_balance_cents != recon.trust_account_balance_cents:
-            continue
         actual = actual_portal_trust_balance_cents(recon.month_end)
-        if actual == recon.trial_balance_cents:
+        current_fingerprint = ledger_fingerprint(recon.month_end)
+        status = recon.status_for(actual, current_fingerprint)
+        if status in {'Reconciled', 'Supporting Document Required'} and \
+                actual == recon.trust_account_balance_cents:
             return (
                 f'This posting would change the reconciled accounting period '
                 f'ending {recon.month_end:%B %d, %Y}. Complete a renewed '
@@ -645,7 +865,7 @@ def period_is_locked(value):
 
 
 def lock_period(month_end_value, actor=None):
-    """Lock an ended accounting month after a balanced reconciliation review."""
+    """Lock an ended accounting month after a balanced, current reconciliation."""
     _require_admin_actor(actor)
     month_end_value = _month_end(month_end_value)
     today = timezone.localdate()
@@ -657,9 +877,16 @@ def lock_period(month_end_value, actor=None):
         ).first()
         if existing is not None:
             return existing
-        recon = QuickBooksReconciliation.objects.filter(
+        recon = QuickBooksReconciliation.objects.select_for_update().filter(
             month_end=month_end_value,
         ).first()
+        if recon is not None:
+            # Acquire the write transaction before calculating the final ledger
+            # revision so a concurrent posting cannot slip in between the
+            # reconciliation validation and the lock insert.
+            QuickBooksReconciliation.objects.filter(pk=recon.pk).update(
+                requires_review=recon.requires_review,
+            )
         if recon is None:
             raise ValueError(
                 'Complete the QuickBooks reconciliation before locking this accounting period.'
@@ -668,11 +895,33 @@ def lock_period(month_end_value, actor=None):
             raise ValueError(
                 'Complete the QuickBooks reconciliation before locking this accounting period.'
             )
-        actual_portal = actual_portal_trust_balance_cents(month_end_value)
-        if recon.requires_review or recon.trial_balance_cents != actual_portal:
+        if recon.requires_review:
             raise ValueError(
-                'The financial position changed after the reconciliation was reviewed. '
-                'Complete a renewed QuickBooks reconciliation before locking this period.'
+                'Financial activity or an unlock changed this accounting period since '
+                'the previous reconciliation review. Complete a renewed QuickBooks '
+                'reconciliation before locking this period.'
+            )
+        if (
+            not recon.ledger_fingerprint
+            or not recon.reviewed_by_id
+            or not recon.reviewed_at
+            or getattr(recon.reviewed_by, 'role', None) != 'admin'
+        ):
+            raise ValueError(
+                'This reconciliation lacks the required authorized reviewer or ledger '
+                'revision metadata. Complete a renewed QuickBooks reconciliation before '
+                'locking this period.'
+            )
+        actual_portal = actual_portal_trust_balance_cents(month_end_value)
+        current_fingerprint = ledger_fingerprint(month_end_value)
+        if (
+            recon.ledger_fingerprint != current_fingerprint
+            or recon.trial_balance_cents != actual_portal
+        ):
+            raise ValueError(
+                'Financial activity has changed since the previous reconciliation '
+                'review (the ledger revision no longer matches). Complete a renewed '
+                'QuickBooks reconciliation before locking this period.'
             )
         difference = actual_portal - recon.trust_account_balance_cents
         if difference != 0:
@@ -680,8 +929,7 @@ def lock_period(month_end_value, actor=None):
                 'This month cannot be locked because a reconciliation difference of '
                 f'{_plain_money(abs(difference))} remains.'
             )
-        config = BusinessConfig.get_singleton()
-        if config.trust_reconciliation_evidence_required and not recon.uploaded_file:
+        if not recon.uploaded_file:
             raise ValueError(
                 'Upload the required reconciliation supporting document before '
                 'locking this accounting period.'
@@ -695,7 +943,8 @@ def lock_period(month_end_value, actor=None):
             actor, 'Trust period locked', 'TrustPeriodLock', lock.pk,
             f'Trust period {month_end_value:%B %Y} locked after reconciliation: '
             f'portal {actual_portal} cents, QuickBooks '
-            f'{recon.trust_account_balance_cents} cents, difference 0.',
+            f'{recon.trust_account_balance_cents} cents, difference 0, '
+            f'ledger revision {current_fingerprint}.',
         )
         return lock
 
@@ -730,15 +979,100 @@ def unlock_period(month_end_value, actor=None, reason=''):
         return lock
 
 
+def save_reconciliation_record(*, month_end, trust_account_balance_cents,
+                              notes='', upload=None, actor=None):
+    """Create or replace a monthly reconciliation with lock protection.
+
+    Replacing a reconciliation preserves the previous values, evidence and
+    reviewer metadata in history. A locked month's reconciliation cannot be
+    changed through this service (or through the model guard) until the month
+    is unlocked with a reason. The reviewed ledger fingerprint and actual portal
+    balance snapshot are always recalculated on the backend.
+    """
+    _require_admin_actor(actor)
+    if month_end is None:
+        raise ValueError('Choose a valid accounting month for the reconciliation.')
+    month_end = _month_end(month_end)
+    with transaction.atomic():
+        # Re-check inside the write transaction so a concurrent lock cannot be
+        # bypassed between validation and replacement.
+        if period_is_locked(month_end):
+            raise ValueError(
+                f'{month_end:%B %Y} is locked. Unlock it with a reason before '
+                'changing its reconciliation.'
+            )
+        actual_portal = actual_portal_trust_balance_cents(month_end)
+        current_fingerprint = ledger_fingerprint(month_end)
+        existing = QuickBooksReconciliation.objects.select_for_update().filter(
+            month_end=month_end,
+        ).first()
+        if period_is_locked(month_end):
+            raise ValueError(
+                f'{month_end:%B %Y} is locked. Unlock it with a reason before '
+                'changing its reconciliation.'
+            )
+        previous_summary = ''
+        if existing is not None:
+            previous_summary = (
+                f' Previous: QuickBooks {existing.trust_account_balance_cents} cents, '
+                f'portal snapshot {existing.trial_balance_cents} cents, ledger '
+                f'revision {existing.ledger_fingerprint or "none"}, evidence '
+                f'{existing.uploaded_file.name.rsplit("/", 1)[-1] if existing.uploaded_file else "none"}.'
+            )
+            QuickBooksReconciliationHistory.objects.create(
+                month_end=existing.month_end,
+                trust_account_balance_cents=existing.trust_account_balance_cents,
+                trial_balance_cents=existing.trial_balance_cents,
+                uploaded_file=existing.uploaded_file.name if existing.uploaded_file else '',
+                notes=existing.notes,
+                ledger_fingerprint=existing.ledger_fingerprint,
+                reviewed_by=existing.reviewed_by,
+                reviewed_at=existing.reviewed_at,
+                uploaded_by=existing.uploaded_by,
+                replaced_by=actor,
+                original_record_id=existing.pk,
+            )
+        now = timezone.now()
+        record, created = QuickBooksReconciliation.objects.update_or_create(
+            month_end=month_end,
+            defaults={
+                'trust_account_balance_cents': trust_account_balance_cents,
+                'trial_balance_cents': actual_portal,
+                # Old evidence is preserved in history and never silently
+                # reused as proof for a renewed reconciliation.
+                'uploaded_file': upload if upload is not None else '',
+                'notes': (notes or '').strip(),
+                'ledger_fingerprint': current_fingerprint,
+                'requires_review': False,
+                'reviewed_at': now,
+                'reviewed_by': actor,
+                'uploaded_by': actor,
+            },
+        )
+        difference = record.difference_for_portal(actual_portal)
+        status = record.status_for(actual_portal, current_fingerprint)
+        AuditLog.record(
+            actor,
+            'QuickBooks reconciliation uploaded' if created else 'QuickBooks reconciliation replaced',
+            'QuickBooksReconciliation', record.pk,
+            f'{month_end:%B %Y} reconciliation saved; actual portal {actual_portal} cents, '
+            f'QuickBooks {trust_account_balance_cents} cents, difference {difference} cents, '
+            f'ledger revision {current_fingerprint}, status {status}.{previous_summary}',
+        )
+        return record
+
+
 def holiday_configuration_warnings(today=None):
     """Visible warnings when the maintained holiday calendar is incomplete."""
     today = today or timezone.localdate()
     confirmed = list(BusinessHoliday.objects.filter(confirmed=True))
-    years = set()
-    for holiday in confirmed:
-        years.add(holiday.date.year)
-        if holiday.observed_date:
-            years.add(holiday.observed_date.year)
+    confirmed_years = {holiday.date.year for holiday in confirmed}
+    confirmed_years.update(
+        holiday.observed_date.year for holiday in confirmed if holiday.observed_date
+    )
+    reviewed_years = set(
+        BusinessHolidayCalendarReview.objects.values_list('year', flat=True)
+    )
     warnings = []
     if not confirmed:
         warnings.append(
@@ -747,14 +1081,28 @@ def holiday_configuration_warnings(today=None):
             'are calculated correctly.'
         )
     for year in (today.year, today.year + 1):
-        if year not in years:
+        unconfirmed_count = BusinessHoliday.objects.filter(
+            confirmed=False,
+        ).filter(Q(date__year=year) | Q(observed_date__year=year)).count()
+        if year not in confirmed_years:
             warnings.append(
                 f'Business holiday calendar is not configured for {year}. Please '
                 'review the holiday dates to ensure deposit and transfer deadlines '
                 'are calculated correctly.'
             )
+        if unconfirmed_count:
+            warnings.append(
+                f'Business holiday calendar for {year} contains {unconfirmed_count} '
+                'unconfirmed candidate date(s). Review and confirm them before '
+                'they affect financial deadlines.'
+            )
+        if year in confirmed_years and year not in reviewed_years:
+            warnings.append(
+                f'Business holiday calendar for {year} has not been reviewed and '
+                'confirmed complete by an administrator. A single holiday does not '
+                'establish that the year is complete.'
+            )
     return warnings
-
 
 def deposit_deadline(received_date):
     """Next business day after receipt/acceptance.
@@ -869,7 +1217,7 @@ def buyer_deposit_transfer_figures(transaction_file, as_of=None):
 
 
 def is_late_deposit(entry):
-    deadline = deposit_deadline(entry.date_received)
+    deadline = entry_deadline_info(entry)['deadline']
     if deadline is None or entry.date_deposited is None:
         return False
     return entry.date_deposited > deadline
@@ -1029,6 +1377,21 @@ def post_trust_deposit(transaction_file, *, amount_cents, date_received,
         TrustFileProfile.objects.filter(file=transaction_file).update(
             updated_at=timezone.now(),
         )
+        if date_deposited is not None:
+            _check_posting_period(date_deposited)
+            validate_trust_credit_fields(
+                transaction_file,
+                amount_cents=amount_cents,
+                date_received=date_received,
+                date_deposited=date_deposited,
+                date_cleared=date_cleared,
+                cheque_date=cheque_date,
+                payer=payer,
+                method=method,
+                reference=reference,
+                notes=notes,
+                migrated=migrated,
+            )
         if receipt_no is None:
             receipt_no = allocate_receipt_number()
         entry = TrustDeposit.objects.create(
@@ -1498,7 +1861,9 @@ def receipts_journal(date_from=None, date_to=None):
             'reference': entry.reference,
             'amount_cents': entry.amount_cents,
             'late': is_late_deposit(entry),
-            'deadline': deposit_deadline(entry.date_received),
+            'deadline': entry_deadline_info(entry)['deadline'],
+            'deadline_basis': entry_deadline_info(entry)['basis'],
+            'original_deadline': entry_deadline_info(entry)['original_deadline'],
             'migrated': entry.migrated,
             'kind': 'deposit',
             'is_reversal': bool(entry.reverses_payout_id),
@@ -1523,8 +1888,10 @@ def receipts_journal(date_from=None, date_to=None):
             'method': entry.get_method_display(),
             'reference': entry.reference,
             'amount_cents': entry.amount_cents,
-            'late': is_late_deposit_values(entry.date_received, entry.date_deposited),
-            'deadline': deposit_deadline(entry.date_received),
+            'late': is_late_deposit(entry),
+            'deadline': entry_deadline_info(entry)['deadline'],
+            'deadline_basis': entry_deadline_info(entry)['basis'],
+            'original_deadline': entry_deadline_info(entry)['original_deadline'],
             'migrated': entry.migrated,
             'kind': 'balance',
             'is_reversal': bool(entry.reverses_payout_id),
@@ -1681,7 +2048,8 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
     for entry in sources:
         if not _date_in_range(entry.date_deposited, date_from, date_to):
             continue
-        deadline = deposit_deadline(entry.date_received)
+        deadline_info = entry_deadline_info(entry)
+        deadline = deadline_info['deadline']
         if deadline and entry.date_deposited > deadline:
             rows.append({
                 'file': entry.file,
@@ -1689,6 +2057,8 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
                 'address': entry.file.address,
                 'date_received': entry.date_received,
                 'deadline': deadline,
+                'deadline_basis': deadline_info['basis'],
+                'original_deadline': deadline_info['original_deadline'],
                 'date_deposited': entry.date_deposited,
                 'days_late': (entry.date_deposited - deadline).days,
                 'note': entry.notes,
@@ -1704,7 +2074,8 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
     for entry in TrustDeposit.objects.select_related('file').filter(
         date_received__isnull=False, date_deposited__isnull=True,
     ).order_by('date_received', 'pk'):
-        deadline = deposit_deadline(entry.date_received)
+        deadline_info = entry_deadline_info(entry)
+        deadline = deadline_info['deadline']
         if deadline and deadline < as_of and (not date_from or deadline >= date_from) \
                 and (not date_to or deadline <= date_to):
             pending_overdue.append({
@@ -1713,6 +2084,8 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
                 'address': entry.file.address,
                 'date_received': entry.date_received,
                 'deadline': deadline,
+                'deadline_basis': deadline_info['basis'],
+                'original_deadline': deadline_info['original_deadline'],
                 'date_deposited': None,
                 'days_late': (as_of - deadline).days,
                 'note': entry.notes,
@@ -1979,12 +2352,14 @@ def record_migration_review(*, cutover_date, portal_trust_balance_cents=None,
     if cutover_date is None:
         raise ValueError('Enter the historical migration cut-over date.')
     actual_portal = actual_portal_trust_balance_cents(cutover_date)
+    current_fingerprint = ledger_fingerprint(cutover_date)
     review = TrustMigrationReview.objects.create(
         cutover_date=cutover_date,
         portal_trust_balance_cents=actual_portal,
         quickbooks_trust_balance_cents=quickbooks_trust_balance_cents,
         unresolved_issues=(unresolved_issues or '').strip(),
         notes=(notes or '').strip(),
+        ledger_fingerprint=current_fingerprint,
         created_by=actor,
     )
     if approve:
@@ -2016,6 +2391,7 @@ def record_migration_review(*, cutover_date, portal_trust_balance_cents=None,
         actor, 'Trust historical migration reviewed', 'TrustMigrationReview', review.pk,
         f'Cut-over {cutover_date}: actual portal {review.portal_trust_balance_cents} cents, '
         f'QuickBooks {review.quickbooks_trust_balance_cents} cents, '
-        f'difference {review.difference_cents} cents; {review.approved_status}.',
+        f'difference {review.difference_cents} cents, ledger revision '
+        f'{current_fingerprint}; {review.approved_status}.',
     )
     return review

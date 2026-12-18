@@ -356,6 +356,137 @@ def _breakdown_for_amounts(agent, gross_before_cents, gst_cents, waived=False):
     return office_split, max(0, total_cents - office_split), cap_status
 
 
+def payout_collection_prerequisites(transaction_file, expected_cents=None):
+    """Collection/transfer prerequisites before an agent payout Push.
+
+    Agent money always comes from brokerage chequing, never directly from trust.
+    The applicable commission must first be collected into the brokerage's
+    chequing/trust workflow. Returns blockers and the earliest date on which an
+    agent payout may be recorded.
+    """
+    from billing.services import billing_sides_summary, billing_totals_summary
+    from transactions.models import NonTrustReceipt, TrustPayout
+    from transactions.services import (
+        WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
+        WORKFLOW_BUYER_SHAY_RESTRICTED, WORKFLOW_DUAL_RESALE,
+        WORKFLOW_SELLER_RESALE, WORKFLOW_SHAY_DUAL, WORKFLOW_SHAY_SELLER,
+        commission_payout_summary, transaction_workflow,
+    )
+
+    workflow = transaction_workflow(transaction_file)
+    if expected_cents is None:
+        totals = billing_totals_summary(transaction_file, billing_sides_summary(transaction_file))
+        expected_cents = totals.get('total_cents') or 0
+    blockers = []
+    required_date = None
+    prerequisite_status = 'Not applicable'
+
+    if workflow == WORKFLOW_BUYER_RESALE:
+        receipts = list(
+            NonTrustReceipt.objects.filter(file=transaction_file).order_by('received_on', 'pk')
+        )
+        received_cents = sum(
+            receipt.amount_cents for receipt in receipts if receipt.amount_cents > 0
+        )
+        if receipts:
+            required_date = max(receipt.received_on for receipt in receipts)
+        if expected_cents > 0 and not receipts:
+            blockers.append(
+                'Record the buyer-side commission received into brokerage chequing '
+                'before recording the agent payout.'
+            )
+            prerequisite_status = 'Commission collection outstanding'
+        elif expected_cents > 0 and received_cents < expected_cents:
+            blockers.append(
+                'Buyer commission collected into chequing is less than the expected '
+                'commission. Record the remaining office collection before agent payout.'
+            )
+            prerequisite_status = 'Commission collection incomplete'
+        else:
+            prerequisite_status = 'Commission collected into chequing'
+
+    elif workflow in {
+        WORKFLOW_BUYER_NEW_HOME, WORKFLOW_SELLER_RESALE, WORKFLOW_DUAL_RESALE,
+        WORKFLOW_SHAY_SELLER, WORKFLOW_SHAY_DUAL,
+    }:
+        summary = commission_payout_summary(transaction_file)
+        transfers = [
+            payout for payout in TrustPayout.objects.filter(
+                file=transaction_file,
+                payment_type='brokerage_account',
+                date_paid__isnull=False,
+                amount_cents__isnull=False,
+            ).exclude(amount_cents=0).order_by('date_paid', 'pk')
+            if not payout.has_reversal
+        ]
+        if transfers:
+            required_date = max(payout.date_paid for payout in transfers)
+        if not summary['complete']:
+            prerequisite_status = 'Billing calculation incomplete'
+        elif not summary['started']:
+            blockers.append(
+                'Complete the trust commission settlement and transfer the brokerage '
+                'commission to chequing before recording an agent payout.'
+            )
+            prerequisite_status = 'Trust commission settlement not started'
+        elif summary['stale_reason']:
+            blockers.append(
+                'The commission settlement is flagged for review. Recalculate it and '
+                'resolve the changed figures before recording an agent payout.'
+            )
+            prerequisite_status = 'Commission settlement review required'
+        elif summary['outside_remaining_cents'] > 0:
+            blockers.append(
+                'Pay the required outside brokerage share in full before transferring '
+                'the brokerage commission and recording an agent payout.'
+            )
+            prerequisite_status = 'Outside brokerage payment outstanding'
+        elif not transfers:
+            blockers.append(
+                'Record the transfer of the brokerage commission from trust to '
+                'brokerage chequing before recording an agent payout.'
+            )
+            prerequisite_status = 'Brokerage commission transfer required'
+        elif summary['current_cents'] > 0 or summary['workflow'] != 'completed':
+            blockers.append(
+                'Transfer the remaining commission trust balance to brokerage '
+                'chequing before recording an agent payout.'
+            )
+            prerequisite_status = 'Trust-to-chequing transfer incomplete'
+        else:
+            required_transfer_cents = max(
+                0,
+                (summary['expected_cents'] or 0)
+                - (summary['outside_required_cents'] or 0),
+            )
+            transfer_total_cents = sum(
+                abs(payout.amount_cents or 0) for payout in transfers
+            )
+            if required_transfer_cents > 0 and transfer_total_cents < required_transfer_cents:
+                blockers.append(
+                    'The recorded trust-to-chequing commission transfer is less '
+                    'than the required brokerage commission. Record the full '
+                    'transfer before recording an agent payout.'
+                )
+                prerequisite_status = 'Brokerage commission transfer incomplete'
+            else:
+                prerequisite_status = 'Commission transferred to chequing'
+
+    elif workflow == WORKFLOW_BUYER_SHAY_RESTRICTED:
+        blockers.append('Buyer-only Shay Homes files are restricted and do not support agent payout pushes.')
+        prerequisite_status = 'Restricted workflow'
+    else:
+        blockers.append('This transaction workflow does not support an agent payout push.')
+        prerequisite_status = 'Unsupported workflow'
+
+    return {
+        'workflow': workflow,
+        'blockers': blockers,
+        'required_collection_date': required_date,
+        'prerequisite_status': prerequisite_status,
+    }
+
+
 def payout_push_preview(transaction_file):
     """Preview payout breakdown for every represented agent before Push."""
     from billing.services import (
@@ -389,6 +520,10 @@ def payout_push_preview(transaction_file):
         blockers.extend(plan['warnings'])
     if plan['errors']:
         blockers.extend(plan['errors'])
+    collection = payout_collection_prerequisites(
+        transaction_file, expected_cents=totals.get('total_cents') or 0,
+    )
+    blockers.extend(collection['blockers'])
 
     # Build per-agent shares. When a side has explicit allocations for multiple
     # agents, use the proposed allocation shares; otherwise use legacy primary
@@ -535,6 +670,9 @@ def payout_push_preview(transaction_file):
         'can_push': not blockers and bool(rows),
         'existing_payouts': existing_payouts,
         'allocation_plan': plan,
+        'collection_prerequisites': collection,
+        'required_collection_date': collection['required_collection_date'],
+        'prerequisite_status': collection['prerequisite_status'],
     }
 
 
@@ -560,6 +698,12 @@ def push_file_payout(transaction_file, *, actor, payout_date, payment_method='e_
         raise ValueError(' '.join(preview['blockers']))
     if not preview['rows']:
         raise ValueError('There is no agent payout breakdown to record.')
+    required_date = preview.get('required_collection_date')
+    if required_date is not None and payout_date < required_date:
+        raise ValueError(
+            'The agent payout date cannot be earlier than the applicable commission '
+            f'collection or trust-to-chequing transfer date ({required_date.isoformat()}).'
+        )
     key_base = f'payout-push:{transaction_file.pk}:{payout_date.isoformat()}'
     existing = list(AgentPayout.objects.filter(
         file=transaction_file, kind='payout', idempotency_key__startswith=key_base + ':',
@@ -579,6 +723,17 @@ def push_file_payout(transaction_file, *, actor, payout_date, payment_method='e_
             TransactionFile.objects.filter(pk=transaction_file.pk).update(
                 updated_at=timezone.now(),
             )
+            # Re-check prerequisites after acquiring the write transaction.
+            preview = payout_push_preview(transaction_file)
+            if preview['blockers']:
+                raise ValueError(' '.join(preview['blockers']))
+            required_date = preview.get('required_collection_date')
+            if required_date is not None and payout_date < required_date:
+                raise ValueError(
+                    'The agent payout date cannot be earlier than the applicable '
+                    'commission collection or trust-to-chequing transfer date '
+                    f'({required_date.isoformat()}).'
+                )
             for row in preview['rows']:
                 if row.get('has_posted_payout'):
                     raise ValueError(

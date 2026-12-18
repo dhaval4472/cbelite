@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -547,6 +549,19 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
     scan = models.FileField(
         storage=private_document_storage, upload_to='trust/scans/', blank=True,
     )
+    # Historical deadline preservation: the originally calculated deadline and
+    # the holiday-calendar context used at the time the event was recorded.
+    deadline_date = models.DateField(null=True, blank=True)
+    deadline_source_date = models.DateField(null=True, blank=True)
+    deadline_holiday_revision = models.CharField(max_length=64, blank=True)
+    deadline_calculated_at = models.DateTimeField(null=True, blank=True)
+    deadline_corrected_date = models.DateField(null=True, blank=True)
+    deadline_correction_reason = models.TextField(blank=True)
+    deadline_corrected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    deadline_corrected_at = models.DateTimeField(null=True, blank=True)
     migrated = models.BooleanField(default=False)
     reverses_payout = models.OneToOneField(
         'TrustPayout', null=True, blank=True, on_delete=models.PROTECT,
@@ -563,13 +578,28 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
         'file_id', 'amount_cents', 'date_received', 'date_deposited', 'cheque_date',
         'deposited', 'reference', 'is_opening', 'legacy_imported', 'payer', 'method',
         'migrated', 'reverses_payout_id', 'created_by_id', 'receipt_no', 'notes',
+        'deadline_date', 'deadline_source_date', 'deadline_holiday_revision',
     )
 
     class Meta:
         ordering = ['date_received', 'pk']
 
+    def save(self, *args, **kwargs):
+        if self._state.adding and self.date_received and not self.deadline_date:
+            from transactions.trust_workflow import deadline_context
+            context = deadline_context(self.date_received)
+            self.deadline_date = context['deadline']
+            self.deadline_source_date = context['source_date']
+            self.deadline_holiday_revision = context['holiday_revision']
+            self.deadline_calculated_at = context['calculated_at']
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         return f'{self.file.file_number} · trust deposit #{self.pk}'
+
+    @property
+    def deadline_is_inferred(self):
+        return self.deadline_date is None and self.deadline_corrected_date is None
 
     @property
     def is_posted(self):
@@ -640,6 +670,17 @@ class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
     scan = models.FileField(
         storage=private_document_storage, upload_to='trust/scans/', blank=True,
     )
+    deadline_date = models.DateField(null=True, blank=True)
+    deadline_source_date = models.DateField(null=True, blank=True)
+    deadline_holiday_revision = models.CharField(max_length=64, blank=True)
+    deadline_calculated_at = models.DateTimeField(null=True, blank=True)
+    deadline_corrected_date = models.DateField(null=True, blank=True)
+    deadline_correction_reason = models.TextField(blank=True)
+    deadline_corrected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    deadline_corrected_at = models.DateTimeField(null=True, blank=True)
     migrated = models.BooleanField(default=False)
     reverses_payout = models.OneToOneField(
         'TrustPayout', null=True, blank=True, on_delete=models.PROTECT,
@@ -656,13 +697,28 @@ class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
         'file_id', 'amount_cents', 'received_from', 'date_received', 'date_deposited',
         'cheque_date', 'deposited', 'reference', 'payer', 'method', 'migrated',
         'reverses_payout_id', 'created_by_id', 'receipt_no', 'notes',
+        'deadline_date', 'deadline_source_date', 'deadline_holiday_revision',
     )
 
     class Meta:
         ordering = ['date_received', 'pk']
 
+    def save(self, *args, **kwargs):
+        if self._state.adding and self.date_received and not self.deadline_date:
+            from transactions.trust_workflow import deadline_context
+            context = deadline_context(self.date_received)
+            self.deadline_date = context['deadline']
+            self.deadline_source_date = context['source_date']
+            self.deadline_holiday_revision = context['holiday_revision']
+            self.deadline_calculated_at = context['calculated_at']
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         return f'{self.file.file_number} · balance payment #{self.pk}'
+
+    @property
+    def deadline_is_inferred(self):
+        return self.deadline_date is None and self.deadline_corrected_date is None
 
     @property
     def is_posted(self):
@@ -1215,14 +1271,70 @@ class TrustFileProfile(models.Model):
     collapse_document = models.FileField(
         storage=private_document_storage, upload_to='trust/collapse/', blank=True,
     )
+    listing_transfer_deadline = models.DateField(null=True, blank=True)
+    listing_transfer_deadline_source_date = models.DateField(null=True, blank=True)
+    listing_transfer_deadline_holiday_revision = models.CharField(max_length=64, blank=True)
+    listing_transfer_deadline_calculated_at = models.DateTimeField(null=True, blank=True)
+    listing_transfer_deadline_corrected_date = models.DateField(null=True, blank=True)
+    listing_transfer_deadline_correction_reason = models.TextField(blank=True)
+    listing_transfer_deadline_corrected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    listing_transfer_deadline_corrected_at = models.DateTimeField(null=True, blank=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
     )
     updated_at = models.DateTimeField(auto_now=True)
 
+    def save(self, *args, **kwargs):
+        previous = None
+        if self.pk:
+            previous = type(self).objects.filter(pk=self.pk).values(
+                'acceptance_date',
+            ).first()
+        acceptance_changed = (
+            self._state.adding
+            or previous is None
+            or previous['acceptance_date'] != self.acceptance_date
+        )
+        deadline_fields = [
+            'listing_transfer_deadline',
+            'listing_transfer_deadline_source_date',
+            'listing_transfer_deadline_holiday_revision',
+            'listing_transfer_deadline_calculated_at',
+        ]
+        if self.acceptance_date and acceptance_changed \
+                and not self.listing_transfer_deadline_corrected_date:
+            from transactions.trust_workflow import deadline_context
+            context = deadline_context(self.acceptance_date)
+            self.listing_transfer_deadline = context['deadline']
+            self.listing_transfer_deadline_source_date = context['source_date']
+            self.listing_transfer_deadline_holiday_revision = context['holiday_revision']
+            self.listing_transfer_deadline_calculated_at = context['calculated_at']
+            update_fields = kwargs.get('update_fields')
+            if update_fields is not None:
+                kwargs['update_fields'] = list(set(update_fields) | set(deadline_fields))
+        elif not self.acceptance_date and not self.listing_transfer_deadline_corrected_date:
+            self.listing_transfer_deadline = None
+            self.listing_transfer_deadline_source_date = None
+            self.listing_transfer_deadline_holiday_revision = ''
+            self.listing_transfer_deadline_calculated_at = None
+            update_fields = kwargs.get('update_fields')
+            if update_fields is not None:
+                kwargs['update_fields'] = list(set(update_fields) | set(deadline_fields))
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         return f'{self.file.file_number} trust profile'
+
+    @property
+    def listing_transfer_deadline_is_inferred(self):
+        return (
+            self.listing_transfer_deadline is None
+            and self.listing_transfer_deadline_corrected_date is None
+        )
 
 
 class BusinessHoliday(models.Model):
@@ -1244,6 +1356,25 @@ class BusinessHoliday(models.Model):
 
     def __str__(self):
         return f'{self.date} {self.name}'.strip()
+
+
+class BusinessHolidayCalendarReview(models.Model):
+    """Administrator acknowledgement that a calendar year was reviewed."""
+
+    year = models.PositiveIntegerField(unique=True)
+    reviewed_at = models.DateTimeField(default=timezone.now)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    notes = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-year']
+
+    def __str__(self):
+        return f'Holiday calendar {self.year} reviewed'
 
 
 class TrustReceiptCounter(models.Model):
@@ -1268,6 +1399,7 @@ class TrustMigrationReview(models.Model):
     quickbooks_trust_balance_cents = models.BigIntegerField(null=True, blank=True)
     unresolved_issues = models.TextField(blank=True)
     notes = models.TextField(blank=True)
+    ledger_fingerprint = models.CharField(max_length=64, blank=True)
     approved = models.BooleanField(default=False)
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -1290,10 +1422,40 @@ class TrustMigrationReview(models.Model):
             return None
         return self.portal_trust_balance_cents - self.quickbooks_trust_balance_cents
 
+    def current_portal_balance_cents(self):
+        from transactions.trust_workflow import actual_portal_trust_balance_cents
+        return actual_portal_trust_balance_cents(self.cutover_date)
+
+    def current_ledger_fingerprint(self):
+        from transactions.trust_workflow import ledger_fingerprint
+        return ledger_fingerprint(self.cutover_date)
+
+    def current_difference_cents(self):
+        if self.quickbooks_trust_balance_cents is None:
+            return None
+        return (
+            self.current_portal_balance_cents()
+            - self.quickbooks_trust_balance_cents
+        )
+
+    def approval_is_current(self):
+        if not self.approved:
+            return False
+        if not self.ledger_fingerprint:
+            return False
+        return (
+            self.current_ledger_fingerprint() == self.ledger_fingerprint
+            and self.current_portal_balance_cents() == self.portal_trust_balance_cents
+        )
+
     @property
     def approved_status(self):
         if self.approved:
-            return 'Approved'
+            if not self.ledger_fingerprint:
+                return 'Review Required — ledger snapshot missing'
+            if self.approval_is_current():
+                return 'Approved'
+            return 'Review Required — financial ledger changed since approval'
         if self.quickbooks_trust_balance_cents is None:
             return 'Not approved — QuickBooks balance required'
         if self.unresolved_issues.strip():
@@ -1348,6 +1510,7 @@ class QuickBooksReconciliation(models.Model):
         storage=private_document_storage, upload_to='trust/reconciliations/', blank=True,
     )
     notes = models.TextField(blank=True)
+    ledger_fingerprint = models.CharField(max_length=64, blank=True)
     requires_review = models.BooleanField(default=False)
     reviewed_at = models.DateTimeField(null=True, blank=True)
     reviewed_by = models.ForeignKey(
@@ -1363,6 +1526,37 @@ class QuickBooksReconciliation(models.Model):
     class Meta:
         ordering = ['-month_end']
 
+    def save(self, *args, **kwargs):
+        from calendar import monthrange
+        check_dates = set()
+        if self.month_end:
+            check_dates.add(date(
+                self.month_end.year, self.month_end.month,
+                monthrange(self.month_end.year, self.month_end.month)[1],
+            ))
+        if self.pk:
+            previous = type(self).objects.filter(pk=self.pk).only('month_end').first()
+            if previous is not None:
+                check_dates.add(date(
+                    previous.month_end.year, previous.month_end.month,
+                    monthrange(previous.month_end.year, previous.month_end.month)[1],
+                ))
+        for month_end in check_dates:
+            if TrustPeriodLock.objects.filter(
+                month_end=month_end, unlocked_at__isnull=True,
+            ).exists():
+                raise ValidationError(
+                    'This accounting month is locked. Unlock it with a reason '
+                    'before changing its reconciliation.'
+                )
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(
+            'Reconciliation records and history are preserved. Save a renewed '
+            'reconciliation after unlocking the month instead of deleting.'
+        )
+
     @property
     def difference_cents(self):
         if self.trust_account_balance_cents is None or self.trial_balance_cents is None:
@@ -1374,21 +1568,40 @@ class QuickBooksReconciliation(models.Model):
             return None
         return actual_portal_cents - self.trust_account_balance_cents
 
-    def status_for(self, actual_portal_cents):
+    def current_ledger_fingerprint(self):
+        from transactions.trust_workflow import ledger_fingerprint
+        return ledger_fingerprint(self.month_end)
+
+    def status_for(self, actual_portal_cents, current_fingerprint=None):
         if self.trust_account_balance_cents is None:
             return 'Incomplete'
-        if self.requires_review or self.trial_balance_cents != actual_portal_cents:
+        if self.requires_review:
             return 'Review Required'
-        if actual_portal_cents == self.trust_account_balance_cents:
-            return 'Reconciled'
-        return 'Discrepancy'
+        # Legacy records without authorized reviewer/revision metadata were
+        # never verified under the ledger-revision workflow and require review.
+        if not self.ledger_fingerprint or not self.reviewed_by_id or not self.reviewed_at:
+            return 'Review Required'
+        if getattr(self.reviewed_by, 'role', None) != 'admin':
+            return 'Review Required'
+        if current_fingerprint is None:
+            current_fingerprint = self.current_ledger_fingerprint()
+        if self.ledger_fingerprint != current_fingerprint:
+            return 'Review Required'
+        if self.trial_balance_cents != actual_portal_cents:
+            return 'Review Required'
+        if actual_portal_cents != self.trust_account_balance_cents:
+            return 'Discrepancy'
+        if not self.uploaded_file:
+            return 'Supporting Document Required'
+        return 'Reconciled'
 
-    def status_label_for(self, actual_portal_cents):
-        status = self.status_for(actual_portal_cents)
+    def status_label_for(self, actual_portal_cents, current_fingerprint=None):
+        status = self.status_for(actual_portal_cents, current_fingerprint)
         return {
             'Reconciled': 'Reconciled',
             'Discrepancy': 'Discrepancy — not reconciled',
             'Incomplete': 'Incomplete',
+            'Supporting Document Required': 'Supporting Document Required',
             'Review Required': 'Review Required',
         }.get(status, status)
 
@@ -1404,6 +1617,12 @@ class QuickBooksReconciliationHistory(models.Model):
         blank=True,
     )
     notes = models.TextField(blank=True)
+    ledger_fingerprint = models.CharField(max_length=64, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',

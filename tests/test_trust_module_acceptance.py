@@ -584,18 +584,34 @@ class TrustAcceptanceFormsTests(TestCase):
         add_billing_side(file, 'seller', '14285.71')
         self.post_deposit(file, '15000', cleared=self.base)
         sync_file_assignments(file, actor=self.admin)
-        before = trust_current_balance_cents(file)
+        # The commission must first transfer from trust to chequing.
+        with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
+            push_file_payout(
+                file, actor=self.admin, payout_date=self.today - timedelta(days=1),
+                reference='EFT-30', confirmed=True,
+            )
+        start = self.client.post(f'/files/{file.pk}/trust/commission-payout/start/')
+        self.assertEqual(start.status_code, 302)
+        transfer = self.client.post(
+            f'/files/{file.pk}/trust/commission-payout/payment/', {
+                'payment_type': 'brokerage_account', 'amount': '15000',
+                'paid_to': 'CB Elite Chequing', 'method': 'cheque',
+                'date_paid': (self.base + timedelta(days=2)).isoformat(),
+                'reference': 'TRF-30',
+            },
+        )
+        self.assertEqual(transfer.status_code, 302)
+        payout_count_before = file.trust_payouts.count()
+        self.assertEqual(trust_current_balance_cents(file), 0)
         result = push_file_payout(
             file, actor=self.admin, payout_date=self.today - timedelta(days=1),
             reference='EFT-30', confirmed=True,
         )
         self.assertFalse(result['already_posted'])
         self.assertTrue(AgentPayout.objects.filter(file=file, kind='payout').exists())
-        self.assertEqual(trust_current_balance_cents(file), before)
-        self.assertFalse(file.trust_payouts.exists())
-        self.assertEqual(
-            [r for r in trust_transactions(file) if r['debit_cents']], [],
-        )
+        # Payout Push itself adds no trust payout/debit.
+        self.assertEqual(file.trust_payouts.count(), payout_count_before)
+        self.assertEqual(trust_current_balance_cents(file), 0)
 
     # -- scenarios 31-34: receipts and report exports -------------------
     def test_31_34_receipt_numbers_views_and_csv_excel_pdf_exports(self):

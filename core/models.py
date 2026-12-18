@@ -140,11 +140,12 @@ class BusinessConfig(models.Model):
         help_text='Default inactivity days for the stale trust balances report.',
     )
     trust_reconciliation_evidence_required = models.BooleanField(
-        default=False,
+        default=True,
         help_text=(
-            'When enabled by the approved brokerage workflow, uploading a '
-            'reconciliation supporting document is required before a month can '
-            'be locked.'
+            'Approved brokerage workflow: a reconciliation supporting document '
+            'is required for a reconciliation to be complete and before a month '
+            'can be locked. Disabling this setting raises a visible compliance '
+            'warning; supporting evidence remains mandatory for locking.'
         ),
     )
     cap_trigger_mode = models.CharField(

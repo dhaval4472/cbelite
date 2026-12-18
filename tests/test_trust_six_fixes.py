@@ -591,13 +591,34 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
             reference='BUILDER-AGENT',
         )
         sync_file_assignments(file, actor=self.admin)
+        # Agent payout cannot be recorded while commission is still in trust.
+        with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
+            push_file_payout(
+                file, actor=self.admin, payout_date=self.today - timedelta(days=1),
+                reference='AGENT-1', confirmed=True,
+            )
+        self.assertFalse(file.agent_payouts.exists())
+        start = self.client.post(f'/files/{file.pk}/trust/commission-payout/start/')
+        self.assertEqual(start.status_code, 302)
+        transfer = self.client.post(
+            f'/files/{file.pk}/trust/commission-payout/payment/', {
+                'payment_type': 'brokerage_account', 'amount': '15000',
+                'paid_to': 'CB Elite Chequing', 'method': 'cheque',
+                'date_paid': (self.base + timedelta(days=2)).isoformat(),
+                'reference': 'BT-AGENT',
+            },
+        )
+        self.assertEqual(transfer.status_code, 302)
+        transfer_count = file.trust_payouts.count()
         result = push_file_payout(
             file, actor=self.admin, payout_date=self.today - timedelta(days=1),
             reference='AGENT-1', confirmed=True,
         )
         self.assertFalse(result['already_posted'])
-        self.assertFalse(file.trust_payouts.exists())
-        self.assertEqual(commission_payout_summary(file)['current_cents'], to_cents('15000'))
+        self.assertTrue(file.agent_payouts.filter(kind='payout').exists())
+        # The payout Push creates no additional trust debit.
+        self.assertEqual(file.trust_payouts.count(), transfer_count)
+        self.assertEqual(commission_payout_summary(file)['current_cents'], 0)
 
     def test_buyer_resale_workflow_remains_buyer_resale(self):
         file = self.make_file('Buyer Resale Still Works Road', representation='buyer')
@@ -670,6 +691,7 @@ class HolidayCalendarFixTests(SixFixesTestBase):
         file = self.make_file('Holiday Warning Road')
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         self.assertContains(page, 'Business holiday calendar is not configured')
+        from transactions.models import BusinessHolidayCalendarReview
         BusinessHoliday.objects.create(
             date=date(self.today.year, 1, 1), name="New Year's Day",
             confirmed=True, source='Administrator entry',
@@ -678,6 +700,10 @@ class HolidayCalendarFixTests(SixFixesTestBase):
             date=date(self.today.year + 1, 1, 1), name="New Year's Day",
             confirmed=True, source='Administrator entry',
         )
+        # A year is complete only after explicit administrator review.
+        self.assertTrue(holiday_configuration_warnings(self.today))
+        BusinessHolidayCalendarReview.objects.create(year=self.today.year)
+        BusinessHolidayCalendarReview.objects.create(year=self.today.year + 1)
         warnings = holiday_configuration_warnings(self.today)
         self.assertEqual(warnings, [])
 
