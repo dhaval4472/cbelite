@@ -177,6 +177,32 @@ class CrmPipelineStatusTests(TestCase):
         self.assertEqual(home.context['pipeline_counts']['closed'], 1)
         self.assertContains(home, 'Active contacts')
         self.assertContains(home, 'CRM contacts, not legacy leads')
+        self.assertContains(home, 'Pipeline · Active')
+        self.assertContains(home, 'Pipeline · Pending')
+        self.assertContains(home, 'Pipeline · Closed')
+        self.assertContains(home, 'Pipeline · Cancelled')
+        self.assertContains(home, 'aria-label="Active contacts: 2 contacts"')
+        self.assertContains(home, 'aria-label="Pipeline Active: 2 contacts"')
+        self.assertContains(home, 'aria-label="Pipeline Pending: 1 contact"')
+        self.assertContains(home, 'aria-label="Pipeline Closed: 1 contact"')
+        self.assertContains(home, 'aria-label="Pipeline Cancelled: 0 contacts"')
+        self.assertContains(home, 'aria-label="Relationship stage Contact: 1 contact"')
+        self.assertContains(home, 'aria-label="Relationship stage Lead: 2 contacts"')
+        self.assertContains(home, 'aria-label="Relationship stage Customer: 0 contacts"')
+        self.assertContains(home, 'aria-label="Relationship stage Closed: 1 contact"')
+        self.assertContains(home, 'aria-label="Relationship stage Cancelled: 0 contacts"')
+        for filter_url in (
+            '/crm/contacts/?pipeline=active',
+            '/crm/contacts/?pipeline=pending',
+            '/crm/contacts/?pipeline=closed',
+            '/crm/contacts/?pipeline=cancelled',
+            '/crm/contacts/?classification=database',
+            '/crm/contacts/?classification=lead',
+            '/crm/contacts/?classification=customer',
+            '/crm/contacts/?classification=closed',
+            '/crm/contacts/?classification=cancelled',
+        ):
+            self.assertContains(home, f'href="{filter_url}"')
         self.assertNotContains(home, 'Other Agent Secret')
 
         listing = self.client.get('/crm/contacts/?pipeline=active')
@@ -186,6 +212,11 @@ class CrmPipelineStatusTests(TestCase):
         self.assertNotContains(listing, 'Cara Pending')
         self.assertNotContains(listing, 'Other Agent Secret')
         self.assertNotContains(listing, 'PRIVATE CRM NOTE')
+        lead_listing = self.client.get('/crm/contacts/?classification=lead')
+        self.assertContains(lead_listing, 'Alice Buyer')
+        self.assertContains(lead_listing, 'Cara Pending')
+        self.assertNotContains(lead_listing, 'Bob Database')
+        self.assertNotContains(lead_listing, 'Dan Closed')
 
         # The active count uses CRM contacts only; the legacy lead is preserved.
         self.assertEqual(active_contact_count(self.agent), 2)

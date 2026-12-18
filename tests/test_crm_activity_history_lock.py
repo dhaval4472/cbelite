@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from agents.reminders import agent_action_items
 from core.models import AuditLog
-from crm.models import CrmActivity, CrmContact
+from crm.models import CrmActivity, CrmContact, Lead
 from tests.helpers import create_admin, create_agent
 
 
@@ -195,6 +195,114 @@ class CrmActivityHistoryLockTests(TestCase):
         self.assertEqual(activity.crm_contact_id, contact.pk)
         self.assertEqual(contact.database_level, 'C')
         self.assertEqual(contact.classification, 'customer')
+
+    def test_contact_timeline_includes_confirmed_linked_legacy_lead_activity_once(self):
+        contact = CrmContact.objects.create(
+            agent=self.agent, name='TEST ONLY CRM Review',
+            email='review@example.ca', classification='database',
+            pipeline_status='active',
+        )
+        linked_lead = Lead.objects.create(
+            agent=self.agent, name='TEST ONLY CRM Lead', status='active',
+            email='review@example.ca', crm_contact=contact,
+        )
+        direct = self._activity(contact, subject='Direct contact activity')
+        legacy = self._activity(
+            None, lead=linked_lead, subject='Legacy lead follow-up',
+            notes='Legacy follow-up notes preserved.',
+        )
+        shared = self._activity(
+            contact, lead=linked_lead, subject='Shared contact and lead activity',
+        )
+        # Same name/email alone must never infer a legacy lead match.
+        lookalike_lead = Lead.objects.create(
+            agent=self.agent, name='TEST ONLY CRM Review',
+            email='review@example.ca', status='active',
+        )
+        self._activity(
+            None, lead=lookalike_lead, subject='Unlinked lookalike activity',
+        )
+        other_lead = Lead.objects.create(
+            agent=self.other, name='Other agent lead', status='active',
+            crm_contact=contact,
+        )
+        self._activity(
+            None, lead=other_lead, subject='Other agent linked activity',
+        )
+
+        page = self.client.get(f'/crm/contacts/{contact.pk}/')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Direct contact activity')
+        self.assertContains(page, 'Legacy lead follow-up')
+        self.assertContains(page, 'Legacy follow-up notes preserved.')
+        self.assertContains(page, 'Linked legacy lead')
+        self.assertContains(page, 'Shared contact and lead activity', count=1)
+        self.assertContains(page, f'/crm/activities/{legacy.pk}/edit/')
+        self.assertNotContains(page, 'Unlinked lookalike activity')
+        self.assertNotContains(page, 'Other agent linked activity')
+        self.assertNotContains(page, 'No activity logged for this contact yet.')
+        self.assertEqual(page.context['activities'].count(), 3)
+        self.assertEqual(legacy.crm_contact_id, None)
+        self.assertEqual(legacy.lead_id, linked_lead.pk)
+        self.assertEqual(shared.lead_id, linked_lead.pk)
+        self.assertEqual(shared.crm_contact_id, contact.pk)
+
+    def test_archived_contact_legacy_lead_activity_stays_visible_and_read_only(self):
+        contact = CrmContact.objects.create(
+            agent=self.agent, name='Archived legacy Contact',
+            classification='database', pipeline_status='active',
+        )
+        lead = Lead.objects.create(
+            agent=self.agent, name='Linked legacy lead', status='active',
+            crm_contact=contact,
+        )
+        activity = self._activity(
+            None, lead=lead, subject='Legacy history subject',
+            notes='Legacy private note.',
+        )
+        open_activity = self._activity(
+            None, lead=lead, subject='Open legacy history', completed_on=None,
+            due_date=self.today - timedelta(days=1),
+        )
+        self.client.post(f'/crm/contacts/{contact.pk}/void/', {'reason': 'Archive test'})
+        self.client.post(f'/crm/contacts/{contact.pk}/delete/')
+        contact.refresh_from_db()
+        self.assertIsNotNone(contact.archived_at)
+
+        profile = self.client.get(f'/crm/contacts/{contact.pk}/')
+        self.assertContains(profile, 'Legacy history subject')
+        self.assertContains(profile, 'Open legacy history')
+        self.assertContains(profile, 'Linked legacy lead')
+        self.assertContains(profile, 'Read-only history')
+        self.assertNotContains(profile, f'/crm/activities/{activity.pk}/edit/')
+        self.assertNotContains(profile, f'/crm/activities/{open_activity.pk}/edit/')
+
+        contact_url = f'/crm/contacts/{contact.pk}/'
+        edit_url = f'/crm/activities/{activity.pk}/edit/'
+        get_edit = self.client.get(edit_url, follow=True)
+        self.assertEqual(get_edit.redirect_chain[-1][0], contact_url)
+        self.assertContains(get_edit, 'deleted Contact')
+        post_edit = self.client.post(
+            edit_url, self._edit_payload(crm_contact=''), follow=True,
+        )
+        self.assertEqual(post_edit.redirect_chain[-1][0], contact_url)
+        activity.refresh_from_db()
+        self.assertEqual(activity.subject, 'Legacy history subject')
+        self.assertEqual(activity.notes, 'Legacy private note.')
+        self.assertIsNone(activity.crm_contact_id)
+        self.assertEqual(activity.lead_id, lead.pk)
+
+        complete = self.client.post(
+            f'/crm/activities/{open_activity.pk}/complete/', follow=True,
+        )
+        self.assertEqual(complete.redirect_chain[-1][0], contact_url)
+        self.assertContains(complete, 'cannot be completed')
+        open_activity.refresh_from_db()
+        self.assertIsNone(open_activity.completed_on)
+        home = self.client.get('/crm/')
+        self.assertNotIn(
+            open_activity.pk, [item.pk for item in home.context['overdue']],
+        )
 
     def test_other_agent_cannot_mutate_a_locked_activity(self):
         contact = CrmContact.objects.create(

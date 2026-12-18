@@ -453,16 +453,26 @@ class CrmActivity(models.Model):
         return self.completed_on or self.due_date or self.created_at.date()
 
     @property
-    def is_read_only_history(self):
-        """True when this activity belongs to a voided/deleted CRM Contact.
+    def read_only_contact(self):
+        """Return the linked voided/deleted CRM Contact making history read-only.
 
-        Historical activity on an inactive Contact stays linked and visible but
-        cannot be edited, completed or reopened.
+        Checks both a direct Contact link and an explicitly linked legacy Lead's
+        Contact so legacy-origin history follows the same read-only rule.
         """
-        if not self.crm_contact_id:
-            return False
-        contact = self.crm_contact
-        return contact.voided_at is not None or contact.archived_at is not None
+        contacts = []
+        if self.crm_contact_id:
+            contacts.append(self.crm_contact)
+        if self.lead_id and self.lead.crm_contact_id:
+            contacts.append(self.lead.crm_contact)
+        for contact in contacts:
+            if contact.voided_at is not None or contact.archived_at is not None:
+                return contact
+        return None
+
+    @property
+    def is_read_only_history(self):
+        """True when this activity belongs to a voided/deleted CRM Contact."""
+        return self.read_only_contact is not None
 
 
 class ContactRecurrenceRule(models.Model):

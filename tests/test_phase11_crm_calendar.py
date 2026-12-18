@@ -69,6 +69,35 @@ class ContactLifecycleTests(TestCase):
         self.assertEqual(customer.classification, 'customer')
         self.assertEqual(customer.database_level, 'A')
 
+    def test_add_contact_defaults_to_contact_and_explicit_stages_save(self):
+        page = self.client.get('/crm/contacts/add/')
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['form'].initial['classification'], 'database')
+        response = self.client.post('/crm/contacts/add/', self.contact_payload(
+            name='Default Contact', email='default.contact@example.ca',
+            classification='database', database_level='', role_tags=[],
+        ))
+        self.assertEqual(response.status_code, 302)
+        default_contact = CrmContact.objects.get(name='Default Contact')
+        self.assertEqual(default_contact.classification, 'database')
+        self.assertEqual(default_contact.get_classification_display(), 'Contact')
+
+        self.client.post('/crm/contacts/add/', self.contact_payload(
+            name='Explicit Lead', email='explicit.lead@example.ca',
+            classification='lead', role_tags=[],
+        ))
+        self.assertEqual(
+            CrmContact.objects.get(name='Explicit Lead').classification, 'lead',
+        )
+        self.client.post('/crm/contacts/add/', self.contact_payload(
+            name='Explicit Customer', email='explicit.customer@example.ca',
+            classification='customer', role_tags=[],
+        ))
+        self.assertEqual(
+            CrmContact.objects.get(name='Explicit Customer').classification,
+            'customer',
+        )
+
     def test_prospect_label_migrates_to_lead_and_original_value_is_kept(self):
         contact = CrmContact.objects.create(
             agent=self.agent, name='Old Prospect', classification='lead',

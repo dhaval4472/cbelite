@@ -7,7 +7,7 @@
   <div>
     <p class="dashboard-eyebrow">Contact-first CRM</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">My CRM pipeline</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Manage your private contacts, relationship stages, pipeline statuses, follow-ups and activity history for {{ agent.full_name }}. Other agents and administrators cannot open this list.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Your private contacts, follow-ups and activity history for {{ agent.full_name }}.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
@@ -17,24 +17,28 @@
 </header>
 
 <section class="grid grid-cols-2 xl:grid-cols-6 gap-3 mb-3" aria-label="CRM active contacts and pipeline">
-  <a href="{% url 'crm_contact_list' %}?pipeline=active" class="card p-4 border-accent/40 hover:border-accent transition-colors">
+  <a href="{% url 'crm_contact_list' %}?pipeline=active" class="card p-4 border-accent/40 hover:border-accent transition-colors" aria-label="Active contacts: {{ active_contact_count }} contact{{ active_contact_count|pluralize }}">
     <p class="text-xs text-ink-2">Active contacts</p><p class="num text-3xl font-semibold mt-2">{{ active_contact_count }}</p>
     <p class="text-[10px] text-ink-3 mt-1">CRM contacts, not legacy leads</p>
   </a>
-  {% for value, label in pipeline_counts.items %}
-    <a href="{% url 'crm_contact_list' %}?pipeline={{ value }}" class="card p-4 hover:border-accent/40 transition-colors">
-      <p class="text-xs text-ink-2">Pipeline · {{ label }}</p><p class="num text-3xl font-semibold mt-2">{{ pipeline_counts|get_item:value }}</p>
+  {% for value, label in pipeline_choices %}
+    {% with count=pipeline_counts|get_item:value %}
+    <a href="{% url 'crm_contact_list' %}?pipeline={{ value }}" class="card p-4 hover:border-accent/40 transition-colors" aria-label="Pipeline {{ label }}: {{ count }} contact{{ count|pluralize }}">
+      <p class="text-xs text-ink-2">Pipeline · {{ label }}</p><p class="num text-3xl font-semibold mt-2">{{ count }}</p>
     </a>
+    {% endwith %}
   {% endfor %}
 </section>
 <section class="grid grid-cols-2 xl:grid-cols-5 gap-3 mb-2" aria-label="Contact relationship stages">
-  {% for value, label in lifecycle_counts.items %}
-    <a href="{% url 'crm_contact_list' %}?classification={{ value }}" class="card p-4 hover:border-accent/40 transition-colors">
-      <p class="text-xs text-ink-2">{{ label }}</p><p class="num text-3xl font-semibold mt-2">{{ lifecycle_counts|get_item:value }}</p>
+  {% for value, label in classification_choices %}
+    {% with count=lifecycle_counts|get_item:value %}
+    <a href="{% url 'crm_contact_list' %}?classification={{ value }}" class="card p-4 hover:border-accent/40 transition-colors" aria-label="Relationship stage {{ label }}: {{ count }} contact{{ count|pluralize }}">
+      <p class="text-xs text-ink-2">{{ label }}</p><p class="num text-3xl font-semibold mt-2">{{ count }}</p>
     </a>
+    {% endwith %}
   {% endfor %}
 </section>
-<p class="text-xs text-ink-3 mb-5">Relationship stage (Contact / Lead / Customer / Closed / Cancelled) and pipeline status (Active / Pending / Closed / Cancelled) are two separate saved fields. Closed and Cancelled stay synchronized across both controls; reopening a Closed/Cancelled contact sets the other control to Active/Customer. Optional A–D labels are chosen by you and independent of stage, linked files and void actions. The active count uses CRM contacts only; existing legacy Lead records are kept separately below and are not added again, so one person is not double-counted.</p>
+<p class="text-xs text-ink-3 mb-5">Relationship stage shows where the person is in your CRM. Pipeline status shows the follow-up state; Closed and Cancelled stay in sync. Optional A–D labels are chosen by you and independent of stage, linked files and void actions. The active count uses CRM contacts only; legacy Lead records are kept separately below and are not double-counted.</p>
 
 <section class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5" aria-label="A–D label folders">
   {% for level, count in level_counts.items %}

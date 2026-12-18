@@ -413,10 +413,17 @@ def agent_action_items(agent, today=None, horizon_days=60):
         for activity in CrmActivity.objects.filter(
             agent=agent, completed_on__isnull=True, due_date__isnull=False,
         ).filter(
-            # Read-only history on voided/archived Contacts is not an action.
+            # Read-only history on voided/archived Contacts is not an action,
+            # including activities on explicitly linked legacy leads.
             Q(crm_contact__isnull=True)
             | Q(crm_contact__voided_at__isnull=True, crm_contact__archived_at__isnull=True)
-        ).select_related('lead', 'crm_contact', 'file'):
+        ).filter(
+            Q(lead__crm_contact__isnull=True)
+            | Q(
+                lead__crm_contact__voided_at__isnull=True,
+                lead__crm_contact__archived_at__isnull=True,
+            )
+        ).select_related('lead', 'lead__crm_contact', 'crm_contact', 'file'):
             if activity.due_date > horizon:
                 continue
             key = f'activity:{activity.pk}:{activity.due_date.isoformat()}'

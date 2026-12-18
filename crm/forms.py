@@ -53,6 +53,12 @@ class CrmContactForm(forms.ModelForm):
     def __init__(self, *args, agent=None, **kwargs):
         self.agent = agent
         super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            # Ordinary Add Contact starts as Contact; explicit Lead/Customer
+            # choices and other creation paths (imports, file contacts, open
+            # house) remain unchanged.
+            self.initial['classification'] = 'database'
+            self.fields['classification'].initial = 'database'
         if self.instance.pk:
             self.initial.setdefault('role_tags', self.instance.role_tags or [])
         if agent is None:
@@ -83,20 +89,23 @@ class CrmContactForm(forms.ModelForm):
             ('D', 'Label D'),
         ]
         self.fields['database_level'].help_text = (
-            'Optional A–D label, chosen by you. May be left blank and stays with the '
-            'person when their stage changes, a file is voided or a Contact is voided. '
-            'It is independent of relationship stage, pipeline status, reminders and linked files.'
+            'Optional A–D label, chosen by you. Leave blank if unlabelled; independent '
+            'of stage, pipeline status, reminders and linked files.'
         )
         self.fields['house_anniversary'].help_text = (
             'Optional manual date. A file possession date never overwrites this field.'
         )
         self.fields['marriage_anniversary'].help_text = 'Optional.'
         self.fields['classification'].label = 'Relationship stage'
+        self.fields['classification'].help_text = (
+            'Where this person is in your CRM: Contact, Lead or Customer. '
+            'Closed and Cancelled are separate end states.'
+        )
         self.fields['pipeline_status'].label = 'Pipeline status'
         self.fields['pipeline_status'].required = False
         self.fields['pipeline_status'].help_text = (
-            'Active / Pending / Closed / Cancelled stage used by the CRM dashboard. '
-            'Closed and Cancelled stay synchronized with the relationship stage.'
+            'Follow-up state: Active, Pending, Closed or Cancelled. '
+            'Closed and Cancelled stay in sync with the relationship stage.'
         )
         self.fields['referred_by'].help_text = 'Optional. Choose another contact in your own CRM.'
         self.fields['source'].required = False
@@ -131,7 +140,7 @@ class CrmContactForm(forms.ModelForm):
             )
         if cleaned.get('classification') and cleaned.get('pipeline_status'):
             from crm.services import resolve_contact_status
-            previous_stage = self.instance.classification if self.instance.pk else 'lead'
+            previous_stage = self.instance.classification if self.instance.pk else 'database'
             previous_pipeline = self.instance.pipeline_status if self.instance.pk else 'active'
             stage, pipeline = resolve_contact_status(
                 previous_stage, previous_pipeline,

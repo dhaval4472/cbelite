@@ -647,7 +647,7 @@ def agent_reminder_action(request):
         if source_type == 'activity':
             activity = CrmActivity.objects.filter(
                 pk=source_id, agent=profile,
-            ).first()
+            ).select_related('crm_contact', 'lead__crm_contact').first()
             if activity is None:
                 messages.error(request, 'That activity is no longer available.')
                 return redirect('agent_home')

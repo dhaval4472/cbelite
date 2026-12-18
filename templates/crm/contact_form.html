@@ -30,7 +30,7 @@
       </div>
     </section>
     <section class="card overflow-hidden">
-      <div class="card-head bg-inset"><div><h2 class="section-title">Lifecycle, A–D label &amp; referrals</h2><p class="section-hint">Relationship stage and pipeline status are separate saved fields; Closed and Cancelled stay synchronized across both controls. Optional A–D label, chosen by you, may be left blank and stays with the person when stage changes or a person is voided. Status changes never change a transaction file.</p></div></div>
+      <div class="card-head bg-inset"><div><h2 class="section-title">Lifecycle, A–D label &amp; referrals</h2><p class="section-hint">Relationship stage shows where the person is in your CRM. Pipeline status shows the follow-up state; Closed and Cancelled stay in sync. Optional A–D label is chosen by you and independent.</p></div></div>
       <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
         <div>{% include 'components/form_field.html' with field=form.classification %}</div>
         <div>{% include 'components/form_field.html' with field=form.pipeline_status %}</div>

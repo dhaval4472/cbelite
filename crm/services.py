@@ -36,15 +36,41 @@ def activity_queryset(agent):
     return CrmActivity.objects.filter(agent=agent)
 
 
+def contact_timeline_activities(contact):
+    """Activities for a Contact timeline, including explicitly linked legacy leads.
+
+    Includes direct Contact activities and activities on legacy Lead records
+    already linked to this Contact for the same agent. No name/email matching
+    is inferred, and an activity linked to both is returned only once.
+    """
+    return activity_queryset(contact.agent).filter(
+        Q(crm_contact=contact)
+        | Q(
+            crm_contact__isnull=True,
+            lead__agent=contact.agent,
+            lead__crm_contact=contact,
+        )
+    ).select_related(
+        'lead', 'lead__crm_contact', 'crm_contact', 'file', 'completed_by',
+    ).order_by('completed_on', 'due_date', '-created_at', '-pk')
+
+
 def actionable_activities(agent):
     """Open CRM activities that can still be changed by the agent.
 
-    Activities linked to a voided or archived CRM Contact are read-only history
-    and must not appear as overdue/upcoming actions that cannot be completed.
+    Activities linked to a voided or archived CRM Contact (directly or through
+    an explicitly linked legacy Lead) are read-only history and must not appear
+    as overdue/upcoming actions that cannot be completed.
     """
     return activity_queryset(agent).filter(
         Q(crm_contact__isnull=True)
         | Q(crm_contact__voided_at__isnull=True, crm_contact__archived_at__isnull=True)
+    ).filter(
+        Q(lead__crm_contact__isnull=True)
+        | Q(
+            lead__crm_contact__voided_at__isnull=True,
+            lead__crm_contact__archived_at__isnull=True,
+        )
     )
 
 
@@ -66,7 +92,9 @@ def overdue_activities(agent, today=None):
     today = today or timezone.localdate()
     return actionable_activities(agent).filter(
         completed_on__isnull=True, due_date__lt=today,
-    ).select_related('lead', 'contact', 'crm_contact', 'file').order_by('due_date', 'pk')
+    ).select_related(
+        'lead', 'lead__crm_contact', 'contact', 'crm_contact', 'file',
+    ).order_by('due_date', 'pk')
 
 
 def upcoming_activities(agent, days=7, today=None):
@@ -74,7 +102,9 @@ def upcoming_activities(agent, days=7, today=None):
     end = today + timedelta(days=days)
     return actionable_activities(agent).filter(
         completed_on__isnull=True, due_date__gte=today, due_date__lte=end,
-    ).select_related('lead', 'contact', 'crm_contact', 'file').order_by('due_date', 'pk')
+    ).select_related(
+        'lead', 'lead__crm_contact', 'contact', 'crm_contact', 'file',
+    ).order_by('due_date', 'pk')
 
 
 def contact_pipeline_counts(agent):

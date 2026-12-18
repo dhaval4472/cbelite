@@ -30,8 +30,8 @@ from crm.services import (
     active_contact_count, active_contacts, admin_contact_lifecycle_summary,
     admin_lead_summary, contact_level_counts, contact_lifecycle_counts,
     contact_linked_file_ids, contact_pipeline_counts, contact_reminder_box,
-    delete_voided_crm_contact, find_crm_duplicates, overdue_activities,
-    pipeline_counts, pipeline_value, process_recurrence_action,
+    contact_timeline_activities, delete_voided_crm_contact, find_crm_duplicates,
+    overdue_activities, pipeline_counts, pipeline_value, process_recurrence_action,
     set_contact_status, upcoming_activities, void_crm_contact,
 )
 from integrations import google_api, services as google_services
@@ -86,6 +86,8 @@ def crm_home(request):
         'contact_count': contacts.count(),
         'active_contact_count': active_contact_count(agent),
         'pipeline_counts': contact_pipeline_counts(agent),
+        'pipeline_choices': CrmContact._meta.get_field('pipeline_status').choices,
+        'classification_choices': CrmContact._meta.get_field('classification').choices,
         'recent_contacts': contacts.order_by('-updated_at', '-pk')[:6],
         'lifecycle_counts': contact_lifecycle_counts(agent),
         'level_counts': contact_level_counts(agent),
@@ -163,7 +165,7 @@ def lead_detail(request, pk):
         return response
     lead = _owned_lead(request, pk)
     activities = lead.activities.select_related(
-        'crm_contact', 'contact', 'file',
+        'crm_contact', 'lead__crm_contact', 'contact', 'file',
     ).order_by('completed_on', 'due_date', '-created_at', '-pk')
     return render(request, 'crm/lead_detail.html', {
         'lead': lead,
@@ -262,16 +264,18 @@ def activity_create(request):
 def _owned_activity(request, pk):
     agent = _agent_profile(request)
     return get_object_or_404(
-        CrmActivity.objects.select_related('lead', 'crm_contact', 'contact', 'file'),
+        CrmActivity.objects.select_related(
+            'lead', 'lead__crm_contact', 'crm_contact', 'contact', 'file',
+        ),
         pk=pk, agent=agent,
     )
 
 
 def _read_only_activity_redirect(request, activity, action_label):
     """Block mutations to activity history linked to an inactive Contact."""
-    if not activity.is_read_only_history:
+    contact = activity.read_only_contact
+    if contact is None:
         return None
-    contact = activity.crm_contact
     state = 'deleted' if contact.archived_at is not None else 'voided'
     messages.error(
         request,
@@ -422,6 +426,7 @@ def contact_list(request):
             contact for contact in contacts if tag in (contact.role_tags or [])
         ]
     write_available, write_reason = google_write_available(request.user)
+    lifecycle_counts = contact_lifecycle_counts(agent)
     voided_contacts = list(
         CrmContact.objects.filter(
             agent=agent, voided_at__isnull=False, archived_at__isnull=True,
@@ -440,7 +445,8 @@ def contact_list(request):
         'classification_choices': status_choices,
         'level_choices': CrmContact._meta.get_field('database_level').choices,
         'tag_choices': ROLE_TAG_CHOICES,
-        'lifecycle_counts': contact_lifecycle_counts(agent),
+        'lifecycle_counts': lifecycle_counts,
+        'contact_total_count': sum(lifecycle_counts.values()),
         'pipeline_counts': contact_pipeline_counts(agent),
         'active_contact_count': active_contact_count(agent),
         'pipeline_choices': CrmContact._meta.get_field('pipeline_status').choices,
@@ -497,9 +503,7 @@ def _contact_authorized_files(user, contact, limit=10):
 
 
 def _contact_detail_context(request, contact, activity_form=None, recurrence_form=None):
-    activities = contact.activities.select_related(
-        'lead', 'crm_contact', 'file', 'completed_by',
-    ).order_by('completed_on', 'due_date', '-created_at', '-pk')
+    activities = contact_timeline_activities(contact)
     return {
         'contact': contact,
         'status_form': ContactStatusForm(initial={
