@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'crm_home' %}">CRM</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'crm_contact_list' %}">Contacts</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'crm_contact_detail' pk=contact.pk %}">{{ contact.name }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Schedule follow-up</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <header class="mb-6">
+    <p class="dashboard-eyebrow">Contact follow-up</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Schedule follow-up — {{ contact.name }}</h1>
+    <p class="text-sm text-ink-2 mt-1.5">This follow-up is linked to this contact automatically. It will appear on the profile, in the contact list Next follow-up, and in the CRM dashboard Scheduled activities.</p>
+  </header>
+  {% include 'components/error_summary.html' with form=form %}
+  <div class="notice notice-info mb-5" role="note">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">person_pin</span>
+    <div>
+      <p class="font-semibold">{{ contact.name }}</p>
+      <p class="mt-0.5 text-xs">CRM Status: {{ contact.get_classification_display }}{% if contact.database_level %} · Label {{ contact.database_level }}{% endif %}{% if contact.email %} · {{ contact.email }}{% elif contact.phone %} · {{ contact.phone }}{% endif %}</p>
+    </div>
+  </div>
+  <form method="post" class="card p-6 space-y-5">
+    {% csrf_token %}
+    <div>{% include 'components/form_field.html' with field=form.subject %}</div>
+    <div class="grid md:grid-cols-2 gap-x-5 gap-y-5">
+      <div>{% include 'components/form_field.html' with field=form.kind %}</div>
+      <div>{% include 'components/form_field.html' with field=form.due_date %}</div>
+    </div>
+    <div>{% include 'components/form_field.html' with field=form.notes %}</div>
+    <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+      <a href="{{ cancel_url }}" class="btn btn-secondary">Cancel</a>
+      <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save follow-up</span></button>
+    </div>
+  </form>
+</div>
+{% endblock %}

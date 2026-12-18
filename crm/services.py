@@ -76,6 +76,103 @@ def contact_timeline_activities(contact):
     ).order_by('completed_on', 'due_date', '-created_at', '-pk')
 
 
+def next_follow_up_map(contacts):
+    """Return each active contact's earliest outstanding follow-up date.
+
+    Rule: the displayed date is the earliest of:
+    - the contact's manually entered ``next_follow_up_date`` (never overwritten),
+    - open, dated CRM activities directly linked to the contact or explicitly
+      linked through a same-agent legacy Lead, and
+    - an active recurring Lead reminder's ``next_due_date``.
+
+    Completed, undated, voided/archived-contact, cross-agent and read-only
+    history items are excluded. This helper uses fixed bulk queries rather than
+    per-contact lookups so contact lists stay efficient.
+    """
+    contacts = list(contacts)
+    result = {contact.pk: None for contact in contacts}
+    active = [
+        contact for contact in contacts
+        if contact.voided_at is None and contact.archived_at is None
+    ]
+    if not active:
+        return result
+    for contact in active:
+        if contact.next_follow_up_date:
+            result[contact.pk] = contact.next_follow_up_date
+    by_id = {contact.pk: contact for contact in active}
+    contact_ids = list(by_id)
+    agent_ids = {contact.agent_id for contact in active}
+    activity_rows = (
+        CrmActivity.objects.filter(
+            agent_id__in=agent_ids,
+            completed_on__isnull=True,
+            due_date__isnull=False,
+        )
+        .filter(
+            Q(crm_contact_id__in=contact_ids)
+            | Q(crm_contact__isnull=True, lead__crm_contact_id__in=contact_ids)
+        )
+        .values(
+            'agent_id', 'due_date', 'crm_contact_id',
+            'lead__crm_contact_id', 'lead__agent_id',
+        )
+    )
+    for row in activity_rows:
+        contact = None
+        if row['crm_contact_id'] is not None:
+            candidate = by_id.get(row['crm_contact_id'])
+            if candidate is not None and candidate.agent_id == row['agent_id']:
+                contact = candidate
+        else:
+            candidate = by_id.get(row['lead__crm_contact_id'])
+            if (
+                candidate is not None
+                and candidate.agent_id == row['agent_id']
+                and row['lead__agent_id'] == row['agent_id']
+            ):
+                contact = candidate
+        if contact is None:
+            continue
+        existing = result[contact.pk]
+        if existing is None or row['due_date'] < existing:
+            result[contact.pk] = row['due_date']
+
+    lead_ids = [
+        contact.pk for contact in active if contact.classification == 'lead'
+    ]
+    if lead_ids:
+        rule_rows = ContactRecurrenceRule.objects.filter(
+            contact_id__in=lead_ids, active=True,
+        ).values('contact_id', 'agent_id', 'next_due_date')
+        for row in rule_rows:
+            contact = by_id.get(row['contact_id'])
+            if (
+                contact is None
+                or contact.agent_id != row['agent_id']
+                or contact.classification != 'lead'
+            ):
+                continue
+            existing = result[contact.pk]
+            if existing is None or row['next_due_date'] < existing:
+                result[contact.pk] = row['next_due_date']
+    return result
+
+
+def contact_next_follow_up(contact):
+    """Return the single derived Next follow-up date for one contact."""
+    return next_follow_up_map([contact]).get(contact.pk)
+
+
+def attach_next_follow_ups(contacts):
+    """Attach ``next_follow_up_display`` to contact objects for templates."""
+    contacts = list(contacts)
+    dates = next_follow_up_map(contacts)
+    for contact in contacts:
+        contact.next_follow_up_display = dates.get(contact.pk)
+    return contacts
+
+
 def actionable_activities(agent):
     """Open CRM activities that can still be changed by the agent.
 

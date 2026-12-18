@@ -19,6 +19,10 @@ urlpatterns = [
         name='crm_contact_activity_add',
     ),
     path(
+        'contacts/<int:pk>/follow-up/add/', views.contact_followup_create,
+        name='crm_contact_followup_add',
+    ),
+    path(
         'contacts/<int:pk>/recurrence/', views.contact_recurrence_set,
         name='crm_contact_recurrence_set',
     ),

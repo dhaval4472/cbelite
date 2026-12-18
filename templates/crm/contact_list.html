@@ -58,6 +58,24 @@
         <a href="{{ clear_filters_url }}" class="btn btn-ghost">Clear Filters</a>
       {% endif %}
     </form>
+    {% if active_filter_count %}
+      <div class="mt-3 pt-3 border-t border-line flex flex-wrap items-center gap-2 text-xs" aria-label="Active filters">
+        <span class="font-semibold text-ink-2">Active filters:</span>
+        {% if q %}
+          <a href="{{ clear_q_url }}" class="badge badge-neutral hover:border-accent" aria-label="Remove search filter {{ q }}">Search: {{ q }} <span aria-hidden="true">×</span></a>
+        {% endif %}
+        {% if classification %}
+          <a href="{{ all_classification_url }}" class="badge badge-neutral hover:border-accent" aria-label="Remove CRM Status filter {{ classification_label }}">CRM Status: {{ classification_label }} <span aria-hidden="true">×</span></a>
+        {% endif %}
+        {% if level %}
+          <a href="{{ all_level_url }}" class="badge badge-neutral hover:border-accent" aria-label="Remove A–D label filter Label {{ level }}">Label {{ level }} <span aria-hidden="true">×</span></a>
+        {% endif %}
+        {% if tag %}
+          <a href="{{ clear_tag_url }}" class="badge badge-neutral hover:border-accent" aria-label="Remove role tag filter {{ tag_label }}">Role tag: {{ tag_label }} <span aria-hidden="true">×</span></a>
+        {% endif %}
+        <a href="{{ clear_filters_url }}" class="font-semibold text-accent hover:underline">Clear all</a>
+      </div>
+    {% endif %}
   </div>
 </section>
 
@@ -68,7 +86,7 @@
         <h2 class="section-title">CRM Status</h2>
         {% include 'components/help_tip.html' with label='About CRM Status' tip='Contact: in your database. Lead: initial interest or active follow-up. Customer: actively buying, selling or moving toward a transaction. Closed: reached the intended closed state. Cancelled: the opportunity did not proceed. Void is separate from Closed and Cancelled.' %}
       </div>
-      <p class="section-hint mb-2">Contact → Lead → Customer → Closed / Cancelled. Each person appears once in this workflow.</p>
+      <p class="section-hint mb-2">Contact → Lead → Customer → Closed / Cancelled. Each person appears once in this workflow. Counts reflect the other active filters.</p>
       <div class="flex flex-wrap items-center gap-2" aria-label="CRM Status filters">
         <a href="{{ all_classification_url }}" class="btn btn-sm {% if not classification %}btn-primary{% else %}btn-secondary{% endif %}" {% if not classification %}aria-current="page"{% endif %} aria-label="All Contacts: {{ contact_total_count }}">All Contacts <span class="num font-semibold">{{ contact_total_count }}</span></a>
         {% for link in classification_filter_links %}
@@ -83,10 +101,10 @@
             <h2 class="section-title">A–D Labels</h2>
             {% include 'components/help_tip.html' with label='About A–D label' tip='Your personal classification. This does not affect other CRM information.' %}
           </div>
-          <p class="section-hint">Optional A–D label, chosen by you.</p>
+          <p class="section-hint">Optional A–D label, chosen by you. Counts reflect the other active filters.</p>
         </div>
         <nav class="flex flex-wrap gap-2" aria-label="A–D label filters">
-          <a href="{{ all_level_url }}" class="btn btn-sm {% if not level %}btn-primary{% else %}btn-secondary{% endif %}" {% if not level %}aria-current="page"{% endif %}>All Labels</a>
+          <a href="{{ all_level_url }}" class="btn btn-sm {% if not level %}btn-primary{% else %}btn-secondary{% endif %}" {% if not level %}aria-current="page"{% endif %} aria-label="All Labels: {{ all_labels_count }}">All Labels <span class="num font-semibold">{{ all_labels_count }}</span></a>
           {% for link in level_filter_links %}
             <a href="{{ link.url }}" class="btn btn-sm {% if link.selected %}btn-primary{% else %}btn-secondary{% endif %}" {% if link.selected %}aria-current="page"{% endif %} aria-label="{{ link.label }}: {{ link.count }}">{{ link.label }} ({{ link.count }})</a>
           {% endfor %}
@@ -143,7 +161,7 @@
                 <td><span class="badge {{ contact.status_badge_class }}">{{ contact.get_classification_display }}</span></td>
                 <td>{% if contact.database_level %}<span class="badge badge-neutral">Label {{ contact.database_level }}</span>{% else %}<span class="text-xs text-ink-3">—</span>{% endif %}</td>
                 <td class="num text-xs whitespace-nowrap">{{ contact.last_contacted_at|date:'M j, Y'|default:'—' }}</td>
-                <td class="num text-xs whitespace-nowrap">{{ contact.next_follow_up_date|date:'M j, Y'|default:'—' }}</td>
+                <td class="num text-xs whitespace-nowrap">{{ contact.next_follow_up_display|date:'M j, Y'|default:'—' }}</td>
                 <td class="whitespace-nowrap">
                   <div class="flex items-center justify-end gap-1.5" data-no-row-link>
                     <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.get_full_path|urlencode }}&amp;return_to=list" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">call</span>Log Activity</a>
@@ -176,7 +194,7 @@
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Phone</span><span>{{ contact.phone|default:'—' }}</span></div>
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Email</span><span class="break-all">{{ contact.email|default:'—' }}</span></div>
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Last Contacted</span><span class="num">{{ contact.last_contacted_at|date:'M j, Y'|default:'—' }}</span></div>
-            <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Next Follow-up</span><span class="num">{{ contact.next_follow_up_date|date:'M j, Y'|default:'—' }}</span></div>
+            <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Next Follow-up</span><span class="num">{{ contact.next_follow_up_display|date:'M j, Y'|default:'—' }}</span></div>
           </div>
           <div class="mt-3 flex items-center justify-end gap-1.5" data-no-row-link>
             <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.get_full_path|urlencode }}&amp;return_to=list" class="btn btn-secondary btn-sm">Log Activity</a>
@@ -230,7 +248,7 @@
               <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="btn btn-secondary btn-sm justify-start">View Contact</a>
               <a href="{% url 'crm_contact_edit' pk=contact.pk %}?next={{ request.get_full_path|urlencode }}" class="btn btn-secondary btn-sm justify-start">Edit Contact</a>
               <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.get_full_path|urlencode }}&amp;return_to=list" class="btn btn-secondary btn-sm justify-start">Log Activity</a>
-              <a href="{% url 'crm_activity_add' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary btn-sm justify-start">Schedule Follow-up</a>
+              <a href="{% url 'crm_contact_followup_add' pk=contact.pk %}" class="btn btn-secondary btn-sm justify-start">Schedule Follow-up</a>
               {% if contact.classification == 'customer' %}
                 <a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary btn-sm justify-start">Create File</a>
               {% endif %}
@@ -245,6 +263,9 @@
   {% else %}
     <div class="card-body">
       {% include 'components/empty_state.html' with title='No matching contacts' description='Try clearing filters or add a new contact.' action_url='/crm/contacts/add/' action_label='Add Contact' %}
+      {% if active_filter_count %}
+        <p class="text-center mt-3"><a href="{{ clear_filters_url }}" class="btn btn-secondary btn-sm">Clear Filters</a></p>
+      {% endif %}
     </div>
   {% endif %}
 </section>

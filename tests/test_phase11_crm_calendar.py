@@ -262,10 +262,18 @@ class ContactActivityLogTests(TestCase):
         activity = CrmActivity.objects.get(kind='referral')
         self.assertTrue(activity.is_referral)
 
-        schedule_page = self.client.get(f'/crm/activities/add/?crm_contact={self.contact.pk}')
+        schedule_page = self.client.get(
+            f'/crm/contacts/{self.contact.pk}/follow-up/add/',
+        )
+        self.assertEqual(schedule_page.status_code, 200)
         self.assertContains(schedule_page, 'name="due_date"')
-        self.assertContains(schedule_page, 'name="lead"')
-        self.assertContains(schedule_page, 'name="file"')
+        self.assertContains(schedule_page, 'name="subject"')
+        self.assertContains(schedule_page, 'name="kind"')
+        self.assertContains(schedule_page, 'name="notes"')
+        self.assertContains(schedule_page, self.contact.name)
+        self.assertNotContains(schedule_page, 'name="lead"')
+        self.assertNotContains(schedule_page, 'name="file"')
+        self.assertNotContains(schedule_page, 'name="crm_contact"')
 
     def test_other_agent_cannot_post_contact_activity(self):
         other_client = Client()

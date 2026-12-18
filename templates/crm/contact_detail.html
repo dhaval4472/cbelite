@@ -93,10 +93,19 @@
           <div class="detail-row"><dt>House anniversary</dt><dd class="detail-value">{{ contact.house_anniversary|date:'M j, Y'|default:'—' }}</dd></div>
           <div class="detail-row"><dt>Marriage anniversary</dt><dd class="detail-value">{{ contact.marriage_anniversary|date:'M j, Y'|default:'—' }}</dd></div>
           <div class="detail-row"><dt>Last contacted</dt><dd class="detail-value">{{ contact.last_contacted_at|date:'M j, Y'|default:'—' }}</dd></div>
-          <div class="detail-row"><dt>Next follow-up</dt><dd class="detail-value">{{ contact.next_follow_up_date|date:'M j, Y'|default:'—' }}</dd></div>
+          <div class="detail-row">
+            <dt>Next follow-up</dt>
+            <dd class="detail-value">
+              {{ next_follow_up_date|date:'M j, Y'|default:'—' }}
+              {% if manual_next_follow_up_date and manual_next_follow_up_date != next_follow_up_date %}
+                <span class="block text-xs font-normal text-ink-3 mt-0.5">Manual date saved: {{ manual_next_follow_up_date|date:'M j, Y' }}</span>
+              {% endif %}
+            </dd>
+          </div>
           <div class="detail-row"><dt>Referred by</dt><dd class="detail-value">{% if contact.referred_by %}<a href="{% url 'crm_contact_detail' pk=contact.referred_by.pk %}" class="text-accent hover:underline">{{ contact.referred_by.name }}</a>{% else %}—{% endif %}</dd></div>
           <div class="detail-row"><dt>Source</dt><dd class="detail-value">{{ contact.display_source }}</dd></div>
         </dl>
+        <p class="field-hint mt-3">Next follow-up shows the earliest of the manual date, open scheduled follow-ups and an active Lead recurring reminder. Scheduling, postponing or completing an activity never overwrites the manual date.</p>
         {% if contact.notes %}
           <div class="mt-5 border-t border-line pt-4"><p class="text-xs font-bold uppercase tracking-wide text-ink-3">Private notes</p><p class="text-sm mt-2 whitespace-pre-line">{{ contact.notes }}</p><p class="field-hint mt-2">Private to you.</p></div>
         {% endif %}
@@ -107,7 +116,7 @@
     <section class="card overflow-hidden" aria-label="Log completed activity">
       <div class="card-head">
         <div><h2 class="section-title">Log Activity</h2><p class="section-hint">Log a completed interaction.</p></div>
-        <a href="{% url 'crm_activity_add' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary btn-sm">Schedule follow-up</a>
+        <a href="{% url 'crm_contact_followup_add' pk=contact.pk %}" class="btn btn-secondary btn-sm">Schedule follow-up</a>
       </div>
       <div class="card-body">
         {% include 'components/error_summary.html' with form=activity_form %}

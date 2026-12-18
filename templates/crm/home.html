@@ -185,7 +185,7 @@
               <span class="badge {{ contact.status_badge_class }} shrink-0">CRM Status: {{ contact.get_classification_display }}</span>
             </div>
             <p class="text-xs text-ink-2 mt-1">{% if contact.database_level %}Label {{ contact.database_level }} · {% endif %}{{ contact.display_source }}</p>
-            {% if contact.next_follow_up_date %}<p class="text-xs text-ink-3 mt-1">Next follow-up {{ contact.next_follow_up_date|date:'M j, Y' }}</p>{% endif %}
+            {% if contact.next_follow_up_display %}<p class="text-xs text-ink-3 mt-1">Next follow-up {{ contact.next_follow_up_display|date:'M j, Y' }}</p>{% endif %}
           </a>
         {% empty %}
           <p class="text-sm text-ink-2">No contacts yet. Use Add Contact to start your private CRM.</p>

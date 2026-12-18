@@ -20,8 +20,8 @@ from django.views.decorators.http import require_POST
 from core.models import AuditLog
 from crm.forms import (
     ContactRecurrenceForm, ContactStatusForm, ContactVoidForm, CrmActivityForm,
-    CrmContactActivityForm, CrmContactForm, CrmLevelCalendarForm, LeadForm,
-    OpenHouseLogForm,
+    CrmContactActivityForm, CrmContactFollowupForm, CrmContactForm,
+    CrmLevelCalendarForm, LeadForm, OpenHouseLogForm,
 )
 from crm.models import (
     ContactRecurrenceRule, CrmActivity, CrmContact, CrmImportBatch, CrmImportRow,
@@ -29,10 +29,11 @@ from crm.models import (
 )
 from crm.services import (
     active_contacts, admin_contact_lifecycle_summary, admin_lead_summary,
-    contact_dashboard_counts, contact_level_counts, contact_linked_file_ids,
-    contact_reminder_box, contact_timeline_activities, delete_voided_crm_contact,
-    find_crm_duplicates, overdue_activities, pipeline_counts,
-    process_recurrence_action, update_contact_quick_fields,
+    attach_next_follow_ups, contact_dashboard_counts, contact_level_counts,
+    contact_linked_file_ids, contact_next_follow_up, contact_reminder_box,
+    contact_timeline_activities, delete_voided_crm_contact,
+    find_crm_duplicates, next_follow_up_map, overdue_activities,
+    pipeline_counts, process_recurrence_action, update_contact_quick_fields,
     upcoming_activities, void_crm_contact,
 )
 from integrations import google_api, services as google_services
@@ -41,6 +42,8 @@ from integrations.calendar_actions import (
 )
 from transactions.models import TransactionFile
 from transactions.services import files_for_user
+
+_FOLLOWUP_UNSET = object()
 
 
 def _agent_profile(request):
@@ -89,7 +92,9 @@ def crm_home(request):
         'active_contact_count': dashboard_counts['pipeline']['active'],
         'pipeline_counts': dashboard_counts['pipeline'],
         'classification_choices': CrmContact._meta.get_field('classification').choices,
-        'recent_contacts': contacts.order_by('-updated_at', '-pk')[:6],
+        'recent_contacts': attach_next_follow_ups(
+            contacts.order_by('-updated_at', '-pk')[:6],
+        ),
         'lifecycle_counts': dashboard_counts['classification'],
         'level_counts': dashboard_counts['levels'],
         'reminder_box': contact_reminder_box(agent),
@@ -220,18 +225,69 @@ def _touch_contact(activity):
             contact.save(update_fields=['last_contacted_at', 'updated_at'])
 
 
+def _contact_followup_view(request, contact):
+    """Shared contact-specific future follow-up scheduler."""
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
+    form = CrmContactFollowupForm(
+        request.POST or None, contact=contact, actor=request.user,
+    )
+    if request.method == 'POST' and form.is_valid():
+        with transaction.atomic():
+            activity = form.save()
+        AuditLog.record(
+            request.user, 'CRM activity created', 'CRMActivity', activity.pk,
+            'Private CRM follow-up scheduled; subject and notes are not audited.',
+        )
+        messages.success(
+            request,
+            f'Follow-up scheduled for {contact.name} on '
+            f'{activity.due_date:%b} {activity.due_date.day}, {activity.due_date.year}.',
+        )
+        return redirect('crm_contact_detail', pk=contact.pk)
+    return render(request, 'crm/contact_followup_form.html', {
+        'form': form,
+        'contact': contact,
+        'title': f'Schedule follow-up — {contact.name}',
+        'cancel_url': reverse('crm_contact_detail', kwargs={'pk': contact.pk}),
+    })
+
+
+def contact_followup_create(request, pk):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    return _contact_followup_view(request, contact)
+
+
 def activity_create(request):
     response = _agent_redirect(request)
     if response:
         return response
     agent = _agent_profile(request)
+    # Existing contact-first scheduling links use ?crm_contact=<id>; route them
+    # through the simplified contact-specific form instead of the general form.
+    contact_query = (request.GET.get('crm_contact') or '').strip()
+    if contact_query:
+        if not contact_query.isdigit():
+            messages.error(request, 'That CRM contact is not available.')
+            return redirect('crm_contact_list')
+        contact = get_object_or_404(
+            CrmContact.objects.select_related(
+                'agent', 'referred_by', 'linked_contact',
+            ),
+            pk=int(contact_query), agent=agent,
+        )
+        return _contact_followup_view(request, contact)
     initial = {}
     lead_id = request.GET.get('lead') or request.POST.get('lead')
     if lead_id:
         lead = Lead.objects.filter(pk=lead_id, agent=agent).first()
         if lead is not None:
             initial['lead'] = lead
-    contact_id = request.GET.get('crm_contact') or request.POST.get('crm_contact')
+    contact_id = request.POST.get('crm_contact')
     if contact_id:
         contact = CrmContact.objects.filter(
             pk=contact_id, agent=agent,
@@ -442,6 +498,8 @@ def _contact_list_url(request, **updates):
     """Build a contact-list URL preserving current filters and sort."""
     params = request.GET.copy()
     params.pop('page', None)
+    if 'classification' in updates:
+        params.pop('status', None)
     for key, value in updates.items():
         if value in (None, ''):
             params.pop(key, None)
@@ -458,9 +516,21 @@ def contact_list(request):
         return response
     agent = _agent_profile(request)
     q = (request.GET.get('q') or '').strip()
-    classification = request.GET.get('classification') or request.GET.get('status', '')
-    level = request.GET.get('level', '')
-    tag = (request.GET.get('tag') or '').strip()
+    raw_classification = (
+        request.GET.get('classification') or request.GET.get('status', '')
+    )
+    status_choices = CrmContact._meta.get_field('classification').choices
+    status_values = dict(status_choices)
+    classification = (
+        raw_classification if raw_classification in status_values else ''
+    )
+    raw_level = request.GET.get('level', '')
+    level_choices = CrmContact._meta.get_field('database_level').choices
+    level_values = [value for value, _ in level_choices if value]
+    level = raw_level if raw_level in set(level_values) else ''
+    raw_tag = (request.GET.get('tag') or '').strip()
+    tag_values = dict(ROLE_TAG_CHOICES)
+    tag = raw_tag if raw_tag in tag_values else ''
     sort_options = [
         ('name', 'Name A–Z'),
         ('recent', 'Recently updated'),
@@ -470,38 +540,144 @@ def contact_list(request):
     sort = (request.GET.get('sort') or 'name').strip()
     if sort not in dict(sort_options):
         sort = 'name'
-    contacts = active_contacts(agent).select_related('referred_by')
+    base = active_contacts(agent).select_related('referred_by')
     if q:
-        contacts = contacts.filter(
+        base = base.filter(
             models.Q(name__icontains=q) | models.Q(email__icontains=q)
             | models.Q(phone__icontains=q) | models.Q(address__icontains=q)
         )
-    status_choices = CrmContact._meta.get_field('classification').choices
-    if classification in dict(status_choices):
-        contacts = contacts.filter(classification=classification)
-    if level in {'A', 'B', 'C', 'D'}:
-        contacts = contacts.filter(database_level=level)
-    if sort == 'recent':
-        contacts = contacts.order_by('-updated_at', '-pk')
-    elif sort == 'follow_up':
-        contacts = contacts.order_by(
-            models.F('next_follow_up_date').asc(nulls_last=True), 'name', 'pk',
-        )
-    elif sort == 'stage':
-        contacts = contacts.order_by('classification', 'name', 'pk')
-    else:
-        contacts = contacts.order_by('name', 'pk')
+
+    def _sort_contact_items(items, dates=None):
+        if sort == 'recent':
+            return sorted(
+                items, key=lambda c: (c.updated_at, c.pk), reverse=True,
+            )
+        if sort == 'follow_up':
+            if dates is None:
+                dates = next_follow_up_map(items)
+            return sorted(
+                items,
+                key=lambda c: (
+                    dates.get(c.pk) is None,
+                    dates.get(c.pk) or date.max,
+                    c.name,
+                    c.pk,
+                ),
+            )
+        if sort == 'stage':
+            return sorted(
+                items, key=lambda c: (c.classification, c.name, c.pk),
+            )
+        return sorted(items, key=lambda c: (c.name, c.pk))
+
+    followup_dates = None
     if tag:
-        contacts = [
-            contact for contact in contacts if tag in (contact.role_tags or [])
+        # Role tags live in a JSON field; filter/count in memory for SQLite
+        # compatibility. Counts still respect every other active filter.
+        tagged = [
+            contact for contact in base
+            if tag in (contact.role_tags or [])
         ]
-    paginator = Paginator(contacts, 25)
-    page_obj = paginator.get_page(request.GET.get('page'))
+        status_scope = [
+            contact for contact in tagged
+            if not level or contact.database_level == level
+        ]
+        lifecycle_counts = {
+            value: sum(
+                1 for contact in status_scope
+                if contact.classification == value
+            )
+            for value in status_values
+        }
+        contact_total_count = len(status_scope)
+        level_scope = [
+            contact for contact in tagged
+            if not classification or contact.classification == classification
+        ]
+        level_counts = {
+            value: sum(
+                1 for contact in level_scope
+                if contact.database_level == value
+            )
+            for value in level_values
+        }
+        all_labels_count = len(level_scope)
+        filtered_items = [
+            contact for contact in tagged
+            if (not classification or contact.classification == classification)
+            and (not level or contact.database_level == level)
+        ]
+        if sort == 'follow_up':
+            followup_dates = next_follow_up_map(filtered_items)
+            for contact in filtered_items:
+                contact.next_follow_up_display = followup_dates.get(contact.pk)
+            filtered_items = _sort_contact_items(filtered_items, followup_dates)
+        else:
+            filtered_items = _sort_contact_items(filtered_items)
+            followup_dates = next_follow_up_map(filtered_items)
+            for contact in filtered_items:
+                contact.next_follow_up_display = followup_dates.get(contact.pk)
+        contacts = filtered_items
+        paginator = Paginator(contacts, 25)
+        page_obj = paginator.get_page(request.GET.get('page'))
+        page_contacts = list(page_obj.object_list)
+    else:
+        # Contextual filter counts: each count matches the result of clicking
+        # that filter link while keeping the other active filters.
+        level_q = models.Q(database_level=level) if level else models.Q()
+        classification_q = (
+            models.Q(classification=classification) if classification else models.Q()
+        )
+        aggregates = {
+            'status_total': models.Count('pk', filter=level_q),
+            'level_total': models.Count('pk', filter=classification_q),
+        }
+        for value in status_values:
+            aggregates[f'status_{value}'] = models.Count(
+                'pk', filter=level_q & models.Q(classification=value),
+            )
+        for value in level_values:
+            aggregates[f'level_{value}'] = models.Count(
+                'pk', filter=classification_q & models.Q(database_level=value),
+            )
+        count_row = base.aggregate(**aggregates)
+        lifecycle_counts = {
+            value: count_row[f'status_{value}'] or 0 for value in status_values
+        }
+        level_counts = {
+            value: count_row[f'level_{value}'] or 0 for value in level_values
+        }
+        contact_total_count = count_row['status_total'] or 0
+        all_labels_count = count_row['level_total'] or 0
+        contacts = base
+        if classification:
+            contacts = contacts.filter(classification=classification)
+        if level:
+            contacts = contacts.filter(database_level=level)
+        if sort == 'follow_up':
+            followup_list = list(contacts)
+            followup_dates = next_follow_up_map(followup_list)
+            for contact in followup_list:
+                contact.next_follow_up_display = followup_dates.get(contact.pk)
+            contacts = _sort_contact_items(followup_list, followup_dates)
+            paginator = Paginator(contacts, 25)
+            page_obj = paginator.get_page(request.GET.get('page'))
+            page_contacts = list(page_obj.object_list)
+        else:
+            if sort == 'recent':
+                contacts = contacts.order_by('-updated_at', '-pk')
+            elif sort == 'stage':
+                contacts = contacts.order_by('classification', 'name', 'pk')
+            else:
+                contacts = contacts.order_by('name', 'pk')
+            paginator = Paginator(contacts, 25)
+            page_obj = paginator.get_page(request.GET.get('page'))
+            page_contacts = list(page_obj.object_list)
+            followup_dates = next_follow_up_map(page_contacts)
+            for contact in page_contacts:
+                contact.next_follow_up_display = followup_dates.get(contact.pk)
     write_available, write_reason = google_write_available(request.user)
     dashboard_counts = contact_dashboard_counts(agent)
-    lifecycle_counts = dashboard_counts['classification']
-    level_counts = dashboard_counts['levels']
-    level_choices = CrmContact._meta.get_field('database_level').choices
     classification_filter_links = [
         {
             'value': value,
@@ -536,15 +712,18 @@ def contact_list(request):
         'q': q,
         'classification': classification,
         'status': classification,
+        'classification_label': status_values.get(classification, ''),
         'level': level,
         'tag': tag,
+        'tag_label': tag_values.get(tag, ''),
         'sort': sort,
         'sort_options': sort_options,
         'classification_choices': status_choices,
         'level_choices': level_choices,
         'tag_choices': ROLE_TAG_CHOICES,
         'lifecycle_counts': lifecycle_counts,
-        'contact_total_count': dashboard_counts['total'],
+        'contact_total_count': contact_total_count,
+        'all_labels_count': all_labels_count,
         # Internal legacy compatibility counts; not rendered in the CRM UI.
         'pipeline_counts': dashboard_counts['pipeline'],
         'active_contact_count': dashboard_counts['pipeline']['active'],
@@ -553,6 +732,11 @@ def contact_list(request):
         'level_filter_links': level_filter_links,
         'all_classification_url': _contact_list_url(request, classification=''),
         'all_level_url': _contact_list_url(request, level=''),
+        'clear_q_url': _contact_list_url(request, q=''),
+        'clear_tag_url': _contact_list_url(request, tag=''),
+        'active_filter_count': sum(
+            bool(value) for value in (q, classification, level, tag)
+        ),
         'clear_filters_url': reverse('crm_contact_list'),
         'status_form': ContactStatusForm(),
         'google_connection': getattr(request.user, 'calendar_connection', None),
@@ -605,13 +789,20 @@ def _contact_authorized_files(user, contact, limit=10):
     return list(qs)
 
 
-def _contact_detail_context(request, contact, activity_form=None, recurrence_form=None):
+def _contact_detail_context(
+    request, contact, activity_form=None, recurrence_form=None,
+    next_follow_up=_FOLLOWUP_UNSET,
+):
     activities = contact_timeline_activities(contact)
+    if next_follow_up is _FOLLOWUP_UNSET:
+        next_follow_up = contact_next_follow_up(contact)
     return {
         'contact': contact,
         'status_form': ContactStatusForm(initial={
             'classification': contact.classification,
         }),
+        'next_follow_up_date': next_follow_up,
+        'manual_next_follow_up_date': contact.next_follow_up_date,
         'can_create_file': contact.classification == 'customer',
         'recurrence_form': recurrence_form or ContactRecurrenceForm(
             initial={
@@ -622,7 +813,7 @@ def _contact_detail_context(request, contact, activity_form=None, recurrence_for
                 'next_due_date': (
                     contact.recurrence_rule.next_due_date
                     if hasattr(contact, 'recurrence_rule') and contact.recurrence_rule
-                    else contact.next_follow_up_date
+                    else next_follow_up
                 ),
             }
         ),
@@ -656,12 +847,16 @@ def contact_detail(request, pk):
         rule = contact.recurrence_rule
     except ContactRecurrenceRule.DoesNotExist:
         rule = None
+    next_follow_up = contact_next_follow_up(contact)
     recurrence_form = ContactRecurrenceForm(initial={
         'interval_value': rule.interval_value if rule else 1,
         'interval_unit': rule.interval_unit if rule else 'weeks',
-        'next_due_date': rule.next_due_date if rule else contact.next_follow_up_date,
+        'next_due_date': rule.next_due_date if rule else next_follow_up,
     })
-    context = _contact_detail_context(request, contact, recurrence_form=recurrence_form)
+    context = _contact_detail_context(
+        request, contact, recurrence_form=recurrence_form,
+        next_follow_up=next_follow_up,
+    )
     context['recurrence_rule'] = rule
     return render(request, 'crm/contact_detail.html', context)
 
@@ -1165,7 +1360,7 @@ def contact_reminder_calendar(request, pk):
     raw_date = request.GET.get('date') or request.POST.get('event_date') or ''
     parsed = parse_date(raw_date) if raw_date else None
     if parsed is None:
-        parsed = contact.next_follow_up_date or timezone.localdate()
+        parsed = contact_next_follow_up(contact) or timezone.localdate()
     kind = (request.GET.get('kind') or request.POST.get('kind') or '').strip()
     reminder_copy = {
         'birthday': (

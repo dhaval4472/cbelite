@@ -95,6 +95,12 @@ class CrmContactForm(forms.ModelForm):
             'Optional manual date. A file possession date never overwrites this field.'
         )
         self.fields['marriage_anniversary'].help_text = 'Optional.'
+        self.fields['next_follow_up_date'].label = 'Next follow-up date (manual)'
+        self.fields['next_follow_up_date'].help_text = (
+            'Optional manual date, preserved separately from scheduled activities. '
+            'Next follow-up displays the earliest of this date, open scheduled '
+            'follow-ups and an active Lead recurring reminder.'
+        )
         self.fields['classification'].label = 'CRM Status'
         self.fields['classification'].help_text = (
             'Contact: in your database. Lead: initial interest or active follow-up. '
@@ -261,6 +267,64 @@ class ContactRecurrenceForm(forms.Form):
         label='First / next reminder',
         widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
     )
+
+
+class CrmContactFollowupForm(forms.ModelForm):
+    """Focused future follow-up scheduler for one CRM contact.
+
+    The contact is attached by the view/server; there are no Lead, File or
+    contact selectors, and legacy associations are never copied here.
+    """
+
+    class Meta:
+        model = CrmActivity
+        fields = ['kind', 'subject', 'due_date', 'notes']
+        widgets = {
+            'kind': forms.Select(attrs={'class': SELECT}),
+            'subject': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'due_date': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+            'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 4}),
+        }
+
+    def __init__(self, *args, contact=None, actor=None, **kwargs):
+        self.contact = contact
+        self.actor = actor
+        super().__init__(*args, **kwargs)
+        self.fields['kind'].label = 'Activity type'
+        self.fields['due_date'].required = True
+        self.fields['due_date'].label = 'Due date'
+        self.fields['due_date'].help_text = (
+            'Required. The follow-up appears in Scheduled activities and in the '
+            'contact’s derived Next follow-up date.'
+        )
+        self.fields['notes'].required = False
+        self.fields['notes'].label = 'Notes'
+        if not self.instance.pk:
+            self.fields['kind'].initial = 'task'
+
+    def clean_due_date(self):
+        due_date = self.cleaned_data.get('due_date')
+        if due_date is not None and due_date < timezone.localdate():
+            raise ValidationError('Choose today or a future date for a follow-up.')
+        return due_date
+
+    def save(self, commit=True):
+        activity = super().save(commit=False)
+        activity.agent = self.contact.agent
+        activity.crm_contact = self.contact
+        activity.lead = None
+        activity.contact = None
+        activity.file = None
+        activity.completed_on = None
+        activity.completed_by = None
+        activity.completed_at = None
+        activity.is_referral = activity.kind == 'referral'
+        if activity.pk is None:
+            activity.created_by = self.actor
+        if commit:
+            activity.save()
+            self.save_m2m()
+        return activity
 
 
 class CrmContactActivityForm(forms.ModelForm):
