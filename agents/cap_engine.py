@@ -20,7 +20,7 @@ from django.utils import timezone
 from agents.models import (
     AgentProfile, CapDealOverride, CapLedgerEntry, CapObligation,
     CapObligationSettlement, CapPayoutReceipt, CapPlanPeriod,
-    CommissionPlanHistory,
+    CommissionPlanHistory, LegacyCapReconciliation,
 )
 from core.models import AuditLog, BusinessConfig
 from core.money import (
@@ -2368,112 +2368,114 @@ def reverse_cap_obligation(obligation, *, reason, actor=None, reference='',
     return reversal, False
 
 
-def import_opening_cap_balance(agent, *, source_key, amount_cents, gst_cents,
-                               reason, operator, source_date=None,
-                               plan_period=None, source_transaction=None,
-                               source_reference='', legacy_record_type='',
-                               legacy_record_id=None, legacy_payout_id=None,
-                               actor=None, dry_run=False):
-    """Explicit audited mapping of previously collected legacy cap amounts.
+def _legacy_record_id(value):
+    if value is None or value == '':
+        return None
+    if hasattr(value, 'pk'):
+        return value.pk
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return value
 
-    Preserves all legacy ``CapContribution`` / ``FileCapPosting`` /
-    ``AgentPayout`` rows unchanged and appends one immutable ``CapLedgerEntry``
-    with ``settlement_type='import'``.  Repeat runs with the same stable
-    ``source_key`` return the existing entry; conflicting reuse and ambiguous
-    sources are rejected.  Never guesses missing amounts or GST.
+
+def reconcile_legacy_cap_records(agent, *, source_key, reason, operator,
+                                 disposition='opening_balance',
+                                 amount_cents=0, gst_cents=0,
+                                 evidence_reference='', source_date=None,
+                                 plan_period=None, source_transaction=None,
+                                 source_reference='', legacy_contribution=None,
+                                 legacy_file_cap_posting=None, legacy_payout=None,
+                                 actor=None, dry_run=False):
+    """Single audited mapping for legacy cap source records.
+
+    Recognizes a paired ``CapContribution`` and ``FileCapPosting`` as one
+    economic event, preventing double counting. ``opening_balance`` appends one
+    immutable imported ledger entry; the non-financial dispositions
+    (``forecast``, ``uncollected_charge``, ``duplicate_reference``,
+    ``zero_value``, ``cancelled_transaction``) create only an immutable audited
+    mapping and never create ledger charges, credits/invoices, payouts, Trust
+    entries or refunds. Existing legacy records are never updated or deleted.
     """
-    from billing.models import BillingSide  # noqa: F401 (import safety)
     from transactions.models import AgentPayout, TransactionFile
     from transactions.services import side_agent_lists
+    from agents.models import CapContribution, FileCapPosting
 
+    disposition = (disposition or 'opening_balance').strip()
+    valid_dispositions = dict(LegacyCapReconciliation.DISPOSITION_CHOICES)
+    if disposition not in valid_dispositions:
+        raise ValueError('Choose a valid legacy reconciliation disposition.')
     source_key = (source_key or '').strip()
     reason = (reason or '').strip()
     operator = (operator or '').strip()
     source_reference = (source_reference or '').strip()
-    legacy_record_type = (legacy_record_type or '').strip()
+    evidence_reference = (evidence_reference or '').strip()
     if not source_key:
-        raise ValueError('A stable source key is required for an opening import.')
+        raise ValueError('A stable source key is required for a legacy reconciliation mapping.')
     if len(source_key) > 160:
         raise ValueError('The source key must be 160 characters or fewer.')
     if not reason:
-        raise ValueError('A reconciliation reason is required for an opening import.')
+        raise ValueError('A reconciliation reason is required for a legacy reconciliation mapping.')
     if not operator:
-        raise ValueError('Operator details are required for an opening import.')
+        raise ValueError('Operator details are required for a legacy reconciliation mapping.')
     if agent is None or getattr(agent, 'pk', None) is None:
-        raise ValueError('An agent is required for an opening import.')
+        raise ValueError('An agent is required for a legacy reconciliation mapping.')
+    if dry_run and actor is not None and getattr(actor, 'role', None) != 'admin':
+        raise PermissionError('Only an administrator can reconcile legacy cap records.')
     try:
-        amount_cents = int(amount_cents)
-        gst_cents = int(gst_cents)
+        amount_cents = int(amount_cents or 0)
+        gst_cents = int(gst_cents or 0)
     except (TypeError, ValueError) as exc:
         raise ValueError('Opening amount and GST must be integer cents.') from exc
-    if legacy_record_type not in {'', 'legacy_contribution', 'legacy_file_cap_posting', 'legacy_payout'}:
-        raise ValueError('Choose a supported legacy record type.')
-    if (legacy_record_type == '' and legacy_record_id not in (None, '')) or (
-        legacy_record_type != '' and legacy_record_id in (None, '')
-    ):
-        raise ValueError('Provide both legacy_record_type and legacy_record_id together.')
-    if legacy_payout_id not in (None, '') and legacy_record_type != 'legacy_payout':
-        raise ValueError('legacy_payout_id requires legacy_record_type=legacy_payout.')
-    if amount_cents == 0 and gst_cents == 0:
-        if legacy_record_type != 'legacy_payout':
+    if disposition != 'opening_balance':
+        if amount_cents != 0 or gst_cents != 0:
+            raise ValueError(
+                'Non-financial legacy reconciliation cannot carry a pre-GST amount '
+                'or GST. Use disposition=opening_balance only for genuinely '
+                'collected cap funds with evidence and approval.'
+            )
+    else:
+        if (amount_cents < 0 and gst_cents > 0) or (amount_cents > 0 and gst_cents < 0):
+            raise ValueError('GST must have the same sign as the pre-GST opening amount.')
+        if amount_cents == 0 and gst_cents != 0:
+            raise ValueError('A zero opening amount cannot carry GST.')
+
+    def _get_legacy(model, value, label):
+        record_id = _legacy_record_id(value)
+        if record_id is None:
+            return None
+        record = model.objects.filter(pk=record_id).first()
+        if record is None:
+            raise ValueError(f'{label} not found.')
+        if getattr(record, 'agent_id', None) != agent.pk:
+            raise ValueError(f'{label} does not belong to this agent.')
+        return record
+
+    contribution_obj = _get_legacy(CapContribution, legacy_contribution, 'Legacy cap contribution')
+    posting_obj = _get_legacy(FileCapPosting, legacy_file_cap_posting, 'Legacy file cap posting')
+    payout_obj = _get_legacy(AgentPayout, legacy_payout, 'Legacy agent payout')
+    if contribution_obj is None and posting_obj is None and payout_obj is None:
+        if not source_reference and source_transaction is None:
+            raise ValueError(
+                'Supply a legacy record reference, source transaction or source reference text.'
+            )
+
+    if disposition == 'opening_balance' and amount_cents == 0 and gst_cents == 0:
+        if payout_obj is None:
             raise ValueError('An opening cap balance cannot be zero; supply the confirmed amount.')
-    if (amount_cents < 0 and gst_cents > 0) or (amount_cents > 0 and gst_cents < 0):
-        raise ValueError('GST must have the same sign as the pre-GST opening amount.')
-    if amount_cents == 0 and gst_cents != 0:
-        raise ValueError('A zero opening amount cannot carry GST.')
 
-    legacy_summary = {}
-    if legacy_record_type:
-        try:
-            legacy_record_id = int(legacy_record_id)
-        except (TypeError, ValueError) as exc:
-            raise ValueError('Legacy record id must be numeric.') from exc
-        if legacy_record_type == 'legacy_contribution':
-            from agents.models import CapContribution
-            legacy = CapContribution.objects.filter(pk=legacy_record_id).first()
-            if legacy is None or legacy.agent_id != agent.pk:
-                raise ValueError('Legacy cap contribution not found for this agent.')
-            legacy_summary = {
-                'legacy_record_type': 'legacy_contribution',
-                'legacy_record_id': legacy.pk,
-                'legacy_amount_cents': legacy.amount_cents,
-                'legacy_period_label': legacy.period_label,
-                'legacy_transaction_id': legacy.transaction_id,
-            }
-            if legacy.transaction_id and source_transaction is None:
-                source_transaction = legacy.transaction_id
-        elif legacy_record_type == 'legacy_file_cap_posting':
-            from agents.models import FileCapPosting
-            legacy = FileCapPosting.objects.filter(pk=legacy_record_id).first()
-            if legacy is None or legacy.agent_id != agent.pk:
-                raise ValueError('Legacy file cap posting not found for this agent.')
-            legacy_summary = {
-                'legacy_record_type': 'legacy_file_cap_posting',
-                'legacy_record_id': legacy.pk,
-                'legacy_amount_cents': legacy.amount_cents,
-                'legacy_transaction_id': legacy.file_id,
-            }
-            if source_transaction is None:
-                source_transaction = legacy.file_id
-        else:
-            try:
-                legacy_payout_id = int(legacy_payout_id or legacy_record_id)
-            except (TypeError, ValueError) as exc:
-                raise ValueError('Legacy payout id must be numeric.') from exc
-            legacy = AgentPayout.objects.filter(pk=legacy_payout_id).first()
-            if legacy is None or legacy.agent_id != agent.pk:
-                raise ValueError('Legacy agent payout not found for this agent.')
-            legacy_summary = {
-                'legacy_record_type': 'legacy_payout',
-                'legacy_record_id': legacy.pk,
-                'legacy_payout_id': legacy.pk,
-                'legacy_transaction_id': legacy.file_id,
-                'legacy_payout_date': legacy.payout_date.isoformat() if legacy.payout_date else '',
-                'legacy_net_payout_cents': legacy.net_payout_cents,
-            }
-            if source_transaction is None:
-                source_transaction = legacy.file_id
-
+    ref_file_ids = set()
+    if contribution_obj is not None and contribution_obj.transaction_id:
+        ref_file_ids.add(contribution_obj.transaction_id)
+    if posting_obj is not None and posting_obj.file_id:
+        ref_file_ids.add(posting_obj.file_id)
+    if payout_obj is not None and payout_obj.file_id:
+        ref_file_ids.add(payout_obj.file_id)
+    if len(ref_file_ids) > 1:
+        raise ValueError(
+            'Referenced legacy records point to different transaction files; '
+            'review ambiguous history manually.'
+        )
     transaction_file = None
     if source_transaction is not None:
         if isinstance(source_transaction, TransactionFile):
@@ -2490,6 +2492,14 @@ def import_opening_cap_balance(agent, *, source_key, amount_cents, gst_cents,
                 ).first()
         if transaction_file is None:
             raise ValueError('Source transaction file was not found. Check the reference; no guess was made.')
+        if ref_file_ids and transaction_file.pk not in ref_file_ids:
+            raise ValueError('Source transaction conflicts with the referenced legacy record(s).')
+    elif ref_file_ids:
+        transaction_file = TransactionFile.objects.filter(pk=next(iter(ref_file_ids))).first()
+        if transaction_file is None:
+            raise ValueError('The transaction referenced by the legacy record was not found.')
+
+    if transaction_file is not None:
         side_lists = side_agent_lists(transaction_file)
         participant_ids = {
             member.pk for members in side_lists.values() for member in members
@@ -2498,114 +2508,252 @@ def import_opening_cap_balance(agent, *, source_key, amount_cents, gst_cents,
             raise ValueError(
                 'The source transaction is not assigned to this agent; review ambiguous history manually.'
             )
-        if legacy_summary.get('legacy_transaction_id') not in (None, transaction_file.pk):
-            raise ValueError('Source transaction conflicts with the referenced legacy record.')
-        if source_date is not None:
-            override = CapDealOverride.objects.filter(
-                file=transaction_file, agent=agent,
-            ).first()
-            confirmed_cap_date, _source, _warning = _cap_date_for_file(
-                transaction_file, agent, override=override,
+    if disposition == 'cancelled_transaction':
+        if transaction_file is None or transaction_file.status != 'cancelled':
+            raise ValueError(
+                'disposition=cancelled_transaction requires a cancelled source transaction file.'
             )
+    if disposition == 'opening_balance' and transaction_file is not None and transaction_file.status == 'cancelled':
+        raise ValueError(
+            'Cancelled transactions cannot receive a collected opening-balance ledger '
+            'charge. Preserve the history and reconcile the legacy records '
+            'non-financially (for example disposition=cancelled_transaction).'
+        )
+
+    # Pair detection: if both legacy source rows exist for the same agent/file
+    # and equal legacy amount, require one paired mapping so they cannot be
+    # imported twice as separate economic events.
+    def _mapped_contribution_ids():
+        ids = set(
+            LegacyCapReconciliation.objects.filter(
+                legacy_contribution__isnull=False,
+            ).values_list('legacy_contribution_id', flat=True)
+        )
+        for entry in CapLedgerEntry.objects.filter(settlement_type='import'):
+            detail = entry.calculation_detail or {}
+            if detail.get('legacy_contribution_id'):
+                try:
+                    ids.add(int(detail['legacy_contribution_id']))
+                except (TypeError, ValueError):
+                    pass
+            if detail.get('legacy_record_type') == 'legacy_contribution' and detail.get('legacy_record_id'):
+                try:
+                    ids.add(int(detail['legacy_record_id']))
+                except (TypeError, ValueError):
+                    pass
+        return ids
+
+    def _mapped_posting_ids():
+        ids = set(
+            LegacyCapReconciliation.objects.filter(
+                legacy_file_cap_posting__isnull=False,
+            ).values_list('legacy_file_cap_posting_id', flat=True)
+        )
+        for entry in CapLedgerEntry.objects.filter(settlement_type='import'):
+            detail = entry.calculation_detail or {}
+            if detail.get('legacy_file_cap_posting_id'):
+                try:
+                    ids.add(int(detail['legacy_file_cap_posting_id']))
+                except (TypeError, ValueError):
+                    pass
+            if detail.get('legacy_record_type') == 'legacy_file_cap_posting' and detail.get('legacy_record_id'):
+                try:
+                    ids.add(int(detail['legacy_record_id']))
+                except (TypeError, ValueError):
+                    pass
+        return ids
+
+    if disposition != 'duplicate_reference' and transaction_file is not None:
+        mapped_contrib_ids = _mapped_contribution_ids()
+        mapped_posting_ids = _mapped_posting_ids()
+        if contribution_obj is not None and posting_obj is None:
+            candidates = [
+                item for item in FileCapPosting.objects.filter(
+                    agent=agent, file=transaction_file,
+                ).order_by('pk')
+                if item.pk not in mapped_posting_ids
+                and posting_obj is None
+                and contribution_obj.amount_cents is not None
+                and item.amount_cents == contribution_obj.amount_cents
+            ]
+            if candidates:
+                raise ValueError(
+                    f'File {transaction_file.file_number} has paired legacy records '
+                    f'CapContribution #{contribution_obj.pk} and FileCapPosting '
+                    f'#{candidates[0].pk} for the same economic event; include both '
+                    'source records in one reconciliation mapping to avoid double counting.'
+                )
+        if posting_obj is not None and contribution_obj is None:
+            candidates = [
+                item for item in CapContribution.objects.filter(
+                    agent=agent, transaction=transaction_file,
+                ).order_by('pk')
+                if item.pk not in mapped_contrib_ids
+                and posting_obj.amount_cents is not None
+                and item.amount_cents == posting_obj.amount_cents
+            ]
+            if candidates:
+                raise ValueError(
+                    f'File {transaction_file.file_number} has paired legacy records '
+                    f'CapContribution #{candidates[0].pk} and FileCapPosting '
+                    f'#{posting_obj.pk} for the same economic event; include both '
+                    'source records in one reconciliation mapping to avoid double counting.'
+                )
+
+    if plan_period is not None and not isinstance(plan_period, CapPlanPeriod):
+        period_value = _legacy_record_id(plan_period)
+        plan_period = CapPlanPeriod.objects.filter(pk=period_value).first() if period_value is not None else None
+        if plan_period is None:
+            raise ValueError('Plan period not found.')
+    if plan_period is not None and getattr(plan_period, 'agent_id', None) != agent.pk:
+        raise ValueError('The plan period belongs to another agent.')
+
+    if source_date is not None and not isinstance(source_date, date):
+        raise ValueError('Enter the source date as YYYY-MM-DD.')
+    if transaction_file is not None:
+        override = CapDealOverride.objects.filter(file=transaction_file, agent=agent).first()
+        confirmed_cap_date, _cap_source, cap_warning = _cap_date_for_file(
+            transaction_file, agent, override=override,
+        )
+        if source_date is not None:
             if confirmed_cap_date is not None and source_date != confirmed_cap_date:
                 raise ValueError(
                     'The supplied source date conflicts with the transaction\'s confirmed '
                     'qualifying date; verify the historical evidence before importing.'
                 )
-    if plan_period is not None:
-        if getattr(plan_period, 'agent_id', None) != agent.pk:
-            raise ValueError('The plan period belongs to another agent.')
-    if source_date is None and transaction_file is not None:
-        override = CapDealOverride.objects.filter(file=transaction_file, agent=agent).first()
-        cap_date, cap_source, cap_warning = _cap_date_for_file(
-            transaction_file, agent, override=override,
-        )
-        if cap_date is None:
+            if confirmed_cap_date is None and disposition != 'opening_balance':
+                raise ValueError(
+                    'The source transaction has no confirmed qualifying date; leave '
+                    'source_date blank or confirm the actual date before recording one. '
+                    + (cap_warning or '')
+                )
+        elif confirmed_cap_date is not None:
+            source_date = confirmed_cap_date
+    if disposition == 'opening_balance':
+        if source_date is None:
             raise ValueError(
-                cap_warning or
-                'The source transaction has no confirmed qualifying date; '
-                'enter one in Billing → Cap deal details before importing.'
+                'Enter the source date or reference a source transaction with a confirmed date.'
             )
-        source_date = cap_date
-    elif source_date is not None and not isinstance(source_date, date):
-        raise ValueError('Enter the source date as YYYY-MM-DD.')
-    if source_date is None:
-        raise ValueError('Enter the source date or reference a source transaction with a confirmed date.')
-    if plan_period is None:
-        plan_period = strict_plan_for_date(agent, source_date)
-        if plan_period is None and isinstance(agent, AgentProfile):
-            plan_period = carryforward_plan_for_date(
-                agent, source_date, create=False,
-            )
-        if plan_period is None or isinstance(plan_period, dict):
-            raise ValueError(
-                'No persisted effective-dated plan period covers the source date; '
-                'confirm the plan period before importing an opening cap balance.'
-            )
-        if not isinstance(plan_period, CapPlanPeriod):
-            raise ValueError(
-                'No persisted effective-dated plan period covers the source date; '
-                'confirm the plan period before importing an opening cap balance.'
-            )
-    else:
+        if plan_period is None:
+            plan_period = strict_plan_for_date(agent, source_date)
+            if plan_period is None:
+                raise ValueError(
+                    'No persisted effective-dated plan period covers the source date; '
+                    'confirm the plan period before importing an opening cap balance.'
+                )
         period_start, period_end = _period_range(plan_period)
         if not (period_start <= source_date <= period_end):
-            raise ValueError('The source date is outside the selected cap period.')
-    period_start, period_end = _period_range(plan_period)
-    if not (period_start <= source_date <= period_end):
-        raise ValueError('The source date is outside the effective-dated cap period.')
-    if not transaction_file and not source_reference and not legacy_summary:
-        raise ValueError('Supply a source transaction reference, legacy record or reference text.')
+            raise ValueError('The source date is outside the effective-dated cap period.')
+    else:
+        period_start = period_end = None
+        if plan_period is not None and source_date is not None:
+            p_start, p_end = _period_range(plan_period)
+            if not (p_start <= source_date <= p_end):
+                raise ValueError('The source date is outside the selected cap period.')
 
-    idempotency_key = f'cap-opening-import:{source_key}'
-    detail = _json_safe({
-        'source_key': source_key,
-        'source_type': legacy_record_type or 'manual_opening',
-        'source_reference': source_reference,
-        'source_transaction_id': transaction_file.pk if transaction_file else None,
-        'source_transaction_number': transaction_file.file_number if transaction_file else '',
-        'operator': operator,
-        'reason': reason,
-        'imported_principal_cents': amount_cents,
-        'imported_gst_cents': gst_cents,
-        'period_start': period_start.isoformat(),
-        'period_end': period_end.isoformat(),
-        **legacy_summary,
-        'legacy_payout_id': legacy_summary.get('legacy_payout_id'),
-    })
-    equivalent = {
-        'agent_id': agent.pk,
-        'amount_cents': amount_cents,
-        'gst_cents': gst_cents,
-        'source_date': source_date.isoformat(),
-        'deal_id': transaction_file.pk if transaction_file else None,
-        'period_start': period_start.isoformat(),
-        'period_end': period_end.isoformat(),
-        'source_key': source_key,
-        'legacy_record_type': legacy_record_type,
-        'legacy_record_id': (
-            int(legacy_record_id) if legacy_record_type and legacy_record_type != 'legacy_payout'
-            else (int(legacy_payout_id) if legacy_record_type == 'legacy_payout' else None)
+    legacy_summary = {
+        'legacy_contribution_id': contribution_obj.pk if contribution_obj else None,
+        'legacy_file_cap_posting_id': posting_obj.pk if posting_obj else None,
+        'legacy_payout_id': payout_obj.pk if payout_obj else None,
+        'legacy_contribution_amount_cents': (
+            contribution_obj.amount_cents if contribution_obj else None
         ),
-        'legacy_payout_id': (
-            int(legacy_payout_id) if legacy_record_type == 'legacy_payout' else None
+        'legacy_contribution_period_label': (
+            contribution_obj.period_label if contribution_obj else ''
+        ),
+        'legacy_file_cap_posting_amount_cents': (
+            posting_obj.amount_cents if posting_obj else None
+        ),
+        'legacy_payout_date': (
+            payout_obj.payout_date.isoformat() if payout_obj and payout_obj.payout_date else ''
+        ),
+        'legacy_payout_net_cents': (
+            payout_obj.net_payout_cents if payout_obj else None
         ),
     }
-    existing = CapLedgerEntry.objects.filter(idempotency_key=idempotency_key).first()
-    if existing is not None:
-        existing_detail = existing.calculation_detail or {}
+    source_count = sum(1 for obj in (contribution_obj, posting_obj, payout_obj) if obj is not None)
+    if contribution_obj is not None and posting_obj is not None:
+        legacy_record_type = 'paired_legacy_records'
+        legacy_record_id = f'{contribution_obj.pk}+{posting_obj.pk}'
+    elif contribution_obj is not None and payout_obj is None:
+        legacy_record_type = 'legacy_contribution'
+        legacy_record_id = contribution_obj.pk
+    elif posting_obj is not None and payout_obj is None:
+        legacy_record_type = 'legacy_file_cap_posting'
+        legacy_record_id = posting_obj.pk
+    elif payout_obj is not None and contribution_obj is None and posting_obj is None:
+        legacy_record_type = 'legacy_payout'
+        legacy_record_id = payout_obj.pk
+    elif source_count > 1:
+        legacy_record_type = 'compound_legacy_records'
+        legacy_record_id = '+'.join(
+            str(obj.pk) for obj in (contribution_obj, posting_obj, payout_obj) if obj is not None
+        )
+    else:
+        legacy_record_type = ''
+        legacy_record_id = None
+    legacy_summary['legacy_record_type'] = legacy_record_type
+    legacy_summary['legacy_record_id'] = legacy_record_id
+
+    payout_push_recorded = bool(
+        transaction_file is not None and AgentPayout.objects.filter(
+            file=transaction_file, kind='payout',
+        ).exists()
+    )
+    warnings = []
+    if transaction_file is not None and not payout_push_recorded:
+        if disposition == 'opening_balance':
+            warnings.append(
+                f'No recorded Payout Push exists for {transaction_file.file_number}; do not '
+                'assume legacy contributions are collected commission. Confirm evidence '
+                'and approval, or use a non-financial disposition such as uncollected_charge.'
+            )
+        else:
+            warnings.append(
+                f'No recorded Payout Push exists for {transaction_file.file_number}; '
+                f'recording {disposition} as an audited non-financial disposition with '
+                'no collected-commission ledger charge or refund/credit.'
+            )
+    if (
+        contribution_obj is not None and posting_obj is not None
+        and contribution_obj.amount_cents != posting_obj.amount_cents
+    ):
+        warnings.append(
+            'Paired legacy CapContribution and FileCapPosting source amounts differ; '
+            'the single mapping records the explicitly confirmed pre-GST/GST amounts once.'
+        )
+
+    equivalent = {
+        'agent_id': agent.pk,
+        'source_key': source_key,
+        'disposition': disposition,
+        'amount_cents': amount_cents,
+        'gst_cents': gst_cents,
+        'source_date': source_date.isoformat() if source_date else '',
+        'plan_period_id': plan_period.pk if isinstance(plan_period, CapPlanPeriod) else None,
+        'transaction_file_id': transaction_file.pk if transaction_file else None,
+        'legacy_contribution_id': contribution_obj.pk if contribution_obj else None,
+        'legacy_file_cap_posting_id': posting_obj.pk if posting_obj else None,
+        'legacy_payout_id': payout_obj.pk if payout_obj else None,
+        'source_reference': source_reference,
+        'evidence_reference': evidence_reference,
+    }
+    existing_mapping = LegacyCapReconciliation.objects.filter(source_key=source_key).first()
+    if existing_mapping is not None:
         existing_equiv = {
-            'agent_id': existing.agent_id,
-            'amount_cents': existing.amount_cents,
-            'gst_cents': existing.gst_cents,
-            'source_date': existing.source_date.isoformat() if existing.source_date else '',
-            'deal_id': existing.deal_id,
-            'period_start': existing.cap_period_start.isoformat(),
-            'period_end': existing.cap_period_end.isoformat(),
-            'source_key': existing_detail.get('source_key'),
-            'legacy_record_type': existing_detail.get('legacy_record_type', ''),
-            'legacy_record_id': existing_detail.get('legacy_record_id'),
-            'legacy_payout_id': existing_detail.get('legacy_payout_id'),
+            'agent_id': existing_mapping.agent_id,
+            'source_key': existing_mapping.source_key,
+            'disposition': existing_mapping.disposition,
+            'amount_cents': existing_mapping.pre_gst_cents,
+            'gst_cents': existing_mapping.gst_cents,
+            'source_date': existing_mapping.source_date.isoformat() if existing_mapping.source_date else '',
+            'plan_period_id': existing_mapping.plan_period_id,
+            'transaction_file_id': existing_mapping.transaction_file_id,
+            'legacy_contribution_id': existing_mapping.legacy_contribution_id,
+            'legacy_file_cap_posting_id': existing_mapping.legacy_file_cap_posting_id,
+            'legacy_payout_id': existing_mapping.legacy_payout_id,
+            'source_reference': existing_mapping.source_reference,
+            'evidence_reference': existing_mapping.evidence_reference,
         }
         if existing_equiv != equivalent:
             raise ValueError(
@@ -2615,94 +2763,265 @@ def import_opening_cap_balance(agent, *, source_key, amount_cents, gst_cents,
         return {
             'already_imported': True,
             'dry_run': bool(dry_run),
-            'entry': existing,
+            'entry': existing_mapping.ledger_entry,
+            'mapping': existing_mapping,
             'values': equivalent,
-            'message': 'This opening balance mapping was already imported; no duplicate created.',
+            'disposition': disposition,
+            'warnings': warnings,
+            'message': 'This legacy reconciliation mapping already exists; no duplicate created.',
         }
-    for import_entry in CapLedgerEntry.objects.filter(settlement_type='import'):
-        prior = import_entry.calculation_detail or {}
-        if prior.get('source_key') == source_key:
-            raise ValueError('That source key is already used by another opening import.')
-        if legacy_record_type and legacy_record_type != 'legacy_payout':
-            if (
-                prior.get('legacy_record_type') == legacy_record_type
-                and str(prior.get('legacy_record_id')) == str(legacy_record_id)
+
+    # Prevent double mapping of either source record through any other key
+    # (including old import metadata stored only in calculation_detail).
+    def _legacy_already_mapped():
+        checks = []
+        if contribution_obj is not None:
+            checks.append(('legacy contribution', contribution_obj.pk,
+                           LegacyCapReconciliation.objects.filter(
+                               legacy_contribution=contribution_obj,
+                           ).first()))
+        if posting_obj is not None:
+            checks.append(('legacy file cap posting', posting_obj.pk,
+                           LegacyCapReconciliation.objects.filter(
+                               legacy_file_cap_posting=posting_obj,
+                           ).first()))
+        if payout_obj is not None:
+            checks.append(('legacy agent payout', payout_obj.pk,
+                           LegacyCapReconciliation.objects.filter(
+                               legacy_payout=payout_obj,
+                           ).first()))
+        for label, pk, mapping_obj in checks:
+            if mapping_obj is not None:
+                raise ValueError(
+                    f'That {label} is already mapped by audited reconciliation '
+                    f'mapping #{mapping_obj.pk} ({mapping_obj.source_key}); do not '
+                    'double-map it.'
+                )
+        for entry in CapLedgerEntry.objects.filter(settlement_type='import'):
+            prior = entry.calculation_detail or {}
+            if prior.get('source_key') == source_key:
+                raise ValueError('That source key is already used by another opening import.')
+            if contribution_obj is not None and (
+                str(prior.get('legacy_contribution_id') or '') == str(contribution_obj.pk)
+                or (
+                    prior.get('legacy_record_type') == 'legacy_contribution'
+                    and str(prior.get('legacy_record_id') or '') == str(contribution_obj.pk)
+                )
             ):
                 raise ValueError(
-                    'That legacy record is already mapped by opening import '
-                    f'#{import_entry.pk} ({prior.get("source_key")}); do not double-map it.'
+                    f'That legacy contribution is already mapped by opening import '
+                    f'#{entry.pk} ({prior.get("source_key")}); do not double-map it.'
                 )
-        if legacy_record_type == 'legacy_payout':
-            if (
-                prior.get('legacy_record_type') == 'legacy_payout'
-                and str(prior.get('legacy_record_id')) == str(legacy_payout_id)
+            if posting_obj is not None and (
+                str(prior.get('legacy_file_cap_posting_id') or '') == str(posting_obj.pk)
+                or (
+                    prior.get('legacy_record_type') == 'legacy_file_cap_posting'
+                    and str(prior.get('legacy_record_id') or '') == str(posting_obj.pk)
+                )
             ):
                 raise ValueError(
-                    'That legacy payout is already mapped by opening import '
-                    f'#{import_entry.pk} ({prior.get("source_key")}); do not double-map it.'
+                    f'That legacy file cap posting is already mapped by opening import '
+                    f'#{entry.pk} ({prior.get("source_key")}); do not double-map it.'
                 )
-            if prior.get('legacy_payout_id') not in (None, '') and str(
-                prior.get('legacy_payout_id')
-            ) == str(legacy_payout_id):
+            if payout_obj is not None and (
+                str(prior.get('legacy_payout_id') or '') == str(payout_obj.pk)
+                or (
+                    prior.get('legacy_record_type') == 'legacy_payout'
+                    and str(prior.get('legacy_record_id') or '') == str(payout_obj.pk)
+                )
+            ):
                 raise ValueError(
-                    'That legacy payout is already mapped by opening import '
-                    f'#{import_entry.pk} ({prior.get("source_key")}); do not double-map it.'
+                    f'That legacy payout is already mapped by opening import '
+                    f'#{entry.pk} ({prior.get("source_key")}); do not double-map it.'
                 )
+    _legacy_already_mapped()
+    idempotency_key = f'cap-opening-import:{source_key}'
+    if disposition == 'opening_balance':
+        existing_entry = CapLedgerEntry.objects.filter(idempotency_key=idempotency_key).first()
+        if existing_entry is not None:
+            raise ValueError(
+                'That source key is already used by an existing imported ledger entry; '
+                'review the mapping before creating another.'
+            )
+    detail = _json_safe({
+        'source_key': source_key,
+        'source_type': (
+            legacy_record_type or 'manual_opening'
+            if disposition == 'opening_balance' else disposition
+        ),
+        'disposition': disposition,
+        'source_reference': source_reference,
+        'evidence_reference': evidence_reference,
+        'source_transaction_id': transaction_file.pk if transaction_file else None,
+        'source_transaction_number': transaction_file.file_number if transaction_file else '',
+        'payout_push_recorded': payout_push_recorded,
+        'operator': operator,
+        'reason': reason,
+        'pre_gst_cents': amount_cents if disposition == 'opening_balance' else 0,
+        'gst_cents': gst_cents if disposition == 'opening_balance' else 0,
+        'period_start': period_start.isoformat() if period_start else None,
+        'period_end': period_end.isoformat() if period_end else None,
+        **legacy_summary,
+    })
+    proposed_values = {**equivalent, 'detail': detail}
     if dry_run:
         return {
             'already_imported': False,
             'dry_run': True,
             'entry': None,
+            'mapping': None,
             'values': equivalent,
             'detail': detail,
-            'message': 'Dry run only: no ledger entry was created. Re-run with --confirm to import.',
+            'disposition': disposition,
+            'warnings': warnings,
+            'message': (
+                'Dry run only: no ledger entry or reconciliation mapping was created. '
+                'Re-run with --confirm to import.'
+            ),
         }
     with transaction.atomic():
-        existing = CapLedgerEntry.objects.filter(idempotency_key=idempotency_key).first()
-        if existing is not None:
+        existing_mapping = LegacyCapReconciliation.objects.filter(source_key=source_key).first()
+        if existing_mapping is not None:
             return {
                 'already_imported': True,
                 'dry_run': False,
-                'entry': existing,
+                'entry': existing_mapping.ledger_entry,
+                'mapping': existing_mapping,
                 'values': equivalent,
-                'message': 'This opening balance mapping was already imported; no duplicate created.',
+                'disposition': disposition,
+                'warnings': warnings,
+                'message': 'This legacy reconciliation mapping already exists; no duplicate created.',
             }
-        entry = CapLedgerEntry.objects.create(
+        _legacy_already_mapped()
+        entry = None
+        if disposition == 'opening_balance':
+            entry = CapLedgerEntry.objects.create(
+                agent=agent,
+                deal=transaction_file,
+                deal_key=(str(transaction_file.pk) if transaction_file is not None else f'import:{source_key}')[:120],
+                plan_period=plan_period,
+                cap_period_start=period_start,
+                cap_period_end=period_end,
+                source_date=source_date,
+                entry_type='charge' if amount_cents > 0 else 'adjustment',
+                amount_cents=amount_cents,
+                gst_cents=gst_cents,
+                reason=f'Opening historical cap balance mapping [{source_key}]: {reason}',
+                plan_snapshot=_period_snapshot(plan_period),
+                calculation_detail=detail,
+                settlement_type='import',
+                payout_key=f'import:{source_key}'[:160],
+                idempotency_key=idempotency_key,
+                created_by=actor,
+            )
+        mapping = LegacyCapReconciliation.objects.create(
             agent=agent,
-            deal=transaction_file,
-            deal_key=(str(transaction_file.pk) if transaction_file is not None else f'import:{source_key}')[:120],
-            plan_period=plan_period if isinstance(plan_period, CapPlanPeriod) else None,
-            cap_period_start=period_start,
-            cap_period_end=period_end,
+            transaction_file=transaction_file,
+            plan_period=plan_period,
+            legacy_contribution=contribution_obj,
+            legacy_file_cap_posting=posting_obj,
+            legacy_payout=payout_obj,
+            ledger_entry=entry,
+            source_key=source_key,
+            disposition=disposition,
+            pre_gst_cents=amount_cents if disposition == 'opening_balance' else 0,
+            gst_cents=gst_cents if disposition == 'opening_balance' else 0,
             source_date=source_date,
-            entry_type='charge' if amount_cents > 0 else 'adjustment',
-            amount_cents=amount_cents,
-            gst_cents=gst_cents,
-            reason=f'Opening historical cap balance mapping [{source_key}]: {reason}',
-            plan_snapshot=_period_snapshot(plan_period),
-            calculation_detail=detail,
-            settlement_type='import',
-            payout_key=f'import:{source_key}'[:160],
-            idempotency_key=idempotency_key,
+            reason=reason,
+            operator=operator,
+            evidence_reference=evidence_reference,
+            source_reference=source_reference,
+            detail=detail,
             created_by=actor,
         )
-        AuditLog.record(
-            actor, 'Cap opening balance imported', 'CapLedgerEntry', entry.pk,
-            f'{agent.full_name}: source {source_key}; source type '
-            f'{legacy_record_type or "manual_opening"}; '
-            f'pre-GST {format_cad_cents(amount_cents)} + GST '
-            f'{format_cad_cents(gst_cents)}; period {period_start} – {period_end}; '
-            f'source date {source_date}; transaction '
-            f'{transaction_file.file_number if transaction_file else source_reference or "reference"} · '
-            f'operator {operator}; reason: {reason}. Legacy history was not changed.',
-        )
+        refs_text = ', '.join(
+            item for item in (
+                f'CapContribution #{contribution_obj.pk}' if contribution_obj else '',
+                f'FileCapPosting #{posting_obj.pk}' if posting_obj else '',
+                f'AgentPayout #{payout_obj.pk}' if payout_obj else '',
+            ) if item
+        ) or (transaction_file.file_number if transaction_file else source_reference or 'manual reference')
+        if disposition == 'opening_balance':
+            AuditLog.record(
+                actor, 'Cap opening balance imported', 'CapLedgerEntry', entry.pk,
+                f'{agent.full_name}: source {source_key}; disposition opening_balance; '
+                f'sources {refs_text}; pre-GST {format_cad_cents(amount_cents)} + GST '
+                f'{format_cad_cents(gst_cents)}; period {period_start} – {period_end}; '
+                f'source date {source_date}; transaction '
+                f'{transaction_file.file_number if transaction_file else source_reference or "reference"} · '
+                f'operator {operator}; reason: {reason}. Legacy history was not changed.',
+            )
+        else:
+            AuditLog.record(
+                actor, 'Legacy cap records reconciled', 'LegacyCapReconciliation', mapping.pk,
+                f'{agent.full_name}: source {source_key}; disposition {disposition}; '
+                f'sources {refs_text}; transaction '
+                f'{transaction_file.file_number if transaction_file else source_reference or "reference"} · '
+                f'operator {operator}; evidence {evidence_reference or "not provided"}; '
+                f'reason: {reason}. Non-financial reconciliation only: no ledger, '
+                'obligation, payout, Trust entry, credit or refund was created.',
+            )
+    message = (
+        'Opening cap balance mapping imported as one immutable ledger entry and '
+        'audited reconciliation mapping.'
+        if disposition == 'opening_balance' else
+        'Legacy records reconciled with an immutable non-financial audited mapping; '
+        'no financial entry was created.'
+    )
     return {
         'already_imported': False,
         'dry_run': False,
         'entry': entry,
+        'mapping': mapping,
         'values': equivalent,
-        'message': 'Opening cap balance mapping imported as an immutable ledger entry.',
+        'disposition': disposition,
+        'warnings': warnings,
+        'message': message,
     }
+
+
+def import_opening_cap_balance(agent, *, source_key, amount_cents=0, gst_cents=0,
+                               reason, operator, source_date=None,
+                               plan_period=None, source_transaction=None,
+                               source_reference='', legacy_record_type='',
+                               legacy_record_id=None, legacy_payout_id=None,
+                               legacy_contribution_id=None,
+                               legacy_file_cap_posting_id=None,
+                               evidence_reference='', actor=None, dry_run=False):
+    """Backward-compatible financial opening-balance mapping wrapper."""
+    legacy_record_type = (legacy_record_type or '').strip()
+    if legacy_contribution_id is None and legacy_file_cap_posting_id is None:
+        if legacy_record_type == 'legacy_contribution':
+            legacy_contribution_id = legacy_record_id
+        elif legacy_record_type == 'legacy_file_cap_posting':
+            legacy_file_cap_posting_id = legacy_record_id
+        elif legacy_record_type == 'legacy_payout':
+            legacy_payout_id = legacy_payout_id or legacy_record_id
+        elif legacy_record_type not in {'', 'legacy_contribution', 'legacy_file_cap_posting', 'legacy_payout'}:
+            raise ValueError('Choose a supported legacy record type.')
+        elif legacy_record_type == '' and legacy_record_id not in (None, ''):
+            raise ValueError('Provide both legacy_record_type and legacy_record_id together.')
+        elif legacy_record_type != '' and legacy_record_id in (None, ''):
+            raise ValueError('Provide both legacy_record_type and legacy_record_id together.')
+    return reconcile_legacy_cap_records(
+        agent,
+        source_key=source_key,
+        reason=reason,
+        operator=operator,
+        disposition='opening_balance',
+        amount_cents=amount_cents,
+        gst_cents=gst_cents,
+        evidence_reference=evidence_reference,
+        source_date=source_date,
+        plan_period=plan_period,
+        source_transaction=source_transaction,
+        source_reference=source_reference,
+        legacy_contribution=legacy_contribution_id,
+        legacy_file_cap_posting=legacy_file_cap_posting_id,
+        legacy_payout=legacy_payout_id,
+        actor=actor,
+        dry_run=dry_run,
+    )
 
 
 def simulate_obligations_for_payout(agent, available_net_cents, payout_date=None):

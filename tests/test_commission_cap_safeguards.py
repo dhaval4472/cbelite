@@ -16,10 +16,11 @@ from agents.cap_engine import (
     CapLedgerEntry, CapObligation, CapObligationSettlement, CapPlanPeriod,
     CapPayoutReceipt, change_plan, create_cap_obligation, create_plan_period,
     get_deal_share, import_opening_cap_balance, preview_cap_period_reconciliation,
-    record_cap_obligation_settlement,
+    reconcile_legacy_cap_records, record_cap_obligation_settlement,
 )
 from agents.models import (
     AgentCommissionRecord, CapContribution, CapDealOverride, FileCapPosting,
+    CommissionPlanHistory, LegacyCapReconciliation,
 )
 from agents.reconciliation import (
     BILLING_RECONCILE_MESSAGE, PAYOUT_MISMATCH_MESSAGE, commission_reconciliation,
@@ -1259,7 +1260,7 @@ class GroupEActivationAndHistoricalDataTests(SafeguardBase):
             AgentPayout, CapLedgerEntry, CapObligation, CapObligationSettlement,
             CapPayoutReceipt, TrustDeposit, TrustPayout, NonTrustReceipt,
             CapPlanPeriod, CapContribution, FileCapPosting, AgentCommissionRecord,
-            AuditLog,
+            LegacyCapReconciliation, AuditLog,
         ]
         before = {model.__name__: model.objects.count() for model in models_to_count}
         out = io.StringIO()
@@ -1804,3 +1805,437 @@ class AllocationResidualSafeguardTests(SafeguardBase):
             sum(p.gross_commission_cents for p in result['rows']), 100,
         )
         self.assertEqual(CapLedgerEntry.objects.filter(deal=file).count(), 3)
+
+
+class HistoricalLegacyReconciliationTests(SafeguardBase):
+    def _legacy_pair(self, *, file=None, amount='1000.00', address='Legacy Pair Road',
+                     condition_date=date(2025, 1, 10), status='active'):
+        file = file or self._seller_file(
+            commission='10000', address=address,
+            condition_date=condition_date, settle=False,
+        )
+        if file.status != status:
+            file.status = status
+            file.save(update_fields=['status', 'updated_at'])
+        contribution = CapContribution.objects.create(
+            agent=self.agent, transaction=file, amount_cents=to_cents(amount),
+            period_label=f'File {file.file_number}',
+            idempotency_key=f'legacy-pair-contrib-{file.pk}',
+        )
+        posting = FileCapPosting.objects.create(
+            file=file, agent=self.agent, amount_cents=to_cents(amount),
+        )
+        return file, contribution, posting
+
+    def _mapping_cli_args(self, file, contribution=None, posting=None, *,
+                          source_key='legacy-pair-1', disposition='opening_balance',
+                          amount='1000.00', gst='50.00', **extra):
+        args = {
+            'agent': str(self.agent.pk),
+            'source_key': source_key,
+            'disposition': disposition,
+            'transaction_file': str(file.pk),
+            'source_date': '2025-01-10',
+            'reason': 'Reviewed legacy pair evidence',
+            'operator': 'QA Administrator',
+            'actor': str(self.admin.pk),
+        }
+        if contribution is not None:
+            args['legacy_contribution'] = str(contribution.pk)
+        if posting is not None:
+            args['legacy_posting'] = str(posting.pk)
+        if disposition == 'opening_balance':
+            args['amount'] = amount
+            args['gst'] = gst
+        args.update(extra)
+        return args
+
+    def test_paired_legacy_records_are_one_audited_mapping_without_double_counting(self):
+        self.ready_agent_current_period()
+        file, contribution, posting = self._legacy_pair(
+            address='Paired Legacy Road', amount='1008.75',
+        )
+        self.ready_agent_current_period()  # already exists; idempotent helper
+        # Use 2025 as-of because the test file is a 2025 deal.
+        # Ensure the 2025 cap period covers the file and target matches 10%.
+        out = io.StringIO()
+        call_command('check_commission_cap_readiness', as_of='2025-06-01', stdout=out)
+        self.assertIn('Legacy cap history requires mapping/reconciliation', out.getvalue())
+        args = self._mapping_cli_args(
+            file, contribution, posting, source_key='paired-opening-1',
+            amount='1000.00', gst='50.00',
+        )
+        dry = io.StringIO()
+        call_command('import_opening_cap_balance', stdout=dry, **args)
+        self.assertIn('DRY RUN', dry.getvalue())
+        self.assertFalse(LegacyCapReconciliation.objects.exists())
+        self.assertFalse(CapLedgerEntry.objects.filter(settlement_type='import').exists())
+        out = io.StringIO()
+        call_command('import_opening_cap_balance', confirm=True, stdout=out, **args)
+        self.assertIn('IMPORTED', out.getvalue())
+        mapping = LegacyCapReconciliation.objects.get(source_key='paired-opening-1')
+        self.assertEqual(mapping.disposition, 'opening_balance')
+        self.assertEqual(mapping.legacy_contribution, contribution)
+        self.assertEqual(mapping.legacy_file_cap_posting, posting)
+        self.assertEqual(mapping.transaction_file, file)
+        self.assertEqual(mapping.pre_gst_cents, to_cents('1000'))
+        self.assertEqual(mapping.gst_cents, to_cents('50'))
+        self.assertIsNotNone(mapping.ledger_entry)
+        entries = list(CapLedgerEntry.objects.filter(settlement_type='import'))
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry.pk, mapping.ledger_entry.pk)
+        self.assertEqual(entry.amount_cents, to_cents('1000'))
+        self.assertEqual(entry.gst_cents, to_cents('50'))
+        self.assertEqual(entry.deal, file)
+        self.assertEqual(entry.calculation_detail.get('legacy_contribution_id'), contribution.pk)
+        self.assertEqual(entry.calculation_detail.get('legacy_file_cap_posting_id'), posting.pk)
+        self.assertEqual(
+            entry.calculation_detail.get('legacy_record_type'), 'paired_legacy_records',
+        )
+        # Legacy rows preserved unchanged.
+        contribution.refresh_from_db()
+        posting.refresh_from_db()
+        self.assertEqual(contribution.amount_cents, to_cents('1008.75'))
+        self.assertEqual(posting.amount_cents, to_cents('1008.75'))
+        # Repeat same stable source key: no duplicate mapping or ledger entry.
+        repeat = io.StringIO()
+        call_command('import_opening_cap_balance', confirm=True, stdout=repeat, **args)
+        self.assertIn('Already imported', repeat.getvalue())
+        self.assertEqual(LegacyCapReconciliation.objects.count(), 1)
+        self.assertEqual(CapLedgerEntry.objects.filter(settlement_type='import').count(), 1)
+        # Different source key for either source record is rejected as double mapping.
+        for idx, key in enumerate(('paired-dup-contrib', 'paired-dup-posting')):
+            dup = dict(args)
+            dup['source_key'] = key
+            dup['legacy_contribution'] = args['legacy_contribution'] if idx == 0 else ''
+            dup['legacy_posting'] = args['legacy_posting'] if idx == 1 else ''
+            if idx == 1:
+                dup.pop('legacy_contribution')
+            else:
+                dup.pop('legacy_posting')
+            with self.assertRaisesRegex(CommandError, 'already mapped'):
+                call_command('import_opening_cap_balance', confirm=True, stdout=io.StringIO(), **dup)
+        self.assertEqual(LegacyCapReconciliation.objects.count(), 1)
+        self.assertEqual(CapLedgerEntry.objects.filter(settlement_type='import').count(), 1)
+        # Same source key with different details is rejected.
+        changed = dict(args)
+        changed['amount'] = '1001.00'
+        with self.assertRaisesRegex(CommandError, 'different details'):
+            call_command('import_opening_cap_balance', confirm=True, stdout=io.StringIO(), **changed)
+        # Paired mapping resolves both source records and the file target (10% of 10000).
+        out = io.StringIO()
+        call_command('check_commission_cap_readiness', as_of='2025-06-01', stdout=out)
+        self.assertIn('READY FOR ACTIVATION', out.getvalue())
+        self.assertNotIn('Legacy cap history requires mapping/reconciliation', out.getvalue())
+
+    def ready_agent_current_period(self):
+        year = timezone.localdate().year
+        if not CapPlanPeriod.objects.filter(
+            agent=self.agent, effective_from=date(year, 1, 1),
+        ).exists():
+            create_plan_period(
+                self.agent, plan='split', effective_from=date(year, 1, 1),
+                split_percentage=Decimal('10.000'),
+                annual_cap_cents=to_cents('10000'),
+                fee_after_cap_cents=to_cents('250'),
+                gst_rate=Decimal('0.0500'),
+            )
+
+    def test_pair_requires_both_records_in_single_mapping(self):
+        file, contribution, posting = self._legacy_pair(
+            address='Pair Requirement Road', amount='1000.00',
+        )
+        with self.assertRaisesRegex(ValueError, 'paired legacy records'):
+            reconcile_legacy_cap_records(
+                self.agent,
+                source_key='single-pair-1',
+                disposition='uncollected_charge',
+                reason='Attempted single source mapping',
+                operator='QA Administrator',
+                source_transaction=file,
+                legacy_contribution=contribution,
+                legacy_file_cap_posting=None,
+                actor=self.admin,
+                dry_run=False,
+            )
+        self.assertFalse(LegacyCapReconciliation.objects.exists())
+        self.assertFalse(CapLedgerEntry.objects.filter(settlement_type='import').exists())
+
+    def test_opening_balance_warns_when_no_payout_push_recorded(self):
+        file, contribution, posting = self._legacy_pair(
+            address='No Payout Warning Road', amount='1000.00',
+        )
+        out = io.StringIO()
+        args = self._mapping_cli_args(
+            file, contribution, posting, source_key='no-payout-warning-1',
+            amount='1000.00', gst='50.00',
+        )
+        call_command('import_opening_cap_balance', stdout=out, **args)
+        self.assertIn('No recorded Payout Push exists', out.getvalue())
+        preview = reconcile_legacy_cap_records(
+            self.agent,
+            source_key='no-payout-warning-1',
+            disposition='opening_balance',
+            amount_cents=to_cents('1000'),
+            gst_cents=to_cents('50'),
+            reason='Reviewed legacy pair evidence',
+            operator='QA Administrator',
+            source_transaction=file,
+            source_date=date(2025, 1, 10),
+            plan_period=self.period,
+            legacy_contribution=contribution,
+            legacy_file_cap_posting=posting,
+            actor=self.admin,
+            dry_run=True,
+        )
+        self.assertTrue(any('No recorded Payout Push exists' in item for item in preview['warnings']))
+        self.assertFalse(LegacyCapReconciliation.objects.exists())
+
+    def test_uncollected_historical_charges_full_history_dispositions_no_financial_posting(self):
+        self.ready_agent_current_period()
+        for index, disposition in enumerate((
+            'forecast', 'uncollected_charge', 'duplicate_reference', 'zero_value',
+        )):
+            file, contribution, posting = self._legacy_pair(
+                address=f'Uncollected {index} Road', amount='708.75',
+            )
+            before_contrib = (contribution.amount_cents, contribution.idempotency_key)
+            before_posting = posting.amount_cents
+            counts_before = {
+                'ledger': CapLedgerEntry.objects.count(),
+                'obligations': CapObligation.objects.count(),
+                'payouts': AgentPayout.objects.count(),
+                'trust_deposits': TrustDeposit.objects.count(),
+                'trust_payouts': TrustPayout.objects.count(),
+                'receipts': CapPayoutReceipt.objects.count(),
+            }
+            out = io.StringIO()
+            args = self._mapping_cli_args(
+                file, contribution, posting,
+                source_key=f'uncollected-{disposition}', disposition=disposition,
+            )
+            call_command('import_opening_cap_balance', stdout=out, **args)
+            self.assertIn('DRY RUN', out.getvalue())
+            self.assertIn('No recorded Payout Push exists', out.getvalue())
+            self.assertFalse(LegacyCapReconciliation.objects.filter(source_key=f'uncollected-{disposition}').exists())
+            out = io.StringIO()
+            call_command('import_opening_cap_balance', confirm=True, stdout=out, **args)
+            self.assertIn('RECONCILED', out.getvalue())
+            mapping = LegacyCapReconciliation.objects.get(
+                source_key=f'uncollected-{disposition}',
+            )
+            self.assertEqual(mapping.disposition, disposition)
+            self.assertEqual(mapping.legacy_contribution, contribution)
+            self.assertEqual(mapping.legacy_file_cap_posting, posting)
+            self.assertIsNone(mapping.ledger_entry)
+            self.assertEqual(mapping.pre_gst_cents, 0)
+            self.assertEqual(mapping.gst_cents, 0)
+            self.assertFalse(mapping.detail.get('payout_push_recorded'))
+            self.assertEqual(CapLedgerEntry.objects.count(), counts_before['ledger'])
+            self.assertEqual(CapObligation.objects.count(), counts_before['obligations'])
+            self.assertEqual(AgentPayout.objects.count(), counts_before['payouts'])
+            self.assertEqual(TrustDeposit.objects.count(), counts_before['trust_deposits'])
+            self.assertEqual(TrustPayout.objects.count(), counts_before['trust_payouts'])
+            self.assertEqual(CapPayoutReceipt.objects.count(), counts_before['receipts'])
+            contribution.refresh_from_db()
+            posting.refresh_from_db()
+            self.assertEqual((contribution.amount_cents, contribution.idempotency_key), before_contrib)
+            self.assertEqual(posting.amount_cents, before_posting)
+            # Repeating non-financial mapping is idempotent.
+            repeat = io.StringIO()
+            call_command('import_opening_cap_balance', confirm=True, stdout=repeat, **args)
+            self.assertIn('Already imported', repeat.getvalue())
+            self.assertEqual(
+                LegacyCapReconciliation.objects.filter(
+                    source_key=f'uncollected-{disposition}',
+                ).count(), 1,
+            )
+        # Non-financial mappings cannot carry financial amounts/GST.
+        file, contribution, posting = self._legacy_pair(
+            address='Nonfinancial Amount Guard Road', amount='500.00',
+        )
+        bad_args = self._mapping_cli_args(
+            file, contribution, posting, source_key='bad-nonfinancial-amount',
+            disposition='uncollected_charge',
+        )
+        bad_args['amount'] = '500.00'
+        bad_args['gst'] = '25.00'
+        with self.assertRaisesRegex(CommandError, 'Non-financial'):
+            call_command(
+                'import_opening_cap_balance', confirm=True, stdout=io.StringIO(),
+                **bad_args,
+            )
+        self.assertFalse(LegacyCapReconciliation.objects.filter(
+            source_key='bad-nonfinancial-amount',
+        ).exists())
+        call_command(
+            'import_opening_cap_balance', confirm=True, stdout=io.StringIO(),
+            **self._mapping_cli_args(
+                file, contribution, posting, source_key='guard-reconciled',
+                disposition='uncollected_charge',
+            ),
+        )
+        # After all paired legacy records are reconciled non-financially, the
+        # activation readiness check no longer reports a legacy mapping blocker.
+        out = io.StringIO()
+        call_command('check_commission_cap_readiness', as_of='2025-06-01', stdout=out)
+        readiness_text = out.getvalue()
+        self.assertNotIn('Legacy cap history requires mapping/reconciliation', readiness_text)
+        self.assertIn('READY FOR ACTIVATION', readiness_text)
+        self.assertIn('non-financial', readiness_text)
+
+    def test_cancelled_file_preserves_history_reconciles_target_zero_without_refund_or_credit(self):
+        file, contribution, posting = self._legacy_pair(
+            address='Cancelled Legacy Road', amount='708.75', status='cancelled',
+        )
+        # Financial opening balance is blocked for cancelled transactions.
+        with self.assertRaisesRegex(ValueError, 'Cancelled transactions cannot receive'):
+            reconcile_legacy_cap_records(
+                self.agent,
+                source_key='cancelled-financial-attempt',
+                disposition='opening_balance',
+                amount_cents=to_cents('675'),
+                gst_cents=to_cents('33.75'),
+                reason='Attempted collected mapping',
+                operator='QA Administrator',
+                source_transaction=file,
+                source_date=date(2025, 1, 10),
+                plan_period=self.period,
+                legacy_contribution=contribution,
+                legacy_file_cap_posting=posting,
+                actor=self.admin,
+                dry_run=False,
+            )
+        self.assertFalse(LegacyCapReconciliation.objects.exists())
+        self.assertFalse(CapLedgerEntry.objects.exists())
+        out = io.StringIO()
+        args = self._mapping_cli_args(
+            file, contribution, posting, source_key='cancelled-legacy-1',
+            disposition='cancelled_transaction',
+        )
+        call_command('import_opening_cap_balance', confirm=True, stdout=out, **args)
+        self.assertIn('RECONCILED', out.getvalue())
+        mapping = LegacyCapReconciliation.objects.get(source_key='cancelled-legacy-1')
+        self.assertEqual(mapping.disposition, 'cancelled_transaction')
+        self.assertEqual(mapping.legacy_contribution, contribution)
+        self.assertEqual(mapping.legacy_file_cap_posting, posting)
+        self.assertIsNone(mapping.ledger_entry)
+        self.assertEqual(mapping.pre_gst_cents, 0)
+        self.assertEqual(mapping.gst_cents, 0)
+        # Complete history/legacy records stay unchanged; no automatic money entries.
+        contribution.refresh_from_db()
+        posting.refresh_from_db()
+        file.refresh_from_db()
+        self.assertEqual(contribution.amount_cents, to_cents('708.75'))
+        self.assertEqual(posting.amount_cents, to_cents('708.75'))
+        self.assertEqual(file.status, 'cancelled')
+        self.assertFalse(CapLedgerEntry.objects.filter(deal=file).exists())
+        self.assertFalse(CapObligation.objects.filter(origin_file=file).exists())
+        self.assertFalse(AgentPayout.objects.filter(file=file).exists())
+        self.assertFalse(TrustDeposit.objects.filter(file=file).exists())
+        self.assertFalse(TrustPayout.objects.filter(file=file).exists())
+        self.assertFalse(CapPayoutReceipt.objects.filter(file=file).exists())
+        # Cancelled file has a zero target and consumes zero cap in spec calculation.
+        recomputed = preview_cap_period_reconciliation(self.agent, self.period)
+        target = next(row for row in recomputed['targets'] if row['deal'] == file)
+        self.assertTrue(target['collapsed'])
+        self.assertEqual(target['target_cents'], 0)
+        self.assertEqual(target['toward_cap_cents'], 0)
+        self.assertEqual(recomputed['ledger_total_cents'], 0)
+        # Readiness recognises the non-financial cancellation reconciliation.
+        out = io.StringIO()
+        call_command('check_commission_cap_readiness', as_of='2025-06-01', stdout=out)
+        self.assertNotIn('Legacy cap history requires mapping/reconciliation', out.getvalue())
+        self.assertIn('cancelled-transaction legacy reconciliation', out.getvalue())
+
+    def test_unresolved_file_002_qualifying_date_remains_blocker_after_legacy_reconciliation(self):
+        file, contribution, posting = self._legacy_pair(
+            address='Unresolved Date Road', amount='500.00',
+            condition_date=None,
+        )
+        # Seller file with offer written date only is unconditional/missing acceptance.
+        file.condition_removal_date = None
+        file.offer_date = date(2026, 10, 7)
+        file.save(update_fields=['condition_removal_date', 'offer_date', 'updated_at'])
+        # Map legacy pair non-financially first.
+        reconcile_legacy_cap_records(
+            self.agent,
+            source_key='unresolved-date-legacy-1',
+            disposition='uncollected_charge',
+            reason='Uncollected legacy record; qualifying date still under review',
+            operator='QA Administrator',
+            source_transaction=file,
+            legacy_contribution=contribution,
+            legacy_file_cap_posting=posting,
+            actor=self.admin,
+            dry_run=False,
+        )
+        mapping = LegacyCapReconciliation.objects.get(source_key='unresolved-date-legacy-1')
+        self.assertIsNone(mapping.source_date)
+        file.refresh_from_db()
+        self.assertIsNone(file.condition_removal_date)
+        self.assertEqual(file.offer_date, date(2026, 10, 7))
+        self.assertFalse(CapDealOverride.objects.filter(file=file, agent=self.agent).exists())
+        self.assertFalse(TrustFileProfile.objects.filter(file=file, acceptance_date__isnull=False).exists())
+        # File is not 2025-dated and still lacks confirmed acceptance; readiness
+        # still blocks activation for the unresolved qualifying date.
+        out = io.StringIO()
+        call_command('check_commission_cap_readiness', as_of='2025-06-01', stdout=out)
+        text = out.getvalue()
+        self.assertNotIn('Legacy cap history requires mapping/reconciliation', text)
+        self.assertIn('missing a confirmed qualifying date', text)
+        self.assertIn(file.file_number, text)
+        self.assertIn('NOT READY FOR ACTIVATION', text)
+        self.assertNotIn('offer written date is acceptance', text)
+
+    def test_commission_plan_terms_report_read_only_and_dates(self):
+        active_2 = create_agent(
+            'legacy.report.active2@cbelite.ca', 'Report', 'Active2',
+            split_percentage=Decimal('12.500'),
+            annual_cap_cents=to_cents('12000'),
+            fee_after_cap_cents=to_cents('300'),
+        )
+        create_plan_period(
+            active_2, plan='split', effective_from=date(2025, 1, 1),
+            split_percentage=Decimal('12.500'),
+            annual_cap_cents=to_cents('12000'),
+            fee_after_cap_cents=to_cents('300'),
+            gst_rate=Decimal('0.0500'),
+        )
+        CommissionPlanHistory.objects.create(
+            agent=active_2, effective_from=date(2025, 1, 1), plan='split',
+            split_percentage=Decimal('12.500'),
+            annual_cap_cents=to_cents('12000'),
+            fee_after_cap_cents=to_cents('300'),
+        )
+        moved = create_agent(
+            'legacy.report.moved@cbelite.ca', 'Report', 'Moved',
+            status='moved', split_percentage=Decimal('13.500'),
+        )
+        models_to_count = [
+            AgentPayout, CapLedgerEntry, CapObligation, CapPayoutReceipt,
+            CapPlanPeriod, LegacyCapReconciliation, AuditLog,
+        ]
+        before = {model.__name__: model.objects.count() for model in models_to_count}
+        out = io.StringIO()
+        call_command('commission_plan_terms_report', as_of='2025-06-01', stdout=out)
+        text = out.getvalue()
+        self.assertIn('READ-ONLY', text)
+        self.assertIn('Current profile terms', text)
+        self.assertIn('CommissionPlanHistory', text)
+        self.assertIn('effective 2025-01-01', text)
+        self.assertIn('CapPlanPeriod rows', text)
+        self.assertIn('split=12.500%', text)
+        self.assertIn('annual_cap=$12,000.00', text)
+        self.assertIn('Applicable CapPlanPeriod on 2025-06-01', text)
+        self.assertNotIn('Report Moved', text)
+        out2 = io.StringIO()
+        call_command('commission_plan_terms_report', as_of='2025-06-01', stdout=out2)
+        self.assertEqual(text, out2.getvalue())
+        out3 = io.StringIO()
+        call_command('commission_plan_terms_report', as_of='2025-06-01', all=True, stdout=out3)
+        self.assertIn('Report Moved', out3.getvalue())
+        after = {model.__name__: model.objects.count() for model in models_to_count}
+        self.assertEqual(before, after)
+        self.assertIn('No database records were created, changed or deleted', text)

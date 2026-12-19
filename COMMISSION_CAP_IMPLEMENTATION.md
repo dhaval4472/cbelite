@@ -125,16 +125,36 @@ remains available as a safe rollback without deleting history.
 
 ### Audited historical opening cap-balance mapping
 
-`import_opening_cap_balance` (default dry-run; `--confirm` to write) maps
-previously collected legacy cap amounts to immutable
-`CapLedgerEntry(settlement_type='import')` rows with explicit agent, cap-period
-plan period, source transaction/date, signed pre-GST amount, separately
-specified signed GST, stable `--source-key`, reason, operator and optional
-administrator actor. It supports references to a legacy `CapContribution`,
-`FileCapPosting` or `AgentPayout`; reject ambiguous files/agents/dates,
-conflicting source-key reuse and double mapping of the same legacy record;
-never guesses amounts/GST; and leaves all legacy rows unchanged. Repeat runs
-with the same source key return the existing entry without duplicates.
+`import_opening_cap_balance` / `reconcile_legacy_cap_records` (default
+dry-run; `--confirm` to write) use one immutable
+`LegacyCapReconciliation` mapping with safe non-financial dispositions
+(`forecast`, `uncollected_charge`, `duplicate_reference`, `zero_value`,
+`cancelled_transaction`) and financial `opening_balance`:
+
+- A paired `CapContribution` + `FileCapPosting` for the same agent/file/event
+  is recognized in one mapping (both source references stored) and creates at
+  most one imported `CapLedgerEntry(settlement_type='import')` — never a
+  double-counted commission/cap charge. Trying to map only one side of a paired
+  event, remap either source under another key, or reuse a source key with
+  different details is rejected.
+- Non-financial dispositions create only the immutable audited mapping and
+  audit entry: no CapLedgerEntry, obligation, payout, Trust entry, credit or
+  refund. They cover legacy forecasts, uncollected charges, duplicate
+  references, zero-value postings and cancelled transactions whose spec target
+  is reconciled to zero.
+- Financial `opening_balance` requires explicit signed pre-GST/GST amounts,
+  plan-period coverage and confirmation; cancelled transactions cannot receive
+  a collected opening-balance ledger charge. If no recorded Payout Push exists
+  for the file, dry-run/output warns not to assume legacy contributions were
+  collected commission.
+- Legacy `CapContribution`, `FileCapPosting`, `AgentPayout` and
+  `CommissionPlanHistory` rows are never modified or deleted.
+- `--disposition` and paired `--legacy-contribution`/`--legacy-posting` flags
+  are available on `import_opening_cap_balance`; repeat runs with the same
+  `--source-key` return the existing mapping without duplicates.
+- `commission_plan_terms_report` is a read-only report of active agents'
+  current profile terms, `CommissionPlanHistory` effective dates and
+  `CapPlanPeriod` coverage/gaps.
 
 ### UI safeguards
 

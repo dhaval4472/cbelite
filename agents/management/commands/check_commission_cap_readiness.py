@@ -81,7 +81,10 @@ class Command(BaseCommand):
             f'(unmapped {report["unmapped_legacy_postings"]}) · '
             f'AgentPayout {report["legacy_payouts_count"]} '
             f'(missing recognized settlement history {report["unreconciled_paid_files_count"]}) · '
-            f'opening mappings {report["imported_opening_mappings_count"]}'
+            f'opening mappings {report["imported_opening_mappings_count"]} · '
+            f'audited legacy reconciliations {report["legacy_reconciliations_count"]} '
+            f'(non-financial {report["nonfinancial_legacy_reconciliations_count"]}, '
+            f'cancelled {report["cancelled_legacy_reconciliations_count"]})'
         )
         self.stdout.write(
             f'Outstanding cap invoices: {report["outstanding_invoice_count"]} '

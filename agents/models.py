@@ -771,6 +771,100 @@ class CapPayoutReceipt(models.Model):
         return f'{self.file.file_number} · {self.agent.full_name} · cap payout receipt'
 
 
+class LegacyCapReconciliation(models.Model):
+    """Audited reconciliation mapping for legacy CapContribution/FileCapPosting.
+
+    One immutable mapping can recognize a paired CapContribution and
+    FileCapPosting row as the same economic event (preventing double counting),
+    or record a reviewed non-financial disposition (forecast, uncollected
+    legacy charge, duplicate reference, zero-value posting or cancelled
+    transaction target-zero reconciliation). Financial opening-balance mappings
+    link to exactly one imported CapLedgerEntry; non-financial mappings create
+    no ledger, obligation, payout or Trust entries.
+    """
+
+    DISPOSITION_CHOICES = [
+        ('opening_balance', 'Collected opening cap balance (financial ledger import)'),
+        ('forecast', 'Forecast only — not a collected charge'),
+        ('uncollected_charge', 'Uncollected legacy charge — not collected commission'),
+        ('duplicate_reference', 'Duplicate legacy reference — no additional commission'),
+        ('zero_value', 'Zero-value legacy posting — no financial effect'),
+        ('cancelled_transaction', 'Cancelled transaction — target reconciled to zero'),
+    ]
+
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT,
+        related_name='legacy_cap_reconciliations',
+    )
+    transaction_file = models.ForeignKey(
+        'transactions.TransactionFile', null=True, blank=True,
+        on_delete=models.PROTECT, related_name='legacy_cap_reconciliations',
+    )
+    plan_period = models.ForeignKey(
+        CapPlanPeriod, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='legacy_cap_reconciliations',
+    )
+    legacy_contribution = models.OneToOneField(
+        'CapContribution', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='legacy_reconciliation_mapping',
+    )
+    legacy_file_cap_posting = models.OneToOneField(
+        'FileCapPosting', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='legacy_reconciliation_mapping',
+    )
+    legacy_payout = models.OneToOneField(
+        'transactions.AgentPayout', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='legacy_reconciliation_mapping',
+    )
+    ledger_entry = models.OneToOneField(
+        'CapLedgerEntry', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='legacy_reconciliation',
+    )
+    source_key = models.CharField(max_length=160, unique=True)
+    disposition = models.CharField(max_length=30, choices=DISPOSITION_CHOICES)
+    pre_gst_cents = models.BigIntegerField(default=0)
+    gst_cents = models.BigIntegerField(default=0)
+    source_date = models.DateField(null=True, blank=True)
+    reason = models.TextField()
+    operator = models.CharField(max_length=200)
+    evidence_reference = models.CharField(max_length=200, blank=True)
+    source_reference = models.CharField(max_length=200, blank=True)
+    detail = models.JSONField(default=dict, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(disposition='opening_balance')
+                    | models.Q(pre_gst_cents=0, gst_cents=0)
+                ),
+                name='legacy_cap_nonfinancial_amounts_zero',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError(
+                'Legacy cap reconciliation mappings are immutable; create a new '
+                'audited mapping instead.'
+            )
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(
+            'Legacy cap reconciliation mappings are immutable and cannot be deleted.'
+        )
+
+    def __str__(self):
+        return f'{self.agent.full_name} · {self.get_disposition_display()} · {self.source_key}'
+
+
 class CapLedgerEntryQuerySet(models.QuerySet):
     def update(self, *args, **kwargs):
         raise ValidationError('Cap ledger entries are immutable and cannot be updated.')
@@ -898,3 +992,10 @@ def _protect_cap_obligation_settlements_from_cascade(sender, instance, **kwargs)
 @receiver(pre_delete, sender=CapPayoutReceipt)
 def _protect_cap_payout_receipts_from_cascade(sender, instance, **kwargs):
     raise ValidationError('Cap payout receipts cannot be deleted or cascade-deleted.')
+
+
+@receiver(pre_delete, sender=LegacyCapReconciliation)
+def _protect_legacy_cap_reconciliations_from_cascade(sender, instance, **kwargs):
+    raise ValidationError(
+        'Legacy cap reconciliation mappings cannot be deleted or cascade-deleted.'
+    )

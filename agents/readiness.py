@@ -40,7 +40,7 @@ def commission_cap_readiness_report(*, as_of=None):
     )
     from agents.models import (
         AgentCommissionRecord, AgentProfile, CapContribution, CapDealOverride,
-        FileCapPosting,
+        FileCapPosting, LegacyCapReconciliation,
     )
     from transactions.models import AgentPayout, TransactionFile
     from transactions.services import side_agent_lists
@@ -177,28 +177,58 @@ def commission_cap_readiness_report(*, as_of=None):
             'dates before activation. Examples: ' + ' | '.join(missing_date_refs[:5])
         )
 
-    # Legacy history mapping / recognition.
+    # Legacy history mapping / recognition. One LegacyCapReconciliation row can
+    # recognize a paired CapContribution + FileCapPosting as one economic event,
+    # or record an audited non-financial disposition (uncollected charge,
+    # forecast, duplicate reference, zero-value posting or cancelled target zero).
     import_entries = list(CapLedgerEntry.objects.filter(
         settlement_type='import',
     ).select_related('agent', 'deal').order_by('pk'))
+    legacy_mappings = list(LegacyCapReconciliation.objects.select_related(
+        'agent', 'transaction_file', 'legacy_contribution',
+        'legacy_file_cap_posting', 'legacy_payout', 'ledger_entry',
+    ).order_by('pk'))
     imported_legacy_ids = {
         (str((entry.calculation_detail or {}).get('legacy_record_type') or ''),
          str((entry.calculation_detail or {}).get('legacy_record_id') or ''))
         for entry in import_entries
     }
+    mapped_contribution_ids = {
+        mapping.legacy_contribution_id for mapping in legacy_mappings
+        if mapping.legacy_contribution_id
+    } | {
+        int(detail['legacy_contribution_id'])
+        for detail in ((entry.calculation_detail or {}) for entry in import_entries)
+        if detail.get('legacy_contribution_id') and str(detail['legacy_contribution_id']).isdigit()
+    }
+    mapped_posting_ids = {
+        mapping.legacy_file_cap_posting_id for mapping in legacy_mappings
+        if mapping.legacy_file_cap_posting_id
+    } | {
+        int(detail['legacy_file_cap_posting_id'])
+        for detail in ((entry.calculation_detail or {}) for entry in import_entries)
+        if detail.get('legacy_file_cap_posting_id') and str(detail['legacy_file_cap_posting_id']).isdigit()
+    }
     imported_legacy_payout_ids = {
         str((entry.calculation_detail or {}).get('legacy_payout_id'))
         for entry in import_entries
         if (entry.calculation_detail or {}).get('legacy_payout_id') not in (None, '')
+    } | {
+        str(mapping.legacy_payout_id) for mapping in legacy_mappings
+        if mapping.legacy_payout_id
     }
-    imported_deal_ids = {entry.deal_id for entry in import_entries if entry.deal_id}
+    imported_deal_ids = {entry.deal_id for entry in import_entries if entry.deal_id} | {
+        mapping.transaction_file_id for mapping in legacy_mappings
+        if mapping.transaction_file_id
+    }
     legacy_contributions = list(CapContribution.objects.select_related(
         'agent', 'transaction',
     ).order_by('pk'))
     unmapped_contributions = []
     for contribution in legacy_contributions:
         mapped = (
-            ('legacy_contribution', str(contribution.pk)) in imported_legacy_ids
+            contribution.pk in mapped_contribution_ids
+            or ('legacy_contribution', str(contribution.pk)) in imported_legacy_ids
         )
         if not mapped:
             unmapped_contributions.append(contribution)
@@ -208,7 +238,8 @@ def commission_cap_readiness_report(*, as_of=None):
     unmapped_postings = []
     for posting in legacy_postings:
         mapped = (
-            ('legacy_file_cap_posting', str(posting.pk)) in imported_legacy_ids
+            posting.pk in mapped_posting_ids
+            or ('legacy_file_cap_posting', str(posting.pk)) in imported_legacy_ids
         )
         if not mapped:
             unmapped_postings.append(posting)
@@ -219,8 +250,34 @@ def commission_cap_readiness_report(*, as_of=None):
             f'{len(unmapped_contributions)} legacy CapContribution record(s) '
             f'(pre-GST {contribution_total} cents) and '
             f'{len(unmapped_postings)} legacy FileCapPosting record(s) have no '
-            'audited opening mapping. Use import_opening_cap_balance with explicit '
-            'source references after reviewing evidence; legacy rows were not changed.'
+            'audited reconciliation mapping. Review evidence and use '
+            'import_opening_cap_balance (financial opening_balance only for genuinely '
+            'collected funds, or a non-financial disposition such as uncollected_charge, '
+            'forecast, duplicate_reference, zero_value or cancelled_transaction); '
+            'legacy rows were not changed.'
+        )
+    nonfinancial_mappings = [
+        mapping for mapping in legacy_mappings if mapping.disposition != 'opening_balance'
+    ]
+    if legacy_mappings:
+        disposition_counts = defaultdict(int)
+        for mapping in legacy_mappings:
+            disposition_counts[mapping.disposition] += 1
+        warnings.append(
+            f'Audited legacy reconciliation mappings recorded: {len(legacy_mappings)} '
+            f'({", ".join(f"{key}={value}" for key, value in sorted(disposition_counts.items()))}); '
+            f'{len(nonfinancial_mappings)} non-financial mapping(s) create no ledger '
+            'charge, obligation, payout, Trust entry, credit or refund.'
+        )
+    cancelled_mappings = [
+        mapping for mapping in legacy_mappings
+        if mapping.disposition == 'cancelled_transaction'
+    ]
+    if cancelled_mappings:
+        warnings.append(
+            f'{len(cancelled_mappings)} cancelled-transaction legacy reconciliation '
+            'mapping(s) reconcile targets to zero non-financially; no refund or credit '
+            'was issued automatically.'
         )
 
     # Opening mappings must agree with the chronological spec targets; do not
@@ -403,6 +460,9 @@ def commission_cap_readiness_report(*, as_of=None):
         'legacy_contribution_cents': sum(item.amount_cents or 0 for item in unmapped_contributions),
         'unreconciled_paid_files_count': len(unreconciled_paid_payouts),
         'imported_opening_mappings_count': len(import_entries),
+        'legacy_reconciliations_count': len(legacy_mappings),
+        'nonfinancial_legacy_reconciliations_count': len(nonfinancial_mappings),
+        'cancelled_legacy_reconciliations_count': len(cancelled_mappings),
         'outstanding_invoice_count': len(open_invoices),
         'outstanding_invoice_cents': sum(item.remaining_cents for item in open_invoices),
         'outstanding_credit_count': len(open_credits),

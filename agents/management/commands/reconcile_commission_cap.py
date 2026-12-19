@@ -110,9 +110,16 @@ class Command(BaseCommand):
             f'{format_cad_cents(sum(e.amount_cents + e.gst_cents for e in spec_ledger))}. '
             f'Obligations: {len(obligations)}.'
         )
+        from agents.models import LegacyCapReconciliation
         import_entries = list(CapLedgerEntry.objects.filter(
             agent=agent, settlement_type='import',
         ).select_related('deal', 'plan_period').order_by('pk'))
+        legacy_mappings = list(LegacyCapReconciliation.objects.filter(
+            agent=agent,
+        ).select_related(
+            'transaction_file', 'legacy_contribution',
+            'legacy_file_cap_posting', 'legacy_payout', 'ledger_entry',
+        ).order_by('pk'))
         mapped_legacy_pairs = {
             (
                 str((entry.calculation_detail or {}).get('legacy_record_type') or ''),
@@ -120,24 +127,62 @@ class Command(BaseCommand):
             )
             for entry in import_entries
         }
+        mapped_contribution_ids = {
+            mapping.legacy_contribution_id for mapping in legacy_mappings
+            if mapping.legacy_contribution_id
+        } | {
+            int((entry.calculation_detail or {}).get('legacy_contribution_id'))
+            for entry in import_entries
+            if (entry.calculation_detail or {}).get('legacy_contribution_id')
+            and str((entry.calculation_detail or {}).get('legacy_contribution_id')).isdigit()
+        }
+        mapped_posting_ids = {
+            mapping.legacy_file_cap_posting_id for mapping in legacy_mappings
+            if mapping.legacy_file_cap_posting_id
+        } | {
+            int((entry.calculation_detail or {}).get('legacy_file_cap_posting_id'))
+            for entry in import_entries
+            if (entry.calculation_detail or {}).get('legacy_file_cap_posting_id')
+            and str((entry.calculation_detail or {}).get('legacy_file_cap_posting_id')).isdigit()
+        }
         mapped_payout_ids = {
             str((entry.calculation_detail or {}).get('legacy_payout_id'))
             for entry in import_entries
             if (entry.calculation_detail or {}).get('legacy_payout_id') not in (None, '')
+        } | {
+            str(mapping.legacy_payout_id) for mapping in legacy_mappings
+            if mapping.legacy_payout_id
         }
         unmapped_contributions = [
             item for item in legacy_contributions
-            if ('legacy_contribution', str(item.pk)) not in mapped_legacy_pairs
+            if item.pk not in mapped_contribution_ids
+            and ('legacy_contribution', str(item.pk)) not in mapped_legacy_pairs
         ]
         unmapped_postings = [
             item for item in legacy_file_postings
-            if ('legacy_file_cap_posting', str(item.pk)) not in mapped_legacy_pairs
+            if item.pk not in mapped_posting_ids
+            and ('legacy_file_cap_posting', str(item.pk)) not in mapped_legacy_pairs
         ]
         self.stdout.write(
             f'Opening mappings: {len(import_entries)} import ledger line(s) · '
+            f'audited legacy reconciliations {len(legacy_mappings)} · '
             f'unmapped legacy CapContribution {len(unmapped_contributions)} · '
             f'unmapped legacy FileCapPosting {len(unmapped_postings)}.'
         )
+        for mapping in legacy_mappings:
+            refs = ', '.join(
+                item for item in (
+                    f'CapContribution #{mapping.legacy_contribution_id}' if mapping.legacy_contribution_id else '',
+                    f'FileCapPosting #{mapping.legacy_file_cap_posting_id}' if mapping.legacy_file_cap_posting_id else '',
+                    f'AgentPayout #{mapping.legacy_payout_id}' if mapping.legacy_payout_id else '',
+                ) if item
+            ) or mapping.source_reference or 'manual reference'
+            self.stdout.write(
+                f'  Reconciliation #{mapping.pk}: {mapping.disposition} · {refs} · '
+                f'file {mapping.transaction_file.file_number if mapping.transaction_file else "—"} · '
+                f'pre-GST {format_cad_cents(mapping.pre_gst_cents)} + GST '
+                f'{format_cad_cents(mapping.gst_cents)} · source {mapping.source_key}'
+            )
         if import_entries:
             self.stdout.write(
                 '  Mapped opening entries: '
