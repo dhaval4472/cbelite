@@ -12,4 +12,8 @@ urlpatterns = [
         'deduction/<int:agent_pk>/', views.billing_deduction_update,
         name='billing_deduction_update',
     ),
+    path(
+        'cap-deal/<int:agent_pk>/', views.billing_cap_deal_save,
+        name='billing_cap_deal_save',
+    ),
 ]

@@ -24,8 +24,13 @@
 <div class="notice notice-warn mb-5" role="note">
   <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
   <div>
-    <p class="font-semibold">Paid/closed definition needs brokerage confirmation.</p>
-    <p class="mt-1 text-xs">The client documents say “paid/closed files”. It is not confirmed whether that means both paid and closed or either, nor which date controls inclusion. The first table shows only office-confirmed, posted Payout Push records by actual payout date as the <strong>proposed payout-date basis</strong> — still awaiting brokerage confirmation before being labelled final paid GST. The second table shows admin-recorded Sold files by Close Date as a <strong>provisional closed-file basis</strong>. The last table shows forecast GST for possession-year files pushed to billing, which is not money received or paid.</p>
+    {% if cap_spec_mode %}
+      <p class="font-semibold">Payout-date cash/GST reporting — cap attribution is separate.</p>
+      <p class="mt-1 text-xs">Posted payout rows use the actual Push date for cash/commission GST reporting. Each row also shows the cap deduction pre-GST/GST and any invoice or credit; the cap year/period originates from the deal qualifying date, so a December deal settled in January belongs to the December cap period and January cash report.</p>
+    {% else %}
+      <p class="font-semibold">Paid/closed definition needs brokerage confirmation.</p>
+      <p class="mt-1 text-xs">The client documents say “paid/closed files”. It is not confirmed whether that means both paid and closed or either, nor which date controls inclusion. The first table shows only office-confirmed, posted Payout Push records by actual payout date as the <strong>proposed payout-date basis</strong> — still awaiting brokerage confirmation before being labelled final paid GST. The second table shows admin-recorded Sold files by Close Date as a <strong>provisional closed-file basis</strong>. The last table shows forecast GST for possession-year files pushed to billing, which is not money received or paid.</p>
+    {% endif %}
   </div>
 </div>
 
@@ -34,7 +39,7 @@
   {% if payout_rows %}
     <div class="overflow-x-auto">
       <table class="data-table min-w-[820px]">
-        <thead><tr><th>Payout date</th><th>Record</th><th>File</th><th>Property</th><th class="cell-amount">Commission before GST</th><th class="cell-amount">GST</th><th class="cell-amount">Total incl. GST</th><th class="cell-amount">Net payout recorded</th></tr></thead>
+        <thead><tr><th>Payout date</th><th>Record</th><th>File</th><th>Property</th><th class="cell-amount">Commission before GST</th><th class="cell-amount">Commission GST</th><th class="cell-amount">Commission incl. GST</th>{% if cap_spec_mode %}<th>Cap year / period</th><th class="cell-amount">Cap deduction pre-GST</th><th class="cell-amount">Cap GST</th><th class="cell-amount">Invoice / credit</th>{% endif %}<th class="cell-amount">Net payout recorded</th></tr></thead>
         <tbody>
           {% for row in payout_rows %}
             <tr>
@@ -45,11 +50,17 @@
               <td class="cell-amount num">{{ row.commission_cents|money }}</td>
               <td class="cell-amount num">{{ row.gst_cents|money }}</td>
               <td class="cell-amount num">{{ row.total_cents|money }}</td>
+              {% if cap_spec_mode %}
+                <td class="num text-xs">{% if row.cap_period_start %}{{ row.cap_period_start|date:'Y-m-d' }} – {{ row.cap_period_end|date:'Y-m-d' }}{% else %}Legacy / no receipt{% endif %}</td>
+                <td class="cell-amount num">{{ row.cap_deduction_before_gst_cents|money_signed }}</td>
+                <td class="cell-amount num">{{ row.cap_deduction_gst_cents|money_signed }}</td>
+                <td class="cell-amount num text-xs">{% if row.cap_invoice_total_cents %}Invoice {{ row.cap_invoice_total_cents|money }}{% endif %}{% if row.cap_credit_total_cents %}{% if row.cap_invoice_total_cents %} · {% endif %}Credit {{ row.cap_credit_total_cents|money }}{% endif %}{% if not row.cap_invoice_total_cents and not row.cap_credit_total_cents %}—{% endif %}</td>
+              {% endif %}
               <td class="cell-amount num font-semibold">{{ row.net_payout_cents|money_signed }}</td>
             </tr>
           {% endfor %}
         </tbody>
-        <tfoot><tr class="bg-inset font-semibold"><td colspan="4">Posted payout-date total (proposed basis pending confirmation; adjustments shown signed)</td><td class="cell-amount num">{{ payout_totals.commission_cents|money }}</td><td class="cell-amount num">{{ payout_totals.gst_cents|money }}</td><td class="cell-amount num">{{ payout_totals.total_cents|money }}</td><td></td></tr></tfoot>
+        <tfoot><tr class="bg-inset font-semibold"><td colspan="4">Posted payout-date total (adjustments shown signed)</td><td class="cell-amount num">{{ payout_totals.commission_cents|money }}</td><td class="cell-amount num">{{ payout_totals.gst_cents|money }}</td><td class="cell-amount num">{{ payout_totals.total_cents|money }}</td>{% if cap_spec_mode %}<td></td><td class="cell-amount num">{{ payout_totals.cap_deduction_before_gst_cents|money_signed }}</td><td class="cell-amount num">{{ payout_totals.cap_deduction_gst_cents|money_signed }}</td><td></td>{% endif %}<td></td></tr></tfoot>
       </table>
     </div>
   {% else %}<div class="card-body"><p class="field-hint">No posted AgentPayout Push records with an actual payout date in this period.</p></div>{% endif %}

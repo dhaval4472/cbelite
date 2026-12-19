@@ -6,15 +6,17 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from agents.models import AgentProfile
-from billing.forms import BillingSideForm, MonthlyDueDeductionForm
+from billing.forms import (
+    BillingSideForm, CapDealOverrideForm, MonthlyDueDeductionForm,
+)
 from billing.models import BillingSide
 from billing.services import (
     active_split_waivers, agent_sides, apply_file_cap_charge, billing_accessible,
     billing_preview_sides, billing_sides_summary, billing_totals_summary,
-    calculate_side_values, cap_posted, clear_monthly_due_deduction,
-    ensure_billing_sides, office_breakdown_summary, office_breakdowns,
-    refresh_file_commission, represented_sides, set_monthly_due_deduction,
-    side_completion_reason,
+    calculate_side_values, cap_deal_panel_data, cap_posted, cap_spec_mode,
+    clear_monthly_due_deduction, ensure_billing_sides, office_breakdown_summary,
+    office_breakdowns, refresh_file_commission, represented_sides,
+    save_cap_deal_override, set_monthly_due_deduction, side_completion_reason,
 )
 from transactions.operations import (
     create_split_waiver, remove_split_waiver,
@@ -81,6 +83,8 @@ def billing_edit(request, pk):
         'office_breakdowns': office_breakdowns(file),
         'billing_incomplete_reason': side_completion_reason(),
         'cap_posted': cap_posted(file),
+        'cap_spec_mode': cap_spec_mode(),
+        'cap_deal_panels': cap_deal_panel_data(file),
         'waivers': file.split_waivers.filter(active=True).select_related('agent', 'created_by'),
         'waiver_agents_by_side': {
             side: side_agent_lists(file).get(side, []) for side in ('buyer', 'seller')
@@ -198,4 +202,48 @@ def billing_preview(request, pk):
         'billing_totals': billing_totals_summary(file, sides),
         'office_breakdown': office_breakdown_summary(file, sides),
         'office_breakdowns': office_breakdowns(file, sides),
+        'cap_spec_mode': cap_spec_mode(),
     })
+
+
+@require_POST
+def billing_cap_deal_save(request, pk, agent_pk):
+    """Admin-only audited entry of cap actual/expected and qualifying date."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile.objects.select_related('agent__user'), pk=pk)
+    if not billing_accessible(file):
+        messages.error(request, 'Billing opens after this file is finalized.')
+        return redirect(f'{file.get_absolute_url()}?tab=details')
+    agent = get_object_or_404(AgentProfile, pk=agent_pk)
+    from agents.models import CapDealOverride
+    override = CapDealOverride.objects.filter(file=file, agent=agent).first()
+    form = CapDealOverrideForm(request.POST or None, instance=override)
+    if form.is_valid():
+        from core.money import to_cents
+        expected = form.cleaned_data.get('expected_commission')
+        actual = form.cleaned_data.get('actual_commission')
+        try:
+            save_cap_deal_override(
+                file, agent,
+                expected_commission_cents=to_cents(expected) if expected is not None else None,
+                actual_commission_cents=to_cents(actual) if actual is not None else None,
+                qualifying_date=form.cleaned_data.get('qualifying_date'),
+                qualifying_date_source=form.cleaned_data.get('qualifying_date_source') or '',
+                note=form.cleaned_data.get('note') or '',
+                actor=request.user,
+            )
+        except (ValueError, PermissionError) as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(
+                request,
+                f'Cap deal details saved for {agent.full_name}. Forecast updated; no ledger entry was posted.',
+            )
+    else:
+        errors = ' '.join(
+            str(error) for field_errors in form.errors.values()
+            for error in (field_errors if isinstance(field_errors, (list, tuple)) else [field_errors])
+        )
+        messages.error(request, f'Cap deal details were not saved. {errors}'.strip())
+    return redirect(f'{file.get_absolute_url()}?tab=billing')

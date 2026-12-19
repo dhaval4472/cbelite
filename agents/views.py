@@ -18,10 +18,15 @@ from accounts.services import (
 )
 from agents.forms import (
     AgentAccountForm, AgentProfileForm, AgentUsernameForm,
-    MonthlyDueAmountEditForm, MonthlyDueForm, MonthlyDuePaymentForm,
-    MonthlyDueQuickForm, MonthlyDueReceivedForm, SetAgentPasswordForm,
+    CapObligationReverseForm, CapObligationSettlementForm,
+    CommissionPlanChangeForm, MonthlyDueAmountEditForm, MonthlyDueForm,
+    MonthlyDuePaymentForm, MonthlyDueQuickForm, MonthlyDueReceivedForm,
+    SetAgentPasswordForm,
 )
-from agents.models import AgentMonthlyDue, AgentMonthlyDuePayment, AgentProfile
+from agents.models import (
+    AgentMonthlyDue, AgentMonthlyDuePayment, AgentProfile, CapLedgerEntry,
+    CapObligation,
+)
 from agents.services import (
     agent_earnings_summary, cap_period_bounds, cap_snapshot, delete_due_payment,
     ensure_cap_period, ensure_initial_history, monthly_due_ledger, monthly_due_month_summary,
@@ -188,6 +193,41 @@ def _render_agent_form(request, profile_form, account_form, agent=None, title='A
         ).first()
         if email_change_form is None:
             email_change_form = AgentEmailChangeForm(user=agent.user)
+    from agents.cap_engine import (
+        cap_spec_enabled, plan_schedule_summary, preview_cap_period_reconciliation,
+    )
+    spec_mode = cap_spec_enabled()
+    cap_schedule = plan_schedule_summary(agent) if agent else None
+    cap_spec_summary = None
+    cap_obligations = []
+    cap_ledger_entries = []
+    if agent and spec_mode:
+        cap_obligations = list(CapObligation.objects.filter(agent=agent).select_related(
+            'origin_file', 'origin_payout',
+        ).order_by('-origin_date', '-pk')[:12])
+        cap_ledger_entries = list(CapLedgerEntry.objects.filter(agent=agent).select_related(
+            'deal', 'settling_payout',
+        ).order_by('-posted_at', '-pk')[:12])
+        current_period = cap_schedule.get('current') if cap_schedule else None
+        if current_period is not None:
+            recomputed = preview_cap_period_reconciliation(agent, current_period)
+            targets = recomputed.get('targets') or []
+            remaining = (
+                targets[-1]['remaining_after_cents'] if targets
+                else current_period.annual_cap_cents
+            )
+            cap_spec_summary = {
+                'period': current_period,
+                'targets': targets,
+                'ledger_total_cents': recomputed.get('ledger_total_cents', 0),
+                'ledger_gst_cents': recomputed.get('ledger_gst_cents', 0),
+                'used_cents': max(0, current_period.annual_cap_cents - remaining),
+                'remaining_cents': max(0, remaining),
+                'pending_total_cents': recomputed.get('pending_total_cents', 0),
+                'blockers': recomputed.get('blockers', []),
+                'warnings': recomputed.get('warnings', []),
+                'targets_count': len(targets),
+            }
     return render(request, 'agents/form.html', {
         'profile_form': profile_form,
         'account_form': account_form,
@@ -204,6 +244,11 @@ def _render_agent_form(request, profile_form, account_form, agent=None, title='A
             username_form if username_form is not None
             else (AgentUsernameForm(user=agent.user) if agent else None)
         ),
+        'cap_spec_mode': spec_mode,
+        'cap_schedule': cap_schedule,
+        'cap_spec_summary': cap_spec_summary,
+        'cap_obligations': cap_obligations,
+        'cap_ledger_entries': cap_ledger_entries,
     })
 
 
@@ -232,6 +277,26 @@ def agent_create(request):
                 user.is_active = False
                 user.save(update_fields=['is_active'])
             ensure_initial_history(agent, actor=request.user)
+            from agents.cap_engine import (
+                cap_spec_enabled, create_plan_period, strict_plan_for_date,
+            )
+            if cap_spec_enabled():
+                joined_year = (agent.date_joined_cb or date.today()).year
+                current_year = date.today().year
+                for year in sorted({joined_year, current_year}):
+                    if strict_plan_for_date(agent, date(year, 1, 1)) is None:
+                        create_plan_period(
+                            agent,
+                            plan=agent.plan,
+                            effective_from=date(year, 1, 1),
+                            split_percentage=agent.split_percentage,
+                            fixed_fee_cents=agent.fixed_fee_cents,
+                            annual_cap_cents=agent.annual_cap_cents,
+                            fee_after_cap_cents=agent.fee_after_cap_cents,
+                            effective_to=date(year, 12, 31),
+                            change_reason='Initial plan on agent creation (full calendar-year cap).',
+                            actor=request.user,
+                        )
         AuditLog.record(
             request.user, 'Agent created', 'AgentProfile', agent.pk,
             f'{agent.full_name} ({user.username}); no automatic email sent.',
@@ -340,13 +405,20 @@ def agent_edit(request, pk):
     agent = get_object_or_404(AgentProfile, pk=pk)
     if request.method == 'POST' and request.POST.get('due_action'):
         return _handle_due_action(request, agent)
+    from agents.cap_engine import cap_spec_enabled
+    spec_mode = cap_spec_enabled()
     previous_status = agent.status
-    profile_form = AgentProfileForm(request.POST or None, instance=agent)
+    profile_form = AgentProfileForm(
+        request.POST or None, instance=agent, cap_spec_mode=spec_mode,
+    )
     if request.method == 'POST' and profile_form.is_valid():
         before = plan_terms_snapshot(agent)
         with transaction.atomic():
             saved = profile_form.save_money_fields(commit=False)
-            cap_reset = previous_status == 'on_hold' and saved.status == 'active'
+            cap_reset = (
+                previous_status == 'on_hold' and saved.status == 'active'
+                and not spec_mode
+            )
             if cap_reset:
                 saved.cap_accumulated_cents = 0
                 saved.cap_period_start = cap_period_bounds(saved)[0]
@@ -372,8 +444,11 @@ def agent_edit(request, pk):
                     'Agent marked Moved; Google tokens were cleared and private '
                     'calendar copies removed. No tokens were recorded.',
                 )
-        record_plan_change(saved, before, actor=request.user)
-        detail = f'Profile and commission plan updated for {saved.full_name}'
+        if not spec_mode:
+            record_plan_change(saved, before, actor=request.user)
+        detail = f'Profile updated for {saved.full_name}'
+        if not spec_mode:
+            detail = f'Profile and commission plan updated for {saved.full_name}'
         if previous_status != saved.status:
             detail += f'; status {previous_status} → {saved.status}'
         if cap_reset:
@@ -388,6 +463,262 @@ def agent_edit(request, pk):
     return _render_agent_form(
         request, profile_form, None, agent=agent, title='Edit Agent',
     )
+
+
+def agent_plan_change(request, pk):
+    """Admin preview/schedule of a next-month plan change with fresh cap."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    agent = get_object_or_404(AgentProfile, pk=pk)
+    from agents.cap_engine import (
+        cap_spec_enabled, change_plan, plan_schedule_summary,
+        preview_plan_change,
+    )
+    if not cap_spec_enabled():
+        messages.error(
+            request,
+            'Scheduled plan changes are available when the cap specification mode '
+            'is activated. In legacy mode edit the plan terms directly.',
+        )
+        return redirect('agent_edit', pk=agent.pk)
+    from core.money import to_cents
+
+    schedule = plan_schedule_summary(agent)
+    current_period = schedule.get('current')
+    latest_period = current_period or (
+        agent.cap_plan_periods.order_by('-effective_from').first()
+    )
+
+    def _terms_from_cleaned(cleaned):
+        plan = cleaned['plan']
+        split_value = cleaned.get('split_percentage')
+        if plan == 'fixed' and split_value is None:
+            split_value = (
+                latest_period.split_percentage if latest_period is not None
+                else agent.split_percentage
+            )
+        fixed_value = cleaned.get('fixed_fee')
+        if plan == 'split' and fixed_value is None:
+            fixed_fee_cents = (
+                latest_period.fixed_fee_cents if latest_period is not None
+                else agent.fixed_fee_cents
+            )
+        else:
+            fixed_fee_cents = to_cents(fixed_value or 0)
+        return {
+            'plan': plan,
+            'split_percentage': split_value,
+            'fixed_fee_cents': fixed_fee_cents,
+            'annual_cap_cents': to_cents(cleaned['annual_cap']),
+            'fee_after_cap_cents': to_cents(cleaned['fee_after_cap']),
+            'gst_rate': cleaned['gst_rate'],
+        }
+
+    preview = None
+    if request.method == 'POST':
+        form = CommissionPlanChangeForm(
+            request.POST, agent=agent, period=latest_period,
+        )
+        if form.is_valid():
+            cleaned = form.cleaned_data
+            terms = _terms_from_cleaned(cleaned)
+            preview = preview_plan_change(
+                agent, cleaned['requested_on'],
+                effective_from=cleaned.get('effective_from') or None,
+                requested_on=cleaned['requested_on'],
+                plan=terms['plan'],
+                split_percentage=terms['split_percentage'],
+                fixed_fee_cents=terms['fixed_fee_cents'],
+                annual_cap_cents=terms['annual_cap_cents'],
+                fee_after_cap_cents=terms['fee_after_cap_cents'],
+                gst_rate=terms['gst_rate'],
+            )
+            action = request.POST.get('action') or 'preview'
+            if action == 'confirm' and cleaned.get('confirm'):
+                if preview['error']:
+                    messages.error(request, preview['error'])
+                else:
+                    current_terms = None
+                    if current_period is not None:
+                        current_terms = {
+                            'plan': current_period.plan,
+                            'split_percentage': current_period.split_percentage,
+                            'fixed_fee_cents': current_period.fixed_fee_cents,
+                            'annual_cap_cents': current_period.annual_cap_cents,
+                            'fee_after_cap_cents': current_period.fee_after_cap_cents,
+                            'gst_rate': current_period.gst_rate,
+                        }
+                    same_terms = (
+                        current_terms is not None
+                        and preview['existing_same_period'] is None
+                        and str(current_terms['plan']) == str(terms['plan'])
+                        and str(current_terms['split_percentage']) == str(terms['split_percentage'])
+                        and current_terms['fixed_fee_cents'] == terms['fixed_fee_cents']
+                        and current_terms['annual_cap_cents'] == terms['annual_cap_cents']
+                        and current_terms['fee_after_cap_cents'] == terms['fee_after_cap_cents']
+                        and str(current_terms['gst_rate']) == str(terms['gst_rate'])
+                    )
+                    if same_terms:
+                        messages.info(
+                            request,
+                            'No plan change was scheduled: the submitted terms are '
+                            'identical to the current plan and do not reset the cap.',
+                        )
+                        return redirect('agent_edit', pk=agent.pk)
+                    try:
+                        period = change_plan(
+                            agent, cleaned['requested_on'],
+                            effective_from=cleaned.get('effective_from') or None,
+                            requested_on=cleaned['requested_on'],
+                            reason=cleaned.get('change_reason') or '',
+                            actor=request.user,
+                            **terms,
+                        )
+                    except ValueError as exc:
+                        messages.error(request, str(exc))
+                    else:
+                        messages.success(
+                            request,
+                            f'Plan change scheduled for {period.effective_from:%b %d, %Y} '
+                            f'(fresh cap {format_cad_cents(period.annual_cap_cents)} '
+                            f'through {period.effective_to:%b %d, %Y}). Existing posted '
+                            'history was not changed.',
+                        )
+                        return redirect('agent_edit', pk=agent.pk)
+            elif action == 'confirm':
+                form.add_error(
+                    'confirm',
+                    'Confirm the scheduled change before saving.',
+                )
+        else:
+            preview = preview_plan_change(
+                agent, date.today(),
+                plan=latest_period.plan if latest_period else agent.plan,
+                split_percentage=(
+                    latest_period.split_percentage if latest_period
+                    else agent.split_percentage
+                ),
+                fixed_fee_cents=(
+                    latest_period.fixed_fee_cents if latest_period
+                    else agent.fixed_fee_cents
+                ),
+                annual_cap_cents=(
+                    latest_period.annual_cap_cents if latest_period
+                    else agent.annual_cap_cents
+                ),
+                fee_after_cap_cents=(
+                    latest_period.fee_after_cap_cents if latest_period
+                    else agent.fee_after_cap_cents
+                ),
+                gst_rate=(
+                    latest_period.gst_rate if latest_period
+                    else '0.0500'
+                ),
+            )
+    else:
+        form = CommissionPlanChangeForm(agent=agent, period=latest_period)
+        preview = preview_plan_change(
+            agent, date.today(),
+            plan=latest_period.plan if latest_period else agent.plan,
+            split_percentage=(
+                latest_period.split_percentage if latest_period
+                else agent.split_percentage
+            ),
+            fixed_fee_cents=(
+                latest_period.fixed_fee_cents if latest_period
+                else agent.fixed_fee_cents
+            ),
+            annual_cap_cents=(
+                latest_period.annual_cap_cents if latest_period
+                else agent.annual_cap_cents
+            ),
+            fee_after_cap_cents=(
+                latest_period.fee_after_cap_cents if latest_period
+                else agent.fee_after_cap_cents
+            ),
+            gst_rate=latest_period.gst_rate if latest_period else '0.0500',
+        )
+    return render(request, 'agents/plan_change.html', {
+        'agent': agent,
+        'form': form,
+        'preview': preview,
+        'schedule': schedule,
+        'current_period': current_period,
+        'cap_spec_mode': True,
+    })
+
+
+@require_POST
+def agent_cap_obligation_settle(request, pk, obligation_pk):
+    """Admin manual full/partial settlement; records collection only."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    agent = get_object_or_404(AgentProfile, pk=pk)
+    obligation = get_object_or_404(CapObligation, pk=obligation_pk, agent=agent)
+    form = CapObligationSettlementForm(request.POST)
+    if not form.is_valid():
+        messages.error(
+            request,
+            'The cap settlement could not be recorded. Check the amount, date, '
+            'required confirmation and reference.',
+        )
+        return redirect('agent_edit', pk=agent.pk)
+    from agents.cap_engine import settle_cap_obligation
+    from core.money import to_cents
+    try:
+        settlement, already = settle_cap_obligation(
+            obligation, to_cents(form.cleaned_data['amount']),
+            form.cleaned_data['settled_on'],
+            reference=form.cleaned_data.get('reference') or '',
+            note=form.cleaned_data.get('note') or '',
+            actor=request.user,
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        if already:
+            messages.info(request, 'That cap settlement was already recorded.')
+        else:
+            messages.success(
+                request,
+                f'Recorded {format_cad_cents(settlement.amount_cents)} against the '
+                f'{obligation.get_direction_display().lower()} for {agent.full_name}. '
+                f'Remaining {format_cad_cents(obligation.remaining_cents)}. Cap usage '
+                'and GST assessment were not posted again.',
+            )
+    return redirect('agent_edit', pk=agent.pk)
+
+
+@require_POST
+def agent_cap_obligation_reverse(request, pk, obligation_pk):
+    """Admin reversal by adjustment: opposite obligation, history preserved."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    agent = get_object_or_404(AgentProfile, pk=pk)
+    obligation = get_object_or_404(CapObligation, pk=obligation_pk, agent=agent)
+    form = CapObligationReverseForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, 'Enter a reason and confirm the reversal adjustment.')
+        return redirect('agent_edit', pk=agent.pk)
+    from agents.cap_engine import reverse_cap_obligation
+    try:
+        reversal, already = reverse_cap_obligation(
+            obligation, reason=form.cleaned_data['reason'],
+            reference=form.cleaned_data.get('reference') or '',
+            actor=request.user,
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        if already:
+            messages.info(request, 'That cap reversal was already recorded.')
+        else:
+            messages.success(
+                request,
+                f'Reversal adjustment recorded. New {reversal.get_direction_display().lower()} '
+                f'for {format_cad_cents(reversal.total_cents)}; original obligation history preserved.',
+            )
+    return redirect('agent_edit', pk=agent.pk)
 
 
 @require_POST

@@ -4,6 +4,9 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models import Sum
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 
 from core.money import format_cad_cents
 
@@ -406,6 +409,15 @@ class CapPlanPeriod(models.Model):
     gst_rate = models.DecimalField(max_digits=5, decimal_places=4, default='0.0500')
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
+    requested_on = models.DateField(
+        null=True, blank=True,
+        help_text='Date the change was requested; effective_from is the explicit scheduled date.',
+    )
+    change_reason = models.TextField(blank=True)
+    source_key = models.CharField(
+        max_length=120, blank=True, default='', db_index=True,
+        help_text='Stable source identity for an audited opening import; blank for ordinary periods.',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
@@ -419,23 +431,388 @@ class CapPlanPeriod(models.Model):
                 fields=['agent', 'effective_from'],
                 name='unique_cap_plan_period_start',
             ),
+            models.UniqueConstraint(
+                fields=['source_key'],
+                condition=~models.Q(source_key=''),
+                name='unique_cap_plan_period_source_key',
+            ),
         ]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            previous = type(self).objects.filter(pk=self.pk).first()
+            if previous is not None and (
+                CapLedgerEntry.objects.filter(plan_period=self).exists()
+                or CapLedgerEntry.objects.filter(
+                    agent_id=previous.agent_id,
+                    cap_period_start=previous.effective_from,
+                ).exists()
+            ):
+                term_fields = (
+                    'agent_id', 'plan', 'split_percentage', 'fixed_fee_cents',
+                    'annual_cap_cents', 'fee_after_cap_cents', 'gst_rate',
+                    'effective_from',
+                )
+                changed_terms = [
+                    field for field in term_fields
+                    if getattr(previous, field) != getattr(self, field)
+                ]
+                if changed_terms:
+                    raise ValidationError(
+                        'Plan terms with posted cap ledger history are immutable. '
+                        'Preserve original posted terms and schedule a new future period.'
+                    )
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.agent.full_name} · {self.effective_from} · {self.get_plan_display()}'
 
 
+class CapDealOverride(models.Model):
+    """Administrator-confirmed per-agent cap inputs for one transaction file.
+
+    ``actual_commission_cents`` of zero is deliberately distinct from blank
+    (unknown). ``qualifying_date`` is the confirmed removal/finalization or
+    offer-acceptance date when the source dates are incomplete or ambiguous.
+    """
+
+    SOURCE_CHOICES = [
+        ('condition_removal', 'Condition removal confirmed'),
+        ('firm_finalization', 'Firm finalization confirmed'),
+        ('offer_acceptance', 'Offer acceptance confirmed'),
+        ('admin_confirmed', 'Administrator-confirmed date'),
+    ]
+
+    file = models.ForeignKey(
+        'transactions.TransactionFile', on_delete=models.CASCADE,
+        related_name='cap_deal_overrides',
+    )
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='cap_deal_overrides',
+    )
+    expected_commission_cents = models.BigIntegerField(null=True, blank=True)
+    actual_commission_cents = models.BigIntegerField(null=True, blank=True)
+    qualifying_date = models.DateField(null=True, blank=True)
+    qualifying_date_source = models.CharField(
+        max_length=30, choices=SOURCE_CHOICES, blank=True,
+    )
+    note = models.TextField(blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['file_id', 'agent_id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['file', 'agent'], name='unique_cap_deal_override_file_agent',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expected_commission_cents__isnull=True)
+                | models.Q(expected_commission_cents__gte=0),
+                name='cap_deal_expected_commission_nonnegative',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(actual_commission_cents__isnull=True)
+                | models.Q(actual_commission_cents__gte=0),
+                name='cap_deal_actual_commission_nonnegative',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.file.file_number} · {self.agent.full_name} cap details'
+
+
+class CapObligation(models.Model):
+    """Invoice (receivable) or credit (payable) created from a cap settlement.
+
+    Assessed charges live in ``CapLedgerEntry``; this record tracks only the
+    unpaid/credit settlement remainder. Collecting or paying it records a
+    ``CapObligationSettlement`` and never posts the cap charge or GST again.
+    """
+
+    DIRECTION_CHOICES = [
+        ('receivable', 'Invoice — agent owes office'),
+        ('payable', 'Credit — office owes agent'),
+    ]
+
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='cap_obligations',
+    )
+    origin_file = models.ForeignKey(
+        'transactions.TransactionFile', on_delete=models.PROTECT,
+        related_name='cap_obligations',
+    )
+    origin_payout = models.ForeignKey(
+        'transactions.AgentPayout', null=True, blank=True,
+        on_delete=models.PROTECT, related_name='originated_cap_obligations',
+    )
+    cap_period_start = models.DateField()
+    cap_period_end = models.DateField()
+    direction = models.CharField(max_length=12, choices=DIRECTION_CHOICES)
+    principal_cents = models.BigIntegerField(help_text='Pre-GST invoice or credit.')
+    gst_cents = models.BigIntegerField(default=0)
+    total_cents = models.BigIntegerField()
+    origin_date = models.DateField()
+    due_date = models.DateField()
+    reason = models.TextField(blank=True)
+    reference = models.CharField(max_length=160, blank=True, db_index=True)
+    idempotency_key = models.CharField(max_length=200, unique=True)
+    overdue_flagged_on = models.DateField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['origin_date', 'due_date', 'pk']
+        indexes = [
+            models.Index(fields=['agent', 'origin_date']),
+            models.Index(fields=['due_date']),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(principal_cents__gte=0, gst_cents__gte=0, total_cents__gte=0),
+                name='cap_obligation_amounts_nonnegative',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            previous = type(self).objects.filter(pk=self.pk).first()
+            if previous is not None:
+                immutable = (
+                    'agent_id', 'origin_file_id', 'origin_payout_id',
+                    'cap_period_start', 'cap_period_end', 'direction',
+                    'principal_cents', 'gst_cents', 'total_cents',
+                    'origin_date', 'due_date', 'reason', 'reference',
+                    'idempotency_key', 'created_by_id',
+                )
+                changed = [
+                    field for field in immutable
+                    if getattr(previous, field) != getattr(self, field)
+                ]
+                if changed:
+                    raise ValidationError(
+                        'Cap invoice/credit history is immutable. Record a new '
+                        'settlement or reversing adjustment instead.'
+                    )
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(
+            'Cap invoices/credits are financial history and cannot be deleted.'
+        )
+
+    @property
+    def settled_cents(self):
+        return (
+            self.settlements.aggregate(total=Sum('amount_cents'))['total'] or 0
+        )
+
+    @property
+    def remaining_cents(self):
+        return max(0, (self.total_cents or 0) - self.settled_cents)
+
+    @property
+    def settled_principal_cents(self):
+        return self.settlements.aggregate(total=Sum('principal_cents'))['total'] or 0
+
+    @property
+    def settled_gst_cents(self):
+        return self.settlements.aggregate(total=Sum('gst_cents'))['total'] or 0
+
+    @property
+    def remaining_principal_cents(self):
+        return max(0, (self.principal_cents or 0) - self.settled_principal_cents)
+
+    @property
+    def remaining_gst_cents(self):
+        return max(0, (self.gst_cents or 0) - self.settled_gst_cents)
+
+    @property
+    def status(self):
+        if self.remaining_cents <= 0:
+            return 'settled'
+        if self.settled_cents > 0:
+            return 'partially_settled'
+        return 'open'
+
+    @property
+    def status_label(self):
+        return {
+            'settled': 'Settled',
+            'partially_settled': 'Partially settled',
+            'open': 'Open',
+        }[self.status]
+
+    def __str__(self):
+        return f'{self.agent.full_name} · {self.get_direction_display()} · {format_cad_cents(self.total_cents)}'
+
+
+class CapObligationSettlement(models.Model):
+    """Append-only settlement against one cap invoice/credit."""
+
+    METHOD_CHOICES = [
+        ('payout_offset', 'Applied on payout'),
+        ('manual_payment', 'Manual payment received'),
+        ('manual_credit', 'Manual credit paid'),
+        ('adjustment', 'Reversing adjustment'),
+    ]
+
+    obligation = models.ForeignKey(
+        CapObligation, on_delete=models.PROTECT, related_name='settlements',
+    )
+    amount_cents = models.BigIntegerField()
+    principal_cents = models.BigIntegerField(default=0)
+    gst_cents = models.BigIntegerField(default=0)
+    settled_on = models.DateField()
+    method = models.CharField(max_length=20, choices=METHOD_CHOICES)
+    payout = models.ForeignKey(
+        'transactions.AgentPayout', null=True, blank=True,
+        on_delete=models.PROTECT, related_name='cap_obligation_settlements',
+    )
+    reference = models.CharField(max_length=160, blank=True)
+    note = models.TextField(blank=True)
+    idempotency_key = models.CharField(max_length=220, unique=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['settled_on', 'pk']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    amount_cents__gt=0, principal_cents__gte=0, gst_cents__gte=0,
+                ),
+                name='cap_obligation_settlement_amounts_positive',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError('Cap settlements are append-only and cannot be edited.')
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError('Cap settlements cannot be deleted.')
+
+    def __str__(self):
+        return f'{self.obligation_id} · {format_cad_cents(self.amount_cents)} · {self.settled_on}'
+
+
+class CapPayoutReceipt(models.Model):
+    """Durable per-file/per-agent receipt for the original payout Push.
+
+    One receipt exists for each original payout even when no cap amount was
+    due. It snapshots the preview/calculation and decision so an identical
+    retry returns the original result rather than recalculating it.
+    """
+
+    file = models.ForeignKey(
+        'transactions.TransactionFile', on_delete=models.PROTECT,
+        related_name='cap_payout_receipts',
+    )
+    agent = models.ForeignKey(
+        AgentProfile, on_delete=models.PROTECT, related_name='cap_payout_receipts',
+    )
+    payout = models.OneToOneField(
+        'transactions.AgentPayout', on_delete=models.PROTECT,
+        related_name='cap_receipt',
+    )
+    cap_period_start = models.DateField()
+    cap_period_end = models.DateField()
+    gross_commission_cents = models.BigIntegerField(default=0)
+    gst_cents = models.BigIntegerField(default=0)
+    total_commission_cents = models.BigIntegerField(default=0)
+    deduction_before_gst_cents = models.BigIntegerField(default=0)
+    deduction_gst_cents = models.BigIntegerField(default=0)
+    deduction_with_gst_cents = models.BigIntegerField(default=0)
+    invoice_before_gst_cents = models.BigIntegerField(default=0)
+    invoice_gst_cents = models.BigIntegerField(default=0)
+    invoice_total_cents = models.BigIntegerField(default=0)
+    credit_before_gst_cents = models.BigIntegerField(default=0)
+    credit_gst_cents = models.BigIntegerField(default=0)
+    credit_total_cents = models.BigIntegerField(default=0)
+    other_deductions_cents = models.BigIntegerField(default=0)
+    net_payout_cents = models.BigIntegerField(default=0)
+    preview_token = models.CharField(max_length=64, blank=True)
+    receipt_data = models.JSONField(default=dict, blank=True)
+    idempotency_key = models.CharField(max_length=220, unique=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['file', 'agent'], name='unique_cap_payout_receipt_file_agent',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError('Cap payout receipts are immutable.')
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError('Cap payout receipts cannot be deleted.')
+
+    def __str__(self):
+        return f'{self.file.file_number} · {self.agent.full_name} · cap payout receipt'
+
+
+class CapLedgerEntryQuerySet(models.QuerySet):
+    def update(self, *args, **kwargs):
+        raise ValidationError('Cap ledger entries are immutable and cannot be updated.')
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError('Cap ledger entries are immutable and cannot be deleted.')
+
+    def bulk_update(self, *args, **kwargs):
+        raise ValidationError('Cap ledger entries are immutable and cannot be bulk-updated.')
+
+    def bulk_create(self, *args, **kwargs):
+        raise ValidationError('Cap ledger entries must be posted through the settlement service.')
+
+
+class CapLedgerEntryManager(models.Manager.from_queryset(CapLedgerEntryQuerySet)):
+    def update(self, *args, **kwargs):
+        raise ValidationError('Cap ledger entries are immutable and cannot be updated.')
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError('Cap ledger entries are immutable and cannot be deleted.')
+
+    def bulk_create(self, *args, **kwargs):
+        raise ValidationError('Cap ledger entries must be posted through the settlement service.')
+
+
 class CapLedgerEntry(models.Model):
-    """Append-only cap charge/adjustment ledger for the reviewable spec engine.
+    """Append-only cap charge/adjustment ledger for the live cap-spec mode.
 
     Existing CapContribution/FileCapPosting history is never rewritten. This
-    ledger is only written by the explicit spec-engine service and is not
-    enabled for automatic real-money postings until accounting confirms rules.
+    ledger is written only by the canonical commission-cap settlement service
+    when ``BusinessConfig.cap_trigger_mode == 'condition_or_offer'``.
     """
 
     ENTRY_TYPE_CHOICES = [
         ('charge', 'Charge'),
         ('adjustment', 'Adjustment'),
+    ]
+    SETTLEMENT_TYPE_CHOICES = [
+        ('payout', 'Payout settlement'),
+        ('standalone', 'Standalone adjustment'),
+        ('correction', 'Approved correction'),
+        ('import', 'Opening import'),
     ]
 
     agent = models.ForeignKey(
@@ -445,16 +822,35 @@ class CapLedgerEntry(models.Model):
         'transactions.TransactionFile', null=True, blank=True,
         on_delete=models.PROTECT, related_name='cap_ledger_entries',
     )
+    deal_key = models.CharField(max_length=120, blank=True, db_index=True)
     plan_period = models.ForeignKey(
         CapPlanPeriod, null=True, blank=True, on_delete=models.PROTECT,
         related_name='ledger_entries',
     )
     cap_period_start = models.DateField()
     cap_period_end = models.DateField()
+    source_date = models.DateField(null=True, blank=True)
     entry_type = models.CharField(max_length=12, choices=ENTRY_TYPE_CHOICES)
     amount_cents = models.BigIntegerField(help_text='Pre-GST charge or adjustment; may be negative.')
     gst_cents = models.BigIntegerField(default=0)
     reason = models.TextField(blank=True)
+    plan_snapshot = models.JSONField(default=dict, blank=True)
+    calculation_detail = models.JSONField(default=dict, blank=True)
+    settlement_type = models.CharField(
+        max_length=20, choices=SETTLEMENT_TYPE_CHOICES, default='payout',
+    )
+    settling_payout = models.ForeignKey(
+        'transactions.AgentPayout', null=True, blank=True,
+        on_delete=models.PROTECT, related_name='cap_ledger_entries',
+    )
+    obligation = models.ForeignKey(
+        CapObligation, null=True, blank=True,
+        on_delete=models.PROTECT, related_name='ledger_entries',
+    )
+    reversal_of = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='reversals',
+    )
     payout_key = models.CharField(max_length=160, blank=True, db_index=True)
     idempotency_key = models.CharField(max_length=200, unique=True)
     created_by = models.ForeignKey(
@@ -463,8 +859,42 @@ class CapLedgerEntry(models.Model):
     )
     posted_at = models.DateTimeField(auto_now_add=True)
 
+    objects = CapLedgerEntryManager()
+
     class Meta:
         ordering = ['-posted_at', '-pk']
 
+    def save(self, *args, **kwargs):
+        if self.pk is not None and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError(
+                'Posted cap ledger entries are immutable. Post a new adjustment instead.'
+            )
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(
+            'Posted cap ledger entries cannot be deleted. Post a new adjustment instead.'
+        )
+
     def __str__(self):
         return f'{self.agent.full_name} · {self.cap_period_start.year} · {self.amount_cents} cents'
+
+
+@receiver(pre_delete, sender=CapLedgerEntry)
+def _protect_cap_ledger_entry_entries_from_cascade(sender, instance, **kwargs):
+    raise ValidationError('Posted cap ledger entries cannot be deleted or cascade-deleted.')
+
+
+@receiver(pre_delete, sender=CapObligation)
+def _protect_cap_obligations_from_cascade(sender, instance, **kwargs):
+    raise ValidationError('Cap invoices/credits cannot be deleted or cascade-deleted.')
+
+
+@receiver(pre_delete, sender=CapObligationSettlement)
+def _protect_cap_obligation_settlements_from_cascade(sender, instance, **kwargs):
+    raise ValidationError('Cap obligation settlements cannot be deleted or cascade-deleted.')
+
+
+@receiver(pre_delete, sender=CapPayoutReceipt)
+def _protect_cap_payout_receipts_from_cascade(sender, instance, **kwargs):
+    raise ValidationError('Cap payout receipts cannot be deleted or cascade-deleted.')

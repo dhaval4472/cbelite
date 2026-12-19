@@ -9,6 +9,153 @@
   <span class="font-semibold text-accent">Push Payout</span>
 {% endblock %}
 {% block content %}
+{% if cap_spec_mode %}
+<div class="max-w-5xl mx-auto">
+  <header class="mb-6">
+    <p class="dashboard-eyebrow">Office-only payout recording</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Preview &amp; Push Payout</h1>
+    <p class="text-sm text-ink-2 mt-1.5">{{ file.file_number }} — {{ file.address }}. Activated commission cap specification mode. Push records the brokerage chequing payout, cap ledger lines, invoices/credits and durable receipts together in one transaction; it never transfers money or creates a trust entry.</p>
+  </header>
+
+  {% if preview.blockers %}
+    <div class="notice notice-error mb-5" role="alert">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+      <div><p class="font-semibold">Payout Push is blocked until these items are resolved:</p><ul class="mt-1 text-xs list-disc ml-4 space-y-1">{% for blocker in preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
+      {% if 'commission' in preview.prerequisite_status|lower or 'transfer' in preview.prerequisite_status|lower or 'settlement' in preview.prerequisite_status|lower or 'outside' in preview.prerequisite_status|lower %}<p class="mt-2 text-xs"><a href="{% url 'file_detail' pk=file.pk %}?tab=trust" class="font-semibold underline">Open the Trust tab to complete the commission collection or trust-to-chequing step</a></p>{% endif %}
+      <p class="mt-2 text-xs"><a href="{% url 'billing_edit' pk=file.pk %}" class="font-semibold underline">Open Billing to resolve missing billing/cap deal details</a></p></div>
+    </div>
+  {% endif %}
+  <p class="field-hint mb-5">Collection / transfer prerequisite: <span class="font-semibold text-ink">{{ preview.prerequisite_status }}</span>{% if preview.required_collection_date %} · agent payout date cannot precede {{ preview.required_collection_date|date:'M j, Y' }}{% endif %}.</p>
+
+  <section class="card overflow-hidden mb-5" aria-label="Cap-spec payout preview">
+    <div class="card-head"><div><h2 class="section-title">Per-agent cap reconciliation preview</h2><p class="section-hint">Forecast only until confirmed. Each adjustment is a signed pre-tax line with its own GST; posted history is never edited. Final payout subtracts the cap deduction incl. GST, dues and eligible open balances and adds credits applied.</p></div><span class="badge badge-neutral">Forecast — not posted</span></div>
+    <div class="card-body space-y-4">
+      {% for row in preview.rows %}
+        <article class="rounded-xl border border-line p-4" aria-label="Payout preview for {{ row.agent.full_name }}">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p class="text-sm font-semibold">{{ row.agent.full_name }} · {{ row.sides_label }}</p>
+              <p class="text-xs text-ink-2">{{ row.classification }}{% if row.allocation_note %} · {{ row.allocation_note }}{% endif %}</p>
+              {% if row.blockers %}<ul class="mt-2 text-xs text-rose-700 list-disc ml-4">{% for blocker in row.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>{% endif %}
+            </div>
+            <div class="text-right"><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Final forecast payout</p><p class="num text-xl font-semibold">{{ row.net_payout_cents|money_signed }}</p></div>
+          </div>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3 text-xs">
+            <div><p class="text-ink-3">Gross before GST</p><p class="num font-semibold">{{ row.gross_before_gst_cents|money }}</p></div>
+            <div><p class="text-ink-3">Commission GST</p><p class="num font-semibold">{{ row.gst_cents|money }}</p></div>
+            <div><p class="text-ink-3">Gross incl. GST</p><p class="num font-semibold">{{ row.gross_including_gst_cents|money }}</p></div>
+            <div><p class="text-ink-3">Cap deduction pre-GST / GST</p><p class="num font-semibold">{{ row.cap_deduction_before_gst_cents|money_signed }} / {{ row.cap_deduction_gst_cents|money_signed }}</p><p class="text-ink-2">Incl. GST {{ row.cap_deduction_with_gst_cents|money_signed }}</p></div>
+            <div><p class="text-ink-3">Monthly dues (separate)</p><p class="num font-semibold">{{ row.other_deductions_cents|money_signed }}</p></div>
+            <div><p class="text-ink-3">Invoice created (unpaid)</p><p class="num font-semibold">{{ row.invoice_total_cents|money }}</p></div>
+            <div><p class="text-ink-3">Credit applied / recorded</p><p class="num font-semibold">{{ row.credit_total_cents|money_signed }}</p></div>
+            <div><p class="text-ink-3">Already posted payout</p><p class="num font-semibold">{% if row.has_posted_payout %}{{ row.posted_payout_cents|money_signed }}{% else %}Not posted{% endif %}</p></div>
+          </div>
+          <details class="mt-3 border-t border-line pt-3">
+            <summary class="cursor-pointer text-xs font-semibold text-accent">Expand itemized cap changes, target sequence and open balances</summary>
+            {% with cap=row.cap_settlement %}
+              <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 mt-3 text-[11px] text-ink-2">
+                <p>Qualifying date: <span class="num font-semibold text-ink">{{ cap.qualifying_date|date:'M j, Y'|default:'Missing' }}</span> ({{ cap.cap_date_source|default:'source missing' }})</p>
+                <p>Target / GST: <span class="num font-semibold text-ink">{{ cap.target_cents|default_if_none:0|money }} + {{ cap.target_gst_cents|default_if_none:0|money }}</span></p>
+                <p>Normal / toward cap: <span class="num font-semibold text-ink">{{ cap.normal_cents|default_if_none:0|money }} / {{ cap.toward_cap_cents|default_if_none:0|money }}</span></p>
+                <p>Remaining before → after: <span class="num font-semibold text-ink">{{ cap.remaining_before_cents|default_if_none:0|money }} → {{ cap.remaining_after_cents|default_if_none:0|money }}</span></p>
+              </div>
+              {% if cap.lines %}
+                <div class="overflow-x-auto mt-3"><table class="data-table min-w-[860px]">
+                  <thead><tr><th>Originating deal</th><th>Type</th><th class="cell-amount">Target</th><th class="cell-amount">Already posted</th><th class="cell-amount">Signed pre-GST</th><th class="cell-amount">GST</th><th class="cell-amount">Total change</th><th>Reason</th></tr></thead>
+                  <tbody>{% for line in cap.lines %}<tr>
+                    <td><span class="num font-semibold">{% if line.deal %}{{ line.deal.file_number }}{% else %}#{{ line.key }}{% endif %}</span>{% if line.cap_date %}<span class="block text-[11px] text-ink-3">{{ line.cap_date|date:'M j, Y' }}</span>{% endif %}</td>
+                    <td>{{ line.kind }}</td>
+                    <td class="cell-amount num">{{ line.target_cents|money_signed }}</td>
+                    <td class="cell-amount num">{{ line.already_charged_cents|money_signed }}</td>
+                    <td class="cell-amount num font-semibold">{{ line.amount_cents|money_signed }}</td>
+                    <td class="cell-amount num">{{ line.gst_cents|money_signed }}</td>
+                    <td class="cell-amount num font-semibold">{{ line.total_with_gst_cents|money_signed }}</td>
+                    <td class="text-xs">{{ line.reason }}</td>
+                  </tr>{% endfor %}</tbody>
+                </table></div>
+              {% else %}<p class="field-hint mt-2">No cap ledger difference on this payout; a durable receipt is still persisted even when no cap amount is due.</p>{% endif %}
+              {% if cap.invoice_total_cents %}
+                <div class="notice notice-warn mt-3"><span class="material-symbols-outlined text-[18px] mt-0.5">receipt_long</span><div><p class="text-xs font-semibold">Invoice created immediately: {{ cap.invoice_total_cents|money }} (pre-GST {{ cap.invoice_before_gst_cents|money }} + GST {{ cap.invoice_gst_cents|money }})</p><p class="text-xs mt-1">The available payout was not clamped silently; the unpaid remainder is one linked receivable due {{ cap.due_date|date:'M j, Y'|default:'30 days after creation' }}.</p></div></div>
+              {% endif %}
+              {% if cap.obligation_applications %}
+                <div class="mt-3"><p class="text-xs font-semibold">Open balances applied on this next payout</p><ul class="mt-1 text-xs list-disc ml-4 space-y-1">{% for app in cap.obligation_applications %}<li>{{ app.origin_file_number }} · {{ app.direction }} · {{ app.amount_cents|money }} · cap period {{ app.cap_period_start }}–{{ app.cap_period_end }}</li>{% endfor %}</ul></div>
+              {% endif %}
+            {% endwith %}
+          </details>
+        </article>
+      {% empty %}
+        <p class="field-hint">No agent payout breakdown is available.</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card overflow-hidden mb-5">
+    <div class="card-head"><div><h2 class="section-title">Confirm actual payment details</h2><p class="section-hint">Explicit confirmation is required. A repeated identical Push returns the original receipt without recalculating changed forecasts; a different date requires an audited correction. The authoritative inputs are re-read and locked inside the posting transaction.</p></div></div>
+    <div class="card-body">
+      {% include 'components/error_summary.html' with form=form %}
+      <form method="post" class="grid md:grid-cols-2 gap-x-6 gap-y-5" data-submit-once>
+        {% csrf_token %}
+        {{ form.preview_token }}
+        <div>{% include 'components/form_field.html' with field=form.payout_date %}</div>
+        <div>{% include 'components/form_field.html' with field=form.payment_method %}</div>
+        <div>{% include 'components/form_field.html' with field=form.reference %}</div>
+        <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.notes %}</div>
+        <div class="md:col-span-2"><label class="flex items-start gap-2 text-sm">{{ form.confirm }} <span>{{ form.confirm.label }}</span></label>{% for error in form.confirm.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>
+        <div class="md:col-span-2 flex flex-wrap justify-end gap-2 border-t border-line pt-3">
+          <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary">Cancel</a>
+          <button type="submit" class="btn btn-primary" {% if not preview.can_push %}disabled{% endif %} data-submit-button><span data-submit-label>Confirm &amp; Record Payout Push</span></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  {% if preview.receipts %}
+  <section class="card overflow-hidden mb-5" aria-label="Durable payout receipts">
+    <div class="card-head"><div><h2 class="section-title">Durable payout receipts (immutable)</h2><p class="section-hint">Each original payout keeps a receipt even when no cap amount was due; later changes are separate signed adjustments.</p></div></div>
+    <div class="card-body space-y-3">
+      {% for receipt in preview.receipts %}
+        <div class="rounded-xl border border-line p-4 text-xs">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div><p class="text-sm font-semibold">{{ receipt.agent.full_name }} · payout #{{ receipt.payout_id }} · {{ receipt.payout.payout_date|date:'M j, Y' }}</p><p class="text-ink-2">Cap period {{ receipt.cap_period_start|date:'M j, Y' }} – {{ receipt.cap_period_end|date:'M j, Y' }} · ref {{ receipt.payout.reference|default:'—' }}</p></div>
+            <p class="num font-semibold">Net {{ receipt.net_payout_cents|money_signed }}</p>
+          </div>
+          <p class="mt-2 text-ink-2">Gross before GST {{ receipt.gross_commission_cents|money }} · Commission GST {{ receipt.gst_cents|money }} · Cap deduction pre-GST {{ receipt.deduction_before_gst_cents|money_signed }} + GST {{ receipt.deduction_gst_cents|money_signed }} = {{ receipt.deduction_with_gst_cents|money_signed }} · Dues {{ receipt.other_deductions_cents|money }} {% if receipt.invoice_total_cents %}· Invoice {{ receipt.invoice_total_cents|money }}{% endif %}{% if receipt.credit_total_cents %} · Credit {{ receipt.credit_total_cents|money }}{% endif %}</p>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if preview.existing_payouts %}
+  <section class="card overflow-hidden">
+    <div class="card-head"><div><h2 class="section-title">Posted payout records (immutable)</h2><p class="section-hint">Corrections create new audited adjustment rows and never edit or delete posted payout history.</p></div></div>
+    <div class="card-body space-y-4">
+      {% for payout in preview.existing_payouts %}
+        <div class="rounded-xl border border-line p-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div><p class="text-sm font-semibold">{{ payout.agent.full_name }} · {{ payout.get_kind_display }}</p><p class="text-xs text-ink-2">{{ payout.payout_date|date:'M j, Y' }} · {{ payout.get_payment_method_display }}{% if payout.reference %} · {{ payout.reference }}{% endif %}{% if payout.adjusts_id %} · adjusts #{{ payout.adjusts_id }}{% endif %}</p>{% if payout.notes %}<p class="text-xs text-ink-2 mt-1">{{ payout.notes }}</p>{% endif %}</div>
+            <p class="num font-semibold {% if payout.net_payout_cents < 0 %}text-rose-700{% endif %}">{% if payout.kind == 'adjustment' %}{{ payout.net_payout_cents|money_signed }}{% else %}{{ payout.net_payout_cents|money }}{% endif %}</p>
+          </div>
+          {% if payout.kind == 'payout' %}
+            <details class="mt-3" data-no-row-link>
+              <summary class="cursor-pointer text-xs font-semibold text-accent">Record audited correction / reversal</summary>
+              <form method="post" action="{% url 'file_payout_correction' pk=file.pk payout_pk=payout.pk %}" class="mt-3 grid md:grid-cols-4 gap-3 items-end">
+                {% csrf_token %}
+                <div><label class="field-label" for="adjust-date-{{ payout.pk }}">Correction date</label><input type="date" id="adjust-date-{{ payout.pk }}" name="adjustment_date" required class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
+                <div><label class="field-label" for="adjust-amount-{{ payout.pk }}">Amount (negative credits agent)</label><input type="text" inputmode="decimal" id="adjust-amount-{{ payout.pk }}" name="amount" required class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
+                <div><label class="field-label" for="adjust-reason-{{ payout.pk }}">Reason (audited)</label><input type="text" id="adjust-reason-{{ payout.pk }}" name="reason" required class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
+                <div><label class="field-label" for="adjust-ref-{{ payout.pk }}">Reference</label><input type="text" id="adjust-ref-{{ payout.pk }}" name="reference" class="h-9 px-2 rounded-md border border-line-strong text-xs w-full"></div>
+                <div class="md:col-span-4 flex justify-end"><button type="submit" class="btn btn-secondary btn-sm">Record correction</button></div>
+              </form>
+            </details>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% else %}
 <div class="max-w-5xl mx-auto">
   <header class="mb-6">
     <p class="dashboard-eyebrow">Office-only payout recording</p>
@@ -97,4 +244,5 @@
   </section>
   {% endif %}
 </div>
+{% endif %}
 {% endblock %}

@@ -30,6 +30,315 @@ GST_RATE = Decimal('0.05')
 BROKERAGE_NAME = 'CB Elite'
 
 
+def cap_spec_mode() -> bool:
+    from agents.cap_engine import cap_spec_enabled
+    return cap_spec_enabled()
+
+
+def _spec_office_breakdown_summary(transaction_file, sides=None, agent=None):
+    """Live cap-spec forecast breakdown for one represented agent.
+
+    Read-only: billing saves/previews never post cap ledger entries.  The
+    payout Push settles the authoritative calculation against posted history.
+    """
+    from agents.cap_engine import (
+        preview_cap_deal_for_file, strict_plan_for_date, get_deal_share,
+    )
+
+    mapping = agent_sides(transaction_file)
+    if agent is None:
+        if transaction_file.agent in mapping:
+            agent = transaction_file.agent
+        elif mapping:
+            agent = next(iter(mapping))
+        else:
+            agent = transaction_file.agent
+        represented = set(mapping.get(agent, [])) or represented_sides(transaction_file)
+    else:
+        represented = set(mapping.get(agent, []))
+    preview = preview_cap_deal_for_file(
+        transaction_file, agent, sides=sides if sides is not None else None,
+    )
+    share = preview['share']
+    period = preview.get('period')
+    period_snapshot = preview.get('period_snapshot') or {}
+    plan = (
+        _value_from_period(period, 'plan')
+        or period_snapshot.get('plan')
+        or agent.plan
+    )
+    split_percentage = (
+        _value_from_period(period, 'split_percentage')
+        if _value_from_period(period, 'split_percentage') is not None
+        else (Decimal(period_snapshot['split_percentage'])
+              if period_snapshot.get('split_percentage') is not None
+              else agent.split_percentage)
+    )
+    fixed_fee_cents = int(
+        _value_from_period(period, 'fixed_fee_cents')
+        if _value_from_period(period, 'fixed_fee_cents') is not None
+        else (period_snapshot.get('fixed_fee_cents')
+              if period_snapshot.get('fixed_fee_cents') is not None
+              else agent.fixed_fee_cents)
+    )
+    annual_cap_cents = int(
+        _value_from_period(period, 'annual_cap_cents')
+        if _value_from_period(period, 'annual_cap_cents') is not None
+        else (period_snapshot.get('annual_cap_cents')
+              if period_snapshot.get('annual_cap_cents') is not None
+              else agent.annual_cap_cents)
+    )
+    fee_after_cap_cents = int(
+        _value_from_period(period, 'fee_after_cap_cents')
+        if _value_from_period(period, 'fee_after_cap_cents') is not None
+        else (period_snapshot.get('fee_after_cap_cents')
+              if period_snapshot.get('fee_after_cap_cents') is not None
+              else agent.fee_after_cap_cents)
+    )
+    gst_rate = (
+        _value_from_period(period, 'gst_rate')
+        if _value_from_period(period, 'gst_rate') is not None
+        else (Decimal(period_snapshot['gst_rate'])
+              if period_snapshot.get('gst_rate') else BusinessConfig.get_singleton().gst_rate)
+    )
+    complete = bool(share['complete'])
+    gross_before = share['gross_before_gst_cents'] or 0
+    commission_gst = share['gst_cents'] or 0
+    commission_total = share['total_cents'] or 0
+    target_row = preview.get('target_row')
+    # If a confirmed actual/expected override changes the commission basis,
+    # the displayed gross/GST/net use that effective basis consistently with
+    # the authoritative payout preview.
+    if (
+        complete and target_row is not None
+        and target_row.get('commission_cents') is not None
+        and int(target_row['commission_cents']) != int(gross_before)
+    ):
+        from agents.cap_engine import gst_for as cap_gst_for
+        effective_gross = int(target_row['commission_cents'])
+        if gross_before:
+            commission_rate = Decimal(commission_gst) / Decimal(gross_before)
+        else:
+            commission_rate = gst_rate
+        commission_gst = cap_gst_for(effective_gross, commission_rate)
+        gross_before = effective_gross
+        commission_total = gross_before + commission_gst
+    target_cents = int((target_row or {}).get('target_cents') or 0)
+    target_gst_cents = int((target_row or {}).get('gst_cents') or 0)
+    cap_deduction_total = target_cents + target_gst_cents
+    if not complete and not target_row:
+        gross_before = 0
+        commission_gst = 0
+        commission_total = 0
+        target_cents = 0
+        target_gst_cents = 0
+        cap_deduction_total = 0
+    final_pay_cents = commission_total - cap_deduction_total
+    deduction = monthly_due_deduction_for(transaction_file, agent)
+    deduction_cents = deduction.amount_cents if deduction else 0
+    net_pay_cents = final_pay_cents - deduction_cents
+    if sorted(represented) == ['buyer', 'seller']:
+        sides_label = 'both Buyer and Seller sides'
+    elif represented:
+        sides_label = f'{next(iter(represented)).capitalize()} side'
+    else:
+        sides_label = 'no represented side'
+    blockers = list(preview.get('blockers') or [])
+    warnings = list(preview.get('warnings') or [])
+    posted = bool(preview.get('posted'))
+    target = preview.get('target_cents')
+    gst_charge = preview.get('gst_cents')
+    pending_correction_cents = (
+        (int(target or 0) + int(gst_charge or 0)) - int(preview.get('posted_amount_cents') or 0)
+        if posted and target is not None else 0
+    )
+    classification = (
+        'Posted settlement' if posted and pending_correction_cents == 0
+        else ('Posted — adjustment pending' if posted else 'Forecast — not posted')
+    )
+    if period is None:
+        plan_label = 'No coverage'
+    elif plan == 'fixed':
+        plan_label = 'Fixed plan'
+    else:
+        plan_label = 'Split plan'
+    missing_fields = []
+    if not complete:
+        if share.get('incomplete_sides'):
+            missing_fields.append(
+                'Billing figures incomplete for: '
+                + ', '.join(share['incomplete_sides'])
+            )
+        missing_fields.extend(share.get('allocation_errors') or [])
+    if preview.get('qualifying_date') is None:
+        missing_fields.append(
+            'Qualifying date/source missing — enter in Billing → Cap deal details '
+            'or the Trust profile.'
+        )
+    return {
+        'agent': agent,
+        'plan': plan,
+        'plan_label': plan_label,
+        'split_percentage': split_percentage,
+        'fixed_fee_cents': fixed_fee_cents,
+        'annual_cap_cents': annual_cap_cents,
+        'fee_after_cap_cents': fee_after_cap_cents,
+        'gst_rate': gst_rate,
+        'represented_sides': sorted(represented),
+        'sides_label': sides_label,
+        'sides_used': share.get('used_sides', []),
+        'incomplete_sides': share.get('incomplete_sides', []),
+        'complete': complete,
+        'commission_cents': commission_total,
+        'commission_total_cents': commission_total,
+        'commission': from_cents(commission_total),
+        'office_split_cents': cap_deduction_total,
+        'office_split': from_cents(cap_deduction_total),
+        'final_pay_cents': final_pay_cents,
+        'final_pay': from_cents(final_pay_cents),
+        'deduction_cents': deduction_cents,
+        'deduction': from_cents(deduction_cents),
+        'deduction_comment': deduction.comment if deduction else '',
+        'net_pay_cents': net_pay_cents,
+        'net_pay': from_cents(net_pay_cents),
+        'cap_before_cents': preview.get('remaining_before_cents') or 0,
+        'cap_after_cents': preview.get('remaining_after_cents') or 0,
+        'cap_before': from_cents(preview.get('remaining_before_cents') or 0),
+        'cap_after': from_cents(preview.get('remaining_after_cents') or 0),
+        'cap_progress_percent': (
+            min(100, round(
+                (annual_cap_cents - (preview.get('remaining_after_cents') or annual_cap_cents))
+                / annual_cap_cents * 100, 1
+            )) if annual_cap_cents else 0
+        ),
+        'cap_status': 'spec_forecast',
+        'cap_posted': posted,
+        'waived_sides': share.get('waived_sides', []),
+        'waived_cents': 0,
+        'waiver_applied': bool(share.get('waived_sides')),
+        'cap_treatment_pending': bool(share.get('waived_sides')),
+        'note': (
+            'Forecast only until payout settlement. Draft and billing saves never '
+            'post cap ledger charges.'
+        ),
+        # New spec display fields
+        'spec_mode': True,
+        'classification': classification,
+        'qualifying_date': preview.get('qualifying_date'),
+        'qualifying_date_source': preview.get('cap_date_source', ''),
+        'qualifying_date_source_label': preview.get('date_source_label', ''),
+        'expected_commission_cents': share.get('gross_before_gst_cents'),
+        'actual_commission_cents': preview.get('actual_commission_cents'),
+        'commission_source': preview.get('commission_source', 'missing'),
+        'gross_before_gst_cents': share.get('gross_before_gst_cents'),
+        'gross_before_gst': from_cents(share.get('gross_before_gst_cents') or 0),
+        'commission_gst_cents': share.get('gst_cents'),
+        'commission_gst': from_cents(share.get('gst_cents') or 0),
+        'remaining_before_cents': preview.get('remaining_before_cents'),
+        'normal_cents': preview.get('normal_cents'),
+        'target_cents': preview.get('target_cents'),
+        'target_gst_cents': preview.get('gst_cents'),
+        'toward_cap_cents': preview.get('toward_cap_cents'),
+        'remaining_after_cents': preview.get('remaining_after_cents'),
+        'posted_amount_cents': preview.get('posted_amount_cents', 0),
+        'posted_gst_cents': preview.get('posted_gst_cents', 0),
+        'pending_correction_cents': pending_correction_cents,
+        'posting_ready': complete and not blockers,
+        'blockers': blockers,
+        'warnings': warnings,
+        'missing_fields': list(dict.fromkeys(missing_fields)),
+        'period': period,
+        'period_snapshot': period_snapshot,
+        'allocation_note': (
+            share.get('allocation_summary', '')
+            if share.get('allocation_summary') else (
+                'Explicit allocation applied' if share.get('allocation_pending') is False
+                and share.get('allocation_errors') == [] and complete else ''
+            )
+        ),
+        'allocation_detail': share.get('allocation_summary', ''),
+    }
+
+
+def _value_from_period(period, key):
+    if period is None:
+        return None
+    if isinstance(period, dict):
+        return period.get(key)
+    return getattr(period, key, None)
+
+
+def cap_deal_panel_data(transaction_file):
+    """Represented agents' current cap forecast + editable override forms."""
+    from agents.models import CapDealOverride
+    from billing.forms import CapDealOverrideForm
+
+    panels = []
+    for breakdown in office_breakdowns(transaction_file):
+        agent = breakdown['agent']
+        override = CapDealOverride.objects.filter(
+            file=transaction_file, agent=agent,
+        ).first()
+        form = CapDealOverrideForm(instance=override)
+        panels.append({
+            'agent': agent,
+            'preview': breakdown,
+            'override': override,
+            'form': form,
+        })
+    return panels
+
+
+def save_cap_deal_override(transaction_file, agent, *, expected_commission_cents=None,
+                           actual_commission_cents=None, qualifying_date=None,
+                           qualifying_date_source='', note='', actor=None):
+    """Admin-only audited edit of a cap deal's actual/expected inputs/date."""
+    from agents.models import CapDealOverride
+    from transactions.models import FileAgentAllocation  # noqa: F401 (permission context)
+    from transactions.services import side_agent_lists
+
+    if actor is None or getattr(actor, 'role', None) != 'admin':
+        raise PermissionError('Only an administrator can update cap deal details.')
+    if agent not in [a for agents in side_agent_lists(transaction_file).values() for a in agents]:
+        raise ValueError('That agent does not represent a side of this file.')
+    if transaction_file.status in {'void', 'cancelled'} or transaction_file.is_completed:
+        raise ValueError('This file is locked; reopen completion or use the approved correction workflow.')
+    for label, amount in (
+        ('Expected commission', expected_commission_cents),
+        ('Actual commission', actual_commission_cents),
+    ):
+        if amount is not None and int(amount) < 0:
+            raise ValueError(f'{label} cannot be negative.')
+    if qualifying_date and not qualifying_date_source:
+        qualifying_date_source = 'admin_confirmed'
+    valid_sources = dict(CapDealOverride.SOURCE_CHOICES)
+    if qualifying_date_source and qualifying_date_source not in valid_sources:
+        raise ValueError('Choose a valid qualifying date source.')
+    with transaction.atomic():
+        override, created = CapDealOverride.objects.update_or_create(
+            file=transaction_file,
+            agent=agent,
+            defaults={
+                'expected_commission_cents': expected_commission_cents,
+                'actual_commission_cents': actual_commission_cents,
+                'qualifying_date': qualifying_date,
+                'qualifying_date_source': qualifying_date_source or '',
+                'note': (note or '').strip(),
+                'updated_by': actor,
+            },
+        )
+        AuditLog.record(
+            actor, 'Cap deal details updated', 'TransactionFile', transaction_file.pk,
+            f'{transaction_file.file_number} · {agent.full_name}: expected '
+            f'{expected_commission_cents if expected_commission_cents is not None else "billing default"} '
+            f'cents, actual {actual_commission_cents if actual_commission_cents is not None else "not entered"} '
+            f'cents, qualifying date {qualifying_date or "not overridden"} '
+            f'({qualifying_date_source or "source unchanged/default"}); '
+            'forecast updated only — no ledger posting created.',
+        )
+    return override, created
+
+
 def billing_accessible(transaction_file) -> bool:
     """Billing opens only after an admin finalizes the file (status Finalized)."""
     return transaction_file.status == 'active'
@@ -63,10 +372,13 @@ def active_split_waivers(transaction_file, agent=None):
 def finalization_cap_contribution(transaction_file, breakdown: dict) -> Decimal:
     """Percentage charge to post when a finalized file is closed.
 
-    Only Split plans accumulate cap charges. A recorded split waiver pauses
-    automatic cap posting because GST/cap treatment is pending brokerage
-    confirmation; no historical cap entry is rewritten.
+    Only Split plans accumulate legacy cap charges. In the activated cap-spec
+    mode billing/finalization are forecasts and no legacy charge is posted;
+    the actual charge is settled on payout Push or collapse. A recorded split
+    waiver pauses automatic cap posting because GST/cap treatment is pending.
     """
+    if cap_spec_mode():
+        return Decimal('0.00')
     agent = breakdown['agent']
     if agent.plan != 'split' or active_split_waivers(transaction_file, agent):
         return Decimal('0.00')
@@ -458,8 +770,11 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
     ``agent`` is omitted the file's primary agent is used and every
     represented side is included, preserving the single-agent behaviour.
     A caller may pass unsaved side values for a live preview; the server still
-    owns the math.
+    owns the math. In activated cap-spec mode this delegates to the canonical
+    engine preview and never posts ledger entries.
     """
+    if cap_spec_mode():
+        return _spec_office_breakdown_summary(transaction_file, sides=sides, agent=agent)
     if sides is None:
         sides = billing_sides_summary(transaction_file)
 
@@ -605,8 +920,9 @@ def refresh_file_commission(transaction_file, actor=None):
     """
     ensure_billing_sides(transaction_file)
     breakdowns = office_breakdowns(transaction_file)
-    for breakdown in breakdowns:
-        ensure_cap_period(breakdown['agent'])
+    if not cap_spec_mode():
+        for breakdown in breakdowns:
+            ensure_cap_period(breakdown['agent'])
     records = {}
     for breakdown in breakdowns:
         records[breakdown['agent'].pk] = sync_commission_record(transaction_file, breakdown)
@@ -706,7 +1022,14 @@ def post_cap_contribution(agent, transaction_file, amount, idempotency_key, peri
 
     Uses an atomic conditional UPDATE (SQLite-safe) plus a unique key constraint.
     Repeated calls with the same key cannot create a second contribution.
+    In activated cap-spec mode legacy contribution writes are refused so the
+    two ledgers can never double-charge a file.
     """
+    if cap_spec_mode():
+        raise PermissionError(
+            'Legacy cap contribution posting is disabled while the commission cap '
+            'specification mode is active. Settle the cap through payout Push.'
+        )
     config = BusinessConfig.get_singleton()
     if not config.finalisation_available:
         raise PermissionError('Financial posting is unavailable until business policies are configured.')
@@ -744,13 +1067,21 @@ def post_cap_contribution(agent, transaction_file, amount, idempotency_key, peri
 
 
 def apply_file_cap_charge(transaction_file, breakdown=None, actor=None) -> dict:
-    """Post each represented agent's cap charge once their sides are complete.
+    """Post each represented agent's legacy cap charge once sides are complete.
 
-    Safe to call from finalization and from billing saves: the unique
-    idempotency key plus ``FileCapPosting`` stop double posting. Fixed plans
-    record a zero-amount posting and never affect the cap. Opposing brokerage
-    figures never block a charge.
+    In activated cap-spec mode finalization/billing saves are forecasts only:
+    no legacy CapContribution/FileCapPosting record is created, and the actual
+    charge is settled on payout Push or collapse.
     """
+    if cap_spec_mode():
+        return {
+            'posted': False,
+            'contribution': Decimal('0.00'),
+            'message': (
+                ' Commission cap mode is active: this file updates chronological '
+                'cap forecasts now and no cap charge is posted until payout Push.'
+            ),
+        }
     breakdowns = office_breakdowns(transaction_file)
     if not breakdowns:
         return {

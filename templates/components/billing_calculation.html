@@ -1,6 +1,104 @@
 {% comment %}Shared calculation blocks: combined totals and one Office Breakdown per represented agent.{% endcomment %}
 {% load portal_tags %}
 
+{% if cap_spec_mode %}
+<section class="card overflow-hidden">
+  <div class="card-head">
+    <h2 class="section-title">Combined totals</h2>
+    <span class="badge badge-neutral">Forecast — not posted</span>
+  </div>
+  <div class="card-body !p-0">
+    <div class="calculation-row px-5">
+      <span class="text-ink-2">Total Commission (before GST)</span>
+      <span class="num font-semibold">{{ billing_totals.commission|cad_amount }}</span>
+    </div>
+    <div class="calculation-row px-5">
+      <span class="text-ink-2">Commission GST</span>
+      <span class="num font-medium">{{ billing_totals.gst|cad_amount }}</span>
+    </div>
+    <div class="calculation-row calculation-total">
+      <span class="font-semibold">Total including GST</span>
+      <span class="num font-semibold">{{ billing_totals.total|cad_amount }}</span>
+    </div>
+    {% if not billing_totals.complete %}
+      <div class="px-5 py-3 text-[11px] text-amber-800 bg-amber-50 border-t border-amber-200">
+        <p>Totals include only calculated sides.</p>
+        <p>Incomplete or empty: {{ billing_totals.incomplete_sides|join:", " }}.</p>
+      </div>
+    {% endif %}
+    <p class="px-5 py-3 text-[11px] text-ink-3 border-t border-line">Draft and Billing saves update the chronological cap forecast only. No cap ledger charge is posted until Payout Push or a valid collapse adjustment.</p>
+  </div>
+</section>
+
+{% for office_breakdown in office_breakdowns %}
+<section class="card overflow-hidden" aria-label="Commission cap breakdown for {{ office_breakdown.agent.full_name }}">
+  <div class="card-head">
+    <h2 class="section-title">Commission cap breakdown — {{ office_breakdown.agent.full_name }}</h2>
+    <div class="flex items-center gap-2">
+      <span class="badge {% if office_breakdown.posted_amount_cents or office_breakdown.posted_gst_cents %}badge-active{% else %}badge-neutral{% endif %}">{{ office_breakdown.classification }}</span>
+      <span class="badge badge-neutral">Spec mode</span>
+    </div>
+  </div>
+  <div class="card-body space-y-4">
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      <div><p class="text-ink-3">Agent / allocation</p><p class="font-semibold">{{ office_breakdown.agent.full_name }}</p><p class="text-ink-2">{{ office_breakdown.sides_label }}{% if office_breakdown.allocation_note %} · {{ office_breakdown.allocation_note }}{% endif %}</p></div>
+      <div><p class="text-ink-3">Plan / period</p><p class="font-semibold">{{ office_breakdown.plan_label }}</p>{% if office_breakdown.period %}<p class="text-ink-2">{{ office_breakdown.period.effective_from|date:'M j, Y' }} – {{ office_breakdown.period.effective_to|date:'M j, Y' }}</p>{% else %}<p class="text-amber-700">No plan coverage</p>{% endif %}</div>
+      <div><p class="text-ink-3">Qualifying date / source</p><p class="font-semibold num">{{ office_breakdown.qualifying_date|date:'M j, Y'|default:'Missing' }}</p><p class="text-ink-2">{{ office_breakdown.qualifying_date_source_label|default:office_breakdown.qualifying_date_source|default:'Not recorded' }}</p></div>
+      <div><p class="text-ink-3">GST rate / annual cap</p><p class="font-semibold">{{ office_breakdown.gst_rate }} · {{ office_breakdown.annual_cap_cents|money }}</p><p class="text-ink-2">Post-cap fee {{ office_breakdown.fee_after_cap_cents|money }}</p></div>
+    </div>
+
+    {% if office_breakdown.missing_fields %}
+      <div class="notice notice-warn" role="alert">
+        <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+        <div>
+          <p class="text-xs font-semibold">Missing information blocks this posting</p>
+          <ul class="mt-1 text-xs list-disc ml-4">{% for item in office_breakdown.missing_fields %}<li>{{ item }}</li>{% endfor %}</ul>
+          {% if request.user.role == 'admin' %}<p class="mt-1 text-xs"><a class="font-semibold underline" href="{% url 'billing_edit' pk=file.pk %}#cap-deal-{{ office_breakdown.agent.pk }}">Open Billing → Cap deal details</a></p>{% endif %}
+        </div>
+      </div>
+    {% endif %}
+    {% if office_breakdown.blockers %}
+      <div class="notice notice-error" role="alert">
+        <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+        <div><p class="text-xs font-semibold">Posting blockers</p><ul class="mt-1 text-xs list-disc ml-4">{% for item in office_breakdown.blockers %}<li>{{ item }}</li>{% endfor %}</ul></div>
+      </div>
+    {% endif %}
+
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      <div class="border border-line rounded-md p-3"><p class="text-ink-3">Expected pre-tax commission</p><p class="num font-semibold">{{ office_breakdown.expected_commission_cents|default_if_none:0|money }}</p></div>
+      <div class="border border-line rounded-md p-3"><p class="text-ink-3">Actual pre-tax commission</p><p class="num font-semibold">{% if office_breakdown.actual_commission_cents is not None %}{{ office_breakdown.actual_commission_cents|money }}{% else %}Not entered{% endif %}</p></div>
+      <div class="border border-line rounded-md p-3"><p class="text-ink-3">Gross before GST</p><p class="num font-semibold">{{ office_breakdown.gross_before_gst_cents|default_if_none:0|money }}</p></div>
+      <div class="border border-line rounded-md p-3"><p class="text-ink-3">Commission GST</p><p class="num font-semibold">{{ office_breakdown.commission_gst_cents|default_if_none:0|money }}</p></div>
+    </div>
+
+    <div class="overflow-x-auto border border-line rounded-md">
+      <table class="data-table min-w-[720px]">
+        <thead><tr><th>Cap calculation (pre-GST)</th><th class="cell-amount">Amount</th></tr></thead>
+        <tbody>
+          <tr><td>Remaining before this deal</td><td class="cell-amount num">{{ office_breakdown.remaining_before_cents|default_if_none:0|money }}</td></tr>
+          <tr><td>Normal charge</td><td class="cell-amount num">{{ office_breakdown.normal_cents|default_if_none:0|money }}</td></tr>
+          <tr><td>Target office charge</td><td class="cell-amount num font-semibold">{{ office_breakdown.target_cents|default_if_none:0|money }}</td></tr>
+          <tr><td>GST on charge</td><td class="cell-amount num">{{ office_breakdown.target_gst_cents|default_if_none:0|money }}</td></tr>
+          <tr><td>Counts toward cap</td><td class="cell-amount num">{{ office_breakdown.toward_cap_cents|default_if_none:0|money }}</td></tr>
+          <tr><td>Remaining after this deal</td><td class="cell-amount num">{{ office_breakdown.remaining_after_cents|default_if_none:0|money }}</td></tr>
+          <tr><td>Posted ledger charge / GST</td><td class="cell-amount num">{{ office_breakdown.posted_amount_cents|money }} / {{ office_breakdown.posted_gst_cents|money }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="calculation-row px-0"><span class="text-ink-2">Gross including GST</span><span class="num font-semibold">{{ office_breakdown.commission_total_cents|default_if_none:0|money }}</span></div>
+    <div class="calculation-row px-0"><span class="text-ink-2">Cap deduction incl. GST</span><span class="num">{{ office_breakdown.office_split_cents|money_signed }}</span></div>
+    {% if office_breakdown.deduction_cents %}<div class="calculation-row px-0"><span class="text-ink-2">Monthly due deduction (separate)</span><span class="num text-rose-700">-{{ office_breakdown.deduction_cents|money }}</span></div>{% endif %}
+    <div class="settlement-row">
+      <div><p class="text-xs text-white/70">Forecast net pay before open invoices/credits</p><p class="num text-xl font-semibold mt-0.5">{{ office_breakdown.net_pay_cents|money_signed }}</p></div>
+      <span class="rounded-full border border-white/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/70">CAD</span>
+    </div>
+    <p class="field-hint">Changing commission, qualifying date, allocation or bringing a previously settled file into the period recalculates chronological targets. Posted ledger entries are never edited; differences appear as separate signed adjustments on the next payout or standalone correction.</p>
+  </div>
+</section>
+{% endfor %}
+{% else %}
+
 <section class="card overflow-hidden">
   <div class="card-head">
     <h2 class="section-title">Combined totals</h2>
@@ -196,3 +294,5 @@
   </dialog>
 {% endif %}
 {% endfor %}
+
+{% endif %}

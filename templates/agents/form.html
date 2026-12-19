@@ -22,7 +22,7 @@
 {% elif agent and agent.status == 'on_hold' %}
   <div class="notice notice-warn mb-5" role="status">
     <span class="material-symbols-outlined text-[18px] mt-0.5">pause_circle</span>
-    <div><p class="font-semibold">On Hold — agent access is blocked.</p><p>Only administrators can view these details. Changing the status back to Active resets the accumulated cap to zero and restores access to previous files when account access is enabled.</p></div>
+    <div><p class="font-semibold">On Hold — agent access is blocked.</p><p>Only administrators can view these details. {% if cap_spec_mode %}Cap periods, ledger entries and historical files are preserved; returning to Active does not reset the commission cap.{% else %}Changing the status back to Active resets the accumulated cap to zero and restores access to previous files when account access is enabled.{% endif %}</p></div>
   </div>
 {% elif agent and not agent.user.is_active %}
   <div class="notice notice-warn mb-5" role="status">
@@ -205,6 +205,74 @@
     </div>
   </section>
 
+  {% if cap_spec_mode and agent %}
+  <section class="card overflow-hidden" aria-label="Commission structure">
+    <div class="card-head bg-inset">
+      <div>
+        <h2 class="section-title">Commission structure</h2>
+        <p class="section-hint">Individual Fixed or Split plan. The cap period is January 1–December 31; a scheduled change applies through the request month and starts the 1st of the following month with a fresh full cap ending December 31. Plan terms apply from their effective dates and are never rewritten.</p>
+      </div>
+      <a href="{% url 'agent_plan_change' pk=agent.pk %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">event_repeat</span>Schedule or revise plan change</a>
+    </div>
+    <div class="card-body space-y-5">
+      {% if cap_schedule.current_row %}
+        {% with row=cap_schedule.current_row %}
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+          <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-3">Plan applying today</p><p class="font-semibold">{{ row.period.get_plan_display }}</p><p class="text-xs text-ink-2">{{ row.effective_from|date:'M j, Y' }} – {{ row.effective_to|date:'M j, Y' }}</p></div>
+          <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-3">{% if row.period.plan == 'fixed' %}Fixed fee per deal{% else %}Split percentage{% endif %}</p><p class="num font-semibold">{% if row.period.plan == 'fixed' %}{{ row.period.fixed_fee_cents|money }}{% else %}{{ row.period.split_percentage|percentage }} %{% endif %}</p></div>
+          <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-3">Annual cap / post-cap fee</p><p class="num font-semibold">{{ row.period.annual_cap_cents|money }} / {{ row.period.fee_after_cap_cents|money }}</p></div>
+          <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-3">GST rate</p><p class="font-semibold">{{ row.period.gst_rate }}</p><p class="text-xs text-ink-2">GST is on top and does not count toward the cap.</p></div>
+        </div>
+        {% endwith %}
+      {% else %}
+        <div class="notice notice-warn" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">warning</span><div><p class="text-xs font-semibold">No effective-dated plan period covers today.</p><p class="text-xs mt-1">Schedule/confirm terms before posting any payout. The current profile fields are not silently substituted for a historical date.</p></div></div>
+      {% endif %}
+
+      <div class="border border-line rounded-md p-4 bg-inset text-xs text-ink-2 space-y-1">
+        <p><span class="font-semibold text-ink">How the minimum and next-month reset work:</span> before the cap, charge only the normal split or fixed fee. The capping deal pays what remains with the configured minimum/post-cap fee; after the cap, each house transaction pays that configured fee. GST is added on top and never counts toward the cap.</p>
+        <p>A mid-month request applies the old plan through the end of that month; the new plan starts the 1st of the next month with a fresh full cap through December 31. A request on day one is also next month. Resubmitting identical terms or editing unrelated profile/status fields does not reset the cap.</p>
+        <p>Charges are settled on Payout Push or a valid collapse adjustment; saving Billing or viewing a report never posts a charge automatically.</p>
+      </div>
+
+      {% if cap_spec_summary %}
+        <div class="border-t border-line pt-4">
+          <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-3">Current cap period forecast &amp; posted history — {{ cap_spec_summary.period.effective_from|date:'M j, Y' }} to {{ cap_spec_summary.period.effective_to|date:'M j, Y' }}</p>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+            <div><p class="text-xs text-ink-2">Annual cap</p><p class="num font-semibold">{{ cap_spec_summary.period.annual_cap_cents|money }}</p></div>
+            <div><p class="text-xs text-ink-2">Forecast cap used</p><p class="num font-semibold">{{ cap_spec_summary.used_cents|money }}</p></div>
+            <div><p class="text-xs text-ink-2">Forecast remaining</p><p class="num font-semibold">{{ cap_spec_summary.remaining_cents|money }}</p></div>
+            <div><p class="text-xs text-ink-2">Posted ledger pre-GST / GST</p><p class="num font-semibold">{{ cap_spec_summary.ledger_total_cents|money_signed }} / {{ cap_spec_summary.ledger_gst_cents|money_signed }}</p></div>
+          </div>
+          {% if cap_spec_summary.blockers %}<ul class="mt-3 text-xs text-rose-700 list-disc ml-4">{% for item in cap_spec_summary.blockers %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+          {% if cap_spec_summary.pending_total_cents %}<p class="mt-2 text-xs font-semibold text-amber-800">Pending posted-history adjustments: {{ cap_spec_summary.pending_total_cents|money_signed }} (not yet posted; will appear as signed lines on next settlement/reconciliation).</p>{% endif %}
+        </div>
+      {% endif %}
+
+      <div class="border-t border-line pt-4">
+        <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Prior and pending terms</p>
+        {% if cap_schedule.rows %}
+          <div class="overflow-x-auto"><table class="data-table min-w-[840px]">
+            <thead><tr><th>Status</th><th>Applies from</th><th>Through</th><th>Plan terms</th><th class="cell-amount">Cap</th><th class="cell-amount">Fee after cap</th><th>GST</th><th>Requested</th><th>Reason</th></tr></thead>
+            <tbody>{% for row in cap_schedule.rows %}<tr>
+              <td><span class="badge {% if row.is_current %}badge-active{% elif row.is_scheduled %}badge-pending{% else %}badge-neutral{% endif %}">{% if row.is_current %}Current{% elif row.is_scheduled %}Scheduled{% else %}Prior{% endif %}</span></td>
+              <td class="num">{{ row.effective_from|date:'M j, Y' }}</td><td class="num">{{ row.effective_to|date:'M j, Y' }}</td>
+              <td>{% if row.period.plan == 'fixed' %}Fixed {{ row.period.fixed_fee_cents|money }}{% else %}Split {{ row.period.split_percentage|percentage }}{% endif %}</td>
+              <td class="cell-amount num">{{ row.period.annual_cap_cents|money }}</td><td class="cell-amount num">{{ row.period.fee_after_cap_cents|money }}</td><td>{{ row.period.gst_rate }}</td>
+              <td class="num">{{ row.requested_on|date:'M j, Y'|default:'Initial' }}</td><td class="text-xs">{{ row.change_reason|default:'—' }}</td>
+            </tr>{% endfor %}</tbody>
+          </table></div>
+        {% else %}
+          <p class="field-hint">No plan periods recorded yet. Use “Schedule or revise plan change” to create the initial/current terms.</p>
+        {% endif %}
+        {% if cap_schedule.scheduled %}
+          <p class="mt-2 text-xs text-ink-2">Next scheduled change: <span class="font-semibold">{{ cap_schedule.scheduled.0.effective_from|date:'M j, Y' }}</span> — plan applying next month/after request month is shown above with its fresh full cap.</p>
+        {% else %}
+          <p class="mt-2 text-xs text-ink-2">No scheduled change. The current terms carry into the next calendar year with a fresh full cap, or schedule a change to start the 1st of a future month.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+  {% else %}
   <section class="card overflow-hidden">
     <div class="card-head bg-inset"><div><h2 class="section-title">Commission structure</h2><p class="section-hint">Select one plan. Plan changes are recorded in effective-dated history.</p></div></div>
     <div class="card-body space-y-6">
@@ -261,6 +329,8 @@
       {% endif %}
     </div>
   </section>
+
+  {% endif %}
 
   <section class="card overflow-hidden" id="monthly-dues">
     <div class="card-head bg-inset">
@@ -382,7 +452,90 @@
     </div>
   </section>
 
-  {% if agent and earnings %}
+  {% if agent and cap_spec_mode %}
+  <section class="card overflow-hidden" aria-label="Commission cap ledger and balances">
+    <div class="card-head bg-inset">
+      <div>
+        <h2 class="section-title">Commission cap ledger, statements &amp; balances</h2>
+        <p class="section-hint">Append-only posted ledger lines, open invoices/credits and pending differences. Forecasts are clearly separate from posted or collected money. Visible to administrators only.</p>
+      </div>
+      <span class="badge badge-neutral">{{ cap_ledger_entries|length }} recent ledger line{{ cap_ledger_entries|length|pluralize }}</span>
+    </div>
+    <div class="card-body space-y-4">
+      {% if cap_spec_summary %}
+        <dl class="grid md:grid-cols-2 gap-x-8">
+          <div class="detail-row"><dt>Forecast cap used (current period)</dt><dd class="detail-value num">{{ cap_spec_summary.used_cents|money }}</dd></div>
+          <div class="detail-row"><dt>Forecast cap remaining</dt><dd class="detail-value num">{{ cap_spec_summary.remaining_cents|money }}</dd></div>
+          <div class="detail-row"><dt>Posted cap ledger (pre-GST)</dt><dd class="detail-value num">{{ cap_spec_summary.ledger_total_cents|money_signed }}</dd></div>
+          <div class="detail-row"><dt>Posted cap ledger GST (office fee GST)</dt><dd class="detail-value num">{{ cap_spec_summary.ledger_gst_cents|money_signed }}</dd></div>
+          <div class="detail-row"><dt>Pending posted-history adjustments</dt><dd class="detail-value num">{{ cap_spec_summary.pending_total_cents|money_signed }}</dd></div>
+          <div class="detail-row"><dt>Forecast deals in current period</dt><dd class="detail-value num">{{ cap_spec_summary.targets_count }}</dd></div>
+        </dl>
+      {% endif %}
+      {% if cap_ledger_entries %}
+        <div class="overflow-x-auto border-t border-line pt-3"><table class="data-table min-w-[760px]">
+          <thead><tr><th>Posted</th><th>File</th><th>Period</th><th>Type</th><th>Settlement</th><th class="cell-amount">Pre-GST</th><th class="cell-amount">GST</th><th>Payout / reference</th><th>Reason</th></tr></thead>
+          <tbody>{% for entry in cap_ledger_entries %}<tr>
+            <td class="num text-xs">{{ entry.posted_at|date:'M j, Y' }}</td>
+            <td class="num">{% if entry.deal %}<a href="{% url 'file_detail' pk=entry.deal_id %}" class="font-semibold text-accent hover:underline">{{ entry.deal.file_number }}</a>{% else %}—{% endif %}</td>
+            <td class="num text-xs">{{ entry.cap_period_start|date:'Y-m-d' }} – {{ entry.cap_period_end|date:'Y-m-d' }}</td>
+            <td>{{ entry.get_entry_type_display }}</td><td>{{ entry.get_settlement_type_display }}</td>
+            <td class="cell-amount num">{{ entry.amount_cents|money_signed }}</td><td class="cell-amount num">{{ entry.gst_cents|money_signed }}</td>
+            <td class="text-xs">{{ entry.payout_key|default:'—' }}</td><td class="text-xs">{{ entry.reason }}</td>
+          </tr>{% endfor %}</tbody>
+        </table></div>
+      {% else %}<p class="field-hint">No posted cap ledger entries for this agent yet.</p>{% endif %}
+      <div class="border-t border-line pt-3">
+        <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Invoices, credits &amp; outstanding balances</p>
+        {% if cap_obligations %}
+          <div class="overflow-x-auto"><table class="data-table min-w-[820px]">
+            <thead><tr><th>Origin file</th><th>Cap period</th><th>Direction</th><th class="cell-amount">Pre-GST</th><th class="cell-amount">GST</th><th class="cell-amount">Total</th><th class="cell-amount">Remaining</th><th>Origin / due</th><th>Status</th><th>Reference</th></tr></thead>
+            <tbody>{% for ob in cap_obligations %}<tr>
+              <td class="num">{{ ob.origin_file.file_number }}</td>
+              <td class="num text-xs">{{ ob.cap_period_start|date:'Y-m-d' }} – {{ ob.cap_period_end|date:'Y-m-d' }}</td>
+              <td>{% if ob.direction == 'receivable' %}Invoice (agent owes office){% else %}Credit (office owes agent){% endif %}</td>
+              <td class="cell-amount num">{{ ob.principal_cents|money }}</td><td class="cell-amount num">{{ ob.gst_cents|money }}</td><td class="cell-amount num">{{ ob.total_cents|money }}</td>
+              <td class="cell-amount num font-semibold">{{ ob.remaining_cents|money }}</td>
+              <td class="num text-xs">{{ ob.origin_date|date:'Y-m-d' }} / {{ ob.due_date|date:'Y-m-d' }}</td>
+              <td>{{ ob.status_label }}{% if ob.overdue_flagged_on %}<span class="block text-[11px] text-amber-700">Flagged {{ ob.overdue_flagged_on|date:'Y-m-d' }}</span>{% endif %}</td>
+              <td class="text-xs">{{ ob.reference|default:'—' }}</td>
+            </tr>{% endfor %}</tbody>
+          </table></div>
+          <div class="mt-4 space-y-3">
+            {% for ob in cap_obligations %}
+              {% if ob.remaining_cents > 0 %}
+                <details class="border border-line rounded-md p-3">
+                  <summary class="cursor-pointer text-xs font-semibold text-accent">Settle or reverse open {{ ob.get_direction_display|lower }} · remaining {{ ob.remaining_cents|money }} · origin file {{ ob.origin_file.file_number }}</summary>
+                  <div class="grid lg:grid-cols-2 gap-4 mt-3">
+                    <form method="post" action="{% url 'agent_cap_obligation_settle' pk=agent.pk obligation_pk=ob.pk %}" class="space-y-3 border border-line rounded-md p-3">
+                      {% csrf_token %}
+                      <p class="text-xs font-semibold">Record manual full/partial settlement (reduces remaining only; does not re-post cap/GST)</p>
+                      <div><label class="field-label" for="settle-amount-{{ ob.pk }}">Amount</label><input id="settle-amount-{{ ob.pk }}" name="amount" type="text" inputmode="decimal" required value="{{ ob.remaining_cents|money_plain }}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+                      <div><label class="field-label" for="settle-date-{{ ob.pk }}">Settlement / payment date</label><input id="settle-date-{{ ob.pk }}" name="settled_on" type="date" required class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+                      <div><label class="field-label" for="settle-ref-{{ ob.pk }}">Payment / adjustment reference</label><input id="settle-ref-{{ ob.pk }}" name="reference" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+                      <div><label class="field-label" for="settle-note-{{ ob.pk }}">Note</label><input id="settle-note-{{ ob.pk }}" name="note" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+                      <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm" required class="mt-0.5 accent-accent"><span>I confirm this settlement record is accurate and does not re-assess cap usage or GST.</span></label>
+                      <button type="submit" class="btn btn-secondary btn-sm">Record settlement</button>
+                    </form>
+                    <form method="post" action="{% url 'agent_cap_obligation_reverse' pk=agent.pk obligation_pk=ob.pk %}" class="space-y-3 border border-line rounded-md p-3">
+                      {% csrf_token %}
+                      <p class="text-xs font-semibold">Reverse remaining by adjustment</p>
+                      <div><label class="field-label" for="reverse-reason-{{ ob.pk }}">Reason (required)</label><textarea id="reverse-reason-{{ ob.pk }}" name="reason" rows="2" required class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm"></textarea></div>
+                      <div><label class="field-label" for="reverse-ref-{{ ob.pk }}">Reference</label><input id="reverse-ref-{{ ob.pk }}" name="reference" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+                      <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm" required class="mt-0.5 accent-accent"><span>I confirm this creates an opposite adjusting obligation and preserves history.</span></label>
+                      <button type="submit" class="btn btn-secondary btn-sm">Record reversal adjustment</button>
+                    </form>
+                  </div>
+                </details>
+              {% endif %}
+            {% endfor %}
+          </div>
+        {% else %}<p class="field-hint">No cap invoices or credits recorded.</p>{% endif %}
+      </div>
+    </div>
+  </section>
+  {% elif agent and earnings %}
+
   <section class="card overflow-hidden">
     <div class="card-head bg-inset">
       <div>

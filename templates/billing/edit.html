@@ -11,6 +11,7 @@
   <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Billing — {{ file.address }}</h1>
   <p class="text-sm text-ink-2 mt-1.5">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span> · Deal type: <span class="font-semibold text-ink">{{ deal_type_label }}</span></p>
   <p class="text-sm text-ink-2 mt-1.5">Enter each side's commission. Totals and the office breakdown update as you type; save to record the draft.</p>
+  {% if cap_spec_mode %}<p class="text-xs text-ink-2 mt-1.5">Forecast only: saving Billing does not post cap ledger charges. The chronological cap target is settled on Payout Push or a valid collapse adjustment.</p>{% endif %}
 </header>
 
 {% if billing_incomplete_reason %}<div class="notice notice-warn mb-5"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ billing_incomplete_reason }}</span></div>{% endif %}
@@ -93,6 +94,44 @@
     <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Billing Draft</span></button>
   </div>
 </form>
+
+{% if cap_spec_mode %}
+<section class="card overflow-hidden mt-5" aria-label="Commission cap deal details">
+  <div class="card-head">
+    <div>
+      <h2 class="section-title">Commission cap qualification &amp; actual commission</h2>
+      <p class="section-hint">Activated cap-spec mode: these inputs affect chronological cap forecasts and payout settlement. Saving here never posts a ledger charge. Actual 0.00 is a known zero; blank uses the saved BillingSide commission. A confirmed qualifying date overrides missing/ambiguous source dates.</p>
+    </div>
+    <span class="badge badge-neutral">Forecast only</span>
+  </div>
+  <div class="card-body space-y-5">
+    {% for panel in cap_deal_panels %}
+      <div id="cap-deal-{{ panel.agent.pk }}" class="border border-line rounded-md p-4 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <p class="text-sm font-semibold">{{ panel.agent.full_name }}</p>
+            <p class="text-xs text-ink-2">Qualifying date: <span class="num font-semibold">{% if panel.preview.qualifying_date %}{{ panel.preview.qualifying_date|date:'M j, Y' }}{% else %}Missing{% endif %}</span>{% if panel.preview.qualifying_date_source %} · {{ panel.preview.qualifying_date_source }}{% endif %} · Expected {{ panel.preview.expected_commission_cents|default_if_none:0|money }}{% if panel.preview.actual_commission_cents is not None %} · Actual {{ panel.preview.actual_commission_cents|money }}{% endif %}</p>
+            {% if panel.preview.blockers %}<ul class="mt-2 text-xs text-amber-800 list-disc ml-4">{% for blocker in panel.preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>{% endif %}
+          </div>
+          <a href="#cap-deal-form-{{ panel.agent.pk }}" class="btn btn-secondary btn-sm">Edit details</a>
+        </div>
+        <form id="cap-deal-form-{{ panel.agent.pk }}" method="post" action="{% url 'billing_cap_deal_save' pk=file.pk agent_pk=panel.agent.pk %}" class="grid md:grid-cols-2 gap-4">
+          {% csrf_token %}
+          {% for error in panel.form.non_field_errors %}<p class="field-error md:col-span-2" role="alert">{{ error }}</p>{% endfor %}
+          <div>{% include 'components/form_field.html' with field=panel.form.expected_commission %}</div>
+          <div>{% include 'components/form_field.html' with field=panel.form.actual_commission %}</div>
+          <div>{% include 'components/form_field.html' with field=panel.form.qualifying_date %}</div>
+          <div>{% include 'components/form_field.html' with field=panel.form.qualifying_date_source %}</div>
+          <div class="md:col-span-2">{% include 'components/form_field.html' with field=panel.form.note %}</div>
+          <div class="md:col-span-2 flex justify-end"><button type="submit" class="btn btn-secondary" data-confirm="Save these cap deal details? This updates forecasts only and does not post a ledger entry.">Save cap deal details</button></div>
+        </form>
+      </div>
+    {% empty %}
+      <p class="field-hint">No represented agent billing side is available yet.</p>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 
 <section class="card overflow-hidden mt-5" aria-label="Office split waiver">
   <div class="card-head"><div><h2 class="section-title">Office-only split waiver</h2><p class="section-hint">Set a represented side/agent charge to zero with a required reason. This does not alter the agent's plan or any other file. GST calculation stays unchanged; cap contribution treatment requires brokerage confirmation and automatic cap posting is paused while a waiver exists. Already-posted charges require a reviewed adjustment instead.</p></div></div>

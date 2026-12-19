@@ -1716,6 +1716,7 @@ class PayoutPushForm(forms.Form):
         required=True,
         widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
     )
+    preview_token = forms.CharField(required=False, widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

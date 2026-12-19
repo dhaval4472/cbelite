@@ -1,0 +1,92 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Schedule plan change — {{ agent.full_name }} — CB Elite{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'agent_list' %}">Manage Agents</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'agent_edit' pk=agent.pk %}">{{ agent.full_name }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Plan change</span>
+{% endblock %}
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-5">
+  <header class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Schedule commission plan change</h1>
+      <p class="text-sm text-ink-2 mt-1.5">{{ agent.full_name }} · Current plan applies through the request month. A mid-month request starts the new plan on the 1st of the following month with a fresh full cap through December 31; day-one requests also start next month. Posted history and amounts already collected are preserved.</p>
+    </div>
+    <a href="{% url 'agent_edit' pk=agent.pk %}" class="btn btn-secondary">Back to agent</a>
+  </header>
+
+  {% if schedule.warnings %}
+    <div class="notice notice-warn" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">warning</span><div>{% for warning in schedule.warnings %}<p class="text-xs">{{ warning }}</p>{% endfor %}</div></div>
+  {% endif %}
+
+  <div class="grid lg:grid-cols-2 gap-5">
+    <section class="card overflow-hidden" aria-label="Current and pending plan terms">
+      <div class="card-head"><div><h2 class="section-title">Current &amp; pending terms</h2><p class="section-hint">Each scheduled effective date is stored explicitly; request date is kept separately and never shifted twice.</p></div></div>
+      <div class="card-body">
+        {% if schedule.rows %}
+          <div class="overflow-x-auto"><table class="data-table min-w-[520px]">
+            <thead><tr><th>Status</th><th>From</th><th>Through</th><th>Terms</th><th class="cell-amount">Cap</th><th class="cell-amount">Fee</th><th>GST</th></tr></thead>
+            <tbody>{% for row in schedule.rows %}<tr>
+              <td><span class="badge {% if row.is_current %}badge-active{% elif row.is_scheduled %}badge-pending{% else %}badge-neutral{% endif %}">{% if row.is_current %}Current{% elif row.is_scheduled %}Scheduled{% else %}Prior{% endif %}</span></td>
+              <td class="num">{{ row.effective_from|date:'M j, Y' }}</td><td class="num">{{ row.effective_to|date:'M j, Y' }}</td>
+              <td>{% if row.period.plan == 'fixed' %}Fixed {{ row.period.fixed_fee_cents|money }}{% else %}Split {{ row.period.split_percentage|percentage }}{% endif %}</td>
+              <td class="cell-amount num">{{ row.period.annual_cap_cents|money }}</td><td class="cell-amount num">{{ row.period.fee_after_cap_cents|money }}</td><td>{{ row.period.gst_rate }}</td>
+            </tr>{% endfor %}</tbody>
+          </table></div>
+        {% else %}<p class="field-hint">No plan periods recorded yet; the first confirmed change creates the initial period.</p>{% endif %}
+        <p class="field-hint mt-3">A fresh full cap means the new period starts again at its configured annual cap; previously posted ledger lines stay in their original agent/period and later changes are signed adjustments, never rewrites.</p>
+      </div>
+    </section>
+
+    <section class="card overflow-hidden" aria-label="Plan change preview">
+      <div class="card-head"><div><h2 class="section-title">Preview before saving</h2><p class="section-hint">Confirm this preview to schedule the change. Previewing or viewing this page creates no financial entry.</p></div></div>
+      <div class="card-body space-y-3 text-sm">
+        {% if preview %}
+          {% if preview.error %}<div class="notice notice-error" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">error</span><span>{{ preview.error }}</span></div>{% endif %}
+          <dl class="grid grid-cols-2 gap-x-5 gap-y-2">
+            <dt class="text-ink-2">Request date</dt><dd class="num font-semibold">{{ preview.requested_on|date:'M j, Y' }}</dd>
+            <dt class="text-ink-2">New plan starts (explicit scheduled date)</dt><dd class="num font-semibold">{{ preview.effective_from|date:'M j, Y' }}</dd>
+            <dt class="text-ink-2">New plan ends</dt><dd class="num font-semibold">{{ preview.effective_to|date:'M j, Y' }}</dd>
+            <dt class="text-ink-2">Fresh full cap on new period</dt><dd class="num font-semibold">{{ preview.fresh_cap_cents|money }}</dd>
+            <dt class="text-ink-2">Prior/current plan ends</dt><dd class="num font-semibold">{% if preview.previous_effective_to %}{{ preview.previous_effective_to|date:'M j, Y' }}{% else %}No prior period{% endif %}</dd>
+            <dt class="text-ink-2">New terms</dt><dd class="font-semibold">{% if preview.plan == 'fixed' %}Fixed {{ preview.fixed_fee_cents|money }} per deal{% else %}Split {{ preview.split_percentage|percentage }}{% endif %} · cap {{ preview.annual_cap_cents|money }} · fee {{ preview.fee_after_cap_cents|money }} · GST {{ preview.gst_rate }}</dd>
+            <dt class="text-ink-2">Revision of scheduled period?</dt><dd>{% if preview.is_revision %}Yes — revises the unused future period with an audit trail{% else %}No — creates a new period{% endif %}</dd>
+          </dl>
+          {% if preview.is_revision %}<p class="text-xs text-amber-800">A second request for the same future month revises that scheduled period in place rather than creating overlapping periods; posted periods are refused.</p>{% endif %}
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <section class="card overflow-hidden" aria-label="Schedule plan change form">
+    <div class="card-head"><div><h2 class="section-title">Plan change details</h2><p class="section-hint">All amounts are editable settings; blanks are not turned into silent zero. Explicit 0 is permitted where meaningful.</p></div></div>
+    <div class="card-body">
+      {% include 'components/error_summary.html' with form=form %}
+      <form method="post" class="space-y-5">
+        {% csrf_token %}
+        <div class="grid md:grid-cols-3 gap-x-5 gap-y-4">
+          <div>{% include 'components/form_field.html' with field=form.requested_on %}</div>
+          <div>{% include 'components/form_field.html' with field=form.effective_from %}</div>
+          <div>{% include 'components/form_field.html' with field=form.plan %}</div>
+          <div>{% include 'components/form_field.html' with field=form.split_percentage %}</div>
+          <div>{% include 'components/form_field.html' with field=form.fixed_fee %}</div>
+          <div>{% include 'components/form_field.html' with field=form.annual_cap %}</div>
+          <div>{% include 'components/form_field.html' with field=form.fee_after_cap %}</div>
+          <div>{% include 'components/form_field.html' with field=form.gst_rate %}</div>
+        </div>
+        <div>{% include 'components/form_field.html' with field=form.change_reason %}</div>
+        <label class="flex items-start gap-2 text-sm">{{ form.confirm }} <span>{{ form.confirm.label }}</span></label>
+        {% for error in form.confirm.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+        <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+          <a href="{% url 'agent_edit' pk=agent.pk %}" class="btn btn-secondary">Cancel</a>
+          <button type="submit" name="action" value="preview" class="btn btn-secondary">Update preview</button>
+          <button type="submit" name="action" value="confirm" class="btn btn-primary" data-confirm="Schedule this plan change and fresh full cap? Posted history is preserved.">Confirm &amp; schedule change</button>
+        </div>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -156,7 +156,22 @@ class BusinessConfig(models.Model):
             ('condition_or_offer', 'Condition removal/finalized date, or offer accepted'),
             ('billing_push', 'Date pushed to billing'),
         ],
-        help_text='Cap period trigger precedence awaiting client confirmation.',
+        help_text=(
+            'Controlled activation: condition_or_offer enables the live commission '
+            'cap specification settlement, statements and reports. unconfirmed and '
+            'billing_push retain legacy compatibility and never drive new settlements.'
+        ),
+    )
+    cap_collection_policy_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            'Optional suggested collection policy: apply open cap invoices/credits on '
+            'the next payout and flag unpaid balances at the due day. Off by default.'
+        ),
+    )
+    cap_collection_due_days = models.PositiveSmallIntegerField(
+        default=30,
+        help_text='Calendar days from obligation creation before an unpaid cap balance is flagged.',
     )
     rounding_policy = models.CharField(max_length=40, default='ROUND_HALF_UP to 2 decimals')
     updated_at = models.DateTimeField(auto_now=True)

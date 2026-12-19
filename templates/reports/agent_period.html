@@ -3,6 +3,120 @@
 {% block title %}Period Report — CB Elite{% endblock %}
 {% block breadcrumb %}<span class="font-semibold text-accent">Period Report</span>{% endblock %}
 {% block content %}
+{% if cap_spec_mode %}
+<header class="mb-6">
+  <p class="dashboard-eyebrow">Private to {{ agent.full_name }}</p>
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Commission period report</h1>
+  <p class="text-sm text-ink-2 mt-1.5">Activated commission cap specification. Payout-date cash/GST reporting is separated from cap-period attribution: a December deal settled in January appears in the December cap period and the January cash row. Each adjustment is a signed line with its originating file, GST, reason and settling payout.</p>
+</header>
+<section class="card mb-5"><div class="card-body">
+  <form method="get" class="flex flex-wrap items-end gap-3">
+    <div><label class="field-label" for="start">From</label><input type="date" name="start" id="start" value="{{ start_value }}" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+    <div><label class="field-label" for="end">To</label><input type="date" name="end" id="end" value="{{ end_value }}" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm"></div>
+    <button type="submit" class="btn btn-secondary">Update report</button>
+    <a href="{% url 'agent_gst_report' %}" class="btn btn-ghost">GST report</a>
+    <a href="{% url 'agent_commission_report' %}" class="btn btn-ghost">Upcoming commission &amp; cap</a>
+  </form>
+  {% if date_error %}<p class="field-error mt-2" role="alert">{{ date_error }}</p>{% endif %}
+  <p class="field-hint mt-2">Selected cash period: {{ start|date:'M j, Y' }} – {{ end|date:'M j, Y' }}. Actual posted payout rows use the office-confirmed Push date; forecast rows are labelled not paid.</p>
+</div></section>
+
+<section class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5" aria-label="Period totals">
+  <div class="card p-4"><p class="text-xs text-ink-2">Gross before GST</p><p class="num text-xl font-semibold mt-1">{{ totals.gross_before_gst_cents|money }}</p></div>
+  <div class="card p-4"><p class="text-xs text-ink-2">Commission GST</p><p class="num text-xl font-semibold mt-1">{{ totals.gst_cents|money }}</p></div>
+  <div class="card p-4"><p class="text-xs text-ink-2">Gross incl. GST</p><p class="num text-xl font-semibold mt-1">{{ totals.gross_including_gst_cents|money }}</p></div>
+  <div class="card p-4"><p class="text-xs text-ink-2">Posted actual payout (signed)</p><p class="num text-xl font-semibold mt-1">{{ totals.actual_payout_cents|money_signed }}</p></div>
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="Period line items">
+  <div class="card-head"><div><h2 class="section-title">Cash / payout-date statement lines</h2><p class="section-hint">Gross before GST + commission GST = gross including GST. Cap deduction pre-GST + cap GST = cap deduction including GST. Monthly dues are separate and never affect cap progress. Invoice/credit residuals are shown separately.</p></div><span class="badge badge-neutral">{{ rows|length }} row{{ rows|length|pluralize }}</span></div>
+  {% if rows %}
+    <div class="overflow-x-auto"><table class="data-table min-w-[1480px]">
+      <thead><tr><th>Cash/payout date</th><th>Basis</th><th>File</th><th>Property</th><th>Side</th><th class="cell-amount">Gross pre-GST</th><th class="cell-amount">Commission GST</th><th class="cell-amount">Gross incl GST</th><th class="cell-amount">Cap deduction pre-GST</th><th class="cell-amount">Cap GST</th><th class="cell-amount">Cap deduction incl GST</th><th class="cell-amount">Dues</th><th class="cell-amount">Net payout</th><th class="cell-amount">Actual posted payout</th><th class="cell-amount">Invoice / credit</th></tr></thead>
+      <tbody>{% for row in rows %}<tr>
+        <td class="num whitespace-nowrap">{{ row.report_date|date:'M j, Y' }}</td>
+        <td><span class="badge {% if row.is_actual %}badge-active{% else %}badge-neutral{% endif %}">{{ row.basis }}</span></td>
+        <td><a href="{% url 'agent_file_detail' pk=row.file.pk %}" class="num font-semibold text-accent hover:underline">{{ row.file_number }}</a></td>
+        <td>{{ row.address }}</td><td class="text-xs">{{ row.sides_label }}</td>
+        <td class="cell-amount num">{% if row.gross_before_gst_cents is not None %}{{ row.gross_before_gst_cents|money }}{% else %}—{% endif %}</td>
+        <td class="cell-amount num">{% if row.gst_cents is not None %}{{ row.gst_cents|money }}{% else %}—{% endif %}</td>
+        <td class="cell-amount num">{% if row.gross_including_gst_cents is not None %}{{ row.gross_including_gst_cents|money }}{% else %}—{% endif %}</td>
+        <td class="cell-amount num">{{ row.cap_deduction_before_gst_cents|money_signed }}</td>
+        <td class="cell-amount num">{{ row.cap_deduction_gst_cents|money_signed }}</td>
+        <td class="cell-amount num font-semibold">{{ row.cap_deduction_with_gst_cents|money_signed }}</td>
+        <td class="cell-amount num">{{ row.other_deductions_cents|money }}</td>
+        <td class="cell-amount num font-semibold">{% if row.net_payout_cents is not None %}{{ row.net_payout_cents|money_signed }}{% else %}—{% endif %}</td>
+        <td class="cell-amount num">{% if row.actual_payout_cents is not None %}{{ row.actual_payout_cents|money_signed }}{% else %}Not posted{% endif %}</td>
+        <td class="cell-amount num text-xs">{% if row.cap_invoice_total_cents %}Invoice {{ row.cap_invoice_total_cents|money }}{% endif %}{% if row.cap_credit_total_cents %}{% if row.cap_invoice_total_cents %} · {% endif %}Credit {{ row.cap_credit_total_cents|money }}{% endif %}{% if not row.cap_invoice_total_cents and not row.cap_credit_total_cents %}—{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+      <tfoot><tr class="bg-inset font-semibold"><td colspan="5">Period total (forecast + posted; not all paid)</td><td class="cell-amount num">{{ totals.gross_before_gst_cents|money }}</td><td class="cell-amount num">{{ totals.gst_cents|money }}</td><td class="cell-amount num">{{ totals.gross_including_gst_cents|money }}</td><td class="cell-amount num">{{ totals.cap_deduction_before_gst_cents|money_signed }}</td><td class="cell-amount num">{{ totals.cap_deduction_gst_cents|money_signed }}</td><td class="cell-amount num">{{ totals.cap_deduction_with_gst_cents|money_signed }}</td><td class="cell-amount num">{{ totals.other_deductions_cents|money }}</td><td class="cell-amount num">{{ totals.net_payout_cents|money_signed }}</td><td class="cell-amount num">{{ totals.actual_payout_cents|money_signed }}</td><td></td></tr></tfoot>
+    </table></div>
+  {% else %}<div class="card-body"><p class="field-hint">No commission rows in this period.</p></div>{% endif %}
+</section>
+
+{% for view in cap_views %}
+<section class="card overflow-hidden mb-5" aria-label="Cap-period statement {{ view.period_start|date:'Y-m-d' }}">
+  <div class="card-head"><div><h2 class="section-title">Cap-period statement — {{ view.period_start|date:'M j, Y' }} – {{ view.period_end|date:'M j, Y' }} ({{ view.plan_label }})</h2><p class="section-hint">Attributed by qualifying date, not payout date. Posted ledger lines retain their cap year even when cash is settled in a later payout month. Used {{ view.used_cents|money }} · remaining {{ view.remaining_cents|money }} · posted pre-GST {{ view.posted_total_cents|money_signed }} · posted GST {{ view.posted_gst_cents|money_signed }}.</p></div></div>
+  <div class="card-body space-y-4">
+    {% if view.blockers %}<div class="notice notice-warn" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">warning</span><div>{% for item in view.blockers %}<p class="text-xs">{{ item }}</p>{% endfor %}</div></div>{% endif %}
+    {% if view.posted_lines %}
+      <div class="overflow-x-auto"><table class="data-table min-w-[920px]">
+        <thead><tr><th>Posted</th><th>Originating file</th><th>Cap year / period</th><th>Type</th><th>Settlement</th><th class="cell-amount">Pre-GST</th><th class="cell-amount">GST</th><th>Payout / reference</th><th>Reason</th></tr></thead>
+        <tbody>{% for entry in view.posted_lines %}<tr>
+          <td class="num text-xs">{{ entry.posted_at|date:'M j, Y' }}</td>
+          <td class="num">{% if entry.deal %}{{ entry.deal.file_number }}{% else %}—{% endif %}</td>
+          <td class="num text-xs">{{ entry.cap_period_start|date:'Y-m-d' }} – {{ entry.cap_period_end|date:'Y-m-d' }}</td>
+          <td>{{ entry.get_entry_type_display }}</td><td>{{ entry.get_settlement_type_display }}</td>
+          <td class="cell-amount num">{{ entry.amount_cents|money_signed }}</td><td class="cell-amount num">{{ entry.gst_cents|money_signed }}</td>
+          <td class="text-xs">{{ entry.payout_key|default:"—" }}</td><td class="text-xs">{{ entry.reason }}</td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+    {% else %}<p class="field-hint">No posted ledger lines in this cap period yet.</p>{% endif %}
+    {% if view.obligations %}
+      <div class="overflow-x-auto border-t border-line pt-3"><table class="data-table min-w-[920px]">
+        <thead><tr><th>Origin file</th><th>Cap period</th><th>Direction</th><th class="cell-amount">Pre-GST</th><th class="cell-amount">GST</th><th class="cell-amount">Total</th><th class="cell-amount">Remaining</th><th>Origin / due</th><th>Status</th><th>Reference</th></tr></thead>
+        <tbody>{% for row in view.obligations %}<tr>
+          <td class="num">{{ row.origin_file.file_number }}</td><td class="num text-xs">{{ row.cap_period_start|date:'Y-m-d' }} – {{ row.cap_period_end|date:'Y-m-d' }}</td>
+          <td>{% if row.direction == 'receivable' %}Invoice (agent owes office){% else %}Credit (office owes agent){% endif %}</td>
+          <td class="cell-amount num">{{ row.principal_cents|money }}</td><td class="cell-amount num">{{ row.gst_cents|money }}</td><td class="cell-amount num">{{ row.total_cents|money }}</td><td class="cell-amount num font-semibold">{{ row.remaining_cents|money }}</td>
+          <td class="num text-xs">{{ row.origin_date|date:'Y-m-d' }} / {{ row.due_date|date:'Y-m-d' }}</td><td>{{ row.status_label }}</td><td class="text-xs">{{ row.reference|default:'—' }}</td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+    {% endif %}
+  </div>
+</section>
+{% endfor %}
+
+{% if cap_obligations %}
+<section class="card overflow-hidden mb-5" aria-label="Outstanding invoices and credits">
+  <div class="card-head"><div><h2 class="section-title">Outstanding invoices &amp; credits — all periods</h2><p class="section-hint">Collection policy is configurable separately; a remittance/reminder is never treated as a payment. Departed agents' outstanding balances remain visible.</p></div></div>
+  <div class="card-body overflow-x-auto"><table class="data-table min-w-[900px]">
+    <thead><tr><th>Origin file</th><th>Cap year / period</th><th>Direction</th><th class="cell-amount">Total</th><th class="cell-amount">Remaining</th><th>Origin / due</th><th>Status</th><th>Reference</th><th>Reason</th></tr></thead>
+    <tbody>{% for row in cap_obligations %}<tr>
+      <td class="num">{{ row.origin_file.file_number }}</td><td class="num text-xs">{{ row.cap_period_start|date:'Y-m-d' }} – {{ row.cap_period_end|date:'Y-m-d' }}</td>
+      <td>{% if row.direction == 'receivable' %}Invoice (agent owes office){% else %}Credit (office owes agent){% endif %}</td>
+      <td class="cell-amount num">{{ row.total_cents|money }}</td><td class="cell-amount num font-semibold">{{ row.remaining_cents|money }}</td>
+      <td class="num text-xs">{{ row.origin_date|date:'Y-m-d' }} / {{ row.due_date|date:'Y-m-d' }}</td><td>{{ row.status_label }}</td><td class="text-xs">{{ row.reference|default:'—' }}</td><td class="text-xs">{{ row.reason }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+
+<section class="card overflow-hidden" aria-label="Volume and units">
+  <div class="card-head"><div><h2 class="section-title">Volume and units</h2><p class="section-hint">Closed/Sold files with Close Date in period. Cancelled/void/draft/under-review files excluded.</p></div></div>
+  <div class="card-body space-y-3">
+    {% if volume_rows %}
+      <div class="grid grid-cols-2 gap-3 text-xs">
+        <div class="metric-tile !p-3"><p class="metric-label">Full closed volume</p><p class="num font-semibold mt-1">{{ volume_total_cents|money }}</p></div>
+        <div class="metric-tile !p-3"><p class="metric-label">Provisional shared volume</p><p class="num font-semibold mt-1">{{ volume_shared_total_cents|money }}</p></div>
+        <div class="metric-tile !p-3"><p class="metric-label">Full unit count</p><p class="num font-semibold mt-1">{{ units_full_count }}</p></div>
+        <div class="metric-tile !p-3"><p class="metric-label">Provisional shared units</p><p class="num font-semibold mt-1">{{ units_provisional_share }}</p></div>
+      </div>
+    {% else %}<p class="field-hint">No closed/Sold files in this period.</p>{% endif %}
+    <p class="field-hint">{{ volume_unit_rule_note }}</p>
+  </div>
+</section>
+{% else %}
 <header class="mb-6">
   <p class="dashboard-eyebrow">Private to {{ agent.full_name }}</p>
   <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Commission period report</h1>
@@ -90,4 +204,5 @@
     </div>
   </section>
 </div>
+{% endif %}
 {% endblock %}

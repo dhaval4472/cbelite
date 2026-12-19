@@ -405,6 +405,22 @@
                   {% endfor %}
                 </ul>
               {% else %}<p class="field-hint mt-2">No payout Push recorded yet.</p>{% endif %}
+              {% if cap_payout_receipts %}
+                <div class="mt-4 space-y-2" aria-label="Durable payout receipts">
+                  <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Durable cap payout receipts</p>
+                  {% for receipt in cap_payout_receipts %}
+                    <div class="border border-line rounded-md p-3 text-xs">
+                      <p class="font-semibold">{{ receipt.agent.full_name }} · payout #{{ receipt.payout_id }} · {{ receipt.payout.payout_date|date:'M j, Y' }} · cap period {{ receipt.cap_period_start|date:'M j, Y' }} – {{ receipt.cap_period_end|date:'M j, Y' }}</p>
+                      <p class="text-ink-2 mt-1">Gross pre-GST {{ receipt.gross_commission_cents|money }} · Commission GST {{ receipt.gst_cents|money }} · Cap deduction pre-GST {{ receipt.deduction_before_gst_cents|money_signed }} + GST {{ receipt.deduction_gst_cents|money_signed }} = {{ receipt.deduction_with_gst_cents|money_signed }} · Dues {{ receipt.other_deductions_cents|money }} · Net payout {{ receipt.net_payout_cents|money_signed }}{% if receipt.invoice_total_cents %} · Invoice {{ receipt.invoice_total_cents|money }}{% endif %}{% if receipt.credit_total_cents %} · Credit {{ receipt.credit_total_cents|money }}{% endif %}</p>
+                      {% if receipt.receipt_data.lines %}
+                        <details class="mt-2"><summary class="cursor-pointer font-semibold text-accent">Receipt line detail</summary>
+                          <ul class="mt-1 list-disc ml-4 space-y-0.5">{% for line in receipt.receipt_data.lines %}<li>{{ line.kind }} · key {{ line.key }} · signed pre-GST {{ line.amount_cents }} cents · GST {{ line.gst_cents }} cents · {{ line.reason }}</li>{% endfor %}</ul>
+                        </details>
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                </div>
+              {% endif %}
             </div>
             <div>
               <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Completion / 100%</h3>

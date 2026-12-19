@@ -425,6 +425,10 @@ The `deploy/pre-commit` hook rebuilds and stages the CSS before each commit. Ins
 once per clone with `ln -sf ../../deploy/pre-commit .git/hooks/pre-commit`; use
 `git commit --no-verify` on a machine without Node.
 
+## Commission cap specification
+
+Opt-in live mode is activated only with `BusinessConfig.cap_trigger_mode == 'condition_or_offer'` using the controlled `activate_commission_cap_spec --confirm` command. The canonical engine lives in `agents/cap_engine.py` and is wired into Billing forecasts, Payout Push settlement, cap ledger, invoices/credits, statements and agent reports; legacy `CapContribution`/`FileCapPosting` history is preserved and never rewritten. Run `reconcile_commission_cap` twice before activation and see `COMMISSION_CAP_IMPLEMENTATION.md` for cutover, rollback, collection policy and unresolved client/accounting choices.
+
 ## Deliberate blockers and unresolved business decisions
 
 Final posting is intentionally blocked until all policies are configured in

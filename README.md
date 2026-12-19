@@ -300,6 +300,10 @@ Copy `.env.example` to `.env`. Important settings:
 
 Financial finalization is intentionally blocked until all policies are set in `core.models.BusinessConfig` and `posting_enabled` is true. Details are in `REQUIREMENTS.md`. Key items: percentage base, Agent Split meaning, GST in payable, side applicability, cap reset/crossing rules, Dual transaction count and the pilot password security review.
 
+## Commission cap specification mode
+
+The commission cap specification (Fixed/Split, calendar-year cap, capping/crossing minimum, per-line GST, chronological payout reconciliation, invoices/credits, statements and opt-in collection policy) is implemented end to end behind `BusinessConfig.cap_trigger_mode == 'condition_or_offer'`. The default `unconfirmed` and `billing_push` values keep legacy compatibility and never drive a new-mode settlement. See `COMMISSION_CAP_IMPLEMENTATION.md` for the read-only reconciliation, activation/rollback, opening-plan import and day-30 due-list commands. Production activation is deliberately not performed by migrations.
+
 ## Deployment notes (later, not performed here)
 
 > **Before upgrading an existing deployment:** back up the SQLite database and `private_media/`. `accounts.0004` adds optional usernames/verified-email fields and deterministically backfills existing agent usernames from agent emails (email login remains interim). `integrations.0003` removes the discontinued two-way calendar link/conflict tables. Run `manage.py migrate --noinput`, then review the generated usernames with agents. No financial, file, contact, trust or billing tables are dropped.

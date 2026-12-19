@@ -2,8 +2,10 @@ from decimal import Decimal
 
 from django import forms
 
+from agents.models import CapDealOverride
 from billing.models import BillingSide
 from contacts.models import Contact
+from core.money import from_cents
 
 INPUT = 'w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
 SELECT = INPUT
@@ -23,6 +25,71 @@ class MonthlyDueDeductionForm(forms.Form):
         max_length=500,
         widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3, 'maxlength': 500}),
     )
+
+
+class CapDealOverrideForm(forms.ModelForm):
+    """Administrator entry of confirmed pre-tax commission and qualifying date."""
+
+    expected_commission = forms.DecimalField(
+        label='Expected pre-tax commission override',
+        max_digits=14, decimal_places=2, required=False,
+        min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+        help_text='Leave blank to use the represented saved BillingSide commission.',
+    )
+    actual_commission = forms.DecimalField(
+        label='Actual pre-tax commission (0 is a known zero)',
+        max_digits=14, decimal_places=2, required=False,
+        min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+        help_text='When entered (including 0.00), actual replaces the expected amount.',
+    )
+    qualifying_date = forms.DateField(
+        label='Confirmed qualifying date',
+        required=False,
+        widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+        help_text='Confirmed condition removal/finalization or offer acceptance date.',
+    )
+    qualifying_date_source = forms.ChoiceField(
+        label='Qualifying date source',
+        required=False,
+        choices=[('', 'Use source record / not overridden')] + CapDealOverride.SOURCE_CHOICES,
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    note = forms.CharField(
+        label='Office note (audited, optional)',
+        required=False, max_length=500,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+    )
+
+    class Meta:
+        model = CapDealOverride
+        fields = []
+
+    def __init__(self, *args, instance=None, prefix=None, **kwargs):
+        super().__init__(*args, instance=instance, prefix=prefix, **kwargs)
+        self.cap_override_instance = instance
+        if instance is not None and not self.is_bound:
+            if instance.expected_commission_cents is not None:
+                self.initial['expected_commission'] = from_cents(
+                    instance.expected_commission_cents,
+                )
+            if instance.actual_commission_cents is not None:
+                self.initial['actual_commission'] = from_cents(
+                    instance.actual_commission_cents,
+                )
+            self.initial['qualifying_date'] = instance.qualifying_date
+            self.initial['qualifying_date_source'] = instance.qualifying_date_source
+            self.initial['note'] = instance.note
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('qualifying_date_source') and not cleaned.get('qualifying_date'):
+            self.add_error(
+                'qualifying_date_source',
+                'Enter the confirmed qualifying date that this source explains.',
+            )
+        return cleaned
 
 
 class BillingSideForm(forms.ModelForm):

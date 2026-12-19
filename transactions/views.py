@@ -17,7 +17,7 @@ from billing.forms import MonthlyDueDeductionForm
 from billing.models import FileMonthlyDueDeduction
 from billing.services import (
     apply_file_cap_charge, billing_accessible, billing_sides_summary,
-    billing_totals_summary, cap_posted, ensure_billing_sides,
+    billing_totals_summary, cap_posted, cap_spec_mode, ensure_billing_sides,
     office_breakdown_summary, office_breakdowns, refresh_file_commission,
     side_completion_reason,
 )
@@ -526,6 +526,12 @@ def file_cancel(request, pk):
                 'status', 'status_reason', 'status_changed_at',
                 'status_changed_by', 'updated_at',
             ])
+            from agents.cap_engine import cap_spec_enabled, reconcile_cancelled_file
+            if cap_spec_enabled():
+                reconcile_cancelled_file(
+                    file, actor=request.user, reason=reason,
+                    effective_date=timezone.localdate(),
+                )
             AuditLog.record(
                 request.user, 'File cancelled', 'TransactionFile', file.pk,
                 f'{file.file_number} — {file.address}. Reason: {reason}',
@@ -1397,6 +1403,8 @@ def file_allocation_save(request, pk):
 
 
 def file_payout_push(request, pk):
+    from agents.cap_engine import cap_spec_enabled
+
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     file = get_object_or_404(
@@ -1406,38 +1414,78 @@ def file_payout_push(request, pk):
         pk=pk,
     )
     preview = payout_push_preview(file)
-    form = PayoutPushForm(request.POST or None)
+    spec_mode = cap_spec_enabled()
+    session_key = f'cap_payout_preview_token_{file.pk}'
+    if request.method == 'GET' and spec_mode:
+        token = preview.get('preview_token')
+        if token:
+            request.session[session_key] = token
+    form = PayoutPushForm(
+        request.POST or None,
+        initial={'preview_token': preview.get('preview_token', '') if spec_mode else ''},
+    )
     if request.method == 'POST' and form.is_valid():
-        try:
-            result = push_file_payout(
-                file, actor=request.user,
-                payout_date=form.cleaned_data['payout_date'],
-                payment_method=form.cleaned_data['payment_method'],
-                reference=form.cleaned_data.get('reference', ''),
-                notes=form.cleaned_data.get('notes', ''),
-                confirmed=form.cleaned_data.get('confirm', False),
+        submitted_token = (form.cleaned_data.get('preview_token') or '').strip()
+        current_token = preview.get('preview_token') or ''
+        session_token = request.session.get(session_key, '') if spec_mode else ''
+        existing_payouts_for_file = list(
+            file.agent_payouts.filter(kind='payout').only('idempotency_key', 'payout_date')
+        )
+        same_date_existing = any(
+            payout.idempotency_key.startswith(
+                f'payout-push:{file.pk}:{form.cleaned_data["payout_date"].isoformat()}:'
             )
-        except (ValueError, PermissionError) as exc:
-            form.add_error(None, str(exc))
+            for payout in existing_payouts_for_file
+        )
+        if spec_mode and not same_date_existing and (
+            (submitted_token and current_token and submitted_token != current_token)
+            or (
+                not submitted_token and session_token and current_token
+                and session_token != current_token
+            )
+        ):
+            form.add_error(
+                None,
+                'The payout figures or prerequisites changed after the preview. '
+                'Review the updated preview before confirming.',
+            )
         else:
-            if result['already_posted']:
-                messages.info(
-                    request,
-                    'That payout Push was already recorded. No duplicate payout entries were created.',
+            try:
+                result = push_file_payout(
+                    file, actor=request.user,
+                    payout_date=form.cleaned_data['payout_date'],
+                    payment_method=form.cleaned_data['payment_method'],
+                    reference=form.cleaned_data.get('reference', ''),
+                    notes=form.cleaned_data.get('notes', ''),
+                    confirmed=form.cleaned_data.get('confirm', False),
+                    preview_token=submitted_token if spec_mode else None,
                 )
+            except (ValueError, PermissionError) as exc:
+                form.add_error(None, str(exc))
             else:
-                messages.success(
-                    request,
-                    f'Payout recorded for {len(result["rows"])} agent(s) dated '
-                    f'{form.cleaned_data["payout_date"]}. This is an office record only; '
-                    'no bank transfer or trust entry was created.',
-                )
-            return redirect(f'{file.get_absolute_url()}?tab=details')
+                if spec_mode:
+                    request.session.pop(session_key, None)
+                if result['already_posted']:
+                    messages.info(
+                        request,
+                        'That payout Push was already recorded. No duplicate payout entries were created.',
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f'Payout recorded for {len(result["rows"])} agent(s) dated '
+                        f'{form.cleaned_data["payout_date"]}. This is an office record only; '
+                        'no bank transfer or trust entry was created.',
+                    )
+                return redirect(f'{file.get_absolute_url()}?tab=details')
+    # Always render the latest authoritative preview after a failed POST.
+    preview = payout_push_preview(file)
     return render(request, 'transactions/payout_push.html', {
         'file': file,
         'preview': preview,
         'form': form,
         'correction_form': PayoutCorrectionForm(),
+        'cap_spec_mode': spec_mode,
     })
 
 
@@ -3421,8 +3469,10 @@ def _detail_context(request, file, read_only):
     payout_preview = None
     completion_blockers = []
     posted_agent_payouts = []
+    cap_payout_receipts = []
     split_waivers = []
     if not read_only:
+        from agents.models import CapPayoutReceipt
         allocation_plan = agent_allocations_plan(file)
         payout_preview = payout_push_preview(file)
         completion_blockers = file_completion_blockers(file)
@@ -3430,6 +3480,11 @@ def _detail_context(request, file, read_only):
             file.agent_payouts.select_related('agent', 'created_by', 'adjusts').order_by(
                 '-payout_date', '-pk',
             )
+        )
+        cap_payout_receipts = list(
+            CapPayoutReceipt.objects.filter(file=file).select_related(
+                'payout', 'agent',
+            ).order_by('pk')
         )
         split_waivers = list(
             file.split_waivers.filter(active=True).select_related('agent', 'created_by')
@@ -3600,6 +3655,7 @@ def _detail_context(request, file, read_only):
         'tab': tab,
         'billing_accessible': billing_open,
         'cap_posted': cap_posted(file),
+        'cap_spec_mode': cap_spec_mode(),
         'details_form': None if read_only else FileDetailsForm(instance=file),
         'details_editing': (
             request.GET.get('edit') == '1' and not read_only
@@ -3740,6 +3796,7 @@ def _detail_context(request, file, read_only):
         } if not read_only else {'buyer': [], 'seller': []},
         'payout_preview': payout_preview,
         'posted_agent_payouts': posted_agent_payouts,
+        'cap_payout_receipts': cap_payout_receipts,
         'payout_correction_form': PayoutCorrectionForm() if not read_only else None,
         'completion_blockers': completion_blockers,
         'split_waivers': split_waivers,

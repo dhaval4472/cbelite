@@ -292,11 +292,17 @@ class AgentProfileForm(forms.ModelForm):
             'plan': forms.Select(attrs={'class': SELECT, 'data-plan-select': 'true'}),
         }
 
-    def __init__(self, *args, require_identity=False, **kwargs):
+    def __init__(self, *args, require_identity=False, cap_spec_mode=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.require_identity = require_identity
+        self.cap_spec_mode = cap_spec_mode
+        self._locked_plan_snapshot = None
         self.fields['gender'].required = False
         self.fields['status'].help_text = (
+            'Active allows an enabled account to sign in. On Hold blocks sign-in; '
+            'cap history is preserved and reactivation does not reset the cap. '
+            'Moved permanently closes this account; historical records are retained.'
+            if cap_spec_mode else
             'Active allows an enabled account to sign in. On Hold blocks sign-in and resets '
             'the accumulated cap when reactivated. Moved permanently closes this account; '
             'historical records are retained.'
@@ -311,6 +317,20 @@ class AgentProfileForm(forms.ModelForm):
             self.fields['annual_cap'].initial = from_cents(self.instance.annual_cap_cents)
             self.fields['fee_after_cap'].initial = from_cents(self.instance.fee_after_cap_cents)
             self.fields['split_percentage'].initial = self.instance.split_percentage
+            if cap_spec_mode:
+                self._locked_plan_snapshot = {
+                    'plan': self.instance.plan,
+                    'fixed_fee_cents': self.instance.fixed_fee_cents,
+                    'monthly_fee_cents': self.instance.monthly_fee_cents,
+                    'split_percentage': self.instance.split_percentage,
+                    'annual_cap_cents': self.instance.annual_cap_cents,
+                    'fee_after_cap_cents': self.instance.fee_after_cap_cents,
+                }
+                for field_name in (
+                    'plan', 'fixed_fee', 'monthly_fee', 'annual_cap',
+                    'fee_after_cap', 'split_percentage',
+                ):
+                    self.fields[field_name].disabled = True
         else:
             self.fields['annual_cap'].initial = '10000.00'
             self.fields['fee_after_cap'].initial = '250.00'
@@ -342,19 +362,164 @@ class AgentProfileForm(forms.ModelForm):
     def save_money_fields(self, commit=True):
         from core.money import to_cents
         agent = super().save(commit=False)
-        agent.fixed_fee_cents = to_cents(self.cleaned_data.get('fixed_fee') or 0)
-        agent.monthly_fee_cents = to_cents(self.cleaned_data.get('monthly_fee') or 0)
-        agent.annual_cap_cents = to_cents(self.cleaned_data.get('annual_cap') or 0)
-        # Preserve the configured after-cap fee when the field is not submitted.
-        fee_after = self.cleaned_data.get('fee_after_cap')
-        if fee_after is None:
-            fee_after = self.fields['fee_after_cap'].initial or 0
-        agent.fee_after_cap_cents = to_cents(fee_after)
-        agent.split_percentage = self.cleaned_data.get('split_percentage') or agent.split_percentage
+        if self.cap_spec_mode and self._locked_plan_snapshot is not None:
+            snapshot = self._locked_plan_snapshot
+            agent.plan = snapshot['plan']
+            agent.fixed_fee_cents = snapshot['fixed_fee_cents']
+            agent.monthly_fee_cents = snapshot['monthly_fee_cents']
+            agent.split_percentage = snapshot['split_percentage']
+            agent.annual_cap_cents = snapshot['annual_cap_cents']
+            agent.fee_after_cap_cents = snapshot['fee_after_cap_cents']
+        else:
+            agent.fixed_fee_cents = to_cents(self.cleaned_data.get('fixed_fee') or 0)
+            agent.monthly_fee_cents = to_cents(self.cleaned_data.get('monthly_fee') or 0)
+            agent.annual_cap_cents = to_cents(self.cleaned_data.get('annual_cap') or 0)
+            # Preserve the configured after-cap fee when the field is not submitted.
+            fee_after = self.cleaned_data.get('fee_after_cap')
+            if fee_after is None:
+                fee_after = self.fields['fee_after_cap'].initial or 0
+            agent.fee_after_cap_cents = to_cents(fee_after)
+            agent.split_percentage = (
+                self.cleaned_data.get('split_percentage') or agent.split_percentage
+            )
         if commit:
             agent.save()
             self.save_m2m()
         return agent
+
+
+class CommissionPlanChangeForm(forms.Form):
+    """Admin schedule/preview of an effective-dated plan change."""
+
+    requested_on = forms.DateField(
+        label='Request date',
+        initial=date.today,
+        widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+        help_text='The new plan starts on the 1st of the month after this request, even when requested on day one.',
+    )
+    effective_from = forms.DateField(
+        label='Explicitly scheduled effective date (optional)',
+        required=False,
+        widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+        help_text='Only for confirming an already scheduled date; it is never shifted a second time.',
+    )
+    plan = forms.ChoiceField(
+        label='New plan type', choices=AgentProfile.PLAN_CHOICES,
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    split_percentage = forms.DecimalField(
+        label='Split percentage', max_digits=6, decimal_places=3, required=False,
+        min_value=Decimal('0'), max_value=Decimal('100'),
+        widget=PercentageInput(attrs={'class': INPUT, 'step': '0.001'}),
+    )
+    fixed_fee = forms.DecimalField(
+        label='Fixed fee per deal', max_digits=12, decimal_places=2, required=False,
+        min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    annual_cap = forms.DecimalField(
+        label='Annual cap (before GST)', max_digits=12, decimal_places=2, required=True,
+        min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    fee_after_cap = forms.DecimalField(
+        label='Crossing minimum / post-cap fee', max_digits=12, decimal_places=2,
+        required=True, min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    gst_rate = forms.DecimalField(
+        label='GST fraction (0.05 = 5%)', max_digits=5, decimal_places=4,
+        required=True, min_value=Decimal('0'), max_value=Decimal('1'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.0001', 'min': '0', 'max': '1'}),
+        help_text='Enter a fraction, not percentage points: 0.05 means 5% GST.',
+    )
+    change_reason = forms.CharField(
+        label='Reason / note (audited)', required=False, max_length=500,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+    )
+    confirm = forms.BooleanField(
+        label='I confirm this scheduled change and the fresh full cap in the preview.',
+        required=False,
+        widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+    )
+
+    def __init__(self, *args, agent=None, period=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        source = period or agent
+        if agent is not None and not self.is_bound:
+            from core.money import from_cents
+            if period is not None:
+                self.initial.update({
+                    'plan': period.plan,
+                    'split_percentage': period.split_percentage,
+                    'fixed_fee': from_cents(period.fixed_fee_cents),
+                    'annual_cap': from_cents(period.annual_cap_cents),
+                    'fee_after_cap': from_cents(period.fee_after_cap_cents),
+                    'gst_rate': period.gst_rate,
+                })
+            else:
+                self.initial.update({
+                    'plan': agent.plan,
+                    'split_percentage': agent.split_percentage,
+                    'fixed_fee': from_cents(agent.fixed_fee_cents),
+                    'annual_cap': from_cents(agent.annual_cap_cents),
+                    'fee_after_cap': from_cents(agent.fee_after_cap_cents),
+                    'gst_rate': '0.0500',
+                })
+
+    def clean(self):
+        cleaned = super().clean()
+        plan = cleaned.get('plan')
+        if plan == 'split' and cleaned.get('split_percentage') is None:
+            self.add_error('split_percentage', 'Enter the split percentage.')
+        if plan == 'fixed' and cleaned.get('fixed_fee') is None:
+            self.add_error('fixed_fee', 'Enter the fixed fee per deal.')
+        return cleaned
+
+
+class CapObligationSettlementForm(forms.Form):
+    """Admin manual partial/full settlement of one cap invoice or credit."""
+
+    amount = forms.DecimalField(
+        label='Settlement amount', max_digits=14, decimal_places=2,
+        required=True, min_value=Decimal('0.01'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
+    )
+    settled_on = forms.DateField(
+        label='Settlement / payment date', required=True,
+        widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+    )
+    reference = forms.CharField(
+        label='Payment / adjustment reference', required=False, max_length=160,
+        widget=forms.TextInput(attrs={'class': INPUT}),
+    )
+    note = forms.CharField(
+        label='Note (audited)', required=False, max_length=500,
+        widget=forms.TextInput(attrs={'class': INPUT}),
+    )
+    confirm = forms.BooleanField(
+        label='I confirm this settlement record is accurate and does not re-assess the cap charge.',
+        required=True,
+        widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+    )
+
+
+class CapObligationReverseForm(forms.Form):
+    """Admin reversal by adjustment of an open cap invoice/credit."""
+
+    reason = forms.CharField(
+        label='Reversal reason', required=True, max_length=500,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+    )
+    reference = forms.CharField(
+        label='Reference', required=False, max_length=160,
+        widget=forms.TextInput(attrs={'class': INPUT}),
+    )
+    confirm = forms.BooleanField(
+        label='I confirm this creates an opposite adjusting obligation and preserves history.',
+        required=True,
+        widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+    )
 
 
 class MonthlyDueForm(forms.Form):

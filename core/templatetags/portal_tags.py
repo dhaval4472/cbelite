@@ -57,6 +57,14 @@ def money_signed(value):
 
 
 @register.filter
+def money_plain(value):
+    """Plain two-decimal amount for editable input values (no currency symbol)."""
+    if value is None:
+        return ''
+    return f'{from_cents(value):.2f}'
+
+
+@register.filter
 def percentage(value):
     if value is None:
         return 'Not entered'

@@ -476,7 +476,10 @@ def void_file_blocker(transaction_file) -> str:
     reports and audit totals must stay honest. Cancelled files keep their
     trust records available for return instead.
     """
-    from agents.models import AgentCommissionRecord, CapContribution, FileCapPosting
+    from agents.models import (
+        AgentCommissionRecord, CapContribution, CapLedgerEntry, CapPayoutReceipt,
+        FileCapPosting,
+    )
 
     if trust_transactions(transaction_file) or trust_current_balance_cents(transaction_file):
         return (
@@ -499,6 +502,8 @@ def void_file_blocker(transaction_file) -> str:
         AgentCommissionRecord.objects.filter(transaction=transaction_file).exists()
         or FileCapPosting.objects.filter(file=transaction_file).exists()
         or CapContribution.objects.filter(transaction=transaction_file).exists()
+        or CapLedgerEntry.objects.filter(deal=transaction_file).exists()
+        or CapPayoutReceipt.objects.filter(file=transaction_file).exists()
         or transaction_file.cap_posting_done
     ):
         return (

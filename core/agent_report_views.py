@@ -10,6 +10,11 @@ from billing.reporting import (
 )
 
 
+def _cap_spec_mode():
+    from agents.cap_engine import cap_spec_enabled
+    return cap_spec_enabled()
+
+
 def _agent_guard(request):
     if not request.user.is_authenticated:
         return redirect('agent_login')
@@ -57,10 +62,15 @@ def agent_gst_report_view(request):
         context.update({
             'closed_rows': [], 'forecast_rows': [],
             'payout_rows': [], 'payout_count': 0,
-            'payout_totals': {'commission_cents': 0, 'gst_cents': 0, 'total_cents': 0},
+            'payout_totals': {
+                'commission_cents': 0, 'gst_cents': 0, 'total_cents': 0,
+                'cap_deduction_before_gst_cents': 0, 'cap_deduction_gst_cents': 0,
+                'cap_invoice_total_cents': 0, 'cap_credit_total_cents': 0,
+            },
             'closed_totals': {'commission_cents': 0, 'gst_cents': 0, 'total_cents': 0},
             'forecast_totals': {'commission_cents': 0, 'gst_cents': 0, 'total_cents': 0},
             'closed_count': 0, 'forecast_count': 0, 'missing_billing_count': 0,
+            'cap_spec_mode': _cap_spec_mode(),
         })
     return render(request, 'reports/agent_gst.html', context)
 
@@ -88,6 +98,19 @@ def agent_upcoming_commission_view(request):
     }
     if not year_error:
         context.update(agent_upcoming_commission_report(agent, year))
+    else:
+        context.update({
+            'upcoming_rows': [], 'closed_rows': [], 'recorded_rows': [],
+            'upcoming_totals': {'commission_cents': 0, 'gst_cents': 0, 'total_cents': 0},
+            'closed_totals': {'commission_cents': 0, 'gst_cents': 0, 'total_cents': 0},
+            'upcoming_count': 0, 'closed_count': 0, 'missing_billing_count': 0,
+            'cap_views': [], 'spec_cap_views': [], 'has_multiple_plans': False,
+            'posted_cap_ledger': [], 'posted_cap_ledger_total_cents': 0,
+            'legacy_posted_cap': [], 'legacy_posted_cap_total_cents': 0,
+            'open_obligations': [], 'cap_obligations': [],
+            'cap_spec_mode': _cap_spec_mode(), 'cap_condition': None, 'cap_push': None,
+            'year_options': [year],
+        })
     return render(request, 'reports/agent_upcoming.html', context)
 
 
@@ -120,15 +143,21 @@ def agent_period_report_view(request):
     else:
         context.update({
             'rows': [], 'actual_rows': [], 'forecast_rows': [],
-            'totals': {'gross_before_gst_cents': 0, 'gst_cents': 0,
-                       'gross_including_gst_cents': 0, 'office_split_cents': 0,
-                       'other_deductions_cents': 0, 'net_payout_cents': 0,
-                       'actual_payout_cents': 0},
+            'totals': {
+                'gross_before_gst_cents': 0, 'gst_cents': 0,
+                'gross_including_gst_cents': 0, 'office_split_cents': 0,
+                'other_deductions_cents': 0, 'net_payout_cents': 0,
+                'actual_payout_cents': 0, 'cap_deduction_before_gst_cents': 0,
+                'cap_deduction_gst_cents': 0, 'cap_deduction_with_gst_cents': 0,
+                'cap_invoice_total_cents': 0, 'cap_credit_total_cents': 0,
+            },
             'actual_totals': {}, 'forecast_totals': {}, 'legacy_cap': None,
             'cap_year': end.year, 'upcoming_cap': None, 'spec_ledger': [],
             'spec_ledger_total_cents': 0, 'volume_rows': [],
             'volume_total_cents': 0, 'volume_shared_total_cents': 0,
             'units_provisional_share': 0, 'units_full_count': 0,
             'volume_unit_rule_note': '',
+            'cap_spec_mode': _cap_spec_mode(), 'cap_views': [], 'spec_cap_views': [],
+            'cap_obligations': [], 'open_obligations': [],
         })
     return render(request, 'reports/agent_period.html', context)
