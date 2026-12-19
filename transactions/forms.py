@@ -858,7 +858,9 @@ class TrustDepositForm(forms.ModelForm):
         )
         self.fields['notes'].help_text = (
             'Required when the amount is negative, so the trust history '
-            'explains the adjustment.'
+            'explains the adjustment. When correcting a specific posted entry, '
+            'use the linked reversal/correction workflow instead of a standalone '
+            'negative adjustment.'
         )
 
     def clean_scan(self):
@@ -979,7 +981,9 @@ class TrustBalancePaymentForm(forms.ModelForm):
         )
         self.fields['notes'].help_text = (
             'Required when the amount is negative, so the trust history '
-            'explains the adjustment.'
+            'explains the adjustment. When correcting a specific posted entry, '
+            'use the linked reversal/correction workflow instead of a standalone '
+            'negative adjustment.'
         )
 
     def clean_scan(self):

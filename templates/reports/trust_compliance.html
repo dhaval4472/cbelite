@@ -122,22 +122,93 @@
       <button type="submit" class="btn btn-secondary">Update reports</button>
     </form>
     {% if date_error %}<p class="field-error mt-2" role="alert">{{ date_error }}</p>{% endif %}
-    <p class="field-hint mt-2">Current trust fiscal year: {{ fiscal_start|date:'M j, Y' }} – {{ fiscal_end|date:'M j, Y' }}.</p>
+    <p class="field-hint mt-2">Selected report period: {{ date_from|date:'M j, Y' }} – {{ date_to|date:'M j, Y' }}. Current trust fiscal year: {{ fiscal_start|date:'M j, Y' }} – {{ fiscal_end|date:'M j, Y' }}.</p>
+  </div>
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="Reconciliation status overview">
+  <div class="card-head"><div><h2 class="section-title">Reconciliation status overview</h2><p class="section-hint">These are three separate checks. Internal ledger consistency compares the portal journals to the trial balance; QuickBooks reconciliation is the external monthly reconciliation status; year-end package completeness tracks the full fiscal year.</p></div></div>
+  <div class="card-body grid md:grid-cols-3 gap-4 text-xs">
+    <div class="rounded-xl border border-line p-3">
+      <p class="font-bold uppercase tracking-wide text-ink-3 text-[10px]">Internal ledger consistency</p>
+      <p class="mt-1"><span class="badge {% if journal_reconciliation.reconciled %}badge-active{% else %}badge-void{% endif %}">{{ journal_reconciliation.status_label }}</span></p>
+      <p class="mt-1 text-ink-2">Opening plus receipts, disbursements, adjustments and reversals equals closing ledger and trial balance.</p>
+    </div>
+    <div class="rounded-xl border border-line p-3">
+      <p class="font-bold uppercase tracking-wide text-ink-3 text-[10px]">QuickBooks reconciliation</p>
+      <p class="mt-1"><span class="badge {% if year_end.reconciliation_completeness.quickbooks_status_code == 'reconciled' or year_end.reconciliation_completeness.quickbooks_status_code == 'locked' %}badge-active{% elif year_end.reconciliation_completeness.quickbooks_status_code == 'in_progress' or year_end.reconciliation_completeness.quickbooks_status_code == 'not_due_yet' %}badge-neutral{% else %}badge-pending{% endif %}">{{ year_end.reconciliation_completeness.quickbooks_status_label }}</span></p>
+      {% if year_end.reconciliation_completeness.quickbooks_reconciliation_pending %}<p class="mt-1 font-semibold text-amber-800">QuickBooks reconciliation pending for one or more completed months.</p>{% endif %}
+    </div>
+    <div class="rounded-xl border border-line p-3">
+      <p class="font-bold uppercase tracking-wide text-ink-3 text-[10px]">Year-end package completeness</p>
+      <p class="mt-1"><span class="badge {% if year_end.reconciliation_completeness.complete %}badge-active{% elif year_end.reconciliation_completeness.fiscal_year_in_progress %}badge-neutral{% else %}badge-pending{% endif %}">{{ year_end.reconciliation_completeness.status_label }}</span></p>
+      {% if year_end.reconciliation_completeness.fiscal_year_in_progress %}<p class="mt-1 font-semibold text-amber-800">Fiscal year in progress.</p>{% endif %}
+      {% if not year_end.reconciliation_completeness.complete %}<p class="mt-1 text-ink-2">Year-end package incomplete.</p>{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="Journal reconciliation">
+  <div class="card-head">
+    <div><h2 class="section-title">Internal ledger journal reconciliation</h2><p class="section-hint">Every posted movement is classified once: ordinary receipts, ordinary disbursements, standalone signed adjustments, and reversal credits/debits already included in their journal.</p></div>
+    <span class="badge {% if journal_reconciliation.reconciled %}badge-active{% else %}badge-void{% endif %}">{{ journal_reconciliation.status_label }}</span>
+  </div>
+  <div class="card-body">
+    {% if not journal_reconciliation.reconciled %}
+      <div class="notice notice-warn mb-4" role="alert">
+        <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+        <div>
+          <p class="text-xs font-semibold">Ledger discrepancy — {{ journal_reconciliation.difference_cents|money_signed }}</p>
+          <p class="text-xs mt-1">The journal totals do not explain the closing ledger/trial balance. Do not treat this period as balanced or reconciled; review the entries below without creating automatic balancing entries.</p>
+        </div>
+      </div>
+    {% endif %}
+    <div class="overflow-x-auto border border-line rounded-md">
+      <table class="data-table min-w-[680px]" aria-label="Journal reconciliation breakdown">
+        <thead><tr><th>Reconciliation line</th><th class="cell-amount">Amount</th></tr></thead>
+        <tbody>
+          <tr><td>Opening balance</td><td class="cell-amount num">{{ journal_reconciliation.opening_cents|money_signed }}</td></tr>
+          <tr><td>Ordinary posted receipts</td><td class="cell-amount num">{{ journal_reconciliation.ordinary_receipts_cents|money }}</td></tr>
+          <tr><td>Payout reversal credits included in receipts</td><td class="cell-amount num">{{ journal_reconciliation.payout_reversal_credit_cents|money }}</td></tr>
+          <tr><td>Ordinary posted disbursements</td><td class="cell-amount num">{{ journal_reconciliation.ordinary_disbursements_cents|money }}</td></tr>
+          <tr><td>Credit reversal debits (NSF / correction) included in disbursements</td><td class="cell-amount num">{{ journal_reconciliation.credit_reversal_debits_cents|money }}</td></tr>
+          <tr><td>Signed adjustments ({{ journal_reconciliation.adjustments.count }} entr{{ journal_reconciliation.adjustments.count|pluralize:"y,ies" }})</td><td class="cell-amount num">{{ journal_reconciliation.adjustments_net_cents|money_signed }}</td></tr>
+          <tr><td>Additional reversals not already included above</td><td class="cell-amount num">{{ journal_reconciliation.additional_reversals_cents|money_signed }}</td></tr>
+          <tr class="bg-inset font-semibold"><td>Calculated closing balance</td><td class="cell-amount num">{{ journal_reconciliation.calculated_closing_cents|money_signed }}</td></tr>
+          <tr><td>Closing ledger balance (sum of individual file ledgers)</td><td class="cell-amount num">{{ journal_reconciliation.ledger_closing_cents|money_signed }}</td></tr>
+          <tr><td>Applicable Trust Trial Balance total</td><td class="cell-amount num">{{ journal_reconciliation.trial_balance_closing_cents|money_signed }}</td></tr>
+          <tr><td>Difference (calculated closing − ledger / trial balance)</td><td class="cell-amount num {% if not journal_reconciliation.reconciled %}text-rose-700 font-semibold{% endif %}">{{ journal_reconciliation.difference_cents|money_signed }}</td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </section>
 
 <section class="card overflow-hidden mb-5" aria-label="Receipts journal">
   <div class="card-head"><div><h2 class="section-title">Receipts journal</h2><p class="section-hint">All trust money received in date order · {{ receipts.count }} receipt{{ receipts.count|pluralize }} · total {{ receipts.total_cents|money }}</p></div><div class="flex flex-wrap gap-2"><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=receipts&amp;format=csv" class="btn btn-secondary btn-sm">CSV</a><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=receipts&amp;format=xlsx" class="btn btn-secondary btn-sm">Excel</a><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=receipts&amp;format=pdf" class="btn btn-secondary btn-sm">PDF</a></div></div>
-  {% if receipts.rows %}<div class="overflow-x-auto"><table class="data-table min-w-[1050px]"><thead><tr><th>Deposited</th><th>Receipt #</th><th>File</th><th>Property address</th><th>Payer</th><th>Method</th><th>Reference</th><th>Received</th><th>Cleared</th><th class="cell-amount">Amount</th><th>Reversal</th></tr></thead><tbody>
-    {% for row in receipts.rows %}<tr><td class="num">{{ row.date|date:'M j, Y' }}</td><td class="num">{{ row.receipt_no|default:'—' }}</td><td><span class="num font-semibold">{{ row.file_number }}</span></td><td>{{ row.property_address|default:'—' }}</td><td>{{ row.payer|default:'—' }}</td><td>{{ row.method }}</td><td class="text-xs">{{ row.reference|default:'—' }}</td><td class="num text-xs">{{ row.date_received|date:'Y-m-d'|default:'—' }}</td><td class="num text-xs">{{ row.date_cleared|date:'Y-m-d'|default:'Not cleared' }}</td><td class="cell-amount num">{{ row.amount_cents|money }}</td><td class="text-xs">{% if row.is_reversal %}Reversal credit{% else %}—{% endif %}</td></tr>{% endfor %}
+  {% if receipts.rows %}<div class="overflow-x-auto"><table class="data-table min-w-[1180px]"><thead><tr><th>Deposited</th><th>Receipt #</th><th>File</th><th>Property address</th><th>Payer</th><th>Method</th><th>Reference</th><th>Received</th><th>Cleared</th><th class="cell-amount">Amount</th><th>Status</th><th>Classification / reversal</th></tr></thead><tbody>
+    {% for row in receipts.rows %}<tr><td class="num">{{ row.date|date:'M j, Y' }}</td><td class="num">{{ row.receipt_no|default:'—' }}</td><td><span class="num font-semibold">{{ row.file_number }}</span></td><td>{{ row.property_address|default:'—' }}</td><td>{{ row.payer|default:'—' }}</td><td>{{ row.method }}</td><td class="text-xs">{{ row.reference|default:'—' }}</td><td class="num text-xs">{{ row.date_received|date:'Y-m-d'|default:'—' }}</td><td class="num text-xs">{{ row.date_cleared|date:'Y-m-d'|default:'Not cleared' }}</td><td class="cell-amount num">{{ row.amount_cents|money }}</td><td class="text-xs">{{ row.status }}</td><td class="text-xs">{% if row.is_reversal %}Payout reversal credit for #{{ row.reversal_of }}{% else %}Ordinary receipt{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>{% else %}<div class="card-body"><p class="field-hint">No receipts in this period.</p></div>{% endif %}
 </section>
 
 <section class="card overflow-hidden mb-5" aria-label="Disbursements journal">
   <div class="card-head"><div><h2 class="section-title">Disbursements journal</h2><p class="section-hint">Withdrawals ordered by cheque/reference number · {{ disbursements.count }} payment{{ disbursements.count|pluralize }} · total {{ disbursements.total_cents|money }}</p></div><div class="flex flex-wrap gap-2">{% if disbursements.gap_count %}<span class="badge badge-pending">{{ disbursements.gap_count }} possible cheque gap{{ disbursements.gap_count|pluralize }}</span>{% endif %}<a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=disbursements&amp;format=csv" class="btn btn-secondary btn-sm">CSV</a><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=disbursements&amp;format=xlsx" class="btn btn-secondary btn-sm">Excel</a><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=disbursements&amp;format=pdf" class="btn btn-secondary btn-sm">PDF</a></div></div>
-  {% if disbursements.rows %}<div class="overflow-x-auto"><table class="data-table min-w-[1080px]"><thead><tr><th>Reference</th><th>Issued</th><th>File</th><th>Property address</th><th>Payee</th><th>Purpose</th><th>Method</th><th>Clearance status</th><th class="cell-amount">Amount</th><th>Gap note</th></tr></thead><tbody>
-    {% for row in disbursements.rows %}<tr><td class="num font-semibold">{{ row.reference|default:'—' }}</td><td class="num">{{ row.date|date:'M j, Y' }}</td><td class="num">{{ row.file_number }}</td><td>{{ row.property_address|default:'—' }}</td><td>{{ row.payee }}</td><td class="text-xs">{{ row.purpose }}</td><td>{{ row.method }}</td><td class="num text-xs">{{ row.clearance_status }} · {{ row.date_cleared|date:'Y-m-d'|default:'—' }}</td><td class="cell-amount num">{{ row.amount_cents|money }}</td><td class="text-xs">{% if row.gap_before %}Possible gap — verify{% else %}—{% endif %}</td></tr>{% endfor %}
+  {% if disbursements.rows %}<div class="overflow-x-auto"><table class="data-table min-w-[1180px]"><thead><tr><th>Reference</th><th>Issued</th><th>File</th><th>Property address</th><th>Payee</th><th>Purpose</th><th>Method</th><th>Clearance status</th><th>Classification</th><th class="cell-amount">Amount</th><th>Gap note</th></tr></thead><tbody>
+    {% for row in disbursements.rows %}<tr><td class="num font-semibold">{{ row.reference|default:'—' }}</td><td class="num">{{ row.date|date:'M j, Y' }}</td><td class="num">{{ row.file_number }}</td><td>{{ row.property_address|default:'—' }}</td><td>{{ row.payee }}</td><td class="text-xs">{{ row.purpose }}</td><td>{{ row.method }}</td><td class="num text-xs">{{ row.clearance_status }} · {{ row.date_cleared|date:'Y-m-d'|default:'—' }}</td><td class="text-xs">{{ row.classification }}</td><td class="cell-amount num">{{ row.amount_cents|money }}</td><td class="text-xs">{% if row.gap_before %}Possible gap — verify{% else %}—{% endif %}</td></tr>{% endfor %}
   </tbody></table></div><p class="field-hint px-5 py-3">{{ disbursements.gap_note }}</p>{% else %}<div class="card-body"><p class="field-hint">No disbursements in this period.</p></div>{% endif %}
+</section>
+
+<section class="card overflow-hidden mb-5" aria-label="Adjustments and corrections journal">
+  <div class="card-head">
+    <div><h2 class="section-title">Adjustments &amp; corrections journal</h2><p class="section-hint">Standalone signed negative adjustments are recorded once here and in the journal reconciliation above. They are never treated as ordinary receipts, cheques issued, or late deposits. NSF / correction reversals and payout reversal credits are classified inside the journals above so they are not counted twice.</p></div>
+    <div class="flex flex-wrap gap-2"><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=adjustments&amp;format=csv" class="btn btn-secondary btn-sm">CSV</a><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=adjustments&amp;format=xlsx" class="btn btn-secondary btn-sm">Excel</a><a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;export=adjustments&amp;format=pdf" class="btn btn-secondary btn-sm">PDF</a></div>
+  </div>
+  {% if adjustments.rows %}
+    <div class="overflow-x-auto"><table class="data-table min-w-[1180px]"><thead><tr><th>Effective date</th><th>File</th><th>Property address</th><th>Original reference</th><th>Adjustment type</th><th class="cell-amount">Amount</th><th>Dr / Cr</th><th>Reason</th><th>Administrator</th><th>Created</th><th>Related reversal / original</th></tr></thead><tbody>
+      {% for row in adjustments.rows %}<tr><td class="num">{{ row.effective_date|date:'M j, Y' }}</td><td class="num font-semibold">{{ row.file_number }}</td><td>{{ row.property_address|default:'—' }}</td><td class="text-xs">{{ row.original_reference|default:'—' }}</td><td class="text-xs">{{ row.adjustment_type }}</td><td class="cell-amount num {% if row.signed_cents < 0 %}text-rose-700{% endif %}">{{ row.signed_cents|money_signed }}</td><td>{{ row.debit_credit }}</td><td class="text-xs">{{ row.reason|default:'—' }}</td><td class="text-xs">{{ row.administrator|default:'—' }}</td><td class="text-xs num">{{ row.created_at|date:'Y-m-d H:i'|default:'—' }}</td><td class="text-xs">{{ row.related_reversal|default:'—' }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    <p class="field-hint px-5 py-3">Net adjustments: {{ adjustments.net_cents|money_signed }} across {{ adjustments.count }} entr{{ adjustments.count|pluralize:"y,ies" }}.</p>
+  {% else %}<div class="card-body"><p class="field-hint">No standalone adjustments in this period.</p></div>{% endif %}
 </section>
 
 <div class="grid lg:grid-cols-2 gap-5 mb-5">
@@ -151,7 +222,7 @@
   </section>
 
   <section class="card overflow-hidden" aria-label="Late deposits and stale balances">
-    <div class="card-head"><div><h2 class="section-title">Late deposits &amp; stale balances</h2><p class="section-hint">Deadline uses weekend + maintained holiday table. Stale balances are open files with funds and no activity for {{ stale_days }} days. <a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;stale_days={{ stale_days }}&amp;export=late_deposits&amp;format=xlsx" class="font-semibold text-accent underline">Late Excel</a> · <a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;stale_days={{ stale_days }}&amp;export=late_deposits&amp;format=pdf" class="font-semibold text-accent underline">Late PDF</a> · <a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;stale_days={{ stale_days }}&amp;export=stale_balances&amp;format=xlsx" class="font-semibold text-accent underline">Stale Excel</a> · <a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;stale_days={{ stale_days }}&amp;export=stale_balances&amp;format=pdf" class="font-semibold text-accent underline">Stale PDF</a></p></div></div>
+    <div class="card-head"><div><h2 class="section-title">Late deposits &amp; stale balances</h2><p class="section-hint">Only genuine incoming funds subject to a deposit deadline appear as late deposits; negative adjustments and system reversal credits are excluded. Deadline uses weekend + maintained holiday table. Stale balances are open files with funds and no activity for {{ stale_days }} days. <a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;stale_days={{ stale_days }}&amp;export=late_deposits&amp;format=xlsx" class="font-semibold text-accent underline">Late Excel</a> · <a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;stale_days={{ stale_days }}&amp;export=late_deposits&amp;format=pdf" class="font-semibold text-accent underline">Late PDF</a> · <a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;stale_days={{ stale_days }}&amp;export=stale_balances&amp;format=xlsx" class="font-semibold text-accent underline">Stale Excel</a> · <a href="?date_from={{ date_from_value }}&amp;date_to={{ date_to_value }}&amp;stale_days={{ stale_days }}&amp;export=stale_balances&amp;format=pdf" class="font-semibold text-accent underline">Stale PDF</a></p></div></div>
     <div class="card-body space-y-3 text-xs">
       <div><p class="font-semibold">Deposited late ({{ late_deposits.count }})</p>{% for row in late_deposits.rows %}<p class="mt-1">{{ row.file_number }} · {{ row.address }} · {{ row.payer }} · {{ row.amount_cents|money }} · deadline {{ row.deadline|date:'M j' }} · deposited {{ row.date_deposited|date:'M j' }} ({{ row.days_late }} day{{ row.days_late|pluralize }}){% if row.note %} · {{ row.note }}{% endif %}</p>{% empty %}<p class="field-hint">None in selected period.</p>{% endfor %}</div>
       <div><p class="font-semibold">Overdue pending deposits ({{ late_deposits.pending_count }})</p>{% for row in late_deposits.pending_overdue %}<p class="mt-1">{{ row.file_number }} · {{ row.address }} · {{ row.payer }} · {{ row.amount_cents|money }} · deadline {{ row.deadline|date:'M j' }} ({{ row.days_late }} day{{ row.days_late|pluralize }} overdue)</p>{% empty %}<p class="field-hint">None.</p>{% endfor %}</div>
@@ -297,17 +368,67 @@
 
 <div id="year-end">
 <section class="card overflow-hidden" aria-label="Year-end package">
-  <div class="card-head"><div><h2 class="section-title">Year-end package — {{ year_end.fiscal_year_start|date:'M j, Y' }} to {{ year_end.fiscal_year_end|date:'M j, Y' }}</h2><p class="section-hint">Twelve month-end trial balance totals, receipts/disbursements journals for the fiscal year, and uploaded QuickBooks reconciliations.</p></div><a href="?fy_end={{ fy_end_value }}&amp;export=year_end_zip" class="btn btn-secondary btn-sm">Download Year-End ZIP</a></div>
+  <div class="card-head"><div><h2 class="section-title">Year-end package — {{ year_end.fiscal_year_start|date:'M j, Y' }} to {{ year_end.fiscal_year_end|date:'M j, Y' }}</h2><p class="section-hint">Twelve month-end trial balance totals, receipts/disbursements/adjustments journals for the fiscal year, and uploaded QuickBooks reconciliations. Future months are not due yet and are not presented as finalized results.</p></div><a href="?fy_end={{ fy_end_value }}&amp;export=year_end_zip" class="btn btn-secondary btn-sm">Download Year-End ZIP</a></div>
   <div class="card-body">
-    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
-      {% for item in year_end.trial_balances %}<div class="rounded border border-line p-2"><p class="text-ink-3">{{ item.month_end|date:'M Y' }}</p><p class="num font-semibold">{{ item.total_cents|money }}</p></div>{% endfor %}
+    <div class="flex flex-wrap items-center gap-2 text-xs mb-3">
+      <span class="badge {% if year_end.journal_reconciliation.reconciled %}badge-active{% else %}badge-void{% endif %}">Internal ledger: {{ year_end.journal_reconciliation.status_label }}</span>
+      <span class="badge {% if year_end.reconciliation_completeness.quickbooks_status_code == 'reconciled' or year_end.reconciliation_completeness.quickbooks_status_code == 'locked' %}badge-active{% else %}badge-pending{% endif %}">QuickBooks reconciliation: {{ year_end.reconciliation_completeness.quickbooks_status_label }}</span>
+      <span class="badge {% if year_end.reconciliation_completeness.complete %}badge-active{% else %}badge-neutral{% endif %}">Year-end package: {{ year_end.reconciliation_completeness.status_label }}</span>
     </div>
-    <p class="field-hint mt-3">Fiscal-year receipts: {{ year_end.receipts.total_cents|money }} · disbursements: {{ year_end.disbursements.total_cents|money }} · file ledgers: {{ year_end.file_ledgers|length }} · uploaded reconciliations: {{ year_end.reconciliations|length }}.</p>
+    {% if year_end.reconciliation_completeness.fiscal_year_in_progress %}
+      <p class="text-xs font-semibold text-amber-800" role="status">Fiscal year in progress.</p>
+    {% endif %}
+    {% if year_end.reconciliation_completeness.quickbooks_reconciliation_pending %}
+      <p class="text-xs font-semibold text-amber-800">QuickBooks reconciliation pending.</p>
+    {% endif %}
+    {% if not year_end.reconciliation_completeness.complete %}
+      <p class="text-xs text-ink-2">Year-end package incomplete.</p>
+    {% endif %}
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs mt-3">
+      {% for item in year_end.trial_balances %}
+        <div class="rounded border border-line p-2">
+          <p class="text-ink-3">{{ item.month_end|date:'M Y' }}</p>
+          {% if item.period_state == 'future' %}
+            <p class="num font-semibold">—</p>
+            <p class="text-[10px] text-ink-3">Not due yet · projected only</p>
+          {% elif item.period_state == 'current' %}
+            <p class="num font-semibold">{{ item.total_cents|money }}</p>
+            <p class="text-[10px] font-semibold text-amber-800">In progress · month not ended</p>
+          {% else %}
+            <p class="num font-semibold">{{ item.total_cents|money }}</p>
+            <p class="text-[10px] text-ink-3">Completed month · projected trial balance</p>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+    <div class="mt-4 overflow-x-auto border border-line rounded-md">
+      <table class="data-table min-w-[760px]" aria-label="Monthly QuickBooks and year-end completeness status">
+        <thead><tr><th>Accounting month</th><th>Period state</th><th class="cell-amount">Portal trial balance</th><th class="cell-amount">QuickBooks</th><th class="cell-amount">Difference</th><th>Evidence</th><th>QuickBooks reconciliation status</th></tr></thead>
+        <tbody>
+          {% for item in year_end.reconciliation_completeness.months %}
+            <tr>
+              <td class="num font-semibold">{{ item.month_end|date:'F Y' }}</td>
+              <td class="text-xs">{% if item.period_state == 'previous' %}Previous completed month{% elif item.period_state == 'current' %}Current month — month not ended{% else %}Future month — not due yet{% endif %}</td>
+              {% if item.period_state == 'future' %}
+                <td class="cell-amount num">—</td><td class="cell-amount num">—</td><td class="cell-amount num">—</td><td class="text-xs">Not due yet</td>
+              {% else %}
+                <td class="cell-amount num">{{ item.actual_portal_cents|money_signed }}</td>
+                <td class="cell-amount num">{% if item.quickbooks_cents is None %}—{% else %}{{ item.quickbooks_cents|money_signed }}{% endif %}</td>
+                <td class="cell-amount num">{% if item.difference_cents is None %}—{% else %}{{ item.difference_cents|money_signed }}{% endif %}</td>
+                <td class="text-xs">{% if item.has_evidence %}Attached{% elif item.period_state == 'current' %}Not due yet{% else %}Missing{% endif %}</td>
+              {% endif %}
+              <td><span class="badge {% if item.status_code == 'reconciled' or item.status_code == 'locked' %}badge-active{% elif item.status_code == 'in_progress' or item.status_code == 'not_due_yet' %}badge-neutral{% elif item.status_code == 'supporting_evidence_required' %}badge-pending{% else %}badge-void{% endif %}">{{ item.status }}</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="field-hint mt-3">Fiscal-year receipts: {{ year_end.receipts.total_cents|money }} · disbursements: {{ year_end.disbursements.total_cents|money }} · adjustments: {{ year_end.adjustments.net_cents|money_signed }} · file ledgers: {{ year_end.file_ledgers|length }} · uploaded reconciliations: {{ year_end.reconciliations|length }}.</p>
     {% if year_end.reconciliation_completeness.messages %}
       <div class="notice notice-warn mt-3" role="alert"><div>{% for message in year_end.reconciliation_completeness.messages %}<p class="text-xs">{{ message }}</p>{% endfor %}</div></div>
     {% endif %}
     {% if year_end.validation %}
-      <p class="field-hint mt-2">Opening ledgers {{ year_end.validation.file_ledger_opening_total_cents|money }} · closing ledgers {{ year_end.validation.file_ledger_closing_total_cents|money }} · year-end trial balance {{ year_end.validation.trial_closing_total_cents|money }}{% if year_end.validation.closing_total_matches_trial_balance %} · reconciled{% else %} · CHECK REQUIRED{% endif %}.</p>
+      <p class="field-hint mt-2">Opening ledgers {{ year_end.validation.file_ledger_opening_total_cents|money }} · closing ledgers {{ year_end.validation.file_ledger_closing_total_cents|money }} · year-end trial balance {{ year_end.validation.trial_closing_total_cents|money }} · Internal ledger consistency: <span class="font-semibold">{{ year_end.journal_reconciliation.status_label }}</span>{% if not year_end.journal_reconciliation.reconciled %} — {{ year_end.journal_reconciliation.difference_cents|money_signed }}{% endif %}.</p>
     {% endif %}
   </div>
 </section>

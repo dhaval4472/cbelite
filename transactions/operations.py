@@ -944,6 +944,12 @@ def file_completion_blockers(transaction_file):
             'Trust balance must be resolved to zero (returned or disbursed through the '
             'admin-only Trust tab) before completion.'
         )
+    from transactions.trust_workflow import cleared_available_cents
+    if cleared_available_cents(transaction_file) < 0:
+        blockers.append(
+            'Available cleared funds show a financial shortfall. Resolve the '
+            'shortfall before completing the file.'
+        )
     from transactions.services import (
         WORKFLOW_BUYER_RESALE, buyer_commission_collection_summary,
         commission_payout_summary, transaction_workflow,

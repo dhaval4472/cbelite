@@ -547,8 +547,24 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
         self.assertTrue(summary['can_record_lawyer'])
         self.assertFalse(summary['can_start'])
 
-        # Excess return is restricted to the authorized builder's lawyer.
+        # Excess return is restricted to an explicitly linked Builder's Lawyer
+        # contact; seller/buyer lawyer profile text is never an automatic fallback.
         self.post_profile(file, seller_lawyer='Builder Lawyer LLP')
+        for payee in ('Someone Else', 'Builder Lawyer LLP'):
+            response = self.client.post(
+                f'/files/{file.pk}/trust/commission-payout/payment/', {
+                    'payment_type': 'seller_lawyer', 'amount': '5000',
+                    'paid_to': payee, 'method': 'cheque',
+                    'date_paid': self.base.isoformat(), 'reference': 'EX-1',
+                },
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, "Please add the builder's lawyer under the Contacts tab")
+        self.assertFalse(file.trust_payouts.exists())
+        builder_lawyer_contact = Contact.objects.create(company='Builder Lawyer LLP')
+        FileContact.objects.create(
+            file=file, contact=builder_lawyer_contact, role='lawyer_builder',
+        )
         response = self.client.post(
             f'/files/{file.pk}/trust/commission-payout/payment/', {
                 'payment_type': 'seller_lawyer', 'amount': '5000',

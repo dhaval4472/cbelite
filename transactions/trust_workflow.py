@@ -635,11 +635,9 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
         # Deposit-specific refund eligibility, recipient authority and caps.
         if payment_type in {'deposit_refund', 'trust_return'}:
             payee = (paid_to or '').strip()
-            legacy_cancelled_return = (
-                payment_type == 'trust_return'
-                and transaction_file.status == 'cancelled'
-                and not _all_refund_sources(transaction_file, as_of=date_paid, exclude_payout_id=exclude_pk)
-                and trust_current_balance_cents(transaction_file) > 0
+            legacy_cancelled_return = is_legacy_cancelled_trust_return(
+                transaction_file, payment_type=payment_type, payee=payee,
+                date_paid=date_paid, exclude_payout_id=exclude_pk,
             )
             if not legacy_cancelled_return:
                 plan_refund_sources(
@@ -670,6 +668,11 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
                 'Payouts are limited to cleared available funds less issued '
                 f'payouts ({format_cad_cents(available)} available).'
             )
+        timeline_error = cleared_available_timeline_error(
+            transaction_file, date_paid=date_paid, amount_cents=amount_cents,
+        )
+        if timeline_error:
+            raise ValueError(timeline_error)
         negative_on, final_balance = ledger_rows_with_candidate(
             transaction_file,
             {'date': date_paid, 'kind': 'payout_candidate',
@@ -728,17 +731,23 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
                         'is more than the expected total.'
                     )
                 if workflow_kind in NEW_HOME_WORKFLOWS:
-                    authorized_lawyer = (
-                        (profile.seller_lawyer or profile.buyer_lawyer or '').strip()
+                    authorized_names = builder_lawyer_authorized_names(
+                        transaction_file,
                     )
-                    if not authorized_lawyer:
+                    if not authorized_names:
                         raise ValueError(
-                            'Please add the builder\'s lawyer before recording the excess return.'
+                            "Please add the builder's lawyer under the Contacts tab "
+                            'before recording an excess return.'
                         )
-                    if (paid_to or '').strip().casefold() != authorized_lawyer.casefold():
+                    if (paid_to or '').strip().casefold() not in authorized_names:
+                        authorized_display = (
+                            authorized_builder_lawyer_name(transaction_file)
+                            or 'the linked Builder\'s Lawyer contact'
+                        )
                         raise ValueError(
                             'The excess return recipient must be the authorized '
-                            f"builder's lawyer ({authorized_lawyer})."
+                            f"builder's lawyer from the transaction Contacts tab "
+                            f'({authorized_display}).'
                         )
                 if amount_cents > summary['excess_cents']:
                     raise ValueError(
@@ -828,49 +837,298 @@ def verified_seller_lawyer_names(transaction_file):
     return names
 
 
+def authorized_builder_lawyer_links(transaction_file):
+    """Explicit Builder's Lawyer relationships only; never fall back to seller/buyer lawyers."""
+    from contacts.models import FileContact
+    return list(
+        FileContact.objects.filter(
+            file=transaction_file, role='lawyer_builder',
+        ).select_related('contact').order_by('-pk')
+    )
+
+
+def builder_lawyer_authorized_names(transaction_file):
+    names = set()
+    for link in authorized_builder_lawyer_links(transaction_file):
+        contact = getattr(link, 'contact', None)
+        variants = [
+            link.snapshot_company,
+            f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip(),
+            getattr(contact, 'company', ''),
+            f'{getattr(contact, "first_name", "")} '
+            f'{getattr(contact, "last_name", "")}'.strip(),
+            getattr(contact, 'display_name', ''),
+        ]
+        for value in variants:
+            if value and value.strip():
+                names.add(value.strip().casefold())
+    names.discard('')
+    return names
+
+
+def authorized_builder_lawyer_name(transaction_file):
+    """Display name for the explicitly linked Builder's Lawyer contact."""
+    for link in authorized_builder_lawyer_links(transaction_file):
+        contact = getattr(link, 'contact', None)
+        snapshot_person = (
+            f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
+        )
+        name = (
+            (link.snapshot_company or '').strip()
+            or snapshot_person
+            or (getattr(contact, 'company', '') or '').strip()
+            or (
+                f'{getattr(contact, "first_name", "")} '
+                f'{getattr(contact, "last_name", "")}'.strip()
+            )
+            or (getattr(contact, 'display_name', '') or '').strip()
+            or (f'Contact #{link.contact_id}' if link.contact_id else '')
+        ).strip()
+        if name:
+            return name
+    return ''
+
+
 def _refund_source_payer(kind, entry):
     if kind == 'deposit':
         return (entry.payer or '').strip()
     return (entry.payer or entry.received_from or '').strip()
 
 
-def _refund_allocated_to_source(source, *, as_of=None, exclude_payout_id=None):
-    from transactions.models import TrustPayout, TrustRefundAllocation
-    entry = source['entry']
-    total = 0
+def _refund_payout_bundle(transaction_file, *, exclude_payout_id=None):
+    """Existing refund payouts with allocation rows and reversal dates."""
+    from transactions.models import TrustPayout
     payouts = TrustPayout.objects.filter(
-        file=source['file'],
+        file=transaction_file,
         payment_type__in=['deposit_refund', 'trust_return'],
         date_paid__isnull=False,
         amount_cents__isnull=False,
-    ).exclude(is_void=True).order_by('date_paid', 'pk')
+    ).exclude(is_void=True).prefetch_related('refund_allocations').order_by(
+        'date_paid', 'pk',
+    )
+    if exclude_payout_id:
+        payouts = payouts.exclude(pk=exclude_payout_id)
+    bundle = []
     for payout in payouts:
-        if exclude_payout_id and payout.pk == exclude_payout_id:
+        bundle.append({
+            'payout': payout,
+            'allocations': list(payout.refund_allocations.all()),
+            'reversal_date': payout_reversal_date(payout),
+        })
+    return bundle
+
+
+def _source_allocation_for_bundle(source, item):
+    """Amount of one refund payout allocated to this exact source record."""
+    entry = source['entry']
+    allocations = item.get('allocations') or []
+    payout = item['payout']
+    if allocations:
+        total = 0
+        for allocation in allocations:
+            if source['kind'] == 'deposit' \
+                    and allocation.deposit_id == entry.pk:
+                total += allocation.amount_cents or 0
+            elif source['kind'] == 'balance' \
+                    and allocation.balance_payment_id == entry.pk:
+                total += allocation.amount_cents or 0
+        return total
+    # Legacy linked refund without an allocation row.
+    if source['kind'] == 'deposit' and payout.refund_of_deposit_id == entry.pk:
+        return abs(payout.amount_cents or 0)
+    if source['kind'] == 'balance' and payout.refund_of_balance_payment_id == entry.pk:
+        return abs(payout.amount_cents or 0)
+    return 0
+
+
+def _refund_allocated_to_source(source, *, as_of=None, exclude_payout_id=None,
+                                bundle=None):
+    """Active allocations to this source as of a reporting date.
+
+    Historical reporting considers only allocations effective by ``as_of`` and
+    restores an allocation once its linked reversal is effective. New-refund
+    authorization separately uses the full timeline check below so a later
+    existing refund cannot be ignored by a backdated request.
+    """
+    if bundle is None:
+        bundle = _refund_payout_bundle(
+            source['file'], exclude_payout_id=exclude_payout_id,
+        )
+    total = 0
+    for item in bundle:
+        amount = _source_allocation_for_bundle(source, item)
+        if amount <= 0:
             continue
+        payout = item['payout']
         if as_of is not None and payout.date_paid and payout.date_paid > as_of:
             continue
-        if payout_reversed_as_of(payout, as_of):
+        reversal_date = item.get('reversal_date')
+        if reversal_date is not None and (
+            as_of is None or reversal_date <= as_of
+        ):
             continue
-        allocations = list(payout.refund_allocations.all())
-        if allocations:
-            for allocation in allocations:
-                if source['kind'] == 'deposit' and allocation.deposit_id == entry.pk:
-                    total += allocation.amount_cents
-                elif source['kind'] == 'balance' and allocation.balance_payment_id == entry.pk:
-                    total += allocation.amount_cents
-            continue
-        # Legacy linked refund without an allocation row.
-        if source['kind'] == 'deposit' and payout.refund_of_deposit_id == entry.pk:
-            total += abs(payout.amount_cents or 0)
-        elif source['kind'] == 'balance' and payout.refund_of_balance_payment_id == entry.pk:
-            total += abs(payout.amount_cents or 0)
+        total += amount
     return total
 
 
-def _all_refund_sources(transaction_file, *, as_of=None, exclude_payout_id=None):
+def _refund_source_reversed_cents(source, *, as_of=None, bundle=None):
+    if bundle is None:
+        bundle = _refund_payout_bundle(source['file'])
+    total = 0
+    for item in bundle:
+        amount = _source_allocation_for_bundle(source, item)
+        if amount <= 0:
+            continue
+        reversal_date = item.get('reversal_date')
+        if reversal_date is None:
+            continue
+        payout = item['payout']
+        if as_of is not None and (
+            (payout.date_paid and payout.date_paid > as_of)
+            or reversal_date > as_of
+        ):
+            continue
+        total += amount
+    return total
+
+
+def _refund_source_existing_timeline(source, bundle):
+    """Build dated allocation deltas and detect any historical over-allocation."""
+    deltas = {}
+    items = []
+    for item in bundle:
+        amount = _source_allocation_for_bundle(source, item)
+        if amount <= 0:
+            continue
+        payout = item['payout']
+        if not payout.date_paid:
+            continue
+        reversal_date = item.get('reversal_date')
+        deltas[payout.date_paid] = deltas.get(payout.date_paid, 0) + amount
+        if reversal_date is not None:
+            deltas[reversal_date] = deltas.get(reversal_date, 0) - amount
+        items.append({
+            'amount': amount,
+            'date': payout.date_paid,
+            'reversal_date': reversal_date,
+            'payout': payout,
+        })
+    running = 0
+    over_date = None
+    over_amount = None
+    for event_date in sorted(deltas):
+        running += deltas[event_date]
+        if running > source['original_cents'] and over_date is None:
+            over_date = event_date
+            over_amount = running
+    return {
+        'deltas': deltas,
+        'items': items,
+        'over_date': over_date,
+        'over_amount': over_amount,
+    }
+
+
+def _refund_source_capacity(source, *, date_paid, bundle):
+    """Maximum new allocation this source can support on ``date_paid``.
+
+    The proposed refund remains active from ``date_paid`` onward, so every
+    later existing allocation (and reversal timeline) is included. Existing
+    allocations before the proposed date remain part of the historical peak.
+    """
+    timeline = _refund_source_existing_timeline(source, bundle)
+    deltas = dict(timeline['deltas'])
+    dates = sorted(set(deltas) | {date_paid})
+    running = 0
+    max_after = None
+    for event_date in dates:
+        running += deltas.get(event_date, 0)
+        if event_date >= date_paid:
+            max_after = running if max_after is None else max(max_after, running)
+    original = source['original_cents']
+    capacity = max(0, original - (max_after or 0))
+    return {
+        'capacity_cents': capacity,
+        'over_date': timeline['over_date'],
+        'over_amount': timeline['over_amount'],
+        'items': timeline['items'],
+        'active_items': [
+            item for item in timeline['items']
+            if item['date'] <= date_paid < (item['reversal_date'] or date.max)
+        ],
+        'later_items': [
+            item for item in timeline['items']
+            if item['date'] > date_paid
+            and not (
+                item['reversal_date'] is not None
+                and item['reversal_date'] <= date_paid
+            )
+        ],
+    }
+
+
+def _refund_capacity_error(source, payee, amount_cents, capacity_state):
+    """Readable explanation for a source-specific refund over-allocation."""
+    if capacity_state['over_date'] is not None:
+        return (
+            'This original deposit has a historical refund over-allocation on '
+            f'{capacity_state["over_date"]:%B} {capacity_state["over_date"].day}, '
+            f'{capacity_state["over_date"].year} and requires administrator review '
+            'before another refund.'
+        )
+    capacity = capacity_state['capacity_cents']
+    if amount_cents > capacity:
+        blocking = capacity_state.get('active_items') or []
+        if capacity <= 0 and blocking:
+            first = max(blocking, key=lambda item: item['date'])
+            message = (
+                'This deposit has already been fully refunded. A refund dated '
+                f'{first["date"]:%B} {first["date"].day}, {first["date"].year} '
+                'is recorded against this receipt.'
+            )
+            if first.get('reversal_date'):
+                message += (
+                    ' Its reversal is effective '
+                    f'{first["reversal_date"]:%B} {first["reversal_date"].day}, '
+                    f'{first["reversal_date"].year}; a replacement refund cannot '
+                    'overlap the original refund period.'
+                )
+            return message
+        if capacity <= 0 and capacity_state.get('later_items'):
+            later = min(capacity_state['later_items'], key=lambda item: item['date'])
+            return (
+                'This deposit has already been fully refunded. A refund dated '
+                f'{later["date"]:%B} {later["date"].day}, {later["date"].year} '
+                'is recorded against this receipt. No additional refundable amount '
+                'is available at this effective date.'
+            )
+        if capacity <= 0:
+            return (
+                f'Refund exceeds the original refundable amount for {payee} '
+                '(no remaining refundable balance).'
+            )
+        return (
+            f'Refund exceeds the original refundable amount for {payee} '
+            f'({format_cad_cents(capacity)} remaining).'
+        )
+    return ''
+
+
+def _all_refund_sources(transaction_file, *, as_of=None, exclude_payout_id=None,
+                        refund_bundle=None):
+    bundle = (
+        refund_bundle if refund_bundle is not None
+        else _refund_payout_bundle(
+            transaction_file, exclude_payout_id=exclude_payout_id,
+        )
+    )
     sources = []
     for deposit in transaction_file.trust_deposits.order_by('date_deposited', 'pk'):
         if deposit.is_void or not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
+            continue
+        if deposit.reverses_payout_id:
+            # A payout reversal credit restores the ledger/available funds but is
+            # not a new original depositor refund source.
             continue
         if as_of is not None and deposit.date_deposited and deposit.date_deposited > as_of:
             continue
@@ -888,15 +1146,26 @@ def _all_refund_sources(transaction_file, *, as_of=None, exclude_payout_id=None)
             'reversed': reversed_flag,
             'cleared': cleared,
         }
-        allocated = _refund_allocated_to_source(
-            source, as_of=as_of, exclude_payout_id=exclude_payout_id,
+        source['refunded_cents'] = _refund_allocated_to_source(
+            source, as_of=as_of, bundle=bundle,
         )
-        source['refunded_cents'] = allocated
-        source['remaining_cents'] = max(0, deposit.amount_cents - allocated)
-        source['eligible'] = bool(cleared and not reversed_flag and source['remaining_cents'] > 0)
+        source['reversed_cents'] = _refund_source_reversed_cents(
+            source, as_of=as_of, bundle=bundle,
+        )
+        timeline = _refund_source_existing_timeline(source, bundle)
+        source['overallocated_on'] = timeline['over_date']
+        source['remaining_cents'] = max(
+            0, deposit.amount_cents - source['refunded_cents'],
+        )
+        source['eligible'] = bool(
+            cleared and not reversed_flag and source['remaining_cents'] > 0
+            and timeline['over_date'] is None
+        )
         sources.append(source)
     for payment in transaction_file.trust_balance_payments.order_by('date_deposited', 'pk'):
         if payment.is_void or not payment.is_posted or (payment.amount_cents or 0) <= 0:
+            continue
+        if payment.reverses_payout_id:
             continue
         if as_of is not None and payment.date_deposited and payment.date_deposited > as_of:
             continue
@@ -914,12 +1183,21 @@ def _all_refund_sources(transaction_file, *, as_of=None, exclude_payout_id=None)
             'reversed': reversed_flag,
             'cleared': cleared,
         }
-        allocated = _refund_allocated_to_source(
-            source, as_of=as_of, exclude_payout_id=exclude_payout_id,
+        source['refunded_cents'] = _refund_allocated_to_source(
+            source, as_of=as_of, bundle=bundle,
         )
-        source['refunded_cents'] = allocated
-        source['remaining_cents'] = max(0, payment.amount_cents - allocated)
-        source['eligible'] = bool(cleared and not reversed_flag and source['remaining_cents'] > 0)
+        source['reversed_cents'] = _refund_source_reversed_cents(
+            source, as_of=as_of, bundle=bundle,
+        )
+        timeline = _refund_source_existing_timeline(source, bundle)
+        source['overallocated_on'] = timeline['over_date']
+        source['remaining_cents'] = max(
+            0, payment.amount_cents - source['refunded_cents'],
+        )
+        source['eligible'] = bool(
+            cleared and not reversed_flag and source['remaining_cents'] > 0
+            and timeline['over_date'] is None
+        )
         sources.append(source)
     return sources
 
@@ -927,12 +1205,27 @@ def _all_refund_sources(transaction_file, *, as_of=None, exclude_payout_id=None)
 def plan_refund_sources(transaction_file, *, payee, amount_cents, date_paid,
                         profile, scan=None, deposit_id=None,
                         balance_payment_id=None, exclude_payout_id=None):
-    """Validate deposit-specific refund eligibility and return an allocation plan."""
+    """Validate deposit-specific refund eligibility and return an allocation plan.
+
+    Authorization is timeline-safe: every existing refund allocation is
+    considered, including later-dated allocations the proposed backdated
+    refund would overlap, unless its linked reversal is effective by the
+    proposed date. Several matching source receipts require explicit source
+    selection so one depositor's money is never silently allocated by name.
+    """
     payee = (payee or '').strip()
     if not payee:
         raise ValueError('Enter the authorized refund recipient.')
+    if deposit_id is not None and balance_payment_id is not None:
+        raise ValueError('Choose only one original refund source for this refund.')
+    if amount_cents is None or amount_cents <= 0:
+        raise ValueError('Enter a trust payout amount greater than zero.')
+    bundle = _refund_payout_bundle(
+        transaction_file, exclude_payout_id=exclude_payout_id,
+    )
     sources = _all_refund_sources(
         transaction_file, as_of=date_paid, exclude_payout_id=exclude_payout_id,
+        refund_bundle=bundle,
     )
     condition = getattr(profile, 'condition_status', 'subject')
     recipient_type = 'original_depositor'
@@ -983,11 +1276,25 @@ def plan_refund_sources(transaction_file, *, payee, amount_cents, date_paid,
             )
             if source is None:
                 from transactions.models import TrustDeposit as _TD
-                exists_other = _TD.objects.filter(pk=deposit_id).exists()
-                if exists_other and not _TD.objects.filter(
-                    pk=deposit_id, file=transaction_file,
-                ).exists():
-                    raise ValueError('Refund source must belong to this transaction file.')
+                original = _TD.objects.filter(pk=deposit_id).first()
+                if original is None or original.file_id != transaction_file.pk:
+                    if original is not None:
+                        raise ValueError(
+                            'Refund source must belong to this transaction file.'
+                        )
+                    raise ValueError(
+                        'Choose an original posted positive deposit on this transaction file.'
+                    )
+                if original.is_void or not original.is_posted or (original.amount_cents or 0) <= 0:
+                    raise ValueError(
+                        'Choose an original posted positive deposit on this transaction file.'
+                    )
+                if original.date_deposited and original.date_deposited > date_paid:
+                    raise ValueError(
+                        'Refund date cannot be earlier than the original deposit date of '
+                        f'{original.date_deposited:%B} {original.date_deposited.day}, '
+                        f'{original.date_deposited.year}.'
+                    )
                 raise ValueError(
                     'Choose an original posted positive deposit on this transaction file.'
                 )
@@ -999,11 +1306,25 @@ def plan_refund_sources(transaction_file, *, payee, amount_cents, date_paid,
             )
             if source is None:
                 from transactions.models import TrustBalancePayment as _TB
-                exists_other = _TB.objects.filter(pk=balance_payment_id).exists()
-                if exists_other and not _TB.objects.filter(
-                    pk=balance_payment_id, file=transaction_file,
-                ).exists():
-                    raise ValueError('Refund source must belong to this transaction file.')
+                original = _TB.objects.filter(pk=balance_payment_id).first()
+                if original is None or original.file_id != transaction_file.pk:
+                    if original is not None:
+                        raise ValueError(
+                            'Refund source must belong to this transaction file.'
+                        )
+                    raise ValueError(
+                        'Choose an original posted positive balance payment on this transaction file.'
+                    )
+                if original.is_void or not original.is_posted or (original.amount_cents or 0) <= 0:
+                    raise ValueError(
+                        'Choose an original posted positive balance payment on this transaction file.'
+                    )
+                if original.date_deposited and original.date_deposited > date_paid:
+                    raise ValueError(
+                        'Refund date cannot be earlier than the original deposit date of '
+                        f'{original.date_deposited:%B} {original.date_deposited.day}, '
+                        f'{original.date_deposited.year}.'
+                    )
                 raise ValueError(
                     'Choose an original posted positive balance payment on this transaction file.'
                 )
@@ -1014,22 +1335,36 @@ def plan_refund_sources(transaction_file, *, payee, amount_cents, date_paid,
             )
         if source['reversed']:
             raise ValueError('A returned/NSF deposit cannot be refunded.')
-        if source['remaining_cents'] <= 0:
-            raise ValueError('This deposit has no remaining refundable amount.')
         if not firm_sale and source['payer'].casefold() != payee.casefold():
             raise ValueError(
                 'While conditions are not satisfied, a deposit refund can only be '
                 'paid to the original depositor.'
             )
+        capacity_state = _refund_source_capacity(
+            source, date_paid=date_paid, bundle=bundle,
+        )
+        error = _refund_capacity_error(
+            source, payee, amount_cents, capacity_state,
+        )
+        if error:
+            raise ValueError(error)
         candidates = [source]
     else:
-        if firm_sale:
-            candidates = [item for item in sources if item['eligible']]
-        else:
-            candidates = [
-                item for item in sources
-                if item['eligible'] and item['payer'].casefold() == payee.casefold()
-            ]
+        raw_matching = [
+            item for item in sources
+            if firm_sale or item['payer'].casefold() == payee.casefold()
+        ]
+        status_eligible = [
+            item for item in raw_matching
+            if item['cleared'] and not item['reversed']
+        ]
+        if len(status_eligible) > 1:
+            raise ValueError(
+                'More than one cleared original deposit matches this refund. '
+                'Choose the original refund source receipt explicitly; '
+                'refunds are never allocated automatically across multiple sources.'
+            )
+        candidates = [item for item in status_eligible if item['eligible']]
 
     if not candidates:
         # Explain whether the failure is uncleared/reversed money or wrong payee.
@@ -1050,6 +1385,17 @@ def plan_refund_sources(transaction_file, *, payee, amount_cents, date_paid,
                 'only from cleared funds.'
             )
         if raw_matching:
+            # One matching source may be fully refunded or historically
+            # over-allocated; give its exact reason/date.
+            for item in raw_matching:
+                capacity_state = _refund_source_capacity(
+                    item, date_paid=date_paid, bundle=bundle,
+                )
+                error = _refund_capacity_error(
+                    item, payee, amount_cents, capacity_state,
+                )
+                if error:
+                    raise ValueError(error)
             raise ValueError(
                 f'Refund exceeds the original refundable amount for {payee} '
                 '(no remaining refundable balance).'
@@ -1058,28 +1404,48 @@ def plan_refund_sources(transaction_file, *, payee, amount_cents, date_paid,
             'Refund recipient must match an original depositor with refundable funds.'
         )
 
-    available_remaining = sum(item['remaining_cents'] for item in candidates)
-    if amount_cents > available_remaining:
-        raise ValueError(
-            f'Refund exceeds the original refundable amount for {payee} '
-            f'({format_cad_cents(available_remaining)} remaining).'
-        )
-    allocations = []
-    left = amount_cents
-    for item in candidates:
-        if left <= 0:
-            break
-        take = min(left, item['remaining_cents'])
-        if take > 0:
-            allocations.append({
-                'kind': item['kind'],
-                'deposit': item['entry'] if item['kind'] == 'deposit' else None,
-                'balance_payment': item['entry'] if item['kind'] == 'balance' else None,
-                'amount_cents': take,
-                'source': item,
-            })
-            left -= take
-    return {'allocations': allocations, 'recipient_type': recipient_type}
+    source = candidates[0]
+    capacity_state = _refund_source_capacity(
+        source, date_paid=date_paid, bundle=bundle,
+    )
+    error = _refund_capacity_error(
+        source, payee, amount_cents, capacity_state,
+    )
+    if error:
+        raise ValueError(error)
+    allocation = {
+        'kind': source['kind'],
+        'deposit': source['entry'] if source['kind'] == 'deposit' else None,
+        'balance_payment': source['entry'] if source['kind'] == 'balance' else None,
+        'amount_cents': amount_cents,
+        'source': source,
+    }
+    return {'allocations': [allocation], 'recipient_type': recipient_type}
+
+
+def is_legacy_cancelled_trust_return(transaction_file, *, payment_type, payee,
+                                     date_paid, exclude_payout_id=None):
+    """Cancelled-file Return Trust without a reliable named source relationship.
+
+    Named original sources are still allocated when the recipient matches one;
+    an unnamed historical or client/lawyer return on a cancelled file keeps
+    working as an unlinked legacy return rather than guessing a depositor.
+    """
+    if payment_type != 'trust_return' or transaction_file.status != 'cancelled':
+        return False
+    if trust_current_balance_cents(transaction_file) <= 0:
+        return False
+    sources = _all_refund_sources(
+        transaction_file, as_of=date_paid, exclude_payout_id=exclude_payout_id,
+    )
+    if not sources:
+        return True
+    target = (payee or '').strip().casefold()
+    matches = [
+        source for source in sources
+        if (source.get('payer') or '').strip().casefold() == target
+    ]
+    return not matches
 
 
 def refund_plan_for_payment(transaction_file, *, payment_type, payee,
@@ -1090,14 +1456,9 @@ def refund_plan_for_payment(transaction_file, *, payment_type, payee,
     if payment_type not in {'deposit_refund', 'trust_return'}:
         return None
     profile = trust_profile_for(transaction_file)
-    sources = _all_refund_sources(
-        transaction_file, as_of=date_paid, exclude_payout_id=exclude_payout_id,
-    )
-    legacy_cancelled_return = (
-        payment_type == 'trust_return'
-        and transaction_file.status == 'cancelled'
-        and not sources
-        and trust_current_balance_cents(transaction_file) > 0
+    legacy_cancelled_return = is_legacy_cancelled_trust_return(
+        transaction_file, payment_type=payment_type, payee=payee,
+        date_paid=date_paid, exclude_payout_id=exclude_payout_id,
     )
     if legacy_cancelled_return:
         return None
@@ -1158,19 +1519,6 @@ def trust_profile_for(transaction_file):
         },
     )
     return profile
-
-
-def refund_deposit_for_payee(transaction_file, payee):
-    """Return the earliest original deposit associated with a refund payee."""
-    target = (payee or '').strip().casefold()
-    if not target:
-        return None
-    for deposit in transaction_file.trust_deposits.order_by('date_deposited', 'pk'):
-        if not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
-            continue
-        if (deposit.payer or '').strip().casefold() == target:
-            return deposit
-    return None
 
 
 def _month_end(value):
@@ -1500,6 +1848,7 @@ def buyer_deposit_transfer_figures(transaction_file, as_of=None):
     """
     total_held = 0
     cleared = 0
+    negative_adjustments = 0
     for deposit in transaction_file.trust_deposits.all():
         if deposit.is_void or not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
             continue
@@ -1512,6 +1861,22 @@ def buyer_deposit_transfer_figures(transaction_file, as_of=None):
             as_of is None or deposit.date_cleared <= as_of
         ):
             cleared += deposit.amount_cents
+    pending_clearance = max(0, total_held - cleared)
+    for entry in list(transaction_file.trust_deposits.all()) \
+            + list(transaction_file.trust_balance_payments.all()):
+        if entry.is_void or not entry.is_posted or (entry.amount_cents or 0) >= 0:
+            continue
+        if as_of is not None and entry.date_deposited and entry.date_deposited > as_of:
+            continue
+        if isinstance(entry, TrustDeposit):
+            if deposit_reversed_as_of(entry, as_of):
+                continue
+        else:
+            if balance_payment_reversed_as_of(entry, as_of):
+                continue
+        negative_adjustments += abs(entry.amount_cents)
+    cleared -= negative_adjustments
+    total_held -= negative_adjustments
     transferred = 0
     refunded = 0
     for payout in transaction_file.trust_payouts.all():
@@ -1529,7 +1894,8 @@ def buyer_deposit_transfer_figures(transaction_file, as_of=None):
     return {
         'total_buyer_deposit_cents': total_held,
         'cleared_buyer_deposit_cents': cleared,
-        'pending_clearance_cents': max(0, total_held - cleared),
+        'pending_clearance_cents': pending_clearance,
+        'negative_adjustments_cents': negative_adjustments,
         'transferred_cents': transferred,
         'refunded_cents': refunded,
         'reversed_deposits_cents': 0,
@@ -1636,9 +2002,28 @@ def credit_reversal_active_as_of(reversal, as_of=None):
     """Whether a linked credit-reversal payout is effective by ``as_of``."""
     if reversal is None:
         return False
+    if getattr(reversal, 'is_void', False):
+        return False
+    if not getattr(reversal, 'is_posted', True):
+        return False
     if as_of is not None and reversal.date_paid and reversal.date_paid > as_of:
         return False
     return True
+
+
+def payout_reversal_entry(payout):
+    return (
+        TrustDeposit.objects.filter(reverses_payout=payout).first()
+        or TrustBalancePayment.objects.filter(reverses_payout=payout).first()
+    )
+
+
+def payout_reversal_date(payout):
+    """Effective date of the credit that reversed an original payout."""
+    reversal = payout_reversal_entry(payout)
+    if reversal is None:
+        return None
+    return reversal.date_deposited or reversal.date_received
 
 
 def deposit_reversed_as_of(deposit, as_of=None):
@@ -1652,13 +2037,10 @@ def balance_payment_reversed_as_of(payment, as_of=None):
 
 
 def payout_reversed_as_of(payout, as_of=None):
-    reversal = (
-        TrustDeposit.objects.filter(reverses_payout=payout).first()
-        or TrustBalancePayment.objects.filter(reverses_payout=payout).first()
-    )
+    reversal = payout_reversal_entry(payout)
     if reversal is None:
         return False
-    reversal_date = reversal.date_deposited or reversal.date_received
+    reversal_date = payout_reversal_date(payout)
     if as_of is not None and reversal_date and reversal_date > as_of:
         return False
     return True
@@ -1676,42 +2058,107 @@ def entry_voided_as_of(entry, as_of=None):
 
 
 def cleared_available_cents(transaction_file, as_of=None):
-    """Cleared incoming money less ordinary posted issued withdrawals.
+    """Cleared incoming money less ordinary posted issued withdrawals/adjustments.
 
     An issued ordinary payment reduces available funds immediately, even if it
-    has not cleared the bank. A reversal credit for a payout adds funds back as
-    a separate posted credit. A credit reversal (NSF/returned cheque) is not an
-    ordinary withdrawal: it removes the reversed credit only if that credit was
-    actually cleared and included for the date, so reversing an uncleared
-    deposit never reduces cleared funds twice.
+    has not cleared the bank. An effective posted negative adjustment is a
+    debit adjustment and reduces cleared funds from its effective posting date
+    even when it has no bank clearance date. A reversal credit for a payout
+    adds funds back as a separate posted credit. A credit reversal (NSF/returned
+    cheque) is not an ordinary withdrawal: it removes the reversed credit only
+    if that credit was actually cleared and included for the date, so reversing
+    an uncleared deposit never reduces cleared funds twice. Negative values are
+    preserved as genuine shortfalls and are never clamped to zero here.
     """
     credits = 0
     for deposit in transaction_file.trust_deposits.all():
-        if deposit.is_void or not deposit.is_posted or deposit.date_cleared is None:
+        if deposit.is_void or not deposit.is_posted:
+            continue
+        amount = deposit.amount_cents or 0
+        if amount < 0:
+            # A posted negative adjustment is effective from its posting date
+            # and is not dependent on a separate bank clearance date.
+            if as_of is not None and deposit.date_deposited and deposit.date_deposited > as_of:
+                continue
+            if deposit_reversed_as_of(deposit, as_of):
+                continue
+            credits += amount
+            continue
+        if deposit.date_cleared is None:
             continue
         if as_of is not None and deposit.date_cleared > as_of:
             continue
         if deposit_reversed_as_of(deposit, as_of):
             continue
-        credits += deposit.amount_cents
+        credits += amount
     for payment in transaction_file.trust_balance_payments.all():
-        if payment.is_void or not payment.is_posted or payment.date_cleared is None:
+        if payment.is_void or not payment.is_posted:
+            continue
+        amount = payment.amount_cents or 0
+        if amount < 0:
+            if as_of is not None and payment.date_deposited and payment.date_deposited > as_of:
+                continue
+            if balance_payment_reversed_as_of(payment, as_of):
+                continue
+            credits += amount
+            continue
+        if payment.date_cleared is None:
             continue
         if as_of is not None and payment.date_cleared > as_of:
             continue
         if balance_payment_reversed_as_of(payment, as_of):
             continue
-        credits += payment.amount_cents
+        credits += amount
     payouts = 0
     for payout in transaction_file.trust_payouts.all():
         if payout.is_void or not payout.is_posted:
             continue
         if payout.is_credit_reversal:
             continue
-        if as_of is not None and payout.date_paid > as_of:
+        if as_of is not None and payout.date_paid and payout.date_paid > as_of:
             continue
         payouts += abs(payout.amount_cents)
     return credits - payouts
+
+
+def _cleared_available_event_dates(transaction_file):
+    dates = set()
+    for entry in list(transaction_file.trust_deposits.all()) \
+            + list(transaction_file.trust_balance_payments.all()):
+        if entry.is_void:
+            continue
+        if entry.date_deposited:
+            dates.add(entry.date_deposited)
+        if entry.date_cleared and (entry.amount_cents or 0) >= 0:
+            dates.add(entry.date_cleared)
+    for payout in transaction_file.trust_payouts.all():
+        if payout.is_void:
+            continue
+        if payout.date_paid:
+            dates.add(payout.date_paid)
+        if payout.date_cleared:
+            dates.add(payout.date_cleared)
+    return dates
+
+
+def cleared_available_timeline_error(transaction_file, *, date_paid,
+                                     amount_cents):
+    """Why a new dated payout would make cleared funds negative at any date."""
+    dates = {
+        value for value in _cleared_available_event_dates(transaction_file)
+        if value is not None and value >= date_paid
+    }
+    dates.add(date_paid)
+    for check_date in sorted(dates):
+        available = cleared_available_cents(transaction_file, as_of=check_date)
+        if amount_cents > available:
+            return (
+                'This payment would leave available cleared funds below zero on '
+                f'{check_date:%B} {check_date.day}, {check_date.year}. '
+                'A later-dated adjustment or withdrawal cannot be covered by '
+                'uncleared funds.'
+            )
+    return ''
 
 
 def post_trust_deposit(transaction_file, *, amount_cents, date_received,
@@ -2092,6 +2539,11 @@ def reverse_deposit_nsf(deposit, reversal_date=None, actor=None, reason='',
             raise ValueError('A voided deposit cannot be reversed.')
         if not deposit.is_posted:
             raise ValueError('Only a posted deposit can be reversed.')
+        if (deposit.amount_cents or 0) <= 0:
+            raise ValueError(
+                'Only a positive posted deposit can be returned or reversed. '
+                'Use a documented correction workflow for adjustments.'
+            )
         _check_not_future(reversal_date, 'Reversal date')
         error = _reversal_date_error(
             reversal_date, deposit.date_deposited, 'Reversal date',
@@ -2147,6 +2599,11 @@ def reverse_balance_payment(payment, reversal_date=None, actor=None, reason='',
             raise ValueError('A voided balance payment cannot be reversed.')
         if not payment.is_posted:
             raise ValueError('Only a posted balance payment can be reversed.')
+        if (payment.amount_cents or 0) <= 0:
+            raise ValueError(
+                'Only a positive posted balance payment can be returned or '
+                'reversed. Use a documented correction workflow for adjustments.'
+            )
         _check_not_future(reversal_date, 'Reversal date')
         error = _reversal_date_error(
             reversal_date, payment.date_deposited, 'Reversal date',
@@ -2288,6 +2745,13 @@ def close_trust_file(transaction_file, actor=None):
             f'{trust_close_balance_message(balance)} '
             '(A trust file can close only at zero balance.)'
         )
+    available_cleared = cleared_available_cents(transaction_file)
+    if available_cleared < 0:
+        raise ValueError(
+            'This trust file cannot close while available cleared funds show a '
+            f'shortfall of {format_cad_cents(abs(available_cleared))}. '
+            'Resolve the cleared-funds shortfall before closing.'
+        )
     previous_status = profile.status
     profile.status = 'closed'
     profile.hold_reason = ''
@@ -2409,8 +2873,65 @@ def _date_in_range(value, start, end):
     return True
 
 
-def receipts_journal(date_from=None, date_to=None):
+def receipts_journal(date_from=None, date_to=None, as_of=None):
+    status_date = as_of if as_of is not None else date_to
     rows = []
+
+    def _receipt_row(entry, kind):
+        is_reversal = bool(entry.reverses_payout_id)
+        if kind == 'deposit':
+            returned = bool(not is_reversal and deposit_reversed_as_of(entry, status_date))
+            payer = entry.payer or ''
+        else:
+            returned = bool(
+                not is_reversal and balance_payment_reversed_as_of(entry, status_date)
+            )
+            payer = entry.payer or entry.received_from or ''
+        cleared_effective = bool(
+            entry.date_cleared
+            and (status_date is None or entry.date_cleared <= status_date)
+        )
+        if is_reversal:
+            classification = 'payout_reversal_credit'
+            status = 'Payout reversal credit'
+        elif returned:
+            classification = 'returned_cheque'
+            status = 'Returned / NSF'
+        elif cleared_effective:
+            classification = 'ordinary_receipt'
+            status = 'Cleared'
+        else:
+            classification = 'ordinary_receipt'
+            status = 'Deposited / uncleared'
+        deadline_info = entry_deadline_info(entry)
+        return {
+            'date': entry.date_deposited,
+            'date_received': entry.date_received,
+            # Never leak a later clearance date into a historical report.
+            'date_cleared': entry.date_cleared if cleared_effective else None,
+            'actual_date_cleared': entry.date_cleared,
+            'file': entry.file,
+            'file_number': entry.file.file_number,
+            'property_address': entry.file.address,
+            'receipt_no': entry.receipt_no,
+            'payer': payer,
+            'method': entry.get_method_display(),
+            'reference': entry.reference,
+            'amount_cents': entry.amount_cents,
+            'late': False if is_reversal else is_late_deposit(entry),
+            'deadline': deadline_info['deadline'],
+            'deadline_basis': deadline_info['basis'],
+            'original_deadline': deadline_info['original_deadline'],
+            'migrated': entry.migrated,
+            'kind': kind,
+            'entry': entry,
+            'is_reversal': is_reversal,
+            'reversal_of': entry.reverses_payout_id,
+            'classification': classification,
+            'status': status,
+            'clearance_status': status,
+        }
+
     for entry in TrustDeposit.objects.select_related('file').order_by(
         'date_deposited', 'pk',
     ):
@@ -2418,27 +2939,9 @@ def receipts_journal(date_from=None, date_to=None):
             continue
         if not _date_in_range(entry.date_deposited, date_from, date_to):
             continue
-        rows.append({
-            'date': entry.date_deposited,
-            'date_received': entry.date_received,
-            'date_cleared': entry.date_cleared,
-            'file': entry.file,
-            'file_number': entry.file.file_number,
-            'property_address': entry.file.address,
-            'receipt_no': entry.receipt_no,
-            'payer': entry.payer or '',
-            'method': entry.get_method_display(),
-            'reference': entry.reference,
-            'amount_cents': entry.amount_cents,
-            'late': is_late_deposit(entry),
-            'deadline': entry_deadline_info(entry)['deadline'],
-            'deadline_basis': entry_deadline_info(entry)['basis'],
-            'original_deadline': entry_deadline_info(entry)['original_deadline'],
-            'migrated': entry.migrated,
-            'kind': 'deposit',
-            'is_reversal': bool(entry.reverses_payout_id),
-            'reversal_of': entry.reverses_payout_id,
-        })
+        if status_date is not None and entry.date_deposited and entry.date_deposited > status_date:
+            continue
+        rows.append(_receipt_row(entry, 'deposit'))
     for entry in TrustBalancePayment.objects.select_related('file').order_by(
         'date_deposited', 'pk',
     ):
@@ -2446,38 +2949,30 @@ def receipts_journal(date_from=None, date_to=None):
             continue
         if not _date_in_range(entry.date_deposited, date_from, date_to):
             continue
-        rows.append({
-            'date': entry.date_deposited,
-            'date_received': entry.date_received,
-            'date_cleared': entry.date_cleared,
-            'file': entry.file,
-            'file_number': entry.file.file_number,
-            'property_address': entry.file.address,
-            'receipt_no': entry.receipt_no,
-            'payer': entry.payer or entry.received_from or '',
-            'method': entry.get_method_display(),
-            'reference': entry.reference,
-            'amount_cents': entry.amount_cents,
-            'late': is_late_deposit(entry),
-            'deadline': entry_deadline_info(entry)['deadline'],
-            'deadline_basis': entry_deadline_info(entry)['basis'],
-            'original_deadline': entry_deadline_info(entry)['original_deadline'],
-            'migrated': entry.migrated,
-            'kind': 'balance',
-            'is_reversal': bool(entry.reverses_payout_id),
-            'reversal_of': entry.reverses_payout_id,
-        })
+        if status_date is not None and entry.date_deposited and entry.date_deposited > status_date:
+            continue
+        rows.append(_receipt_row(entry, 'balance'))
     rows.sort(key=lambda row: (row['date'], row['file_number'], row['kind']))
+    ordinary_total = sum(
+        row['amount_cents'] for row in rows if not row['is_reversal']
+    )
+    reversal_credit_total = sum(
+        row['amount_cents'] for row in rows if row['is_reversal']
+    )
     return {
         'rows': rows,
         'total_cents': sum(row['amount_cents'] for row in rows),
+        'ordinary_total_cents': ordinary_total,
+        'reversal_credit_cents': reversal_credit_total,
         'count': len(rows),
         'date_from': date_from,
         'date_to': date_to,
+        'as_of': status_date,
     }
 
 
 def disbursements_journal(date_from=None, date_to=None, as_of=None):
+    status_date = as_of if as_of is not None else date_to
     rows = []
     payouts = TrustPayout.objects.select_related('file').order_by(
         'reference', 'date_paid', 'pk',
@@ -2485,6 +2980,8 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
     numeric_refs = []
     for payout in payouts:
         if payout.is_void or not payout.is_posted or not _date_in_range(payout.date_paid, date_from, date_to):
+            continue
+        if as_of is not None and payout.date_paid and payout.date_paid > as_of:
             continue
         ref = (payout.reference or '').strip()
         # Only cheque-like references are used for gap review; unrelated
@@ -2498,9 +2995,37 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
         numeric = int(digits) if digits else None
         if numeric is not None:
             numeric_refs.append(numeric)
+        if payout.is_credit_reversal:
+            if payout.reversal_kind == 'correction' \
+                    or payout.payment_type == 'correction_reversal':
+                classification = 'correction_reversal'
+                clearance_status = 'Documented correction reversal'
+            elif payout.reverses_balance_payment_id and not payout.reverses_deposit_id:
+                classification = 'balance_payment_reversal'
+                clearance_status = 'Returned / NSF reversal'
+            else:
+                classification = 'deposit_return_nsf'
+                clearance_status = 'Returned / NSF reversal'
+            reversed_as_of = False
+        else:
+            classification = 'ordinary_disbursement'
+            reversed_as_of = bool(payout_reversed_as_of(payout, status_date))
+            if reversed_as_of:
+                clearance_status = 'Reversed'
+            elif payout.date_cleared and (
+                status_date is None or payout.date_cleared <= status_date
+            ):
+                clearance_status = 'Cleared'
+            else:
+                clearance_status = 'Issued / outstanding'
+        cleared_effective = bool(
+            payout.date_cleared
+            and (status_date is None or payout.date_cleared <= status_date)
+        )
         rows.append({
             'date': payout.date_paid,
-            'date_cleared': payout.date_cleared,
+            'date_cleared': payout.date_cleared if cleared_effective else None,
+            'actual_date_cleared': payout.date_cleared,
             'file': payout.file,
             'file_number': payout.file.file_number,
             'property_address': payout.file.address,
@@ -2509,18 +3034,11 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
             'method': payout.get_method_display(),
             'reference': ref,
             'numeric_ref': numeric,
-            'clearance_status': (
-                'Returned / NSF reversal' if payout.is_credit_reversal
-                else (
-                    'Reversed' if payout.has_reversal
-                    else (
-                        'Cleared'
-                        if payout.date_cleared
-                        and (as_of is None or payout.date_cleared <= as_of)
-                        else 'Issued / outstanding'
-                    )
-                )
-            ),
+            'clearance_status': clearance_status,
+            'status': clearance_status,
+            'classification': classification,
+            'is_credit_reversal': payout.is_credit_reversal,
+            'is_reversed_as_of': reversed_as_of,
             'amount_cents': abs(payout.amount_cents),
             'migrated': payout.migrated,
             'entry': payout,
@@ -2537,14 +3055,190 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
             if previous_number is not None and number - previous_number > 1:
                 row['gap_before'] = True
             previous_number = number
+    ordinary_total = sum(
+        row['amount_cents'] for row in rows if not row['is_credit_reversal']
+    )
+    credit_reversal_total = sum(
+        row['amount_cents'] for row in rows if row['is_credit_reversal']
+    )
     return {
         'rows': rows,
         'total_cents': sum(row['amount_cents'] for row in rows),
+        'ordinary_total_cents': ordinary_total,
+        'credit_reversal_total_cents': credit_reversal_total,
         'count': len(rows),
         'gap_count': sum(1 for row in rows if row['gap_before']),
         'gap_note': 'Possible gaps in cheque/reference numbering are flagged for review; a gap is not necessarily an error.',
         'date_from': date_from,
         'date_to': date_to,
+        'as_of': status_date,
+    }
+
+
+def _user_label(user):
+    if user is None:
+        return ''
+    return (user.get_full_name() or user.username or '').strip()
+
+
+def adjustments_journal(date_from=None, date_to=None, as_of=None, file=None):
+    """Signed standalone adjustments and reversals breakdown, never ordinary receipts."""
+    status_date = as_of if as_of is not None else date_to
+    rows = []
+    for model, kind, label in (
+        (TrustDeposit, 'deposit', 'Trust deposit adjustment'),
+        (TrustBalancePayment, 'balance', 'Balance payment adjustment'),
+    ):
+        queryset = model.objects.select_related('file', 'created_by').order_by(
+            'date_deposited', 'pk',
+        )
+        if file is not None:
+            queryset = queryset.filter(
+                file_id=file.pk if hasattr(file, 'pk') else file,
+            )
+        for entry in queryset:
+            if entry.is_void or not entry.is_posted or (entry.amount_cents or 0) >= 0:
+                continue
+            if not _date_in_range(entry.date_deposited, date_from, date_to):
+                continue
+            if status_date is not None and entry.date_deposited and entry.date_deposited > status_date:
+                continue
+            if kind == 'deposit':
+                related = TrustPayout.objects.filter(reverses_deposit=entry).first()
+            else:
+                related = TrustPayout.objects.filter(
+                    reverses_balance_payment=entry,
+                ).first()
+            related_text = (
+                f'Reversal payout #{related.pk}'
+                + (f' ({related.reference})' if related.reference else '')
+                if related is not None else ''
+            )
+            rows.append({
+                'date': entry.date_deposited,
+                'effective_date': entry.date_deposited,
+                'file': entry.file,
+                'file_number': entry.file.file_number,
+                'property_address': entry.file.address,
+                'original_reference': entry.reference,
+                'reference': entry.reference,
+                'adjustment_type': label,
+                'kind': kind,
+                'amount_cents': entry.amount_cents,
+                'signed_cents': entry.amount_cents,
+                'debit_cents': abs(entry.amount_cents),
+                'credit_cents': None,
+                'debit_credit': 'Debit',
+                'reason': (entry.notes or '').strip(),
+                'administrator': _user_label(entry.created_by),
+                'created_at': entry.created_at,
+                'related_reversal': related_text,
+                'related_reversal_id': related.pk if related is not None else None,
+                'entry': entry,
+                'is_reversal': False,
+            })
+    rows.sort(key=lambda row: (row['date'], row['file_number'], row['kind']))
+    net = sum(row['signed_cents'] for row in rows)
+    return {
+        'rows': rows,
+        'net_cents': net,
+        'total_cents': net,
+        'debit_total_cents': abs(net),
+        'count': len(rows),
+        'date_from': date_from,
+        'date_to': date_to,
+        'as_of': status_date,
+    }
+
+
+def journal_reconciliation(date_from=None, date_to=None, as_of=None,
+                           receipts=None, disbursements=None, adjustments=None):
+    """Prove opening + every ledger movement classification = closing = trial balance."""
+    status_as_of = as_of if as_of is not None else date_to
+    if receipts is None:
+        receipts = receipts_journal(date_from, date_to, as_of=as_of)
+    if disbursements is None:
+        disbursements = disbursements_journal(date_from, date_to, as_of=as_of)
+    if adjustments is None:
+        adjustments = adjustments_journal(date_from, date_to, as_of=as_of)
+    ledger_dates = [value for value in (status_as_of, date_to) if value is not None]
+    ledger_to = min(ledger_dates) if ledger_dates else None
+    opening_cents = (
+        actual_portal_trust_balance_cents(date_from - timedelta(days=1))
+        if date_from is not None else 0
+    )
+    report = trust_account_report(
+        date_from=date_from, date_to=ledger_to,
+    )
+    ledger_closing_cents = report['closing_total_cents']
+    trial_closing_cents = trust_ledger_trial_balance(
+        as_of=ledger_to if ledger_to is not None else date.max,
+    )['all_total_cents']
+    ordinary_receipts_cents = receipts.get('ordinary_total_cents')
+    if ordinary_receipts_cents is None:
+        ordinary_receipts_cents = receipts['total_cents'] - sum(
+            row['amount_cents'] for row in receipts['rows'] if row.get('is_reversal')
+        )
+    payout_reversal_credit_cents = receipts.get('reversal_credit_cents')
+    if payout_reversal_credit_cents is None:
+        payout_reversal_credit_cents = sum(
+            row['amount_cents'] for row in receipts['rows'] if row.get('is_reversal')
+        )
+    ordinary_disbursements_cents = disbursements.get('ordinary_total_cents')
+    if ordinary_disbursements_cents is None:
+        ordinary_disbursements_cents = disbursements['total_cents'] - sum(
+            row['amount_cents'] for row in disbursements['rows']
+            if row.get('is_credit_reversal')
+        )
+    credit_reversal_debits_cents = disbursements.get('credit_reversal_total_cents')
+    if credit_reversal_debits_cents is None:
+        credit_reversal_debits_cents = sum(
+            row['amount_cents'] for row in disbursements['rows']
+            if row.get('is_credit_reversal')
+        )
+    adjustments_net_cents = adjustments.get('net_cents', adjustments['total_cents'])
+    calculated_closing_cents = (
+        opening_cents
+        + receipts['total_cents']
+        - disbursements['total_cents']
+        + adjustments_net_cents
+    )
+    difference_cents = calculated_closing_cents - ledger_closing_cents
+    trial_difference_cents = trial_closing_cents - ledger_closing_cents
+    ledger_matches_trial = trial_difference_cents == 0
+    reconciled = difference_cents == 0 and ledger_matches_trial
+    discrepancy_for_label = (
+        difference_cents if difference_cents != 0 else trial_difference_cents
+    )
+    status_label = (
+        'Ledger totals matched'
+        if reconciled
+        else f'Ledger discrepancy — {_plain_money(discrepancy_for_label)}'
+    )
+    return {
+        'date_from': date_from,
+        'date_to': date_to,
+        'as_of': status_as_of,
+        'opening_cents': opening_cents,
+        'ordinary_receipts_cents': ordinary_receipts_cents,
+        'payout_reversal_credit_cents': payout_reversal_credit_cents,
+        'receipts_total_cents': receipts['total_cents'],
+        'ordinary_disbursements_cents': ordinary_disbursements_cents,
+        'credit_reversal_debits_cents': credit_reversal_debits_cents,
+        'disbursements_total_cents': disbursements['total_cents'],
+        'adjustments_net_cents': adjustments_net_cents,
+        'additional_reversals_cents': 0,
+        'calculated_closing_cents': calculated_closing_cents,
+        'ledger_closing_cents': ledger_closing_cents,
+        'trial_balance_closing_cents': trial_closing_cents,
+        'difference_cents': difference_cents,
+        'trial_difference_cents': trial_difference_cents,
+        'ledger_matches_trial_balance': ledger_matches_trial,
+        'reconciled': reconciled,
+        'status_label': status_label,
+        'receipts': receipts,
+        'disbursements': disbursements,
+        'adjustments': adjustments,
     }
 
 
@@ -2625,14 +3319,23 @@ def outstanding_items(as_of=None):
 def late_deposits(date_from=None, date_to=None, as_of=None):
     as_of = as_of or timezone.localdate()
     rows = []
+    source_queryset = dict(
+        is_void=False,
+        date_received__isnull=False,
+        date_deposited__isnull=False,
+        amount_cents__gt=0,
+        reverses_payout__isnull=True,
+    )
     sources = list(TrustDeposit.objects.select_related('file').filter(
-        date_received__isnull=False, date_deposited__isnull=False,
+        **source_queryset,
     ).order_by('date_received', 'pk'))
     sources += list(TrustBalancePayment.objects.select_related('file').filter(
-        date_received__isnull=False, date_deposited__isnull=False,
+        **source_queryset,
     ).order_by('date_received', 'pk'))
     for entry in sources:
         if not _date_in_range(entry.date_deposited, date_from, date_to):
+            continue
+        if as_of and entry.date_deposited > as_of:
             continue
         deadline_info = entry_deadline_info(entry)
         deadline = deadline_info['deadline']
@@ -2659,6 +3362,7 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
     pending_overdue = []
     for entry in TrustDeposit.objects.select_related('file').filter(
         date_received__isnull=False, date_deposited__isnull=True,
+        amount_cents__gt=0, reverses_payout__isnull=True,
     ).order_by('date_received', 'pk'):
         if entry_voided_as_of(entry, as_of):
             continue
@@ -2830,6 +3534,7 @@ def file_trust_summary(transaction_file):
         'adjustments': [
             row for row in trust_rows if row.get('type_label') == 'Adjustment'
         ],
+        'adjustment_details': adjustments_journal(file=transaction_file)['rows'],
         'reversals': [
             row for row in trust_rows
             if 'reversal' in (row.get('type_label') or '').lower()
@@ -2857,9 +3562,10 @@ def fiscal_year_bounds(reference_date=None):
     return start, end
 
 
-def year_end_package(fiscal_year_end=None):
+def year_end_package(fiscal_year_end=None, today=None):
+    today = today or timezone.localdate()
     if fiscal_year_end is None:
-        _, fiscal_year_end = fiscal_year_bounds()
+        _, fiscal_year_end = fiscal_year_bounds(today)
     else:
         fiscal_year_end = date(fiscal_year_end.year, 5, 31)
     start = date(fiscal_year_end.year - 1, 6, 1)
@@ -2871,13 +3577,40 @@ def year_end_package(fiscal_year_end=None):
         if month > 12:
             month = 1
             year += 1
+
+    def _period_state(month_end):
+        month_start = date(month_end.year, month_end.month, 1)
+        if month_end < today:
+            return 'previous'
+        if month_start <= today <= month_end:
+            return 'current'
+        return 'future'
+
+    def _period_label(state):
+        return {
+            'previous': 'Completed month',
+            'current': 'In progress',
+            'future': 'Not due yet',
+        }.get(state, '')
+
+    active_locks = list(
+        TrustPeriodLock.objects.filter(
+            month_end__gte=start, month_end__lte=fiscal_year_end,
+            unlocked_at__isnull=True,
+        ).order_by('month_end')
+    )
+    active_lock_by_month = {lock.month_end: lock for lock in active_locks}
     trial_balances = []
     for month_end in month_ends:
         report = trust_ledger_trial_balance(as_of=month_end)
+        state = _period_state(month_end)
         trial_balances.append({
             'month_end': month_end,
             'trial_balance': report,
             'total_cents': report['all_total_cents'],
+            'period_state': state,
+            'period_status': _period_label(state),
+            'is_projected': state == 'future',
         })
     reconciliations = list(
         QuickBooksReconciliation.objects.filter(
@@ -2912,49 +3645,127 @@ def year_end_package(fiscal_year_end=None):
     missing_evidence_months = []
     difference_months = []
     review_required_months = []
+    in_progress_months = []
+    future_months = []
     for month_end in month_ends:
+        period_state = _period_state(month_end)
         recon = recon_by_month.get(month_end)
         actual = actual_portal_trust_balance_cents(month_end)
-        if recon is None:
-            missing_recon_months.append(month_end)
-            reconciliation_months.append({
-                'month_end': month_end,
-                'actual_portal_cents': actual,
-                'quickbooks_cents': None,
-                'difference_cents': None,
-                'has_evidence': False,
-                'status': 'Missing reconciliation',
-                'recon': None,
-            })
-            continue
-        status = recon.status_for(actual)
-        difference = recon.difference_for_portal(actual)
-        has_evidence = bool(recon.uploaded_file)
-        if not has_evidence:
-            missing_evidence_months.append(month_end)
-        if difference not in (0, None):
-            difference_months.append(month_end)
-        if status == 'Review Required':
-            review_required_months.append(month_end)
+        has_evidence = bool(recon.uploaded_file) if recon is not None else False
+        difference = (
+            recon.difference_for_portal(actual) if recon is not None else None
+        )
+        active_lock = active_lock_by_month.get(month_end)
+        raw_status = recon.status_for(actual) if recon is not None else ''
+        if period_state == 'future':
+            future_months.append(month_end)
+            status_code = 'not_due_yet'
+            status_label = 'Not due yet'
+            actual_display = None
+        elif period_state == 'current':
+            in_progress_months.append(month_end)
+            status_code = 'in_progress'
+            status_label = 'In progress'
+            actual_display = actual
+        else:
+            if active_lock is not None:
+                status_code = 'locked'
+                status_label = 'Locked'
+            elif recon is None:
+                status_code = 'reconciliation_required'
+                status_label = 'Reconciliation required'
+                missing_recon_months.append(month_end)
+            elif raw_status == 'Reconciled':
+                status_code = 'reconciled'
+                status_label = 'Reconciled'
+            elif raw_status == 'Discrepancy':
+                status_code = 'difference_detected'
+                status_label = 'Difference detected'
+            elif raw_status == 'Supporting Document Required':
+                status_code = 'supporting_evidence_required'
+                status_label = 'Supporting evidence required'
+            elif raw_status == 'Review Required':
+                status_code = 'review_required'
+                status_label = 'Review required'
+            elif raw_status == 'Incomplete':
+                status_code = 'reconciliation_required'
+                status_label = 'Reconciliation required'
+            else:
+                status_code = 'reconciliation_required'
+                status_label = 'Reconciliation required'
+            actual_display = actual
+            if recon is not None:
+                if not has_evidence:
+                    missing_evidence_months.append(month_end)
+                if difference not in (0, None):
+                    difference_months.append(month_end)
+                if status_code == 'review_required':
+                    review_required_months.append(month_end)
         reconciliation_months.append({
             'month_end': month_end,
-            'actual_portal_cents': actual,
-            'quickbooks_cents': recon.trust_account_balance_cents,
+            'period_state': period_state,
+            'period_status': _period_label(period_state),
+            'actual_portal_cents': actual_display,
+            'projected_portal_cents': actual if period_state == 'future' else None,
+            'quickbooks_cents': (
+                recon.trust_account_balance_cents if recon is not None else None
+            ),
             'difference_cents': difference,
             'has_evidence': has_evidence,
-            'status': status,
+            'status': status_label,
+            'status_code': status_code,
+            'raw_status': raw_status,
             'recon': recon,
+            'locked': active_lock is not None,
         })
+    previous_months = [
+        item for item in reconciliation_months
+        if item['period_state'] == 'previous'
+    ]
+    previous_codes = [item['status_code'] for item in previous_months]
+    if not previous_months:
+        if in_progress_months:
+            quickbooks_status_code = 'in_progress'
+            quickbooks_status_label = 'In progress'
+        else:
+            quickbooks_status_code = 'not_due_yet'
+            quickbooks_status_label = 'Not due yet'
+        quickbooks_pending = False
+    elif 'reconciliation_required' in previous_codes:
+        quickbooks_status_code = 'reconciliation_required'
+        quickbooks_status_label = 'Reconciliation required'
+        quickbooks_pending = True
+    elif 'difference_detected' in previous_codes:
+        quickbooks_status_code = 'difference_detected'
+        quickbooks_status_label = 'Difference detected'
+        quickbooks_pending = True
+    elif 'review_required' in previous_codes:
+        quickbooks_status_code = 'review_required'
+        quickbooks_status_label = 'Review required'
+        quickbooks_pending = True
+    elif 'supporting_evidence_required' in previous_codes:
+        quickbooks_status_code = 'supporting_evidence_required'
+        quickbooks_status_label = 'Supporting evidence required'
+        quickbooks_pending = True
+    elif all(code == 'locked' for code in previous_codes):
+        quickbooks_status_code = 'locked'
+        quickbooks_status_label = 'Locked'
+        quickbooks_pending = False
+    else:
+        quickbooks_status_code = 'reconciled'
+        quickbooks_status_label = 'Reconciled'
+        quickbooks_pending = False
+    fiscal_year_in_progress = fiscal_year_end >= today
     messages = []
     if missing_recon_months:
         messages.append(
-            'Missing reconciliation for: ' + ', '.join(
+            'Reconciliation required for: ' + ', '.join(
                 f'{value:%B %Y}' for value in missing_recon_months
             ) + '.'
         )
     if missing_evidence_months:
         messages.append(
-            'Missing supporting reconciliation evidence for: ' + ', '.join(
+            'Supporting reconciliation evidence required for: ' + ', '.join(
                 f'{value:%B %Y}' for value in missing_evidence_months
             ) + '.'
         )
@@ -2970,23 +3781,72 @@ def year_end_package(fiscal_year_end=None):
                 f'{value:%B %Y}' for value in review_required_months
             ) + '.'
         )
-    if not reconciliation_months or any(
-        item['status'] != 'Reconciled' for item in reconciliation_months
-    ):
+    if fiscal_year_in_progress:
+        status_code = 'in_progress'
+        status_label = 'In progress'
+        complete = False
         messages.append(
-            'This year-end package is not fully reconciled. Do not present it as complete until all reconciliation items are resolved.'
+            'Fiscal year in progress. Year-end package incomplete until the '
+            'fiscal year ends and all required reconciliation conditions are '
+            'satisfied.'
+        )
+    elif review_required_months:
+        status_code = 'review_required'
+        status_label = 'Review required'
+        complete = False
+    elif missing_recon_months or missing_evidence_months or difference_months \
+            or any(code not in {'reconciled', 'locked'} for code in previous_codes):
+        status_code = 'incomplete'
+        status_label = 'Incomplete'
+        complete = False
+    else:
+        status_code = 'complete'
+        status_label = 'Complete'
+        complete = True
+    if not complete and not fiscal_year_in_progress:
+        messages.append(
+            'This year-end package is incomplete. Do not present it as complete '
+            'until all reconciliation items are resolved.'
         )
     reconciliation_completeness = {
-        'complete': not messages,
+        'complete': complete,
+        'status_code': status_code,
+        'status_label': status_label,
+        'fiscal_year_in_progress': fiscal_year_in_progress,
         'months': reconciliation_months,
         'missing_reconciliation_months': missing_recon_months,
         'missing_evidence_months': missing_evidence_months,
         'difference_months': difference_months,
         'review_required_months': review_required_months,
+        'in_progress_months': in_progress_months,
+        'future_months': future_months,
+        'not_due_months': future_months,
+        'quickbooks_status_code': quickbooks_status_code,
+        'quickbooks_status_label': quickbooks_status_label,
+        'quickbooks_reconciliation_pending': quickbooks_pending,
         'messages': messages,
+        'today': today,
     }
-    receipts = receipts_journal(start, fiscal_year_end)
+    receipts = receipts_journal(start, fiscal_year_end, as_of=fiscal_year_end)
     disbursements = disbursements_journal(start, fiscal_year_end, as_of=fiscal_year_end)
+    adjustments = adjustments_journal(start, fiscal_year_end, as_of=fiscal_year_end)
+    journal_recon = journal_reconciliation(
+        start, fiscal_year_end, as_of=fiscal_year_end,
+        receipts=receipts, disbursements=disbursements, adjustments=adjustments,
+    )
+    if not journal_recon['reconciled']:
+        if reconciliation_completeness['status_code'] == 'complete':
+            reconciliation_completeness['status_code'] = 'incomplete'
+            reconciliation_completeness['status_label'] = 'Incomplete'
+        reconciliation_completeness['complete'] = False
+        discrepancy_message = (
+            f'Internal ledger discrepancy — '
+            f'{_plain_money(journal_recon["difference_cents"])}. '
+            'Do not present this year-end package as complete until the journals '
+            'and ledger reconcile.'
+        )
+        if discrepancy_message not in reconciliation_completeness['messages']:
+            reconciliation_completeness['messages'].append(discrepancy_message)
     opening_total_cents = sum(item['opening_cents'] for item in file_ledgers)
     closing_total_cents = sum(item['closing_cents'] for item in file_ledgers)
     ledger_credit_total_cents = sum(
@@ -2997,6 +3857,14 @@ def year_end_package(fiscal_year_end=None):
         row.get('debit_cents') or 0
         for ledger in file_ledgers for row in ledger['rows']
     )
+    ledger_adjustment_debit_total_cents = sum(
+        row.get('debit_cents') or 0
+        for ledger in file_ledgers for row in ledger['rows']
+        if getattr(row.get('entry'), 'is_adjustment', False)
+    )
+    ledger_payout_debit_total_cents = (
+        ledger_debit_total_cents - ledger_adjustment_debit_total_cents
+    )
     trial_closing_total_cents = trial_balances[-1]['total_cents'] if trial_balances else 0
     trial_opening_total_cents = trust_ledger_trial_balance(
         as_of=start - timedelta(days=1),
@@ -3005,7 +3873,11 @@ def year_end_package(fiscal_year_end=None):
         'closing_total_matches_trial_balance': closing_total_cents == trial_closing_total_cents,
         'opening_total_matches_previous_close': opening_total_cents == trial_opening_total_cents,
         'receipts_match_ledger_credits': receipts['total_cents'] == ledger_credit_total_cents,
-        'disbursements_match_ledger_debits': disbursements['total_cents'] == ledger_debit_total_cents,
+        'disbursements_match_ledger_debits': disbursements['total_cents'] == ledger_payout_debit_total_cents,
+        'adjustments_match_ledger_debits': abs(adjustments['net_cents']) == ledger_adjustment_debit_total_cents,
+        'journal_reconciliation_matched': journal_recon['reconciled'],
+        'ledger_discrepancy_cents': journal_recon['difference_cents'],
+        'ledger_status_label': journal_recon['status_label'],
         'trial_closing_total_cents': trial_closing_total_cents,
         'file_ledger_closing_total_cents': closing_total_cents,
         'trial_opening_total_cents': trial_opening_total_cents,
@@ -3014,10 +3886,14 @@ def year_end_package(fiscal_year_end=None):
     return {
         'fiscal_year_start': start,
         'fiscal_year_end': fiscal_year_end,
+        'fiscal_year_in_progress': fiscal_year_in_progress,
+        'today': today,
         'month_ends': month_ends,
         'trial_balances': trial_balances,
         'receipts': receipts,
         'disbursements': disbursements,
+        'adjustments': adjustments,
+        'journal_reconciliation': journal_recon,
         'outstanding': outstanding_items(as_of=fiscal_year_end),
         'file_ledgers': file_ledgers,
         'reconciliations': reconciliations,

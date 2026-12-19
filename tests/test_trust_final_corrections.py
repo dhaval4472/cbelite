@@ -140,9 +140,11 @@ class LedgerRevisionInvalidationTests(SixFixesTestBase):
             file, '50', received=self.base, deposited=self.base,
             cleared=self.base, payer='Depositor', reference='OFFSET-50',
         )
+        offset_deposit = file.trust_deposits.get(reference='OFFSET-50')
         response = self.post_payout(
             file, payment_type='deposit_refund', amount='50',
             paid_to='Depositor', date_paid=self.base, reference='REFUND-50',
+            refund_of_deposit=offset_deposit.pk,
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(actual_portal_trust_balance_cents(month_end), to_cents('225'))
@@ -309,9 +311,11 @@ class MigrationInvalidationTests(SixFixesTestBase):
             file, '50', received=self.base, deposited=self.base,
             cleared=self.base, payer='Depositor', reference='M-OFFSET',
         )
+        offset_deposit = file.trust_deposits.get(reference='M-OFFSET')
         self.post_payout(
             file, payment_type='deposit_refund', amount='50',
             paid_to='Depositor', date_paid=self.base, reference='M-REFUND',
+            refund_of_deposit=offset_deposit.pk,
         )
         review.refresh_from_db()
         self.assertEqual(review.current_portal_balance_cents(), to_cents('225'))

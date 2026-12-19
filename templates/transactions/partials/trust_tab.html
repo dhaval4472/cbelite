@@ -92,6 +92,12 @@
           <dt class="text-[11px] text-ink-3">Available cleared funds</dt>
           <dd class="text-xs font-semibold num">{{ trust_cleared_available_cents|money_signed }}</dd>
         </div>
+        {% if trust_awaiting_clearance_cents %}
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-[11px] text-ink-3">Awaiting bank clearance</dt>
+            <dd class="text-xs font-semibold num">{{ trust_awaiting_clearance_cents|money_signed }}</dd>
+          </div>
+        {% endif %}
         <div class="flex items-baseline justify-between gap-3">
           <dt class="text-[11px] text-ink-3">Paid out (issued)</dt>
           <dd class="text-xs font-semibold num">{{ trust_paid_out_cents|money }}</dd>
@@ -114,6 +120,18 @@
       </p>
       {% if trust_current_cents < 0 %}
         <p class="text-[11px] font-semibold text-rose-700 mt-2">An overdrawn balance is preserved and shown for review; it has not been corrected automatically.</p>
+      {% endif %}
+      {% if trust_cleared_available_cents < trust_current_cents %}
+        <p class="text-[11px] font-semibold text-amber-800 mt-2" role="status">
+          {% if trust_cleared_available_cents < 0 %}
+            Available cleared funds are {{ trust_cleared_available_cents|money_signed }} (a financial shortfall). {{ trust_awaiting_clearance_cents|money }} is awaiting bank clearance and cannot support payments.
+          {% else %}
+            Only {{ trust_cleared_available_cents|money_signed }} is currently available for payment. {{ trust_awaiting_clearance_cents|money }} is awaiting bank clearance.
+          {% endif %}
+        </p>
+      {% endif %}
+      {% if trust_current_cents != trust_cleared_available_cents and trust_cleared_available_cents >= 0 %}
+        <p class="text-[11px] text-ink-3 mt-1">Available cleared funds exclude deposits that have not yet cleared and already reflect posted negative adjustments and issued withdrawals.</p>
       {% endif %}
     </div>
     <div class="card p-5">
@@ -149,7 +167,7 @@
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Expected builder commission</dt><dd class="num font-semibold">{{ commission_payout.expected_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Builder payment received</dt><dd class="num font-semibold">{{ commission_payout.received_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Pending clearance</dt><dd class="num font-semibold">{{ commission_payout.pending_clearance_cents|money }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-ink-3">Available cleared funds</dt><dd class="num font-semibold">{{ commission_payout.cleared_available_cents|money }}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-ink-3">Available cleared funds</dt><dd class="num font-semibold">{{ commission_payout.cleared_available_cents|money_signed }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Outstanding builder balance</dt><dd class="num font-semibold">{{ commission_payout.shortfall_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Excess return required</dt><dd class="num font-semibold">{{ commission_payout.excess_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Brokerage transfer status</dt><dd class="num font-semibold">{{ commission_payout.brokerage_transfer_status }}</dd></div>
@@ -452,7 +470,7 @@
       </div>
     {% elif not commission_payout.applies %}
       <div class="card-body">
-        <p class="text-sm text-ink-3">The commission payout workflow applies to Seller, Dual and Buyer New Home files. This file is a {{ file.get_representation_display|lower }} / {{ file.get_deal_type_display|lower }} file.</p>
+        <p class="text-sm text-ink-3">The commission payout workflow applies to Seller and Dual files, including applicable Buyer New Home files. This file is a {{ file.get_representation_display|lower }} / {{ file.get_deal_type_display|lower }} file.</p>
       </div>
     {% elif not commission_payout.complete %}
       <div class="card-body">
@@ -478,6 +496,12 @@
             <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
             <span class="text-xs">Excess {{ commission_payout.excess_cents|money }}. The ordinary payout is locked until the difference is resolved. If a payment to the {% if commission_payout.is_new_home %}builder's lawyer{% else %}seller's lawyer{% endif %} is appropriate, record it below when it is actually made. This suggestion is not a legal determination.</span>
           </div>
+          {% if commission_payout.is_new_home and not builder_lawyer_configured %}
+            <div class="notice notice-warn mt-4" role="alert">
+              <span class="material-symbols-outlined text-[18px] mt-0.5">person_add</span>
+              <span class="text-xs">Please add the builder's lawyer under the Contacts tab before recording an excess return. <a href="?tab=contacts" class="font-semibold underline">Open Contacts</a></span>
+            </div>
+          {% endif %}
           {% if commission_payout_form %}
             <form method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4 mt-4 border-t border-line pt-4">
               {% csrf_token %}
@@ -522,7 +546,7 @@
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Outside brokerage paid</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.outside_paid_cents|money }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Outside brokerage remaining</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.outside_remaining_cents|money }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Transferred to brokerage account</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.transfer_paid_cents|money }}</p></div>
-            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Current Trust available</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.available_cents|money }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Current Trust available</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.available_cents|money_signed }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">{% if commission_payout.is_new_home %}Builder's lawyer excess payments{% else %}Seller's lawyer payments{% endif %}</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.lawyer_paid_cents|money }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent payout recorded</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.agent_paid_cents|money }}</p></div>
             <div class="sm:col-span-2"><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Payout status</p><p class="text-sm font-semibold mt-0.5">
@@ -668,20 +692,20 @@
             </div>
             <div class="md:col-span-2 grid sm:grid-cols-2 gap-3">
               <div>
-                <label class="field-label" for="refund-source-deposit">Original cleared deposit (for refunds)</label>
+                <label class="field-label" for="refund-source-deposit">Original cleared deposit (required if more than one matches)</label>
                 <select name="refund_of_deposit" id="refund-source-deposit" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-                  <option value="">Auto-select eligible cleared deposit</option>
+                  <option value="">Choose original deposit receipt (auto only when one matches)</option>
                   {% for source in refund_sources %}{% if source.kind == 'deposit' %}
-                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · remaining {{ source.remaining_cents|money }}{% if source.reversed %} · RETURNED/NSF{% endif %}</option>
+                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }} · {% if source.reversed %}Returned / NSF{% elif not source.cleared %}Not cleared{% elif source.overallocated_on %}Review required — over-allocated{% elif source.eligible %}Eligible{% else %}Fully refunded{% endif %}</option>
                   {% endif %}{% endfor %}
                 </select>
               </div>
               <div>
                 <label class="field-label" for="refund-source-balance">Original cleared balance payment (optional)</label>
                 <select name="refund_of_balance_payment" id="refund-source-balance" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
-                  <option value="">Auto-select eligible cleared balance payment</option>
+                  <option value="">Choose balance payment receipt (auto only when one matches)</option>
                   {% for source in refund_sources %}{% if source.kind == 'balance' %}
-                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · remaining {{ source.remaining_cents|money }}{% if source.reversed %} · RETURNED/NSF{% endif %}</option>
+                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }} · {% if source.reversed %}Returned / NSF{% elif not source.cleared %}Not cleared{% elif source.overallocated_on %}Review required — over-allocated{% elif source.eligible %}Eligible{% else %}Fully refunded{% endif %}</option>
                   {% endif %}{% endfor %}
                 </select>
               </div>
@@ -695,7 +719,12 @@
             <div>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
-            <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds for payment: <span class="num font-semibold">{{ trust_cleared_available_cents|money }}</span>. Maximum permitted is the lower of available cleared funds and the authorized purpose amount.</p>
+            <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds for payment: <span class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</span>{% if trust_awaiting_clearance_cents %} · {{ trust_awaiting_clearance_cents|money }} awaiting bank clearance{% endif %}. Maximum permitted is the lower of available cleared funds and the authorized purpose amount.</p>
+            {% if trust_awaiting_clearance_cents %}
+              <p class="md:col-span-2 text-[11px] font-semibold text-amber-800" role="status">
+                {% if trust_cleared_available_cents < 0 %}Available cleared funds are {{ trust_cleared_available_cents|money_signed }} (financial shortfall). {% else %}Only {{ trust_cleared_available_cents|money_signed }} is currently available for payment. {% endif %}{{ trust_awaiting_clearance_cents|money }} is awaiting bank clearance.
+              </p>
+            {% endif %}
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.notes %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.scan %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.migrated %}</div>
@@ -939,6 +968,24 @@
           <form id="return-trust-form" method="post" action="{% url 'trust_payout_save' pk=file.pk %}" enctype="multipart/form-data" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
             {% csrf_token %}
             <input type="hidden" name="payment_type" value="trust_return">
+            <div>
+              <label class="field-label" for="return-source-deposit">Original cleared deposit (required if more than one matches)</label>
+              <select name="refund_of_deposit" id="return-source-deposit" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+                <option value="">Choose original deposit receipt (auto only when one matches)</option>
+                {% for source in refund_sources %}{% if source.kind == 'deposit' %}
+                  <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }}</option>
+                {% endif %}{% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="return-source-balance">Original cleared balance payment (optional)</label>
+              <select name="refund_of_balance_payment" id="return-source-balance" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+                <option value="">Choose balance payment receipt (auto only when one matches)</option>
+                {% for source in refund_sources %}{% if source.kind == 'balance' %}
+                  <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }}</option>
+                {% endif %}{% endfor %}
+              </select>
+            </div>
             <div>{% include 'components/form_field.html' with field=return_trust_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=return_trust_form.paid_to %}</div>
             <div>{% include 'components/form_field.html' with field=return_trust_form.method %}</div>
@@ -1042,6 +1089,9 @@
                 <td class="text-ink-2">
                   {{ row.description|default:'—' }}
                   {% if row.reference %}<span class="block text-[11px] text-ink-3">{{ row.reference }}</span>{% endif %}
+                  {% if row.entry.is_adjustment %}
+                    <span class="block text-[11px] text-ink-3">Recorded{% if row.recorded_by %} by {{ row.recorded_by }}{% endif %}{% if row.created_at %} · {{ row.created_at|date:'M j, Y g:i a' }}{% endif %}</span>
+                  {% endif %}
                 </td>
                 <td class="cell-amount num font-semibold {% if row.signed_cents < 0 %}text-rose-700{% endif %}">{{ row.signed_cents|money_signed }}</td>
                 <td>

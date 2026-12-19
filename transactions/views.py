@@ -51,7 +51,8 @@ from integrations.calendar_actions import (
     CalendarActionError, build_ics, google_write_available, prepare_calendar_actions,
 )
 from transactions.trust_workflow import (
-    allocate_receipt_number, authorized_listing_brokerage_name,
+    allocate_receipt_number, authorized_builder_lawyer_name,
+    authorized_listing_brokerage_name, builder_lawyer_authorized_names,
     buyer_deposit_transfer_figures, cleared_available_cents, close_trust_file,
     deposit_deadline, file_trust_summary, holiday_configuration_warnings,
     reconciliation_configuration_warnings,
@@ -1742,6 +1743,10 @@ def trust_deposit_save(request, pk):
                     request.user, 'Trust entry saved', 'TrustDeposit', record.pk,
                     f'{file.file_number}: {record.amount_cents or 0} cents, '
                     f'{"counted" if record.is_posted else "not counted yet"}'
+                    + (
+                        f'; adjustment reason: {(record.notes or "").strip()}'
+                        if (record.amount_cents or 0) < 0 else ''
+                    )
                     + (' [migrated/historical]' if record.migrated else ''),
                 )
         except ValueError as exc:
@@ -1847,6 +1852,10 @@ def trust_balance_save(request, pk):
                     request.user, 'Balance entry saved', 'TrustBalancePayment', record.pk,
                     f'{file.file_number}: {record.amount_cents or 0} cents, '
                     f'{"counted" if record.is_posted else "not counted yet"}'
+                    + (
+                        f'; adjustment reason: {(record.notes or "").strip()}'
+                        if (record.amount_cents or 0) < 0 else ''
+                    )
                     + (' [migrated/historical]' if record.migrated else ''),
                 )
         except ValueError as exc:
@@ -2619,6 +2628,17 @@ def file_financial_summary(request, pk):
             ),
             row['date'].isoformat() if row.get('date') else '',
         ])
+    for adjustment in summary.get('adjustment_details') or []:
+        rows.append([
+            'Adjustment / correction',
+            f"{adjustment.get('adjustment_type', '')} · "
+            f"reference {adjustment.get('original_reference') or '—'} · "
+            f"reason {adjustment.get('reason') or '—'} · "
+            f"administrator {adjustment.get('administrator') or '—'} · "
+            f"{adjustment.get('related_reversal') or 'No related reversal'}",
+            _money_summary(adjustment.get('signed_cents')),
+            adjustment['date'].isoformat() if adjustment.get('date') else '',
+        ])
     collection = summary.get('commission_collection') or {}
     rows.extend([
         [
@@ -3055,6 +3075,10 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                     'detail': 'Builder-held funds are excluded from brokerage trust. Record only money received by the brokerage.'}
         return {'tone': 'info', 'title': 'Awaiting initial deposit',
                 'detail': 'Record the trust deposit when money is received and deposited.'}
+    if cleared_cents < 0:
+        return {'tone': 'danger', 'title': 'Available cleared funds shortfall',
+                'detail': f'Available cleared funds are {_plain_money(cleared_cents)}. '
+                          'Resolve the cleared-funds shortfall before any ordinary payment.'}
     if cleared_cents < current_cents:
         if workflow_kind in NEW_HOME_WORKFLOWS:
             return {'tone': 'warn', 'title': 'Awaiting builder payment clearance',
@@ -3343,10 +3367,8 @@ def _detail_context(request, file, read_only):
             lawyer_initial = {
                 'amount': from_cents(payout_summary['lawyer_suggested_cents']),
             }
-            if payout_summary.get('is_new_home') and trust_profile is not None:
-                builder_lawyer = (
-                    trust_profile.seller_lawyer or trust_profile.buyer_lawyer or ''
-                ).strip()
+            if payout_summary.get('is_new_home'):
+                builder_lawyer = authorized_builder_lawyer_name(file)
                 if builder_lawyer:
                     lawyer_initial['paid_to'] = builder_lawyer
             commission_payout_form = CommissionPayoutPaymentForm(
@@ -3402,6 +3424,12 @@ def _detail_context(request, file, read_only):
     can_manage_tasks = has_permission(request.user, 'task.manage')
     can_upload_documents = has_permission(request.user, 'document.upload')
     can_manage_people = has_permission(request.user, 'people.manage')
+    builder_lawyer_configured = False
+    builder_lawyer_display = ''
+    if not read_only:
+        builder_lawyer_configured = bool(builder_lawyer_authorized_names(file))
+        if builder_lawyer_configured:
+            builder_lawyer_display = authorized_builder_lawyer_name(file)
 
     # Never expose trust data through an agent file view context.
     if read_only:
@@ -3541,6 +3569,10 @@ def _detail_context(request, file, read_only):
         'trust_profile': trust_profile,
         'trust_profile_form': None if read_only else TrustFileProfileForm(instance=trust_profile),
         'trust_cleared_available_cents': trust_cleared_available_cents,
+        'trust_awaiting_clearance_cents': (
+            0 if read_only
+            else max(0, trust_current_cents - trust_cleared_available_cents)
+        ),
         'trust_paid_out_cents': trust_paid_out_cents,
         'trust_deposits_received_cents': trust_deposits_received_cents,
         'trust_breakdown': trust_breakdown if read_only else trust_opening_breakdown(file),
@@ -3614,6 +3646,10 @@ def _detail_context(request, file, read_only):
         'commission_payout_form': commission_payout_form,
         'commission_payout_side': commission_payout_side,
         'commission_payout_payee': commission_payout_payee,
+        'builder_lawyer_configured': (
+            False if read_only else builder_lawyer_configured
+        ),
+        'builder_lawyer_display': '' if read_only else builder_lawyer_display,
         'agent_payout_form': agent_payout_form,
         'workspace_tasks': workspace_tasks,
         'workspace_progress': workspace_task_progress(file),

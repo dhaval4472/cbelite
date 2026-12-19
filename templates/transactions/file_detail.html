@@ -568,6 +568,12 @@
       <a href="{% url 'file_contact_add' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">person_add</span>Add Contact</a>
     {% endif %}
   </div>
+  {% if file.deal_type == 'new_home' %}
+    <div class="notice notice-warn mb-4" role="note">
+      <span class="material-symbols-outlined text-[18px] mt-0.5">gavel</span>
+      <p class="text-xs">For New Home files, attach the builder's authorized lawyer using Contact Type <span class="font-semibold">Builder's Lawyer</span>. A seller's lawyer or buyer's lawyer is not automatically authorized to receive the builder's excess return.</p>
+    </div>
+  {% endif %}
   {% if file_contacts %}
     <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
       {% for link in file_contacts %}{% include 'components/contact_card.html' with link=link %}{% endfor %}

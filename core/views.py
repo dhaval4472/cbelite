@@ -30,12 +30,13 @@ from transactions.services import (
 )
 from transactions.volume_pdf import build_volume_report_pdf
 from transactions.trust_workflow import (
-    actual_portal_trust_balance_cents, correct_deadline,
+    actual_portal_trust_balance_cents, adjustments_journal, correct_deadline,
     disbursements_journal, entry_deadline_info, fiscal_year_bounds,
-    holiday_configuration_warnings, late_deposits, LEDGER_FINGERPRINT_VERSION,
-    ledger_fingerprint, lock_period, outstanding_items, receipts_journal,
-    reconciliation_configuration_warnings, record_migration_review,
-    save_reconciliation_record, stale_balances, unlock_period, year_end_package,
+    holiday_configuration_warnings, journal_reconciliation, late_deposits,
+    LEDGER_FINGERPRINT_VERSION, ledger_fingerprint, lock_period,
+    outstanding_items, receipts_journal, reconciliation_configuration_warnings,
+    record_migration_review, save_reconciliation_record, stale_balances,
+    unlock_period, year_end_package,
 )
 from transactions.models import (
     BusinessHoliday, BusinessHolidayCalendarReview, QuickBooksReconciliation,
@@ -174,8 +175,9 @@ def _report_export_format(request):
     if requested in {'pdf', 'csv'}:
         return requested
     if raw_export in {
-        'receipts', 'disbursements', 'outstanding', 'late_deposits',
-        'stale_balances', 'trial_balance', 'year_end', 'year_end_zip',
+        'receipts', 'disbursements', 'adjustments', 'adjustments_journal',
+        'outstanding', 'late_deposits', 'stale_balances', 'trial_balance',
+        'year_end', 'year_end_zip',
     }:
         return 'csv'
     return ''
@@ -498,6 +500,11 @@ def _build_month_end_statuses(today, recon_rows):
         .order_by('-month_end', '-pk')[:60]
     )
     months.update(lock.month_end for lock in locks)
+    current_month_end = date(
+        today.year, today.month,
+        __import__('calendar').monthrange(today.year, today.month)[1],
+    )
+    months.add(current_month_end)
     # Include the previous 12 month-ends so missing reconciliation is visible.
     cursor = today.replace(day=1) - timedelta(days=1)
     for _ in range(12):
@@ -508,20 +515,31 @@ def _build_month_end_statuses(today, recon_rows):
         lock_by_month.setdefault(lock.month_end, []).append(lock)
     rows = []
     for month_end in sorted(months, reverse=True)[:24]:
+        month_start = date(month_end.year, month_end.month, 1)
+        if month_end < today:
+            period_state = 'previous'
+        elif month_start <= today <= month_end:
+            period_state = 'current'
+        else:
+            period_state = 'future'
         actual = actual_portal_trust_balance_cents(month_end)
         recon_row = recon_by_month.get(month_end)
         month_locks = lock_by_month.get(month_end, [])
         active_lock = next((lock for lock in month_locks if lock.is_locked), None)
         latest_lock = month_locks[0] if month_locks else None
         status_label = 'Reconciliation Required'
-        if active_lock is not None:
+        if period_state == 'current':
+            status_label = 'In progress'
+        elif period_state == 'future':
+            status_label = 'Not due yet'
+        elif active_lock is not None:
             status_label = 'Locked'
         elif recon_row is None:
             status_label = 'Reconciliation Required'
         else:
             code = recon_row['status_code']
             if code == 'Reconciled':
-                status_label = 'Ready to Lock' if month_end < today else 'Month Not Ended'
+                status_label = 'Ready to Lock' if month_end < today else 'In progress'
             elif code == 'Discrepancy':
                 status_label = 'Discrepancy'
             elif code == 'Supporting Document Required':
@@ -538,6 +556,12 @@ def _build_month_end_statuses(today, recon_rows):
                 status_label = 'Reconciliation Required'
         rows.append({
             'month_end': month_end,
+            'period_state': period_state,
+            'period_status': {
+                'previous': 'Previous completed month',
+                'current': 'In progress',
+                'future': 'Not due yet',
+            }[period_state],
             'actual_portal_cents': actual,
             'quickbooks_cents': (
                 recon_row['quickbooks_cents'] if recon_row else None
@@ -569,7 +593,7 @@ def _build_month_end_statuses(today, recon_rows):
                 latest_lock.unlock_reason
                 if latest_lock is not None and not latest_lock.is_locked else ''
             ),
-            'month_ended': month_end < today,
+            'month_ended': period_state == 'previous',
         })
     return rows
 
@@ -694,6 +718,13 @@ def _compliance_report_context(request):
     default_recon_month_end = today.replace(day=1) - timedelta(days=1)
     portal_preview = actual_portal_trust_balance_cents(default_recon_month_end)
     migration_preview = actual_portal_trust_balance_cents(today)
+    receipts = receipts_journal(date_from, date_to)
+    disbursements = disbursements_journal(date_from, date_to, as_of=date_to)
+    adjustments = adjustments_journal(date_from, date_to, as_of=date_to)
+    journal_recon = journal_reconciliation(
+        date_from, date_to, as_of=date_to,
+        receipts=receipts, disbursements=disbursements, adjustments=adjustments,
+    )
     return {
         'date_from': date_from,
         'date_to': date_to,
@@ -704,12 +735,14 @@ def _compliance_report_context(request):
         'stale_days': stale_days,
         'fiscal_start': selected_fy_start,
         'fiscal_end': selected_fy_end,
-        'receipts': receipts_journal(date_from, date_to),
-        'disbursements': disbursements_journal(date_from, date_to, as_of=date_to),
+        'receipts': receipts,
+        'disbursements': disbursements,
+        'adjustments': adjustments,
+        'journal_reconciliation': journal_recon,
         'outstanding': outstanding_items(as_of=as_of_date),
         'late_deposits': late_deposits(date_from, date_to, as_of=as_of_date),
         'stale_balances': stale_balances(days=stale_days, as_of=as_of_date),
-        'year_end': year_end_package(year_end_date),
+        'year_end': year_end_package(year_end_date, today=today),
         'period_locks': TrustPeriodLock.objects.select_related('locked_by', 'unlocked_by')[:24],
         'month_end_statuses': month_end_statuses,
         'holidays': holidays[:120],
@@ -738,7 +771,8 @@ def _compliance_report_context(request):
 def _receipts_export_table(context):
     headers = [
         'Date deposited', 'Receipt number', 'File number', 'Property address',
-        'Payer', 'Method', 'Reference', 'Amount', 'Reversal information',
+        'Payer', 'Method', 'Reference', 'Amount', 'Status',
+        'Reversal information', 'Classification',
     ]
     rows = []
     for row in context['receipts']['rows']:
@@ -754,7 +788,9 @@ def _receipts_export_table(context):
             row.get('method', ''),
             row.get('reference', ''),
             _money_export(row.get('amount_cents')),
+            row.get('status', ''),
             reversal,
+            row.get('classification', ''),
         ])
     return headers, rows
 
@@ -763,7 +799,7 @@ def _disbursements_export_table(context):
     headers = [
         'Date issued', 'Cheque / reference number', 'File number',
         'Property address', 'Payee', 'Purpose', 'Method', 'Amount',
-        'Clearance status', 'Gap note',
+        'Clearance status', 'Classification', 'Gap note',
     ]
     rows = []
     for row in context['disbursements']['rows']:
@@ -777,6 +813,7 @@ def _disbursements_export_table(context):
             row.get('method', ''),
             _money_export(row.get('amount_cents')),
             row.get('clearance_status', ''),
+            row.get('classification', ''),
             'Possible gap - verify' if row.get('gap_before') else '',
         ])
     return headers, rows
@@ -851,6 +888,32 @@ def _stale_export_table(context):
     return headers, rows
 
 
+def _adjustments_export_table(context):
+    headers = [
+        'Effective date', 'File number', 'Property address',
+        'Original entry reference', 'Adjustment type', 'Amount', 'Debit / credit',
+        'Reason', 'Administrator', 'Created timestamp',
+        'Related reversal or original entry', 'Classification',
+    ]
+    rows = []
+    for row in context['adjustments']['rows']:
+        rows.append([
+            row['date'].isoformat() if row.get('date') else '',
+            row['file_number'],
+            row.get('property_address', ''),
+            row.get('original_reference', ''),
+            row.get('adjustment_type', ''),
+            _money_export(row.get('signed_cents')),
+            row.get('debit_credit', ''),
+            row.get('reason', ''),
+            row.get('administrator', ''),
+            row['created_at'].isoformat() if row.get('created_at') else '',
+            row.get('related_reversal', ''),
+            'Negative adjustment',
+        ])
+    return headers, rows
+
+
 def _compliance_export_response(request, context):
     raw_export = (request.GET.get('export') or '').strip().lower()
     export_name = _report_export_name(request)
@@ -863,6 +926,8 @@ def _compliance_export_response(request, context):
     tables = {
         'receipts': ('trust-receipts-journal', 'Receipts Journal', _receipts_export_table),
         'disbursements': ('trust-disbursements-journal', 'Disbursements Journal', _disbursements_export_table),
+        'adjustments': ('trust-adjustments-journal', 'Adjustments and Corrections', _adjustments_export_table),
+        'adjustments_journal': ('trust-adjustments-journal', 'Adjustments and Corrections', _adjustments_export_table),
         'outstanding': ('trust-outstanding-items', 'Outstanding Items', _outstanding_export_table),
         'late_deposits': ('trust-late-deposits', 'Late Deposits', _late_deposit_export_table),
         'stale_balances': ('trust-stale-balances', 'Stale Balances', _stale_export_table),
@@ -903,16 +968,26 @@ def _year_end_zip_response(context):
         **context,
         'receipts': package.get('receipts') or {},
         'disbursements': package.get('disbursements') or {},
+        'adjustments': package.get('adjustments') or {},
         'outstanding': package.get('outstanding') or {},
     }
     trial_headers = [
         'Month end', 'File number', 'Property address', 'Agent',
-        'Debit balance', 'Credit balance', 'Net balance',
+        'Debit balance', 'Credit balance', 'Net balance', 'Accounting period',
     ]
     trial_rows = []
     for item in package['trial_balances']:
         month_end = item['month_end']
         report = item['trial_balance']
+        period_status = (
+            'Not due yet — projected only'
+            if item.get('period_state') == 'future'
+            else (
+                'In progress — not finalized'
+                if item.get('period_state') == 'current'
+                else 'Completed month'
+            )
+        )
         month_rows = []
         for row in report.get('rows', []):
             month_rows.append([
@@ -921,14 +996,17 @@ def _year_end_zip_response(context):
                 _money_export(row.get('debit_cents')),
                 _money_export(row.get('credit_cents')),
                 _money_export(row.get('balance_cents')),
+                period_status,
             ])
         month_rows.append([
             month_end.isoformat(), 'BROKERAGE TOTAL', '', '', '', '',
             _money_export(report.get('displayed_total_cents')),
+            period_status,
         ])
         trial_rows.extend(month_rows)
     receipts_headers, receipts_rows = _receipts_export_table(package_context)
     disb_headers, disb_rows = _disbursements_export_table(package_context)
+    adjustments_headers, adjustments_rows = _adjustments_export_table(package_context)
     outstanding_headers, outstanding_rows = _outstanding_export_table(package_context)
     def _party_name(entry):
         if entry is None:
@@ -999,6 +1077,15 @@ def _year_end_zip_response(context):
         for item in package['trial_balances']:
             month_end = item['month_end']
             report = item['trial_balance']
+            period_status = (
+                'Not due yet — projected only, not finalized'
+                if item.get('period_state') == 'future'
+                else (
+                    'In progress — not finalized'
+                    if item.get('period_state') == 'current'
+                    else 'Completed month'
+                )
+            )
             month_rows = []
             for row in report.get('rows', []):
                 month_rows.append([
@@ -1007,10 +1094,12 @@ def _year_end_zip_response(context):
                     _money_export(row.get('debit_cents')),
                     _money_export(row.get('credit_cents')),
                     _money_export(row.get('balance_cents')),
+                    period_status,
                 ])
             month_headers = [
                 'File number', 'Property address', 'Agent',
                 'Debit balance', 'Credit balance', 'Net balance',
+                'Accounting period',
             ]
             archive.writestr(
                 f'{prefix}/month-end-trial-balances/{month_end.isoformat()}.csv',
@@ -1039,6 +1128,40 @@ def _year_end_zip_response(context):
         archive.writestr(
             f'{prefix}/disbursements-journal.pdf',
             build_pdf_bytes('Disbursements Journal', disb_headers, disb_rows),
+        )
+        archive.writestr(
+            f'{prefix}/adjustments-journal.xlsx',
+            build_xlsx_bytes(
+                'Adjustments and Corrections', adjustments_headers, adjustments_rows,
+            ),
+        )
+        archive.writestr(
+            f'{prefix}/adjustments-journal.csv',
+            build_csv_bytes(adjustments_headers, adjustments_rows),
+        )
+        archive.writestr(
+            f'{prefix}/adjustments-journal.pdf',
+            build_pdf_bytes(
+                'Adjustments and Corrections', adjustments_headers, adjustments_rows,
+            ),
+        )
+        journal_recon = package.get('journal_reconciliation') or {}
+        journal_rows = [
+            ['Opening balance', _money_export(journal_recon.get('opening_cents'))],
+            ['Ordinary posted receipts', _money_export(journal_recon.get('ordinary_receipts_cents'))],
+            ['Payout reversal credits (included in receipts)', _money_export(journal_recon.get('payout_reversal_credit_cents'))],
+            ['Ordinary posted disbursements', _money_export(journal_recon.get('ordinary_disbursements_cents'))],
+            ['Credit reversal debits (included in disbursements)', _money_export(journal_recon.get('credit_reversal_debits_cents'))],
+            ['Signed adjustments', _money_export(journal_recon.get('adjustments_net_cents'))],
+            ['Calculated closing balance', _money_export(journal_recon.get('calculated_closing_cents'))],
+            ['Closing ledger balance', _money_export(journal_recon.get('ledger_closing_cents'))],
+            ['Trial balance closing total', _money_export(journal_recon.get('trial_balance_closing_cents'))],
+            ['Difference', _money_export(journal_recon.get('difference_cents'))],
+            ['Internal ledger consistency', journal_recon.get('status_label', '')],
+        ]
+        archive.writestr(
+            f'{prefix}/journal-reconciliation.csv',
+            build_csv_bytes(['Reconciliation line', 'Amount / status'], journal_rows),
         )
         archive.writestr(
             f'{prefix}/outstanding-items.csv',
@@ -1070,12 +1193,34 @@ def _year_end_zip_response(context):
         completeness_months = completeness.get('months') or []
         if completeness_months:
             for item in completeness_months:
+                period_state = item.get('period_state', 'previous')
+                if period_state == 'future':
+                    portal_text = ''
+                    quickbooks_text = ''
+                    difference_text = ''
+                    evidence_text = 'Not due yet'
+                else:
+                    portal_text = _money_export(item.get('actual_portal_cents'))
+                    quickbooks_text = (
+                        ''
+                        if item.get('quickbooks_cents') is None
+                        else _money_export(item.get('quickbooks_cents'))
+                    )
+                    difference_text = (
+                        ''
+                        if item.get('difference_cents') is None
+                        else _money_export(item.get('difference_cents'))
+                    )
+                    evidence_text = (
+                        'Evidence attached' if item.get('has_evidence')
+                        else ('Not due yet' if period_state == 'current' else 'Evidence missing')
+                    )
                 summary_rows.append([
                     item['month_end'].isoformat(),
-                    _money_export(item.get('actual_portal_cents')),
-                    _money_export(item.get('quickbooks_cents')),
-                    _money_export(item.get('difference_cents')),
-                    'Evidence attached' if item.get('has_evidence') else 'Evidence missing',
+                    portal_text,
+                    quickbooks_text,
+                    difference_text,
+                    evidence_text,
                     item.get('status', ''),
                 ])
         else:
@@ -1098,11 +1243,20 @@ def _year_end_zip_response(context):
                 summary_rows,
             ),
         )
+        completeness_lines = [
+            f"Year-end package completeness: {completeness.get('status_label') or 'In progress'}",
+            f"QuickBooks reconciliation status: {completeness.get('quickbooks_status_label') or 'Not due yet'}",
+        ]
+        if completeness.get('fiscal_year_in_progress'):
+            completeness_lines.append('Fiscal year in progress.')
+        completeness_lines.extend(
+            completeness.get('messages') or [
+                'All twelve months are reconciled with supporting evidence attached.'
+            ]
+        )
         archive.writestr(
             f'{prefix}/year-end-completeness.txt',
-            '\n'.join(completeness.get('messages') or [
-                'All twelve months are reconciled with supporting evidence attached.'
-            ]),
+            '\n'.join(completeness_lines),
         )
         migration_rows = [
             [

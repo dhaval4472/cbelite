@@ -82,6 +82,7 @@ class FileContact(models.Model):
         ('lawyer_buyer', 'Lawyer — Buyer Side'),
         ('lawyer_seller', 'Lawyer — Seller Side'),
         ('lawyer_dual', 'Lawyer — Dual'),
+        ('lawyer_builder', "Builder's Lawyer"),
         ('opposite_brokerage', 'Opposite Brokerage'),
         ('builder', 'Builder'),
     ]

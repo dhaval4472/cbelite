@@ -393,6 +393,11 @@ def trust_history_rows(transaction_file) -> list:
             'is_void': deposit.is_void,
             'voided_at': deposit.voided_at,
             'void_reason': deposit.void_reason,
+            'recorded_by': (
+                (deposit.created_by.get_full_name() or deposit.created_by.username)
+                if deposit.created_by else ''
+            ),
+            'created_at': deposit.created_at,
             'sort_date': deposit.date_deposited or deposit.date_received,
         })
     for payment in transaction_file.trust_balance_payments.all():
@@ -412,6 +417,11 @@ def trust_history_rows(transaction_file) -> list:
             'is_void': payment.is_void,
             'voided_at': payment.voided_at,
             'void_reason': payment.void_reason,
+            'recorded_by': (
+                (payment.created_by.get_full_name() or payment.created_by.username)
+                if payment.created_by else ''
+            ),
+            'created_at': payment.created_at,
             'sort_date': payment.date_deposited or payment.date_received,
         })
     for payout in transaction_file.trust_payouts.all():
@@ -431,6 +441,11 @@ def trust_history_rows(transaction_file) -> list:
             'is_void': payout.is_void,
             'voided_at': payout.voided_at,
             'void_reason': payout.void_reason,
+            'recorded_by': (
+                (payout.created_by.get_full_name() or payout.created_by.username)
+                if payout.created_by else ''
+            ),
+            'created_at': payout.created_at,
             'sort_date': payout.date_paid,
         })
 
@@ -888,8 +903,8 @@ def commission_payout_summary(transaction_file) -> dict:
         'agent_paid_cents': agent_paid,
         'other_paid_cents': other_paid,
         'total_paid_cents': total_paid,
-        'available_cents': max(0, current_cents),
-        'cleared_available_cents': max(0, cleared_cents),
+        'available_cents': current_cents,
+        'cleared_available_cents': cleared_cents,
         'can_start': can_start,
         'can_record_outside': can_record_outside,
         'can_transfer': can_transfer,
