@@ -382,6 +382,14 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
     required_date = None
     prerequisite_status = 'Not applicable'
     commission_collection = None
+    from transactions.trust_workflow import financial_shortfall_state
+    trust_financial_state = financial_shortfall_state(transaction_file)
+    if trust_financial_state['on_hold'] or trust_financial_state['shortfall_cents'] > 0:
+        blockers.append(
+            'Resolve the trust financial hold or shortfall and complete the '
+            'documented review before recording an agent payout.'
+        )
+        prerequisite_status = 'Trust financial hold active'
 
     if workflow == WORKFLOW_BUYER_RESALE:
         collection_summary = buyer_commission_collection_summary(

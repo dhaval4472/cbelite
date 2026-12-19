@@ -54,7 +54,8 @@ from transactions.trust_workflow import (
     allocate_receipt_number, authorized_builder_lawyer_name,
     authorized_listing_brokerage_name, builder_lawyer_authorized_names,
     buyer_deposit_transfer_figures, cleared_available_cents, close_trust_file,
-    deposit_deadline, file_trust_summary, holiday_configuration_warnings,
+    deposit_deadline, file_trust_summary, financial_shortfall_state,
+    holiday_configuration_warnings,
     reconciliation_configuration_warnings,
     create_refund_allocations, mark_balance_payment_cleared,
     mark_deposit_cleared, mark_payout_cleared, period_is_locked,
@@ -2869,6 +2870,7 @@ def _buyer_trust_summary(file, billing_totals):
             entry for entry in deposits
             if entry.is_posted and not entry.is_void
             and (entry.amount_cents or 0) > 0
+            and not getattr(entry, 'reverses_payout_id', None)
             and not (
                 deposit_reversed_as_of(entry)
                 if isinstance(entry, TrustDeposit)
@@ -3011,7 +3013,33 @@ def _buyer_trust_summary(file, billing_totals):
 
 
 def _guided_trust_next_action(file, profile, trust_rows, current_cents,
-                              cleared_cents, payout_summary, buyer_summary):
+                              cleared_cents, payout_summary, buyer_summary,
+                              financial_shortfall=None):
+    shortfall = financial_shortfall or {}
+    if shortfall.get('shortfall_cents', 0) > 0:
+        return {
+            'tone': 'danger',
+            'title': 'Urgent NSF shortfall',
+            'detail': (
+                f"Available cleared funds are short by "
+                f"{_plain_money(shortfall['shortfall_cents'])}. "
+                f"Current Trust is {_plain_money(shortfall['posted_balance_cents'])}; "
+                f"available cleared funds are "
+                f"{_plain_money(shortfall['cleared_available_cents'])}. "
+                'This file is on financial hold. Ordinary payments are blocked '
+                'until the shortfall is resolved and reviewed.'
+            ),
+        }
+    if shortfall.get('resolved_pending_review'):
+        return {
+            'tone': 'warn',
+            'title': 'Financial shortfall resolved — review required',
+            'detail': (
+                'Current Trust and available cleared funds are no longer short. '
+                'Administrator review is required before releasing the hold with '
+                'a documented reason.'
+            ),
+        }
     if profile is not None and profile.status == 'on_hold':
         hold_text = (profile.hold_reason or '').lower()
         if 'nsf' in hold_text or 'shortfall' in hold_text:
@@ -3026,6 +3054,10 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                     'detail': 'Record the authorized refund/return to the original depositor or approved recipient.'}
         return {'tone': 'success', 'title': 'Trust returned — ledger is zero',
                 'detail': 'Required cancellation documentation can be reviewed before closing.'}
+    if cleared_cents < 0:
+        return {'tone': 'danger', 'title': 'Available cleared funds shortfall',
+                'detail': f'Available cleared funds are {_plain_money(cleared_cents)}. '
+                          'Resolve the cleared-funds shortfall before any ordinary payment.'}
     workflow_kind = transaction_workflow(file)
     if workflow_kind == WORKFLOW_BUYER_RESALE:
         if not trust_rows and not buyer_summary['has_eligible_commission_receipt']:
@@ -3075,10 +3107,6 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                     'detail': 'Builder-held funds are excluded from brokerage trust. Record only money received by the brokerage.'}
         return {'tone': 'info', 'title': 'Awaiting initial deposit',
                 'detail': 'Record the trust deposit when money is received and deposited.'}
-    if cleared_cents < 0:
-        return {'tone': 'danger', 'title': 'Available cleared funds shortfall',
-                'detail': f'Available cleared funds are {_plain_money(cleared_cents)}. '
-                          'Resolve the cleared-funds shortfall before any ordinary payment.'}
     if cleared_cents < current_cents:
         if workflow_kind in NEW_HOME_WORKFLOWS:
             return {'tone': 'warn', 'title': 'Awaiting builder payment clearance',
@@ -3430,6 +3458,21 @@ def _detail_context(request, file, read_only):
         builder_lawyer_configured = bool(builder_lawyer_authorized_names(file))
         if builder_lawyer_configured:
             builder_lawyer_display = authorized_builder_lawyer_name(file)
+    financial_shortfall = (
+        {
+            'posted_balance_cents': 0,
+            'cleared_available_cents': 0,
+            'pending_clearance_cents': 0,
+            'ledger_shortfall_cents': 0,
+            'cleared_shortfall_cents': 0,
+            'shortfall_cents': 0,
+            'on_hold': False,
+            'hold_reason': '',
+            'financial_hold_reason': False,
+            'resolved_pending_review': False,
+        }
+        if read_only else financial_shortfall_state(file)
+    )
 
     # Never expose trust data through an agent file view context.
     if read_only:
@@ -3571,8 +3614,9 @@ def _detail_context(request, file, read_only):
         'trust_cleared_available_cents': trust_cleared_available_cents,
         'trust_awaiting_clearance_cents': (
             0 if read_only
-            else max(0, trust_current_cents - trust_cleared_available_cents)
+            else financial_shortfall['pending_clearance_cents']
         ),
+        'financial_shortfall': financial_shortfall,
         'trust_paid_out_cents': trust_paid_out_cents,
         'trust_deposits_received_cents': trust_deposits_received_cents,
         'trust_breakdown': trust_breakdown if read_only else trust_opening_breakdown(file),
@@ -3598,6 +3642,7 @@ def _detail_context(request, file, read_only):
             None if read_only else _guided_trust_next_action(
                 file, trust_profile, trust_rows, trust_current_cents,
                 trust_cleared_available_cents, payout_summary, buyer_summary,
+                financial_shortfall=financial_shortfall,
             )
         ),
         'non_trust_receipts': (

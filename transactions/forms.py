@@ -10,7 +10,7 @@ from agents.models import AgentProfile, FileCapPosting
 from accounts.models import User
 from company.models import Office, Role
 from contacts.models import Contact, FileContact
-from core.money import from_cents, to_cents
+from core.money import format_cad_cents, from_cents, to_cents
 from transactions.models import (
     FileAgentAllocation, FileCondition, NonTrustReceipt, OutsideBrokeragePayment,
     TaskTemplate, TaskTemplateItem, TransactionFile, TrustBalancePayment,
@@ -1476,17 +1476,41 @@ class TrustFileProfileForm(forms.ModelForm):
             cleaned['initial_deposit_held_by_builder'] = True
         if status == 'closed' and self.instance.pk and self.instance.file_id:
             from transactions.services import trust_current_balance_cents
-            from transactions.trust_workflow import trust_close_balance_message
+            from transactions.trust_workflow import (
+                financial_shortfall_state, trust_close_balance_message,
+            )
             balance = trust_current_balance_cents(self.instance.file)
+            if self.instance.status == 'on_hold':
+                self.add_error(
+                    'status',
+                    'This trust file is on hold. Release the hold with a documented '
+                    'reason before closing.',
+                )
+            shortfall = financial_shortfall_state(self.instance.file)
+            if shortfall['shortfall_cents'] > 0:
+                self.add_error(
+                    'status',
+                    'This trust file cannot close while a financial shortfall of '
+                    f'{format_cad_cents(shortfall["shortfall_cents"])} remains.',
+                )
             if balance != 0:
                 self.add_error('status', trust_close_balance_message(balance))
         if status == 'on_hold' and not hold_reason:
             self.add_error('hold_reason', 'A reason is required to place a trust file on hold.')
         if (
             self.instance.pk and self.instance.status == 'on_hold'
-            and status == 'open' and not hold_reason
+            and status == 'open'
         ):
-            self.add_error('hold_reason', 'A reason is required to release a trust hold.')
+            from transactions.trust_workflow import financial_shortfall_state
+            shortfall = financial_shortfall_state(self.instance.file)
+            if shortfall['shortfall_cents'] > 0:
+                self.add_error(
+                    'status',
+                    'This trust hold cannot be released while a financial shortfall of '
+                    f'{format_cad_cents(shortfall["shortfall_cents"])} remains.',
+                )
+            if not hold_reason:
+                self.add_error('hold_reason', 'A reason is required to release a trust hold.')
         if cleaned.get('condition_status') == 'collapsed':
             collapse_date = cleaned.get('collapse_date')
             today = timezone.localdate()

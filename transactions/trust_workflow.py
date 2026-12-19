@@ -443,7 +443,14 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
     if date_deposited is not None:
         _check_posting_period(date_deposited)
         profile = trust_profile_for(transaction_file)
-        _check_profile_open(profile, action='trust posting')
+        # Genuine incoming receipts may still be recorded while a trust file is
+        # on hold so an administrator can resolve an NSF/shortfall. Negative
+        # adjustments and closed files remain blocked; withdrawals are blocked
+        # by validate_trust_payout_fields().
+        if amount_cents > 0 and profile.status == 'on_hold':
+            pass
+        else:
+            _check_profile_open(profile, action='trust posting')
         if transaction_file.status == 'cancelled' and not migrated:
             raise ValueError(
                 'New trust deposits are not allowed on a cancelled file; use the '
@@ -499,6 +506,12 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
                 'This adjustment would take Current Trust below zero and make the '
                 f'historical running trust balance negative on {negative_on or date_deposited}.'
             )
+        cleared_error = negative_adjustment_cleared_funds_error(
+            transaction_file, date_deposited=date_deposited,
+            amount_cents=amount_cents,
+        )
+        if cleared_error:
+            raise ValueError(cleared_error)
     return True
 
 
@@ -1841,16 +1854,25 @@ def authorized_listing_brokerage_name(transaction_file, profile=None):
 def buyer_deposit_transfer_figures(transaction_file, as_of=None):
     """Authoritative buyer-deposit figures for Buyer Resale transfers.
 
-    Only posted positive buyer trust deposits (including reversal credits that
-    restore a refunded/transferred deposit) count. Lawyer/builder balance rows
-    and commission receipts are excluded. Reversed deposits, refunds and prior
-    listing transfers reduce the remaining transferable amount.
+    Net active-transaction approach: only original posted positive buyer
+    trust deposits are principal. System-generated payout reversal credits
+    (``reverses_payout``) are excluded from principal totals; their original
+    reversed refund/transfer payout is also inactive as of the effective
+    reversal date, so a reversal restores the buyer entitlement exactly once.
+    Lawyer/builder balance rows and commission receipts are excluded. Negative
+    adjustments reduce the available/transferable amount once. Historical
+    ``as_of`` calculations use the actual reversal effective date, never only
+    current reversal state.
     """
     total_held = 0
     cleared = 0
     negative_adjustments = 0
     for deposit in transaction_file.trust_deposits.all():
         if deposit.is_void or not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
+            continue
+        if deposit.reverses_payout_id:
+            # A system reversal credit restores the ledger/available balance,
+            # but it is not a new original buyer deposit principal.
             continue
         if as_of is not None and deposit.date_deposited and deposit.date_deposited > as_of:
             continue
@@ -2159,6 +2181,160 @@ def cleared_available_timeline_error(transaction_file, *, date_paid,
                 'uncleared funds.'
             )
     return ''
+
+
+def negative_adjustment_cleared_funds_error(transaction_file, *,
+                                            date_deposited, amount_cents):
+    """Reject a discretionary negative adjustment that creates any cleared deficit.
+
+    The proposed signed adjustment is applied once from ``date_deposited``
+    onward and checked on the adjustment date and every later affected event
+    date, including later payouts, clearances, reversals, NSF events and
+    adjustments. A later cleared deposit cannot authorize an earlier
+    intermediate cleared-funds shortfall. Actual bank-returned NSF reversals
+    create their reversal payout directly and are not routed through this
+    discretionary-adjustment check.
+    """
+    if date_deposited is None or amount_cents is None or amount_cents >= 0:
+        return ''
+    dates = {
+        value for value in _cleared_available_event_dates(transaction_file)
+        if value is not None and value >= date_deposited
+    }
+    dates.add(date_deposited)
+    for check_date in sorted(dates):
+        available_before = cleared_available_cents(
+            transaction_file, as_of=check_date,
+        )
+        resulting = available_before + amount_cents
+        if resulting < 0:
+            shortfall = abs(resulting)
+            return (
+                'This adjustment cannot be recorded because it would create a '
+                f'{_plain_money(shortfall)} cleared-funds shortfall on '
+                f'{check_date:%B} {check_date.day}, {check_date.year}. '
+                'Available cleared funds on that date are '
+                f'{_plain_money(available_before)} before the proposed '
+                f'adjustment of {_plain_money(amount_cents)}. Review the existing '
+                'payments or record the appropriate authorized correction.'
+            )
+    return ''
+
+
+def _pending_clearance_cents(transaction_file, as_of=None):
+    """Positive posted receipts not yet cleared/reversed as of the selected date."""
+    total = 0
+    for entry in list(transaction_file.trust_deposits.all()) \
+            + list(transaction_file.trust_balance_payments.all()):
+        if entry.is_void or not entry.is_posted or (entry.amount_cents or 0) <= 0:
+            continue
+        if as_of is not None and entry.date_deposited and entry.date_deposited > as_of:
+            continue
+        if isinstance(entry, TrustDeposit):
+            if deposit_reversed_as_of(entry, as_of):
+                continue
+        else:
+            if balance_payment_reversed_as_of(entry, as_of):
+                continue
+        if entry.date_cleared is None or (
+            as_of is not None and entry.date_cleared > as_of
+        ):
+            total += entry.amount_cents
+    return total
+
+
+def financial_shortfall_state(transaction_file, as_of=None):
+    """Authoritative current posted-ledger and cleared-funds shortfall state.
+
+    The actionable shortfall is the greater of the posted ledger deficit and
+    the available-cleared-funds deficit, never their sum, so the same missing
+    money is not counted twice.
+    """
+    rows = trust_transactions(transaction_file, as_of=as_of)
+    posted_balance = rows[-1]['balance_cents'] if rows else 0
+    cleared_balance = cleared_available_cents(transaction_file, as_of=as_of)
+    ledger_shortfall = max(0, -posted_balance)
+    cleared_shortfall = max(0, -cleared_balance)
+    shortfall = max(ledger_shortfall, cleared_shortfall)
+    pending_clearance = _pending_clearance_cents(transaction_file, as_of=as_of)
+    profile = TrustFileProfile.objects.filter(file_id=transaction_file.pk).first()
+    hold_reason = (profile.hold_reason or '').strip() if profile is not None else ''
+    hold_text = hold_reason.lower()
+    on_hold = bool(profile is not None and profile.status == 'on_hold')
+    financial_hold_reason = ('shortfall' in hold_text or 'nsf' in hold_text)
+    resolved_pending_review = bool(
+        on_hold and financial_hold_reason and shortfall == 0
+    )
+    return {
+        'posted_balance_cents': posted_balance,
+        'cleared_available_cents': cleared_balance,
+        'pending_clearance_cents': pending_clearance,
+        'ledger_shortfall_cents': ledger_shortfall,
+        'cleared_shortfall_cents': cleared_shortfall,
+        'shortfall_cents': shortfall,
+        'on_hold': on_hold,
+        'hold_reason': hold_reason,
+        'financial_hold_reason': financial_hold_reason,
+        'resolved_pending_review': resolved_pending_review,
+    }
+
+
+def financial_shortfall_timeline(transaction_file, *, since_date=None,
+                                 as_of=None):
+    """Current shortfall plus minimum ledger/cleared balances from a date on.
+
+    Used for genuine NSF/correction reversals, including backdated ones where
+    a later clearance may restore the current balance but a temporary
+    historical deficit still requires review.
+    """
+    current = financial_shortfall_state(transaction_file, as_of=as_of)
+    rows = trust_transactions(transaction_file, as_of=as_of)
+    ledger_min = 0
+    ledger_first = None
+    for row in rows:
+        if since_date is not None and row['date'] < since_date:
+            continue
+        balance = row['balance_cents']
+        if balance < ledger_min:
+            ledger_min = balance
+            ledger_first = row['date']
+    event_dates = _cleared_available_event_dates(transaction_file)
+    if as_of is not None:
+        event_dates = {value for value in event_dates if value <= as_of}
+    if since_date is not None:
+        dates = {
+            value for value in event_dates
+            if value is not None and value >= since_date
+        }
+        dates.add(since_date)
+        if as_of is not None and as_of >= since_date:
+            dates.add(as_of)
+    else:
+        dates = set(event_dates)
+        if as_of is not None:
+            dates.add(as_of)
+        if not dates:
+            dates = {timezone.localdate()}
+    cleared_min = 0
+    cleared_first = None
+    for check_date in sorted(dates):
+        cleared = cleared_available_cents(transaction_file, as_of=check_date)
+        if cleared < cleared_min:
+            cleared_min = cleared
+            cleared_first = check_date
+    historical_ledger = max(0, -ledger_min)
+    historical_cleared = max(0, -cleared_min)
+    historical_shortfall = max(historical_ledger, historical_cleared)
+    first_dates = [
+        value for value in (ledger_first, cleared_first) if value is not None
+    ]
+    return {
+        **current,
+        'historical_ledger_shortfall_cents': historical_ledger,
+        'historical_cleared_shortfall_cents': historical_cleared,
+        'historical_shortfall_cents': historical_shortfall,
+        'first_shortfall_date': min(first_dates) if first_dates else None,
+    }
 
 
 def post_trust_deposit(transaction_file, *, amount_cents, date_received,
@@ -2482,44 +2658,124 @@ def _reversal_date_error(reversal_date, original_date, label):
     return ''
 
 
+def _shortfall_actor_label(actor):
+    if actor is None:
+        return ''
+    return (actor.get_full_name() or actor.username or '').strip()
+
+
+def _activate_financial_shortfall_hold(*, transaction_file, payout,
+                                       original_entry, state, actor):
+    """Place/annotate an automatic financial hold after an NSF/correction reversal."""
+    shortfall_cents = (
+        state.get('shortfall_cents') or state.get('historical_shortfall_cents') or 0
+    )
+    if shortfall_cents <= 0:
+        return None
+    posted_balance = state.get('posted_balance_cents') or 0
+    cleared_balance = state.get('cleared_available_cents') or 0
+    earliest = state.get('first_shortfall_date')
+    label = 'deposit' if payout.reverses_deposit_id else 'balance payment'
+    kind = (
+        'NSF / returned' if payout.reversal_kind == 'nsf' else 'documented correction'
+    )
+    original_label = f'{label} #{original_entry.pk}' if original_entry else label
+    reference = payout.reference or '—'
+    actor_label = _shortfall_actor_label(actor)
+    profile = trust_profile_for(transaction_file)
+    previous_status = profile.status
+    existing_reason = (profile.hold_reason or '').strip()
+    if state.get('shortfall_cents', 0) > 0:
+        financial_message = (
+            f'Urgent shortfall: {kind} {label} reversal #{payout.pk} '
+            f'({reference}) created a financial shortfall of '
+            f'{_plain_money(shortfall_cents)}. Current Trust '
+            f'{_plain_money(posted_balance)}; Available cleared funds '
+            f'{_plain_money(cleared_balance)}.'
+        )
+    else:
+        earliest_text = (
+            f'{earliest:%B} {earliest.day}, {earliest.year}'
+            if earliest is not None else 'an affected historical date'
+        )
+        financial_message = (
+            f'Urgent shortfall: {kind} {label} reversal #{payout.pk} '
+            f'({reference}) created a temporary historical shortfall of '
+            f'{_plain_money(shortfall_cents)} on {earliest_text}. Current Trust '
+            f'{_plain_money(posted_balance)}; Available cleared funds '
+            f'{_plain_money(cleared_balance)}. Administrator review required.'
+        )
+    existing_hold_preserved = bool(
+        profile.status == 'on_hold' and existing_reason
+    )
+    if existing_hold_preserved:
+        # Preserve the original dispute/compliance/administrative hold reason.
+        profile.updated_by = actor
+        profile.save(update_fields=['updated_by', 'updated_at'])
+        AuditLog.record(
+            actor, 'Trust financial shortfall recorded', 'TransactionFile',
+            transaction_file.pk,
+            f'{transaction_file.file_number}: additional financial shortfall '
+            f'{_plain_money(shortfall_cents)} from {kind} {label} reversal '
+            f'#{payout.pk} ({reference}) for original {original_label} dated '
+            f'{original_entry.date_deposited if original_entry else "—"}; Current Trust '
+            f'{_plain_money(posted_balance)}; Available cleared funds '
+            f'{_plain_money(cleared_balance)}; existing hold reason preserved: '
+            f'{existing_reason}; recorded by {actor_label}.',
+        )
+        return profile
+    profile.status = 'on_hold'
+    profile.hold_reason = financial_message[:300]
+    profile.updated_by = actor
+    profile.save(update_fields=[
+        'status', 'hold_reason', 'updated_by', 'updated_at',
+    ])
+    AuditLog.record(
+        actor, 'Trust file placed on hold', 'TransactionFile', transaction_file.pk,
+        f'{transaction_file.file_number}: {kind} {label} reversal #{payout.pk} '
+        f'({reference}) for original {original_label} dated '
+        f'{original_entry.date_deposited if original_entry else "—"} created an '
+        f'urgent shortfall of {_plain_money(shortfall_cents)}; Current Trust '
+        f'{_plain_money(posted_balance)}; Available cleared funds '
+        f'{_plain_money(cleared_balance)}; status {previous_status} -> on_hold; '
+        f'administrator {actor_label}.',
+    )
+    return profile
+
+
 def _create_credit_reversal_payout(*, transaction_file, payment_type,
                                    amount_cents, reversal_date, paid_to,
                                    reference, reason, reversal_kind, actor,
                                    reverses_deposit=None,
                                    reverses_balance_payment=None):
-    payout = TrustPayout.objects.create(
-        file=transaction_file,
-        payment_type=payment_type,
-        amount_cents=abs(amount_cents),
-        paid_to=(paid_to or 'Original depositor')[:150],
-        date_paid=reversal_date,
-        method='other',
-        reference=reference,
-        notes=reason,
-        reverses_deposit=reverses_deposit,
-        reverses_balance_payment=reverses_balance_payment,
-        reversal_kind=reversal_kind,
-        created_by=actor,
-    )
-    negative_on, balance = ledger_rows_with_candidate(transaction_file, None)
-    if balance < 0:
-        profile = trust_profile_for(transaction_file)
-        previous_status = profile.status
-        profile.status = 'on_hold'
-        label = 'deposit' if reverses_deposit is not None else 'balance payment'
-        profile.hold_reason = (
-            f'Urgent shortfall: NSF / returned {label} reversal #{payout.pk} created '
-            f'a shortfall of {format_cad_cents(abs(balance))}.'
+    with transaction.atomic():
+        payout = TrustPayout.objects.create(
+            file=transaction_file,
+            payment_type=payment_type,
+            amount_cents=abs(amount_cents),
+            paid_to=(paid_to or 'Original depositor')[:150],
+            date_paid=reversal_date,
+            method='other',
+            reference=reference,
+            notes=reason,
+            reverses_deposit=reverses_deposit,
+            reverses_balance_payment=reverses_balance_payment,
+            reversal_kind=reversal_kind,
+            created_by=actor,
         )
-        profile.updated_by = actor
-        profile.save(update_fields=['status', 'hold_reason', 'updated_by', 'updated_at'])
-        AuditLog.record(
-            actor, 'Trust file placed on hold', 'TransactionFile', transaction_file.pk,
-            f'{transaction_file.file_number}: NSF reversal created an urgent '
-            f'shortfall of {format_cad_cents(abs(balance))}; status '
-            f'{previous_status} -> on_hold.',
+        original_entry = reverses_deposit or reverses_balance_payment
+        state = financial_shortfall_timeline(
+            transaction_file, since_date=reversal_date,
         )
-    return payout
+        if (
+            state['shortfall_cents'] > 0
+            or state['historical_shortfall_cents'] > 0
+        ):
+            _activate_financial_shortfall_hold(
+                transaction_file=transaction_file, payout=payout,
+                original_entry=original_entry, state=state, actor=actor,
+            )
+        return payout
 
 
 def reverse_deposit_nsf(deposit, reversal_date=None, actor=None, reason='',
@@ -2648,7 +2904,10 @@ def reverse_payout(payout, reversal_date=None, actor=None, reason=''):
     reversal_date = reversal_date or timezone.localdate()
     with transaction.atomic():
         payout = TrustPayout.objects.select_for_update().get(pk=payout.pk)
-        existing = TrustDeposit.objects.filter(reverses_payout=payout).first()
+        existing = (
+            TrustDeposit.objects.filter(reverses_payout=payout).first()
+            or TrustBalancePayment.objects.filter(reverses_payout=payout).first()
+        )
         if existing is not None:
             return existing, True
         if payout.is_void:
@@ -2739,6 +2998,11 @@ def trust_close_balance_message(balance_cents):
 def close_trust_file(transaction_file, actor=None):
     _require_admin_actor(actor)
     profile = trust_profile_for(transaction_file)
+    if profile.status == 'on_hold':
+        raise ValueError(
+            'This trust file is on hold. Resolve the shortfall or dispute and '
+            'release the hold with a documented reason before closing.'
+        )
     balance = trust_current_balance_cents(transaction_file)
     if balance != 0:
         raise ValueError(
@@ -2792,6 +3056,15 @@ def release_trust_hold(transaction_file, reason, actor=None):
     profile = trust_profile_for(transaction_file)
     if profile.status != 'on_hold':
         raise ValueError('This trust file is not on hold.')
+    shortfall = financial_shortfall_state(transaction_file)
+    if shortfall['shortfall_cents'] > 0:
+        raise ValueError(
+            'This trust hold cannot be released while a financial shortfall of '
+            f'{_plain_money(shortfall["shortfall_cents"])} remains '
+            f'(Current Trust {_plain_money(shortfall["posted_balance_cents"])}; '
+            f'Available cleared funds {_plain_money(shortfall["cleared_available_cents"])}). '
+            'Resolve the shortfall before releasing the hold.'
+        )
     previous_status = profile.status
     profile.status = 'open'
     profile.hold_reason = ''
@@ -3520,6 +3793,7 @@ def file_trust_summary(transaction_file):
         'trust_rows': trust_rows,
         'current_balance_cents': trust_rows[-1]['balance_cents'] if trust_rows else 0,
         'cleared_available_cents': cleared_available_cents(transaction_file),
+        'financial_shortfall': financial_shortfall_state(transaction_file),
         'paid_out_cents': sum(
             abs(payout.amount_cents) for payout in transaction_file.trust_payouts.all()
             if payout.is_posted

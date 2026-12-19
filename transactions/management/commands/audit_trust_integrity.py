@@ -16,10 +16,14 @@ from transactions.models import (
     QuickBooksReconciliation, TransactionFile, TrustBalancePayment,
     TrustDeposit, TrustFileProfile, TrustPayout, TrustPeriodLock,
 )
-from transactions.services import trust_transactions
+from transactions.services import (
+    WORKFLOW_BUYER_RESALE, transaction_workflow, trust_transactions,
+)
 from transactions.trust_workflow import (
     actual_portal_trust_balance_cents, adjustments_journal,
-    cleared_available_cents, journal_reconciliation,
+    balance_payment_reversed_as_of, buyer_deposit_transfer_figures,
+    cleared_available_cents, deposit_reversed_as_of, financial_shortfall_state,
+    journal_reconciliation, payout_reversed_as_of,
 )
 
 
@@ -380,6 +384,44 @@ class Command(BaseCommand):
                     'a payout may be reversed only once.',
                     payout.date_paid,
                 )
+            for reversal in list(
+                TrustDeposit.objects.filter(reverses_payout=payout)
+            ) + list(TrustBalancePayment.objects.filter(reverses_payout=payout)):
+                if (reversal.amount_cents or 0) != abs(payout.amount_cents or 0):
+                    add(
+                        True, payout.file,
+                        f'Payout reversal credit #{reversal.pk} '
+                        f'({_money(reversal.amount_cents)}) does not match original '
+                        f'payout #{payout.pk} amount '
+                        f'({_money(abs(payout.amount_cents or 0))}).',
+                        reversal.date_deposited,
+                    )
+                if reversal.file_id != payout.file_id:
+                    add(
+                        True, payout.file,
+                        f'Payout reversal credit #{reversal.pk} is linked to a '
+                        'different transaction file than its original payout.',
+                        reversal.date_deposited,
+                    )
+
+        # Reversal-like unlinked credits can inflate buyer/listing summaries
+        # because they look like new original deposits instead of restorations.
+        for model in (TrustDeposit, TrustBalancePayment):
+            for entry in model.objects.filter(
+                file_id__in=file_ids, is_void=False, reverses_payout__isnull=True,
+                amount_cents__gt=0, date_deposited__isnull=False,
+                date_deposited__lte=as_of,
+            ).select_related('file'):
+                reference = (entry.reference or '').strip()
+                if reference.upper().startswith('REV-'):
+                    add(
+                        True, entry.file,
+                        f'Unlinked payout reversal credit #{entry.pk} '
+                        f'({_money(entry.amount_cents)} on {entry.date_deposited}, '
+                        f'reference {reference}) has no original payout relationship; '
+                        'review because it may inflate buyer/listing transferable figures.',
+                        entry.date_deposited,
+                    )
 
         # --- Negative adjustments and reporting completeness --------------
         for transaction_file in files:
@@ -420,7 +462,7 @@ class Command(BaseCommand):
                     as_of,
                 )
 
-            for adjustment in list(TrustDeposit.objects.filter(
+            file_adjustments = list(TrustDeposit.objects.filter(
                 file=transaction_file, is_void=False,
                 date_deposited__isnull=False, date_deposited__lte=as_of,
                 amount_cents__lt=0,
@@ -428,7 +470,8 @@ class Command(BaseCommand):
                 file=transaction_file, is_void=False,
                 date_deposited__isnull=False, date_deposited__lte=as_of,
                 amount_cents__lt=0,
-            )):
+            ))
+            for adjustment in file_adjustments:
                 if not (adjustment.notes or '').strip():
                     add(
                         True, transaction_file,
@@ -438,16 +481,65 @@ class Command(BaseCommand):
                         adjustment.date_deposited,
                     )
 
+            shortfall_state = financial_shortfall_state(
+                transaction_file, as_of=as_of,
+            )
             profile = getattr(transaction_file, 'trust_profile', None)
-            if profile is not None and profile.status == 'on_hold':
-                reason_text = (profile.hold_reason or '').lower()
-                if 'nsf' in reason_text or 'shortfall' in reason_text:
+            if (
+                shortfall_state['posted_balance_cents'] > 0
+                and shortfall_state['cleared_available_cents'] < 0
+            ):
+                add(
+                    True, transaction_file,
+                    'Available cleared funds shortfall is masked by a positive '
+                    f'posted trust balance: Current Trust '
+                    f'{_money(shortfall_state["posted_balance_cents"])}, available '
+                    f'cleared funds {_money(shortfall_state["cleared_available_cents"])}; '
+                    f'financial shortfall {_money(shortfall_state["shortfall_cents"])}.',
+                    as_of,
+                )
+            if shortfall_state['shortfall_cents'] > 0:
+                if profile is None or profile.status != 'on_hold':
+                    status_label = (
+                        profile.get_status_display() if profile is not None else 'Open'
+                    )
                     add(
                         True, transaction_file,
-                        'File has an active financial hold for an NSF/shortfall event; '
-                        'resolve the genuine shortfall before ordinary payouts.',
+                        'Unresolved financial shortfall of '
+                        f'{_money(shortfall_state["shortfall_cents"])} remains while '
+                        f'trust status is {status_label} (not On Hold); automatic '
+                        'financial hold and administrator review are required.',
                         as_of,
                     )
+                elif profile.status == 'on_hold':
+                    reason_text = (profile.hold_reason or '').lower()
+                    if 'nsf' in reason_text or 'shortfall' in reason_text:
+                        add(
+                            True, transaction_file,
+                            'File has an active financial hold for an NSF/shortfall '
+                            'event; resolve the genuine shortfall before ordinary payouts.',
+                            as_of,
+                        )
+                    else:
+                        add(
+                            True, transaction_file,
+                            'File remains on an existing hold while a financial shortfall '
+                            f'of {_money(shortfall_state["shortfall_cents"])} is still '
+                            'active; existing hold reason preserved and additional '
+                            'financial review is required.',
+                            as_of,
+                        )
+            elif (
+                profile is not None and profile.status == 'on_hold'
+                and shortfall_state['financial_hold_reason']
+            ):
+                add(
+                    False, transaction_file,
+                    'Financial shortfall hold remains active although the current '
+                    'deficiency has been restored to zero; administrator review is '
+                    'required before releasing the hold.',
+                    as_of,
+                )
 
             # Independent cleared-available check and historical overdrafts.
             expected_cleared = 0
@@ -507,14 +599,99 @@ class Command(BaseCommand):
             for check_date in sorted(event_dates):
                 available = cleared_available_cents(transaction_file, as_of=check_date)
                 if available < 0:
-                    add(
-                        False, transaction_file,
-                        f'Potential historical cleared-fund overdraft of '
-                        f'{_money(available)} on {check_date}; review later-dated '
-                        'adjustments, reversals and NSF events.',
-                        check_date,
-                    )
+                    affecting_adjustments = [
+                        adjustment for adjustment in file_adjustments
+                        if adjustment.date_deposited
+                        and adjustment.date_deposited <= check_date
+                    ]
+                    if affecting_adjustments:
+                        refs = ', '.join(
+                            f'#{adjustment.pk}'
+                            for adjustment in affecting_adjustments
+                        )
+                        message = (
+                            f'Negative adjustment(s) {refs} contributed to a '
+                            f'historical cleared-funds overdraft of '
+                            f'{_money(available)} on {check_date}; review the '
+                            'affected payments and record an authorized correction.'
+                        )
+                    else:
+                        message = (
+                            f'Potential historical cleared-fund overdraft of '
+                            f'{_money(available)} on {check_date}; review later-dated '
+                            'adjustments, reversals and NSF events.'
+                        )
+                    add(False, transaction_file, message, check_date)
                     break
+
+            if transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE:
+                original_buyer_deposits = [
+                    entry for entry in deposits
+                    if (entry.amount_cents or 0) > 0
+                    and not entry.reverses_payout_id
+                    and not deposit_reversed_as_of(entry, as_of)
+                ]
+                original_buyer_gross = sum(
+                    entry.amount_cents for entry in original_buyer_deposits
+                )
+                original_buyer_cleared = sum(
+                    entry.amount_cents for entry in original_buyer_deposits
+                    if entry.date_cleared and entry.date_cleared <= as_of
+                )
+                adjustment_deduction = 0
+                for adjustment in file_adjustments:
+                    if isinstance(adjustment, TrustDeposit):
+                        if deposit_reversed_as_of(adjustment, as_of):
+                            continue
+                    else:
+                        if balance_payment_reversed_as_of(adjustment, as_of):
+                            continue
+                    adjustment_deduction += abs(adjustment.amount_cents or 0)
+                active_refunds = 0
+                active_transfers = 0
+                for payout in payouts:
+                    if payout.is_credit_reversal:
+                        continue
+                    if payout_reversed_as_of(payout, as_of):
+                        continue
+                    if payout.payment_type == 'listing_brokerage':
+                        active_transfers += abs(payout.amount_cents or 0)
+                    elif payout.payment_type in {'deposit_refund', 'trust_return'}:
+                        active_refunds += abs(payout.amount_cents or 0)
+                expected_total = original_buyer_gross - adjustment_deduction
+                expected_cleared = original_buyer_cleared - adjustment_deduction
+                expected_remaining = max(
+                    0, expected_cleared - active_transfers - active_refunds,
+                )
+                figures = buyer_deposit_transfer_figures(
+                    transaction_file, as_of=as_of,
+                )
+                if (
+                    figures['total_buyer_deposit_cents'] != expected_total
+                    or figures['cleared_buyer_deposit_cents'] != expected_cleared
+                    or figures['refunded_cents'] != active_refunds
+                    or figures['transferred_cents'] != active_transfers
+                    or figures['remaining_transferable_cents'] != expected_remaining
+                ):
+                    add(
+                        True, transaction_file,
+                        'Buyer refund/listing transfer figures are inconsistent with '
+                        'the original buyer deposit principal and active payments; a '
+                        'refund or listing-transfer reversal credit may be counted twice.',
+                        as_of,
+                    )
+                if (
+                    figures['total_buyer_deposit_cents'] > original_buyer_gross
+                    or figures['remaining_transferable_cents']
+                    > max(0, actual_cleared)
+                ):
+                    add(
+                        True, transaction_file,
+                        'Buyer/listing transferable figures exceed original buyer '
+                        'deposit principal or overall cleared funds; review refund and '
+                        'listing brokerage reversal relationships.',
+                        as_of,
+                    )
 
         # --- Journal reconciliation over the selected scope ----------------
         if not file_filter:
@@ -770,6 +947,17 @@ class Command(BaseCommand):
             suggestions.append(
                 'Review unlinked historical refunds and link them only from reliable '
                 'source evidence; do not infer allocation relationships by name.'
+            )
+        if any(
+            'Unlinked payout reversal credit' in item[2]
+            or 'Buyer refund/listing transfer figures' in item[2]
+            or 'reversal credit links' in item[2]
+            for item in findings
+        ):
+            suggestions.append(
+                'Review buyer refund and listing brokerage transfer reversal '
+                'relationships; ensure each reversed payout restores the original '
+                'amount exactly once and is not treated as new deposit principal.'
             )
         if any('adjustment' in item[2].lower() for item in findings):
             suggestions.append(

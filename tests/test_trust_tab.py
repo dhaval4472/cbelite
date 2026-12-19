@@ -485,6 +485,9 @@ class OpeningTrustDepositTests(TestCase):
 
     def test_a_negative_entry_with_a_reason_reduces_current_trust(self):
         file = self._create_file()
+        opening = file.trust_deposits.get(is_opening=True)
+        opening.date_cleared = date(2026, 4, 3)
+        opening.save(update_fields=['date_cleared', 'updated_at'])
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
             'date_received': '2026-04-10',
@@ -501,25 +504,28 @@ class OpeningTrustDepositTests(TestCase):
 
     def test_the_worked_example_sums_to_the_expected_current_trust(self):
         file = self._create_file()
+        opening = file.trust_deposits.get(is_opening=True)
+        opening.date_cleared = date(2026, 4, 3)
+        opening.save(update_fields=['date_cleared', 'updated_at'])
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '10000', 'payer': 'Test Depositor', 'method': 'cheque',
-            'date_received': '2026-01-01',
-            'date_deposited': '2026-01-02', 'reference': 'REF-10000', 'notes': '',
+            'date_received': '2026-05-01',
+            'date_deposited': '2026-05-02', 'reference': 'REF-10000', 'notes': '',
         })
         self.client.post(f'/files/{file.pk}/trust/balance/', {
             'amount': '3000', 'received_from': 'Doe Law', 'method': 'cheque',
-            'date_received': '2026-01-03', 'date_deposited': '2026-01-04',
+            'date_received': '2026-05-03', 'date_deposited': '2026-05-04',
             'reference': 'BAL-3000', 'notes': '',
         })
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
-            'date_received': '2026-01-05',
-            'date_deposited': '2026-01-06', 'reference': 'ADJ-1000',
+            'date_received': '2026-05-05',
+            'date_deposited': '2026-05-06', 'reference': 'ADJ-1000',
             'notes': 'Correction: duplicated amount received',
         })
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '2000', 'payer': 'Test Depositor', 'method': 'cheque',
-            'date_received': '2026-01-07',
+            'date_received': '2026-05-07',
             'date_deposited': '', 'reference': 'REF-2000', 'notes': '',
         })
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
@@ -528,6 +534,9 @@ class OpeningTrustDepositTests(TestCase):
 
     def test_a_negative_entry_appears_as_a_debit_in_the_ledger(self):
         file = self._create_file()
+        opening = file.trust_deposits.get(is_opening=True)
+        opening.date_cleared = date(2026, 4, 3)
+        opening.save(update_fields=['date_cleared', 'updated_at'])
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
             'date_received': '2026-04-10',

@@ -773,8 +773,14 @@ def commission_payout_summary(transaction_file) -> dict:
     else:
         status = 'excess'
 
-    from transactions.trust_workflow import cleared_available_cents
+    from transactions.trust_workflow import (
+        cleared_available_cents, financial_shortfall_state,
+    )
     cleared_cents = cleared_available_cents(transaction_file)
+    financial_state = financial_shortfall_state(transaction_file)
+    trust_hold_blocked = bool(
+        financial_state['on_hold'] or financial_state['shortfall_cents'] > 0
+    )
     outside_rows = outside_brokerage_summary(transaction_file, sides) if applies else []
     outside_required = sum(
         row['amount_cents'] for row in outside_rows if row['state'] == 'amount'
@@ -811,22 +817,24 @@ def commission_payout_summary(transaction_file) -> dict:
 
     can_start = (
         applies and not started and complete and status == 'matched'
-        and cleared_cents >= expected_cents
+        and cleared_cents >= expected_cents and not trust_hold_blocked
     )
     can_record_outside = (
         applies and started and not stale_reason
         and outside_remaining > 0 and current_cents > 0 and cleared_cents > 0
+        and not trust_hold_blocked
     )
     can_transfer = (
         applies and started and not stale_reason
         and outside_remaining == 0 and current_cents > 0 and cleared_cents > 0
+        and not trust_hold_blocked
     )
     # New agent payments are recorded from brokerage chequing, not trust.
     # Historical direct-trust agent payout records remain readable.
     can_record_agent_payout = False
     can_record_lawyer = (
         applies and not started and status == 'excess'
-        and current_cents > 0 and cleared_cents > 0
+        and current_cents > 0 and cleared_cents > 0 and not trust_hold_blocked
     )
 
     from transactions.trust_workflow import (
@@ -905,6 +913,7 @@ def commission_payout_summary(transaction_file) -> dict:
         'total_paid_cents': total_paid,
         'available_cents': current_cents,
         'cleared_available_cents': cleared_cents,
+        'trust_hold_blocked': trust_hold_blocked,
         'can_start': can_start,
         'can_record_outside': can_record_outside,
         'can_transfer': can_transfer,
@@ -984,6 +993,11 @@ def start_commission_payout(transaction_file, actor=None):
     if not summary['applies']:
         raise ValueError(
             'The commission settlement workflow applies to Seller, Dual and Buyer New Home files.',
+        )
+    if summary.get('trust_hold_blocked'):
+        raise ValueError(
+            'Resolve the trust financial hold or shortfall and complete the '
+            'documented review before starting the commission payout.'
         )
     if summary['started']:
         raise ValueError('The commission payout has already started for this file.')

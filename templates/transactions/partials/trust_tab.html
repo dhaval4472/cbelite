@@ -25,6 +25,38 @@
     <p class="text-xs text-ink-2 mt-1">{{ guided_next_action.detail }}</p>
   </section>
   {% endif %}
+  {% if financial_shortfall.shortfall_cents > 0 %}
+  <section class="card border border-rose-300 bg-rose-50 p-4" role="alert" aria-label="Urgent NSF shortfall">
+    <div class="flex items-start gap-3">
+      <span class="material-symbols-outlined text-[22px] text-rose-700 mt-0.5" aria-hidden="true">warning</span>
+      <div class="min-w-0 flex-1">
+        <p class="text-sm font-semibold text-rose-900">Urgent NSF shortfall</p>
+        <p class="text-xs text-rose-900 mt-1 num">Available cleared funds are short by {{ financial_shortfall.shortfall_cents|money }}.</p>
+        {% if financial_shortfall.pending_clearance_cents %}
+          <p class="text-xs text-rose-900 mt-1 num">Current Trust includes {{ financial_shortfall.pending_clearance_cents|money }} awaiting bank clearance.</p>
+        {% endif %}
+        {% if financial_shortfall.on_hold %}
+          <p class="text-xs font-semibold text-rose-900 mt-1">This file is on financial hold. Ordinary payments are blocked until the shortfall is resolved and reviewed.</p>
+        {% endif %}
+        <dl class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 mt-3 text-[11px] text-rose-900">
+          <div><dt class="font-semibold">Current Trust</dt><dd class="num font-semibold">{{ financial_shortfall.posted_balance_cents|money_signed }}</dd></div>
+          <div><dt class="font-semibold">Available cleared funds</dt><dd class="num font-semibold">{{ financial_shortfall.cleared_available_cents|money_signed }}</dd></div>
+          <div><dt class="font-semibold">Pending / uncleared funds</dt><dd class="num font-semibold">{{ financial_shortfall.pending_clearance_cents|money }}</dd></div>
+          <div><dt class="font-semibold">Financial shortfall</dt><dd class="num font-semibold">{{ financial_shortfall.shortfall_cents|money }}</dd></div>
+        </dl>
+        <p class="text-[11px] text-rose-900 mt-2">Hold status: {% if financial_shortfall.on_hold %}On hold{% else %}Open — administrator review required{% endif %}.</p>
+      </div>
+    </div>
+  </section>
+  {% elif financial_shortfall.resolved_pending_review %}
+  <div class="notice notice-warn" role="status" aria-label="Financial shortfall resolved">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">pending_actions</span>
+    <div>
+      <p class="text-xs font-semibold">Financial shortfall resolved. Administrator review is required before releasing the hold.</p>
+      <p class="text-xs mt-1">Current Trust {{ financial_shortfall.posted_balance_cents|money_signed }} · Available cleared funds {{ financial_shortfall.cleared_available_cents|money_signed }}. Release the hold only through the documented hold-release action with a reason.</p>
+    </div>
+  </div>
+  {% endif %}
   {% if holiday_warnings %}
   <div class="notice notice-warn" role="alert" aria-label="Trust compliance warning">
     <span class="material-symbols-outlined text-[18px] mt-0.5">event_busy</span>
