@@ -14,7 +14,9 @@ from billing.models import BillingSide
 from contacts.models import Contact, FileContact
 from core.models import AuditLog
 from core.money import from_cents, to_cents
-from tests.helpers import create_admin, create_agent, create_file
+from tests.helpers import (
+    create_admin, create_agent, create_file, push_file_payout_with_preview,
+)
 from transactions.models import (
     BusinessHoliday, QuickBooksReconciliation,
     QuickBooksReconciliationHistory, TrustDeposit, TrustFileProfile,
@@ -609,7 +611,7 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
         sync_file_assignments(file, actor=self.admin)
         # Agent payout cannot be recorded while commission is still in trust.
         with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=self.today - timedelta(days=1),
                 reference='AGENT-1', confirmed=True,
             )
@@ -626,7 +628,7 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
         )
         self.assertEqual(transfer.status_code, 302)
         transfer_count = file.trust_payouts.count()
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=self.today - timedelta(days=1),
             reference='AGENT-1', confirmed=True,
         )

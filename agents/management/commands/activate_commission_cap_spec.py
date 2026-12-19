@@ -36,6 +36,21 @@ class Command(BaseCommand):
             )
         if options.get('due_days') is not None and options['due_days'] < 0:
             raise CommandError('--due-days cannot be negative.')
+        readiness = None
+        if options['enable']:
+            from agents.readiness import commission_cap_readiness_report
+            readiness = commission_cap_readiness_report()
+            if not readiness['ready']:
+                details = '\n'.join(
+                    f'  {index}. {blocker}'
+                    for index, blocker in enumerate(readiness['blockers'], start=1)
+                )
+                raise CommandError(
+                    'Refusing to activate the commission cap specification: '
+                    'NOT READY FOR ACTIVATION. --confirm cannot bypass readiness '
+                    'blockers. Run check_commission_cap_readiness for full details, '
+                    'resolve these items, and retry:\n' + details
+                )
         config = BusinessConfig.get_singleton()
         before = {
             'cap_trigger_mode': config.cap_trigger_mode,
@@ -72,9 +87,10 @@ class Command(BaseCommand):
         ))
         if options['enable']:
             self.stdout.write(
-                'Before production activation: take a database backup, map/reconcile '
-                'legacy CapContribution/FileCapPosting/AgentPayout records, confirm '
-                'effective-dated plan periods, and run reconcile_commission_cap twice.'
+                'Readiness check passed. Financial posting was not changed by this '
+                'command; posting_enabled remains under its separate explicit control. '
+                'Take/verify a database backup and run reconcile_commission_cap twice '
+                'for the applicable years before and after activation.'
             )
         else:
             self.stdout.write(

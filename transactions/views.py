@@ -1413,73 +1413,58 @@ def file_payout_push(request, pk):
         ),
         pk=pk,
     )
-    preview = payout_push_preview(file)
     spec_mode = cap_spec_enabled()
-    session_key = f'cap_payout_preview_token_{file.pk}'
-    if request.method == 'GET' and spec_mode:
-        token = preview.get('preview_token')
-        if token:
-            request.session[session_key] = token
+    preview = payout_push_preview(file, actor=request.user)
     form = PayoutPushForm(
         request.POST or None,
-        initial={'preview_token': preview.get('preview_token', '') if spec_mode else ''},
+        initial={'preview_token': preview.get('preview_token', '')},
     )
     if request.method == 'POST' and form.is_valid():
-        submitted_token = (form.cleaned_data.get('preview_token') or '').strip()
-        current_token = preview.get('preview_token') or ''
-        session_token = request.session.get(session_key, '') if spec_mode else ''
-        existing_payouts_for_file = list(
-            file.agent_payouts.filter(kind='payout').only('idempotency_key', 'payout_date')
-        )
-        same_date_existing = any(
-            payout.idempotency_key.startswith(
-                f'payout-push:{file.pk}:{form.cleaned_data["payout_date"].isoformat()}:'
+        try:
+            result = push_file_payout(
+                file, actor=request.user,
+                payout_date=form.cleaned_data['payout_date'],
+                payment_method=form.cleaned_data['payment_method'],
+                reference=form.cleaned_data.get('reference', ''),
+                notes=form.cleaned_data.get('notes', ''),
+                confirmed=form.cleaned_data.get('confirm', False),
+                preview_token=form.cleaned_data.get('preview_token') or '',
             )
-            for payout in existing_payouts_for_file
-        )
-        if spec_mode and not same_date_existing and (
-            (submitted_token and current_token and submitted_token != current_token)
-            or (
-                not submitted_token and session_token and current_token
-                and session_token != current_token
-            )
-        ):
-            form.add_error(
-                None,
-                'The payout figures or prerequisites changed after the preview. '
-                'Review the updated preview before confirming.',
-            )
+        except (ValueError, PermissionError) as exc:
+            error_message = str(exc)
+            # Show the authoritative updated preview and require fresh explicit
+            # confirmation while preserving payment reference/notes entered.
+            preview = payout_push_preview(file, actor=request.user)
+            initial = {
+                'preview_token': preview.get('preview_token', ''),
+                'payout_date': request.POST.get('payout_date') or timezone.localdate(),
+                'payment_method': request.POST.get('payment_method') or 'e_transfer',
+                'reference': request.POST.get('reference', ''),
+                'notes': request.POST.get('notes', ''),
+            }
+            form = PayoutPushForm(initial=initial)
+            form.cleaned_data = {}
+            form.add_error(None, error_message)
         else:
-            try:
-                result = push_file_payout(
-                    file, actor=request.user,
-                    payout_date=form.cleaned_data['payout_date'],
-                    payment_method=form.cleaned_data['payment_method'],
-                    reference=form.cleaned_data.get('reference', ''),
-                    notes=form.cleaned_data.get('notes', ''),
-                    confirmed=form.cleaned_data.get('confirm', False),
-                    preview_token=submitted_token if spec_mode else None,
+            posted_rows = result.get('rows') or []
+            if result['already_posted']:
+                messages.info(
+                    request,
+                    'That payout Push was already recorded. No duplicate payout entries were created.',
                 )
-            except (ValueError, PermissionError) as exc:
-                form.add_error(None, str(exc))
             else:
-                if spec_mode:
-                    request.session.pop(session_key, None)
-                if result['already_posted']:
-                    messages.info(
-                        request,
-                        'That payout Push was already recorded. No duplicate payout entries were created.',
-                    )
-                else:
-                    messages.success(
-                        request,
-                        f'Payout recorded for {len(result["rows"])} agent(s) dated '
-                        f'{form.cleaned_data["payout_date"]}. This is an office record only; '
-                        'no bank transfer or trust entry was created.',
-                    )
-                return redirect(f'{file.get_absolute_url()}?tab=details')
+                messages.success(
+                    request,
+                    f'Payout recorded for {len(posted_rows)} agent(s) dated '
+                    f'{form.cleaned_data["payout_date"]}. This is an office record only; '
+                    'no bank transfer or trust entry was created.',
+                )
+            if spec_mode:
+                return redirect(f'/files/{file.pk}/payout-push/?recorded=1')
+            return redirect(f'{file.get_absolute_url()}?tab=details')
     # Always render the latest authoritative preview after a failed POST.
-    preview = payout_push_preview(file)
+    if request.method != 'GET':
+        preview = payout_push_preview(file, actor=request.user)
     return render(request, 'transactions/payout_push.html', {
         'file': file,
         'preview': preview,
@@ -3471,6 +3456,10 @@ def _detail_context(request, file, read_only):
     posted_agent_payouts = []
     cap_payout_receipts = []
     split_waivers = []
+    commission_reconciliation = None
+    if not read_only and tab == 'billing' and cap_spec_mode():
+        from agents.reconciliation import commission_reconciliation as _reconcile
+        commission_reconciliation = _reconcile(file)
     if not read_only:
         from agents.models import CapPayoutReceipt
         allocation_plan = agent_allocations_plan(file)
@@ -3782,6 +3771,7 @@ def _detail_context(request, file, read_only):
         'review_comments': review_comments,
         'submission_actions': submission_actions,
         'billing_sides': sides,
+        'commission_reconciliation': commission_reconciliation,
         'billing_totals': billing_totals,
         'billing_incomplete_reason': side_completion_reason(),
         'office_breakdown': office_breakdown_summary(file),

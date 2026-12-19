@@ -16,6 +16,7 @@ from billing.services import (
 from core.models import AuditLog
 from core.money import to_cents
 from tests.helpers import (
+    push_file_payout_with_preview,
     create_admin, create_agent, create_file, file_form_payload,
 )
 from transactions.models import (
@@ -414,7 +415,7 @@ class CoAgentAllocationTests(TestCase):
         )
 
         # Pushing records one immutable payout per agent, not a duplicated side.
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             self.file, actor=self.admin, payout_date=date(2026, 12, 10),
             confirmed=True,
         )
@@ -581,7 +582,7 @@ class PeriodReportAndGstTests(TestCase):
         self.assertEqual(report['actual_totals']['actual_payout_cents'], 0)
 
         # Push a real office-confirmed payout for the Sold file.
-        push_file_payout(
+        push_file_payout_with_preview(
             self.sold_file, actor=self.admin, payout_date=date(2026, 11, 25),
             confirmed=True,
         )
@@ -674,7 +675,7 @@ class PeriodReportAndGstTests(TestCase):
     def test_payout_correction_is_separate_signed_row_on_its_own_date(self):
         admin_client = Client()
         admin_client.force_login(self.admin)
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             self.sold_file, actor=self.admin, payout_date=date(2026, 11, 25),
             confirmed=True,
         )
@@ -705,7 +706,7 @@ class PeriodReportAndGstTests(TestCase):
     def test_gst_report_shows_posted_payout_date_rows_and_gst_privacy(self):
         before = agent_gst_report(self.agent, date(2026, 11, 1), date(2026, 11, 30))
         self.assertEqual(before['payout_count'], 0)
-        push_file_payout(
+        push_file_payout_with_preview(
             self.sold_file, actor=self.admin, payout_date=date(2026, 11, 25),
             confirmed=True,
         )
@@ -775,6 +776,7 @@ class PayoutPushTests(TestCase):
 
         preview_page = self.admin_client.get(f'/files/{self.file.pk}/payout-push/')
         self.assertEqual(preview_page.status_code, 200)
+        preview_token = preview_page.context['preview']['preview_token']
         self.assertContains(preview_page, 'Preview &amp; Push Payout')
         self.assertContains(preview_page, 'This records that funds were actually sent/paid')
         self.assertContains(preview_page, '$9,082.50')
@@ -791,7 +793,7 @@ class PayoutPushTests(TestCase):
         response = self.admin_client.post(f'/files/{self.file.pk}/payout-push/', {
             'payout_date': (self.today + timedelta(days=2)).isoformat(),
             'payment_method': 'e_transfer', 'reference': 'ET-FUT',
-            'notes': 'Future', 'confirm': 'on',
+            'notes': 'Future', 'confirm': 'on', 'preview_token': preview_token,
         })
         self.assertEqual(response.status_code, 200)
         self.assertFalse(AgentPayout.objects.exists())
@@ -802,7 +804,7 @@ class PayoutPushTests(TestCase):
         response = self.admin_client.post(f'/files/{self.file.pk}/payout-push/', {
             'payout_date': self.today.isoformat(), 'payment_method': 'e_transfer',
             'reference': 'ET-100', 'notes': 'Funds sent by brokerage chequing',
-            'confirm': 'on',
+            'confirm': 'on', 'preview_token': preview_token,
         })
         self.assertRedirects(response, f'/files/{self.file.pk}/?tab=details')
         payout = AgentPayout.objects.get(file=self.file)
@@ -1057,7 +1059,7 @@ class CompletionWorkflowTests(TestCase):
         self.assertTrue(any('payout Push' in b for b in blockers))
         self.assertTrue(any('trust commission settlement' in b.lower() for b in blockers))
         with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 self.file, actor=self.admin, payout_date=date(2026, 12, 10),
                 confirmed=True,
             )
@@ -1067,7 +1069,7 @@ class CompletionWorkflowTests(TestCase):
             self.file, self.admin, to_cents('10500'),
             date(2026, 11, 25), date(2026, 11, 26),
         )
-        push_file_payout(
+        push_file_payout_with_preview(
             self.file, actor=self.admin, payout_date=date(2026, 12, 10),
             confirmed=True,
         )
@@ -1192,7 +1194,7 @@ class CompletionWorkflowTests(TestCase):
             date_deposited=date(2026, 11, 1),
         )
         with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 self.file, actor=self.admin, payout_date=date(2026, 12, 10),
                 confirmed=True,
             )

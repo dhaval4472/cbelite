@@ -970,21 +970,19 @@ def _spec_row_for_file(transaction_file, agent, date_value, basis_label):
     commission_cents = financials.get('commission_cents')
     gst_cents = financials.get('gst_cents')
     total_cents = financials.get('total_cents')
-    if (
-        override is not None and override.actual_commission_cents is not None
-        and commission_cents is not None
-        and int(override.actual_commission_cents) != int(commission_cents)
-    ):
-        from agents.cap_engine import gst_for as cap_gst_for
-        from core.models import BusinessConfig
-        effective_gross = int(override.actual_commission_cents)
-        if commission_cents:
-            commission_rate = Decimal(gst_cents or 0) / Decimal(commission_cents)
-        else:
-            commission_rate = BusinessConfig.get_singleton().gst_rate
-        gst_cents = cap_gst_for(effective_gross, commission_rate)
-        commission_cents = effective_gross
-        total_cents = commission_cents + gst_cents
+    if share.get('participates'):
+        from agents.cap_engine import (
+            carryforward_plan_for_date, effective_commission_amounts,
+        )
+        period = (
+            carryforward_plan_for_date(agent, cap_date, create=False)
+            if cap_date is not None else None
+        )
+        effective = effective_commission_amounts(share, override, period)
+        if effective.get('gross_cents') is not None:
+            commission_cents = int(effective['gross_cents'])
+            gst_cents = int(effective['gst_cents'])
+            total_cents = int(effective['total_cents'])
     return {
         'file': transaction_file,
         'file_number': transaction_file.file_number,

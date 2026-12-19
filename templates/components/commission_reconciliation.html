@@ -1,0 +1,100 @@
+{% load portal_tags %}
+<section class="card overflow-hidden" aria-label="Commission reconciliation" data-commission-reconciliation>
+  <div class="card-head">
+    <div class="min-w-0">
+      <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Administrator-only</p>
+      <h2 class="section-title">Commission reconciliation</h2>
+      <p class="section-hint">Compares saved Billing, the effective actual commission and confirmed commission collection before payout. Read-only; it never creates payments, trust entries, invoices or refunds.</p>
+    </div>
+    <span class="badge {% if commission_reconciliation.status_key == 'ready_for_payout' %}badge-active{% elif commission_reconciliation.outstanding_collection_cents %}badge-pending{% else %}badge-neutral{% endif %}">
+      <span class="material-symbols-outlined text-[14px]" aria-hidden="true">{% if commission_reconciliation.status_key == 'ready_for_payout' %}check_circle{% elif commission_reconciliation.outstanding_collection_cents %}error{% elif commission_reconciliation.status_key == 'payment_recorded' %}receipt_long{% else %}sync_problem{% endif %}</span>
+      {{ commission_reconciliation.status_label }}
+    </span>
+  </div>
+  <div class="card-body space-y-4">
+    <dl class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+      <div class="min-w-0 border border-line rounded-md p-3">
+        <dt class="text-ink-3">Saved Billing Commission</dt>
+        <dd class="num font-semibold break-words">{{ commission_reconciliation.saved_billing_commission_cents|money }}</dd>
+      </div>
+      <div class="min-w-0 border border-line rounded-md p-3">
+        <dt class="text-ink-3">Effective Actual Commission</dt>
+        <dd class="num font-semibold break-words">{{ commission_reconciliation.effective_commission_cents|default_if_none:0|money }}</dd>
+        <p class="text-[11px] text-ink-3 mt-0.5">Pre-GST represented commission basis</p>
+      </div>
+      <div class="min-w-0 border border-line rounded-md p-3">
+        <dt class="text-ink-3">GST</dt>
+        <dd class="num font-semibold break-words">{{ commission_reconciliation.effective_gst_cents|default_if_none:0|money }}</dd>
+      </div>
+      <div class="min-w-0 border border-line rounded-md p-3">
+        <dt class="text-ink-3">Required Collection</dt>
+        <dd class="num font-semibold break-words">{{ commission_reconciliation.required_collection_cents|default_if_none:0|money }}</dd>
+      </div>
+      <div class="min-w-0 border border-line rounded-md p-3">
+        <dt class="text-ink-3">Confirmed Collection</dt>
+        <dd class="num font-semibold break-words">{{ commission_reconciliation.confirmed_collection_cents|money }}</dd>
+        {% if commission_reconciliation.required_collection_date %}<p class="text-[11px] text-ink-3 mt-0.5">Collected {{ commission_reconciliation.required_collection_date|date:'M j, Y' }}</p>{% endif %}
+      </div>
+      <div class="min-w-0 border border-line rounded-md p-3">
+        <dt class="text-ink-3">Outstanding Collection</dt>
+        <dd class="num font-semibold break-words {% if commission_reconciliation.outstanding_collection_cents %}text-rose-700{% endif %}">{{ commission_reconciliation.outstanding_collection_cents|money }}</dd>
+        {% if commission_reconciliation.overcollection_cents %}<p class="text-[11px] text-amber-800 mt-0.5">Collected above effective: {{ commission_reconciliation.overcollection_cents|money }}</p>{% endif %}
+      </div>
+    </dl>
+
+    {% if commission_reconciliation.blockers %}
+      <div class="notice notice-error" role="alert">
+        <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
+        <div>
+          <p class="text-xs font-semibold">Reconciliation required before payout</p>
+          <ul class="mt-1 text-xs list-disc ml-4 space-y-1">{% for blocker in commission_reconciliation.blockers %}<li class="break-words">{{ blocker }}</li>{% endfor %}</ul>
+        </div>
+      </div>
+    {% endif %}
+    {% if commission_reconciliation.warnings %}
+      <div class="notice notice-warn" role="status">
+        <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+        <div><p class="text-xs font-semibold">Discrepancy to review</p><ul class="mt-1 text-xs list-disc ml-4 space-y-1">{% for warning in commission_reconciliation.warnings %}<li class="break-words">{{ warning }}</li>{% endfor %}</ul></div>
+      </div>
+    {% endif %}
+
+    {% if commission_reconciliation.agents %}
+      <details class="border border-line rounded-md p-3">
+        <summary class="cursor-pointer text-xs font-semibold text-accent">Agent allocation and commission basis</summary>
+        <div class="mt-3 space-y-2">
+          {% for agent_row in commission_reconciliation.agents %}
+            <div class="rounded-md border border-line p-3 text-xs min-w-0">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <p class="font-semibold break-words">{{ agent_row.agent.full_name }} · {{ agent_row.sides_label }}</p>
+                <p class="num font-semibold">Effective {{ agent_row.effective_commission_cents|default_if_none:0|money }} + GST {{ agent_row.effective_gst_cents|default_if_none:0|money }}</p>
+              </div>
+              <p class="text-ink-2 mt-1 break-words">Expected {{ agent_row.expected_commission_cents|default_if_none:0|money }}{% if agent_row.actual_commission_cents is not None %} · Actual {{ agent_row.actual_commission_cents|money }}{% endif %} · Source {{ agent_row.effective_commission_source }}{% if agent_row.allocation_summary %} · {{ agent_row.allocation_summary }}{% endif %}</p>
+              {% if agent_row.qualifying_date %}<p class="text-ink-3 mt-1">Qualifying date {{ agent_row.qualifying_date|date:'M j, Y' }} ({{ agent_row.qualifying_date_source|default:'source not recorded' }})</p>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </details>
+    {% endif %}
+
+    {% if commission_reconciliation.eligible_collection_sources %}
+      <details class="border border-line rounded-md p-3">
+        <summary class="cursor-pointer text-xs font-semibold text-accent">Confirmed collection sources ({{ commission_reconciliation.eligible_collection_sources|length }})</summary>
+        <ul class="mt-2 text-xs space-y-1 text-ink-2">
+          {% for source in commission_reconciliation.eligible_collection_sources %}
+            <li class="break-words">{{ source.kind|cut:'_'|capfirst }} · {{ source.date|date:'M j, Y' }} · <span class="num font-semibold text-ink">{{ source.amount_cents|money }}</span>{% if source.reference %} · ref {{ source.reference }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
+
+    <div class="flex flex-wrap gap-2 text-xs">
+      {% if file %}
+        <a href="{% url 'billing_edit' pk=file.pk %}#billing-reconciliation" class="btn btn-secondary btn-sm">Review Billing</a>
+        {% if commission_reconciliation.agents %}
+          <a href="{% url 'billing_edit' pk=file.pk %}#cap-deal-{{ commission_reconciliation.agents.0.agent_id }}" class="btn btn-secondary btn-sm">Review Commission Details</a>
+        {% endif %}
+        <a href="{% url 'file_detail' pk=file.pk %}?tab=trust" class="btn btn-secondary btn-sm">{% if commission_reconciliation.workflow == 'buyer_resale' %}Review Collection{% else %}Review Collection / Trust{% endif %}</a>
+      {% endif %}
+    </div>
+  </div>
+</section>

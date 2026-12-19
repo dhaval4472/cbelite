@@ -1,3 +1,4 @@
+from tests.helpers import push_file_payout_with_preview
 """Focused regression tests for final clearance and commission-collection fixes."""
 from datetime import date, timedelta
 
@@ -415,7 +416,7 @@ class BuyerCommissionCollectionTests(SixFixesTestBase):
             for blocker in preview['blockers']
         ))
         with self.assertRaisesRegex(ValueError, 'buyer-side commission received'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=self.today - timedelta(days=1),
                 reference='OTHER-PAY', confirmed=True,
             )
@@ -448,7 +449,7 @@ class BuyerCommissionCollectionTests(SixFixesTestBase):
             for blocker in preview['blockers']
         ))
         with self.assertRaisesRegex(ValueError, 'less than the expected commission'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=self.today - timedelta(days=1),
                 reference='PARTIAL-PAY', confirmed=True,
             )
@@ -468,25 +469,25 @@ class BuyerCommissionCollectionTests(SixFixesTestBase):
         self.assertTrue(preview['can_push'], preview['blockers'])
         self.assertEqual(preview['required_collection_date'], date(2026, 12, 5))
         with self.assertRaisesRegex(ValueError, 'cannot be earlier'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=date(2026, 12, 4),
                 reference='TOO-EARLY', confirmed=True,
             )
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=date(2026, 12, 6),
             reference='COLLECTED-OK', confirmed=True,
         )
         self.assertFalse(result['already_posted'])
         payout = file.agent_payouts.get(kind='payout')
         # Same-date repeat is idempotent; another date cannot duplicate/rewrite.
-        repeat = push_file_payout(
+        repeat = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=date(2026, 12, 6),
             reference='COLLECTED-OK', confirmed=True,
         )
         self.assertTrue(repeat['already_posted'])
         self.assertEqual(file.agent_payouts.filter(kind='payout').count(), 1)
         with self.assertRaisesRegex(ValueError, 'already been pushed'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=date(2026, 12, 7),
                 reference='DUPLICATE', confirmed=True,
             )
@@ -506,11 +507,11 @@ class BuyerCommissionCollectionTests(SixFixesTestBase):
         self.assertTrue(preview['can_push'], preview['blockers'])
         self.assertEqual(preview['required_collection_date'], date(2026, 12, 5))
         with self.assertRaisesRegex(ValueError, 'cannot be earlier'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=date(2026, 12, 4),
                 reference='M-EARLY', confirmed=True,
             )
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=date(2026, 12, 5),
             reference='M-OK', confirmed=True,
         )
@@ -527,7 +528,7 @@ class BuyerCommissionCollectionTests(SixFixesTestBase):
         preview = payout_push_preview(file)
         self.assertTrue(preview['can_push'], preview['blockers'])
         self.assertEqual(preview['required_collection_date'], date(2026, 12, 5))
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=date(2026, 12, 6),
             reference='L-OK', confirmed=True,
         )

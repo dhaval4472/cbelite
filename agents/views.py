@@ -223,6 +223,9 @@ def _render_agent_form(request, profile_form, account_form, agent=None, title='A
                 'ledger_gst_cents': recomputed.get('ledger_gst_cents', 0),
                 'used_cents': max(0, current_period.annual_cap_cents - remaining),
                 'remaining_cents': max(0, remaining),
+                'forecast_charges_cents': sum(
+                    int(row.get('target_cents') or 0) for row in targets
+                ),
                 'pending_total_cents': recomputed.get('pending_total_cents', 0),
                 'blockers': recomputed.get('blockers', []),
                 'warnings': recomputed.get('warnings', []),

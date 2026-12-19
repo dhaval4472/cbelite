@@ -15,6 +15,11 @@
 </header>
 
 {% if billing_incomplete_reason %}<div class="notice notice-warn mb-5"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ billing_incomplete_reason }}</span></div>{% endif %}
+{% if commission_reconciliation %}
+  <div id="billing-reconciliation" class="mb-5">
+    {% include 'components/commission_reconciliation.html' with commission_reconciliation=commission_reconciliation file=file %}
+  </div>
+{% endif %}
 {% for side_form in forms.values %}
   {% for error in side_form.non_field_errors %}<p class="field-error mb-5" role="alert">{{ error }}</p>{% endfor %}
 {% endfor %}

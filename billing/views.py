@@ -74,6 +74,11 @@ def billing_edit(request, pk):
         )
         return redirect(f'{file.get_absolute_url()}?tab=billing')
 
+    spec_mode = cap_spec_mode()
+    reconciliation = None
+    if spec_mode:
+        from agents.reconciliation import commission_reconciliation
+        reconciliation = commission_reconciliation(file)
     return render(request, 'billing/edit.html', {
         'file': file,
         'forms': forms,
@@ -83,8 +88,9 @@ def billing_edit(request, pk):
         'office_breakdowns': office_breakdowns(file),
         'billing_incomplete_reason': side_completion_reason(),
         'cap_posted': cap_posted(file),
-        'cap_spec_mode': cap_spec_mode(),
+        'cap_spec_mode': spec_mode,
         'cap_deal_panels': cap_deal_panel_data(file),
+        'commission_reconciliation': reconciliation,
         'waivers': file.split_waivers.filter(active=True).select_related('agent', 'created_by'),
         'waiver_agents_by_side': {
             side: side_agent_lists(file).get(side, []) for side in ('buyer', 'seller')

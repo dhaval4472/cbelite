@@ -666,6 +666,64 @@ def _billing_side_values(side, override_values=None):
     }
 
 
+def compute_side_allocation_amounts(agent_ids, allocation_by_agent_id, available_cents):
+    """Deterministic pre-GST allocation amounts for one side.
+
+    When every assigned agent has a percentage allocation and the percentages
+    total exactly 100, rounded shares are assigned in agent order and the last
+    agent receives the deterministic residual so allocated cents always equal
+    the side commission. Fixed or partial allocations use each saved amount and
+    let callers validate the total.
+    """
+    if available_cents is None:
+        return {agent_id: None for agent_id in agent_ids}
+    amounts = {}
+    entries = [(agent_id, allocation_by_agent_id.get(agent_id)) for agent_id in agent_ids]
+    if entries and all(allocation is not None for _aid, allocation in entries):
+        all_percent = all(
+            allocation.allocation_type == 'percentage'
+            and allocation.percentage is not None
+            for _aid, allocation in entries
+        )
+        if all_percent:
+            try:
+                percentage_total = sum(
+                    Decimal(str(allocation.percentage))
+                    for _aid, allocation in entries
+                )
+            except (InvalidOperation, TypeError, ValueError):
+                percentage_total = None
+            if percentage_total == Decimal('100'):
+                running = 0
+                last_index = len(entries) - 1
+                for index, (agent_id, allocation) in enumerate(entries):
+                    if index == last_index:
+                        amount = int(available_cents) - running
+                    else:
+                        amount = to_cents(round_money(
+                            from_cents(int(available_cents))
+                            * Decimal(str(allocation.percentage))
+                            / Decimal('100')
+                        ))
+                        running += amount
+                    amounts[agent_id] = amount
+                return amounts
+    for agent_id, allocation in entries:
+        if allocation is None:
+            amounts[agent_id] = None
+        elif allocation.allocation_type == 'fixed':
+            amounts[agent_id] = int(allocation.fixed_amount_cents or 0)
+        elif allocation.percentage is None:
+            amounts[agent_id] = None
+        else:
+            amounts[agent_id] = to_cents(round_money(
+                from_cents(int(available_cents))
+                * Decimal(str(allocation.percentage))
+                / Decimal('100')
+            ))
+    return amounts
+
+
 def get_deal_share(transaction_file, agent, sides=None):
     """Canonical per-agent share of one file's represented BillingSide data.
 
@@ -738,22 +796,18 @@ def get_deal_share(transaction_file, agent, sides=None):
                 )
                 continue
             shares = []
+            computed_amounts = compute_side_allocation_amounts(
+                sorted(member.pk for member in agents_on_side), allocations, side_gross,
+            )
             for member in agents_on_side:
                 allocation = allocations[member.pk]
-                if allocation.allocation_type == 'fixed':
-                    amount = int(allocation.fixed_amount_cents or 0)
-                else:
-                    if allocation.percentage is None:
-                        allocation_errors.append(
-                            f'{side_name.title()} side allocation for {member.full_name} '
-                            'is missing its percentage.'
-                        )
-                        amount = 0
-                    else:
-                        amount = to_cents(round_money(
-                            from_cents(side_gross) * Decimal(allocation.percentage)
-                            / Decimal('100')
-                        ))
+                amount = computed_amounts.get(member.pk)
+                if amount is None:
+                    allocation_errors.append(
+                        f'{side_name.title()} side allocation for {member.full_name} '
+                        'is missing its percentage.'
+                    )
+                    amount = 0
                 shares.append((member, amount))
             allocated_total = sum(amount for _, amount in shares)
             if allocated_total != side_gross:
@@ -1232,6 +1286,73 @@ def gst_for(amount_cents, gst_rate):
         return 0
     rate = Decimal('0') if gst_rate is None else Decimal(str(gst_rate))
     return to_cents(round_money(from_cents(int(amount_cents)) * rate))
+
+
+def effective_commission_amounts(share, override, period=None):
+    """Canonical effective pre-GST/GST/total commission for one agent share.
+
+    Explicit actual commission wins, then an explicit expected override, then
+    the saved billing share.  ``actual_commission_cents == 0`` is a known zero
+    and is never replaced by the expected amount.  GST is taken from the saved
+    billing share when the basis is unchanged, otherwise proportionally from
+    the saved billing GST rate (or the applicable plan period/config rate when
+    the saved billing commission is zero).
+    """
+    base_gross = share.get('gross_before_gst_cents')
+    base_gst = share.get('gst_cents')
+    actual = getattr(override, 'actual_commission_cents', None) if override is not None else None
+    expected_override = (
+        getattr(override, 'expected_commission_cents', None)
+        if override is not None else None
+    )
+    if actual is not None:
+        source = 'actual'
+        effective_gross = int(actual)
+    elif expected_override is not None:
+        source = 'expected_override'
+        effective_gross = int(expected_override)
+    elif base_gross is not None:
+        source = 'billing'
+        effective_gross = int(base_gross)
+    else:
+        return {
+            'gross_cents': None,
+            'gst_cents': None,
+            'total_cents': None,
+            'source': 'missing',
+            'expected_cents': (
+                int(expected_override) if expected_override is not None else None
+            ),
+            'actual_cents': None if actual is None else int(actual),
+            'gst_rate': None,
+        }
+    if base_gross is not None and effective_gross == int(base_gross) and base_gst is not None:
+        effective_gst = int(base_gst)
+        rate = (
+            Decimal(int(base_gst)) / Decimal(int(base_gross))
+            if int(base_gross) else None
+        )
+    else:
+        if base_gross:
+            rate = Decimal(int(base_gst or 0)) / Decimal(int(base_gross))
+        elif period is not None:
+            rate = _gst_rate_for(period)
+        else:
+            rate = _config().gst_rate
+        effective_gst = gst_for(effective_gross, rate)
+    return {
+        'gross_cents': effective_gross,
+        'gst_cents': int(effective_gst),
+        'total_cents': effective_gross + int(effective_gst),
+        'source': source,
+        'expected_cents': (
+            int(expected_override) if expected_override is not None else (
+                int(base_gross) if base_gross is not None else None
+            )
+        ),
+        'actual_cents': None if actual is None else int(actual),
+        'gst_rate': str(rate) if rate is not None else None,
+    }
 
 
 def calculate_targets(deals, period=None, *, cap_start=None, cap_end=None,
@@ -1762,25 +1883,10 @@ def build_payout_settlement_plan(transaction_file, agent):
                 f'{transaction_file.file_number}: not included in the eligible '
                 'deal scope for its cap period.'
             )
-    effective_gross = share.get('gross_before_gst_cents')
-    effective_gst = share.get('gst_cents')
-    effective_total = share.get('total_cents')
-    if (
-        target_row is not None and share.get('complete')
-        and effective_gross is not None
-        and target_row.get('commission_cents') is not None
-        and int(target_row['commission_cents']) != int(effective_gross)
-    ):
-        effective_gross = int(target_row['commission_cents'])
-        if share.get('gross_before_gst_cents'):
-            commission_rate = (
-                Decimal(share['gst_cents'])
-                / Decimal(share['gross_before_gst_cents'])
-            ) if share.get('gst_cents') is not None else _config().gst_rate
-        else:
-            commission_rate = _config().gst_rate
-        effective_gst = gst_for(effective_gross, commission_rate)
-        effective_total = effective_gross + effective_gst
+    effective = effective_commission_amounts(share, override, period)
+    effective_gross = effective['gross_cents']
+    effective_gst = effective['gst_cents']
+    effective_total = effective['total_cents']
     adjustment = None
     if target_row is not None and not blockers:
         try:
@@ -2260,6 +2366,343 @@ def reverse_cap_obligation(obligation, *, reason, actor=None, reference='',
             actor=actor,
         )
     return reversal, False
+
+
+def import_opening_cap_balance(agent, *, source_key, amount_cents, gst_cents,
+                               reason, operator, source_date=None,
+                               plan_period=None, source_transaction=None,
+                               source_reference='', legacy_record_type='',
+                               legacy_record_id=None, legacy_payout_id=None,
+                               actor=None, dry_run=False):
+    """Explicit audited mapping of previously collected legacy cap amounts.
+
+    Preserves all legacy ``CapContribution`` / ``FileCapPosting`` /
+    ``AgentPayout`` rows unchanged and appends one immutable ``CapLedgerEntry``
+    with ``settlement_type='import'``.  Repeat runs with the same stable
+    ``source_key`` return the existing entry; conflicting reuse and ambiguous
+    sources are rejected.  Never guesses missing amounts or GST.
+    """
+    from billing.models import BillingSide  # noqa: F401 (import safety)
+    from transactions.models import AgentPayout, TransactionFile
+    from transactions.services import side_agent_lists
+
+    source_key = (source_key or '').strip()
+    reason = (reason or '').strip()
+    operator = (operator or '').strip()
+    source_reference = (source_reference or '').strip()
+    legacy_record_type = (legacy_record_type or '').strip()
+    if not source_key:
+        raise ValueError('A stable source key is required for an opening import.')
+    if len(source_key) > 160:
+        raise ValueError('The source key must be 160 characters or fewer.')
+    if not reason:
+        raise ValueError('A reconciliation reason is required for an opening import.')
+    if not operator:
+        raise ValueError('Operator details are required for an opening import.')
+    if agent is None or getattr(agent, 'pk', None) is None:
+        raise ValueError('An agent is required for an opening import.')
+    try:
+        amount_cents = int(amount_cents)
+        gst_cents = int(gst_cents)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Opening amount and GST must be integer cents.') from exc
+    if legacy_record_type not in {'', 'legacy_contribution', 'legacy_file_cap_posting', 'legacy_payout'}:
+        raise ValueError('Choose a supported legacy record type.')
+    if (legacy_record_type == '' and legacy_record_id not in (None, '')) or (
+        legacy_record_type != '' and legacy_record_id in (None, '')
+    ):
+        raise ValueError('Provide both legacy_record_type and legacy_record_id together.')
+    if legacy_payout_id not in (None, '') and legacy_record_type != 'legacy_payout':
+        raise ValueError('legacy_payout_id requires legacy_record_type=legacy_payout.')
+    if amount_cents == 0 and gst_cents == 0:
+        if legacy_record_type != 'legacy_payout':
+            raise ValueError('An opening cap balance cannot be zero; supply the confirmed amount.')
+    if (amount_cents < 0 and gst_cents > 0) or (amount_cents > 0 and gst_cents < 0):
+        raise ValueError('GST must have the same sign as the pre-GST opening amount.')
+    if amount_cents == 0 and gst_cents != 0:
+        raise ValueError('A zero opening amount cannot carry GST.')
+
+    legacy_summary = {}
+    if legacy_record_type:
+        try:
+            legacy_record_id = int(legacy_record_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError('Legacy record id must be numeric.') from exc
+        if legacy_record_type == 'legacy_contribution':
+            from agents.models import CapContribution
+            legacy = CapContribution.objects.filter(pk=legacy_record_id).first()
+            if legacy is None or legacy.agent_id != agent.pk:
+                raise ValueError('Legacy cap contribution not found for this agent.')
+            legacy_summary = {
+                'legacy_record_type': 'legacy_contribution',
+                'legacy_record_id': legacy.pk,
+                'legacy_amount_cents': legacy.amount_cents,
+                'legacy_period_label': legacy.period_label,
+                'legacy_transaction_id': legacy.transaction_id,
+            }
+            if legacy.transaction_id and source_transaction is None:
+                source_transaction = legacy.transaction_id
+        elif legacy_record_type == 'legacy_file_cap_posting':
+            from agents.models import FileCapPosting
+            legacy = FileCapPosting.objects.filter(pk=legacy_record_id).first()
+            if legacy is None or legacy.agent_id != agent.pk:
+                raise ValueError('Legacy file cap posting not found for this agent.')
+            legacy_summary = {
+                'legacy_record_type': 'legacy_file_cap_posting',
+                'legacy_record_id': legacy.pk,
+                'legacy_amount_cents': legacy.amount_cents,
+                'legacy_transaction_id': legacy.file_id,
+            }
+            if source_transaction is None:
+                source_transaction = legacy.file_id
+        else:
+            try:
+                legacy_payout_id = int(legacy_payout_id or legacy_record_id)
+            except (TypeError, ValueError) as exc:
+                raise ValueError('Legacy payout id must be numeric.') from exc
+            legacy = AgentPayout.objects.filter(pk=legacy_payout_id).first()
+            if legacy is None or legacy.agent_id != agent.pk:
+                raise ValueError('Legacy agent payout not found for this agent.')
+            legacy_summary = {
+                'legacy_record_type': 'legacy_payout',
+                'legacy_record_id': legacy.pk,
+                'legacy_payout_id': legacy.pk,
+                'legacy_transaction_id': legacy.file_id,
+                'legacy_payout_date': legacy.payout_date.isoformat() if legacy.payout_date else '',
+                'legacy_net_payout_cents': legacy.net_payout_cents,
+            }
+            if source_transaction is None:
+                source_transaction = legacy.file_id
+
+    transaction_file = None
+    if source_transaction is not None:
+        if isinstance(source_transaction, TransactionFile):
+            transaction_file = source_transaction
+        elif isinstance(source_transaction, int):
+            transaction_file = TransactionFile.objects.filter(pk=source_transaction).first()
+        else:
+            token = str(source_transaction).strip()
+            if token.isdigit():
+                transaction_file = TransactionFile.objects.filter(pk=int(token)).first()
+            else:
+                transaction_file = TransactionFile.objects.filter(
+                    file_number__iexact=token,
+                ).first()
+        if transaction_file is None:
+            raise ValueError('Source transaction file was not found. Check the reference; no guess was made.')
+        side_lists = side_agent_lists(transaction_file)
+        participant_ids = {
+            member.pk for members in side_lists.values() for member in members
+        }
+        if agent.pk not in participant_ids and transaction_file.agent_id != agent.pk:
+            raise ValueError(
+                'The source transaction is not assigned to this agent; review ambiguous history manually.'
+            )
+        if legacy_summary.get('legacy_transaction_id') not in (None, transaction_file.pk):
+            raise ValueError('Source transaction conflicts with the referenced legacy record.')
+        if source_date is not None:
+            override = CapDealOverride.objects.filter(
+                file=transaction_file, agent=agent,
+            ).first()
+            confirmed_cap_date, _source, _warning = _cap_date_for_file(
+                transaction_file, agent, override=override,
+            )
+            if confirmed_cap_date is not None and source_date != confirmed_cap_date:
+                raise ValueError(
+                    'The supplied source date conflicts with the transaction\'s confirmed '
+                    'qualifying date; verify the historical evidence before importing.'
+                )
+    if plan_period is not None:
+        if getattr(plan_period, 'agent_id', None) != agent.pk:
+            raise ValueError('The plan period belongs to another agent.')
+    if source_date is None and transaction_file is not None:
+        override = CapDealOverride.objects.filter(file=transaction_file, agent=agent).first()
+        cap_date, cap_source, cap_warning = _cap_date_for_file(
+            transaction_file, agent, override=override,
+        )
+        if cap_date is None:
+            raise ValueError(
+                cap_warning or
+                'The source transaction has no confirmed qualifying date; '
+                'enter one in Billing → Cap deal details before importing.'
+            )
+        source_date = cap_date
+    elif source_date is not None and not isinstance(source_date, date):
+        raise ValueError('Enter the source date as YYYY-MM-DD.')
+    if source_date is None:
+        raise ValueError('Enter the source date or reference a source transaction with a confirmed date.')
+    if plan_period is None:
+        plan_period = strict_plan_for_date(agent, source_date)
+        if plan_period is None and isinstance(agent, AgentProfile):
+            plan_period = carryforward_plan_for_date(
+                agent, source_date, create=False,
+            )
+        if plan_period is None or isinstance(plan_period, dict):
+            raise ValueError(
+                'No persisted effective-dated plan period covers the source date; '
+                'confirm the plan period before importing an opening cap balance.'
+            )
+        if not isinstance(plan_period, CapPlanPeriod):
+            raise ValueError(
+                'No persisted effective-dated plan period covers the source date; '
+                'confirm the plan period before importing an opening cap balance.'
+            )
+    else:
+        period_start, period_end = _period_range(plan_period)
+        if not (period_start <= source_date <= period_end):
+            raise ValueError('The source date is outside the selected cap period.')
+    period_start, period_end = _period_range(plan_period)
+    if not (period_start <= source_date <= period_end):
+        raise ValueError('The source date is outside the effective-dated cap period.')
+    if not transaction_file and not source_reference and not legacy_summary:
+        raise ValueError('Supply a source transaction reference, legacy record or reference text.')
+
+    idempotency_key = f'cap-opening-import:{source_key}'
+    detail = _json_safe({
+        'source_key': source_key,
+        'source_type': legacy_record_type or 'manual_opening',
+        'source_reference': source_reference,
+        'source_transaction_id': transaction_file.pk if transaction_file else None,
+        'source_transaction_number': transaction_file.file_number if transaction_file else '',
+        'operator': operator,
+        'reason': reason,
+        'imported_principal_cents': amount_cents,
+        'imported_gst_cents': gst_cents,
+        'period_start': period_start.isoformat(),
+        'period_end': period_end.isoformat(),
+        **legacy_summary,
+        'legacy_payout_id': legacy_summary.get('legacy_payout_id'),
+    })
+    equivalent = {
+        'agent_id': agent.pk,
+        'amount_cents': amount_cents,
+        'gst_cents': gst_cents,
+        'source_date': source_date.isoformat(),
+        'deal_id': transaction_file.pk if transaction_file else None,
+        'period_start': period_start.isoformat(),
+        'period_end': period_end.isoformat(),
+        'source_key': source_key,
+        'legacy_record_type': legacy_record_type,
+        'legacy_record_id': (
+            int(legacy_record_id) if legacy_record_type and legacy_record_type != 'legacy_payout'
+            else (int(legacy_payout_id) if legacy_record_type == 'legacy_payout' else None)
+        ),
+        'legacy_payout_id': (
+            int(legacy_payout_id) if legacy_record_type == 'legacy_payout' else None
+        ),
+    }
+    existing = CapLedgerEntry.objects.filter(idempotency_key=idempotency_key).first()
+    if existing is not None:
+        existing_detail = existing.calculation_detail or {}
+        existing_equiv = {
+            'agent_id': existing.agent_id,
+            'amount_cents': existing.amount_cents,
+            'gst_cents': existing.gst_cents,
+            'source_date': existing.source_date.isoformat() if existing.source_date else '',
+            'deal_id': existing.deal_id,
+            'period_start': existing.cap_period_start.isoformat(),
+            'period_end': existing.cap_period_end.isoformat(),
+            'source_key': existing_detail.get('source_key'),
+            'legacy_record_type': existing_detail.get('legacy_record_type', ''),
+            'legacy_record_id': existing_detail.get('legacy_record_id'),
+            'legacy_payout_id': existing_detail.get('legacy_payout_id'),
+        }
+        if existing_equiv != equivalent:
+            raise ValueError(
+                'That source key was already imported with different details; '
+                'use a new source key for a separate audited mapping.'
+            )
+        return {
+            'already_imported': True,
+            'dry_run': bool(dry_run),
+            'entry': existing,
+            'values': equivalent,
+            'message': 'This opening balance mapping was already imported; no duplicate created.',
+        }
+    for import_entry in CapLedgerEntry.objects.filter(settlement_type='import'):
+        prior = import_entry.calculation_detail or {}
+        if prior.get('source_key') == source_key:
+            raise ValueError('That source key is already used by another opening import.')
+        if legacy_record_type and legacy_record_type != 'legacy_payout':
+            if (
+                prior.get('legacy_record_type') == legacy_record_type
+                and str(prior.get('legacy_record_id')) == str(legacy_record_id)
+            ):
+                raise ValueError(
+                    'That legacy record is already mapped by opening import '
+                    f'#{import_entry.pk} ({prior.get("source_key")}); do not double-map it.'
+                )
+        if legacy_record_type == 'legacy_payout':
+            if (
+                prior.get('legacy_record_type') == 'legacy_payout'
+                and str(prior.get('legacy_record_id')) == str(legacy_payout_id)
+            ):
+                raise ValueError(
+                    'That legacy payout is already mapped by opening import '
+                    f'#{import_entry.pk} ({prior.get("source_key")}); do not double-map it.'
+                )
+            if prior.get('legacy_payout_id') not in (None, '') and str(
+                prior.get('legacy_payout_id')
+            ) == str(legacy_payout_id):
+                raise ValueError(
+                    'That legacy payout is already mapped by opening import '
+                    f'#{import_entry.pk} ({prior.get("source_key")}); do not double-map it.'
+                )
+    if dry_run:
+        return {
+            'already_imported': False,
+            'dry_run': True,
+            'entry': None,
+            'values': equivalent,
+            'detail': detail,
+            'message': 'Dry run only: no ledger entry was created. Re-run with --confirm to import.',
+        }
+    with transaction.atomic():
+        existing = CapLedgerEntry.objects.filter(idempotency_key=idempotency_key).first()
+        if existing is not None:
+            return {
+                'already_imported': True,
+                'dry_run': False,
+                'entry': existing,
+                'values': equivalent,
+                'message': 'This opening balance mapping was already imported; no duplicate created.',
+            }
+        entry = CapLedgerEntry.objects.create(
+            agent=agent,
+            deal=transaction_file,
+            deal_key=(str(transaction_file.pk) if transaction_file is not None else f'import:{source_key}')[:120],
+            plan_period=plan_period if isinstance(plan_period, CapPlanPeriod) else None,
+            cap_period_start=period_start,
+            cap_period_end=period_end,
+            source_date=source_date,
+            entry_type='charge' if amount_cents > 0 else 'adjustment',
+            amount_cents=amount_cents,
+            gst_cents=gst_cents,
+            reason=f'Opening historical cap balance mapping [{source_key}]: {reason}',
+            plan_snapshot=_period_snapshot(plan_period),
+            calculation_detail=detail,
+            settlement_type='import',
+            payout_key=f'import:{source_key}'[:160],
+            idempotency_key=idempotency_key,
+            created_by=actor,
+        )
+        AuditLog.record(
+            actor, 'Cap opening balance imported', 'CapLedgerEntry', entry.pk,
+            f'{agent.full_name}: source {source_key}; source type '
+            f'{legacy_record_type or "manual_opening"}; '
+            f'pre-GST {format_cad_cents(amount_cents)} + GST '
+            f'{format_cad_cents(gst_cents)}; period {period_start} – {period_end}; '
+            f'source date {source_date}; transaction '
+            f'{transaction_file.file_number if transaction_file else source_reference or "reference"} · '
+            f'operator {operator}; reason: {reason}. Legacy history was not changed.',
+        )
+    return {
+        'already_imported': False,
+        'dry_run': False,
+        'entry': entry,
+        'values': equivalent,
+        'message': 'Opening cap balance mapping imported as an immutable ledger entry.',
+    }
 
 
 def simulate_obligations_for_payout(agent, available_net_cents, payout_date=None):

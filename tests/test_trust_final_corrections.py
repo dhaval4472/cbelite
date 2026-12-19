@@ -1,3 +1,4 @@
+from tests.helpers import push_file_payout_with_preview
 """Focused regression tests for the final six trust-module corrections."""
 from datetime import date, timedelta
 
@@ -199,7 +200,7 @@ class AgentPayoutPrerequisiteTests(SixFixesTestBase):
         self.assertFalse(preview['can_push'])
         self.assertTrue(any('trust commission settlement' in b.lower() for b in preview['blockers']))
         with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=self.today - timedelta(days=1),
                 reference='AGENT-BLOCK', confirmed=True,
             )
@@ -223,13 +224,13 @@ class AgentPayoutPrerequisiteTests(SixFixesTestBase):
         self.assertTrue(preview['can_push'])
         self.assertEqual(preview['required_collection_date'], transfer_date)
         with self.assertRaisesRegex(ValueError, 'cannot be earlier'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=transfer_date - timedelta(days=1),
                 reference='AGENT-EARLY', confirmed=True,
             )
         self.assertFalse(file.agent_payouts.exists())
         trust_payout_count = file.trust_payouts.count()
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=self.today - timedelta(days=1),
             reference='AGENT-OK', confirmed=True,
         )
@@ -253,11 +254,11 @@ class AgentPayoutPrerequisiteTests(SixFixesTestBase):
         self.assertTrue(preview['can_push'], preview['blockers'])
         self.assertEqual(preview['required_collection_date'], receipt.received_on)
         with self.assertRaisesRegex(ValueError, 'cannot be earlier'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=self.base - timedelta(days=1),
                 reference='BUYER-EARLY', confirmed=True,
             )
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=self.base + timedelta(days=1),
             reference='BUYER-OK', confirmed=True,
         )

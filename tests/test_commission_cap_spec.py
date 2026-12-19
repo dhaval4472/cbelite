@@ -34,6 +34,16 @@ from transactions.models import AgentPayout, TransactionFile, TrustFileProfile
 from transactions.operations import payout_push_preview, push_file_payout
 
 
+def push_with_preview(file, *, actor, payout_date, **kwargs):
+    """Obtain a valid current preview confirmation before posting in tests."""
+    preview = payout_push_preview(file, actor=actor)
+    kwargs.setdefault('confirmed', True)
+    return push_file_payout(
+        file, actor=actor, payout_date=payout_date,
+        preview_token=preview['preview_token'], **kwargs,
+    )
+
+
 class CapSpecBase(TestCase):
     def setUp(self):
         self.admin = create_admin()
@@ -134,8 +144,18 @@ class JanuaryIntegrationTests(CapSpecBase):
                     fee_after_cap_cents=to_cents('250'),
                     gst_rate=Decimal('0.0500'),
                 )
+                # Bug 1 safeguard: an actual commission above the saved
+                # billing basis must be supported by reconciled Billing and
+                # confirmed collection. Higher-actual fixtures therefore save
+                # the reconciled commission and settle that total through Trust.
+                billing_commission = (
+                    actual_commission
+                    if Decimal(actual_commission) > Decimal('10000')
+                    else '10000'
+                )
                 january = self._file(
-                    agent, f'{100 + idx} January Road', commission='10000',
+                    agent, f'{100 + idx} January Road',
+                    commission=billing_commission,
                     condition_date=jan_date, settle=True,
                     payout_dates=(date(2025, 1, 3), date(2025, 1, 4)),
                 )
@@ -164,7 +184,7 @@ class JanuaryIntegrationTests(CapSpecBase):
                     updated_by=self.admin,
                 )
                 payout_date = date(2025, 3, 1)
-                result = push_file_payout(
+                result = push_with_preview(
                     january, actor=self.admin, payout_date=payout_date,
                     confirmed=True,
                 )
@@ -224,7 +244,7 @@ class JanuaryIntegrationTests(CapSpecBase):
                 payout_count = AgentPayout.objects.filter(file=january).count()
                 ledger_count = CapLedgerEntry.objects.filter(agent=agent).count()
                 receipt_count = CapPayoutReceipt.objects.filter(file=january).count()
-                again = push_file_payout(
+                again = push_with_preview(
                     january, actor=self.admin, payout_date=payout_date,
                     confirmed=True,
                 )
@@ -235,7 +255,7 @@ class JanuaryIntegrationTests(CapSpecBase):
                 self.assertEqual(CapPayoutReceipt.objects.filter(file=january).count(), receipt_count)
                 # A different date cannot rewrite the original payout.
                 with self.assertRaisesRegex(ValueError, 'another date'):
-                    push_file_payout(
+                    push_with_preview(
                         january, actor=self.admin,
                         payout_date=payout_date - timedelta(days=1), confirmed=True,
                     )
@@ -266,7 +286,7 @@ class InclusiveDeductionWorkflowTests(CapSpecBase):
         self.assertEqual(cap['deduction_before_gst_cents'], to_cents(expected_pre))
         self.assertEqual(cap['deduction_gst_cents'], to_cents(expected_gst))
         self.assertEqual(cap['deduction_with_gst_cents'], to_cents(expected_incl))
-        result = push_file_payout(
+        result = push_with_preview(
             file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
         )
         receipt = result['receipts'][0]
@@ -327,7 +347,7 @@ class FixedPlanWorkflowTests(CapSpecBase):
         self.assertEqual(cap['deduction_before_gst_cents'], to_cents('250'))
         self.assertEqual(cap['deduction_gst_cents'], to_cents('12.50'))
         self.assertEqual(cap['deduction_with_gst_cents'], to_cents('262.50'))
-        result = push_file_payout(
+        result = push_with_preview(
             current, actor=self.admin, payout_date=date(2025, 3, 1), confirmed=True,
         )
         self.assertEqual(result['receipts'][0].deduction_with_gst_cents, to_cents('262.50'))
@@ -556,7 +576,7 @@ class ActualAndReportingTests(CapSpecBase):
         self.assertEqual(cap['credit_before_gst_cents'], to_cents('350'))
         self.assertEqual(cap['credit_total_cents'], to_cents('367.50'))
         self.assertEqual(preview['rows'][0]['net_payout_cents'], to_cents('1417.50'))
-        result = push_file_payout(
+        result = push_with_preview(
             current, actor=self.admin, payout_date=date(2025, 3, 1), confirmed=True,
         )
         payout = result['rows'][0]
@@ -730,7 +750,7 @@ class ObligationCollectionTests(CapSpecBase):
         self.assertEqual(len(app), 1)
         self.assertEqual(app[0]['obligation_id'], invoice.pk)
         self.assertEqual(app[0]['amount_cents'], to_cents('210'))
-        result = push_file_payout(
+        result = push_with_preview(
             second, actor=self.admin, payout_date=date(2025, 3, 1), confirmed=True,
         )
         payout = result['rows'][0]
@@ -787,7 +807,7 @@ class ObligationCollectionTests(CapSpecBase):
         preview = payout_push_preview(file)
         self.assertFalse(preview['blockers'])
         self.assertEqual(preview['rows'][0]['net_payout_cents'], 0)
-        result = push_file_payout(
+        result = push_with_preview(
             file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
         )
         self.assertEqual(len(result['rows']), 1)
@@ -828,7 +848,7 @@ class ViewAndForcedRollbackTests(CapSpecBase):
         })
         self.assertEqual(response.status_code, 200)
         self.assertFalse(AgentPayout.objects.filter(file=file).exists())
-        self.assertContains(response, 'changed after the preview')
+        self.assertContains(response, 'changed since your last review')
         # Fresh GET gets updated token; posting works.
         page = self.client.get(f'/files/{file.pk}/payout-push/')
         token = page.context['preview']['preview_token']
@@ -888,7 +908,7 @@ class ViewAndForcedRollbackTests(CapSpecBase):
             side_effect=RuntimeError('forced receipt failure'),
         ):
             with self.assertRaisesRegex(RuntimeError, 'forced receipt failure'):
-                push_file_payout(
+                push_with_preview(
                     file, actor=self.admin, payout_date=date(2025, 2, 1),
                     confirmed=True,
                 )
@@ -1072,7 +1092,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
             condition_date=date(2025, 5, 25), settle=True,
             payout_dates=(date(2025, 1, 3), date(2025, 1, 4)),
         )
-        result = push_file_payout(
+        result = push_with_preview(
             may_file, actor=self.admin, payout_date=date(2025, 6, 2), confirmed=True,
         )
         self.assertEqual(result['receipts'][0].deduction_before_gst_cents, to_cents('202.50'))
@@ -1102,7 +1122,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
         self.assertEqual(cap['period_snapshot']['plan'], 'fixed')
         self.assertEqual(cap['deduction_before_gst_cents'], to_cents('399'))
         self.assertEqual(cap['remaining_before_cents'], to_cents('10000'))
-        june_result = push_file_payout(
+        june_result = push_with_preview(
             june_file, actor=self.admin, payout_date=date(2025, 7, 1), confirmed=True,
         )
         self.assertEqual(june_result['receipts'][0].deduction_before_gst_cents, to_cents('399'))
@@ -1130,7 +1150,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
             condition_date=date(2025, 12, 20), settle=True,
             payout_dates=(date(2025, 12, 28), date(2025, 12, 29)),
         )
-        result = push_file_payout(
+        result = push_with_preview(
             file, actor=self.admin, payout_date=date(2026, 1, 15), confirmed=True,
         )
         self.assertEqual(result['rows'][0].payout_date, date(2026, 1, 15))
@@ -1229,7 +1249,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
             rows[co_agent.pk]['cap_settlement']['deduction_before_gst_cents'],
             to_cents('666.67'),
         )
-        result = push_file_payout(
+        result = push_with_preview(
             file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
         )
         self.assertEqual(len(result['rows']), 2)
@@ -1294,7 +1314,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
         preview = payout_push_preview(file)
         self.assertTrue(any('waiver' in b.lower() and 'unresolved' in b.lower() for b in preview['blockers']))
         with self.assertRaisesRegex(ValueError, 'resolution|split waiver|unresolved'):
-            push_file_payout(
+            push_with_preview(
                 file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
             )
         self.assertFalse(CapLedgerEntry.objects.filter(deal=file).exists())
@@ -1318,7 +1338,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
         preview = payout_push_preview(file)
         self.assertTrue(any('deduction priority' in b.lower() or 'does not discard' in b.lower() or 'exceeds commission available' in b.lower() for b in preview['blockers']))
         with self.assertRaises(ValueError):
-            push_file_payout(
+            push_with_preview(
                 file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
             )
         self.assertFalse(AgentPayout.objects.filter(file=file).exists())
@@ -1329,7 +1349,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
             condition_date=date(2025, 1, 10), settle=True,
             payout_dates=(date(2025, 1, 2), date(2025, 1, 3)),
         )
-        first_result = push_file_payout(
+        first_result = push_with_preview(
             first, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
         )
         original = CapLedgerEntry.objects.get(settling_payout=first_result['rows'][0], deal=first)
@@ -1350,7 +1370,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
         self.assertFalse(preview['blockers'])
         cap = preview['rows'][0]['cap_settlement']
         self.assertEqual(cap['deduction_before_gst_cents'], to_cents('-300'))
-        result = push_file_payout(
+        result = push_with_preview(
             second, actor=self.admin, payout_date=date(2025, 4, 1), confirmed=True,
         )
         payout = result['rows'][0]
@@ -1392,7 +1412,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
             condition_date=date(2025, 1, 10), settle=True,
             payout_dates=(date(2025, 1, 2), date(2025, 1, 3)),
         )
-        result = push_file_payout(
+        result = push_with_preview(
             file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
         )
         self.assertEqual(result['rows'][0].net_payout_cents, to_cents('5000') + to_cents('250') - to_cents('500') - to_cents('25'))
@@ -1419,7 +1439,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
         preview = payout_push_preview(file)
         self.assertTrue(any('Financial posting is disabled' in b for b in preview['blockers']))
         with self.assertRaisesRegex(ValueError, 'Financial posting is disabled'):
-            push_file_payout(
+            push_with_preview(
                 file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
             )
         config.posting_enabled = True
@@ -1445,7 +1465,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
             condition_date=date(2025, 1, 10), settle=True,
             payout_dates=(date(2025, 1, 2), date(2025, 1, 3)),
         )
-        result = push_file_payout(
+        result = push_with_preview(
             file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
         )
         entry = CapLedgerEntry.objects.get(settling_payout=result['rows'][0], deal=file)
@@ -1516,6 +1536,18 @@ class AdditionalAcceptanceTests(CapSpecBase):
             self.agent, '222 Command Road', commission='10000',
             condition_date=date(2025, 1, 10),
         )
+        current_year = timezone.localdate().year
+        if not CapPlanPeriod.objects.filter(
+            agent=self.agent, effective_from=date(current_year, 1, 1),
+        ).exists():
+            create_plan_period(
+                self.agent, plan='split',
+                effective_from=date(current_year, 1, 1),
+                split_percentage=Decimal('10.000'),
+                annual_cap_cents=to_cents('10000'),
+                fee_after_cap_cents=to_cents('250'),
+                gst_rate=Decimal('0.0500'),
+            )
         counts_before = {
             'payouts': AgentPayout.objects.count(),
             'ledger': CapLedgerEntry.objects.count(),
@@ -1614,7 +1646,7 @@ class AdditionalAcceptanceTests(CapSpecBase):
             condition_date=date(2025, 1, 10), settle=True,
             payout_dates=(date(2025, 1, 2), date(2025, 1, 3)),
         )
-        push_file_payout(
+        push_with_preview(
             file, actor=self.admin, payout_date=date(2025, 2, 1), confirmed=True,
         )
         response = self.client.post(f'/files/{file.pk}/void/', {'reason': 'Duplicate'})

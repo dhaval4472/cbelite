@@ -17,7 +17,9 @@ from billing.models import BillingSide
 from contacts.models import Contact, FileContact
 from core.models import AuditLog, BusinessConfig
 from core.money import from_cents, to_cents
-from tests.helpers import create_admin, create_agent, create_file, file_form_payload
+from tests.helpers import (
+    create_admin, create_agent, create_file, file_form_payload, push_file_payout_with_preview,
+)
 from transactions.models import (
     AgentPayout, BusinessHoliday, NonTrustReceipt, QuickBooksReconciliation,
     TrustBalancePayment, TrustDeposit, TrustFileProfile, TrustPayout,
@@ -590,7 +592,7 @@ class TrustAcceptanceFormsTests(TestCase):
         sync_file_assignments(file, actor=self.admin)
         # The commission must first transfer from trust to chequing.
         with self.assertRaisesRegex(ValueError, 'trust commission settlement'):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=self.today - timedelta(days=1),
                 reference='EFT-30', confirmed=True,
             )
@@ -607,7 +609,7 @@ class TrustAcceptanceFormsTests(TestCase):
         self.assertEqual(transfer.status_code, 302)
         payout_count_before = file.trust_payouts.count()
         self.assertEqual(trust_current_balance_cents(file), 0)
-        result = push_file_payout(
+        result = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=self.today - timedelta(days=1),
             reference='EFT-30', confirmed=True,
         )

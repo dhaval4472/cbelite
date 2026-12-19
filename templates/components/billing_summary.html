@@ -1,5 +1,10 @@
 {% comment %}Read-only billing summary used on the file detail Billing tab.{% endcomment %}
 {% load portal_tags %}
+{% if request.user.role == 'admin' and commission_reconciliation %}
+  <div class="mb-5">
+    {% include 'components/commission_reconciliation.html' with commission_reconciliation=commission_reconciliation file=file %}
+  </div>
+{% endif %}
 <div class="grid lg:grid-cols-2 gap-4">
   {% for side_name, data in billing_sides.items %}
     <section class="card overflow-hidden">

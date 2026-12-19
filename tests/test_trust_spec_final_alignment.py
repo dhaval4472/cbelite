@@ -1,3 +1,4 @@
+from tests.helpers import push_file_payout_with_preview
 """Focused regression tests for final client trust-specification alignment."""
 from datetime import date, timedelta
 from decimal import Decimal
@@ -602,7 +603,7 @@ class BuyerCommissionCollectionSpecTests(SixFixesTestBase):
         preview = __import__('transactions.operations', fromlist=['payout_push_preview']).payout_push_preview(file)
         self.assertFalse(preview['can_push'])
         with self.assertRaises(ValueError):
-            push_file_payout(
+            push_file_payout_with_preview(
                 file, actor=self.admin, payout_date=DEC5,
                 reference='BLOCKED', confirmed=True,
             )

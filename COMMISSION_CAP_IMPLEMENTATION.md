@@ -2,8 +2,9 @@
 
 Date implemented: 2026-12-19
 
-Reference deployed baseline: `9e0a4a7` (the working tree contains these local
-changes uncommitted until separately authorized).
+Reference deployed baseline: `a7f166a` (the latest reviewed commit). The
+financial-safeguard changes in this working tree are uncommitted until
+separately authorized.
 
 ## Activation model
 
@@ -30,6 +31,129 @@ Nullable additive policy fields:
   flag unpaid items for invoicing. It does not send email or move money.
 - `cap_collection_due_days` (default `30`): calendar days from obligation
   creation to the due day.
+
+## Financial safeguards added on top of `a7f166a`
+
+### Canonical commission reconciliation (`agents/reconciliation.py`)
+
+Billing, payout preview, payout posting, readiness checks and the admin-only
+Billing reconciliation card share one read-only service,
+`commission_reconciliation(transaction_file)`:
+
+- saved Billing commission/GST/inclusive totals per represented side;
+- per-agent effective pre-GST commission, GST and inclusive total using
+  `effective_commission_amounts()` (explicit actual, then expected override,
+  then saved billing; explicit actual `0` is a known zero, never a missing
+  value);
+- required collection on the **gross commission basis before** office split,
+  cap fee, dues or other deductions;
+- eligible trust-to-chequing transfers (excluding reversed/void/unposted
+  entries) and eligible `buyer_commission` non-trust receipts;
+- confirmed collection, outstanding collection, overcollection, billing-basis
+  variance, collection date/eligibility and per-agent allocation basis;
+- file-level blocking on an unsupported increase: if effective commission
+  exceeds saved billing/confirmed collection, the payout is blocked with:
+  `"The actual commission exceeds the confirmed commission collection.
+  Reconcile billing and record the outstanding commission before processing
+  this payout."`
+- actual decreases are calculated on the lower effective basis with no
+  automatic refund, credit or brokerage-income classification; the difference
+  and overcollection are shown as reconciliation warnings, and Billing + the
+  additional genuinely received funds must be recorded through the authorized
+  workflows before an increased payout is allowed.
+
+Multi-agent/Dual files reconcile once at file level: shares are never counted
+twice, percentage allocation residuals are assigned deterministically to the
+last agent in stable agent-id order when all assigned agents have percentages
+totalling exactly 100, and one inconsistent agent/override blocks every payout
+row on that file. Existing Trust collection/transfer prerequisites and
+completion rules remain enforced; the reconciliation never creates payments,
+trust entries, refunds or invoices.
+
+### Mandatory signed preview confirmation
+
+Every payout Push (cap-spec **and** legacy compatibility mode) requires a
+current, valid preview confirmation:
+
+- `payout_push_preview(file, actor=admin)` returns a Django-signed token bound
+  to the authenticated administrator, file id, canonical financial snapshot
+  fingerprint, per-category digests, unique confirmation identity (`jti`),
+  issue time, expiry (default 15 minutes, configurable with
+  `PAYOUT_PREVIEW_TTL_SECONDS`) and current trigger mode.
+- Missing, blank, invalid, expired, wrong-admin, wrong-file and stale tokens
+  are rejected in the view and again inside the posting transaction. Direct
+  service calls with `confirmed=True` cannot bypass this check.
+- The server re-reads and revalidates all authoritative inputs, collection
+  prerequisites and the preview token inside the locked atomic transaction
+  before creating any payout/ledger/obligation/receipt row.
+- The canonical snapshot covers transaction status/review/representation,
+  qualifying date and source/confirmed removal/acceptance/override, Billing
+  side values, per-agent expected/actual/effective amounts and GST,
+  allocations/waivers/dues, plan periods/terms, chronological targets and
+  posted ledger lines, invoices/credits and settlements, eligible collection
+  rows and dates, final payout amounts and existing payout/receipt history.
+  Non-financial fields (possession date, contact notes, comments,
+  `updated_at` and similar text) are deliberately excluded.
+- Stale previews show the required message: `"The payout information has
+  changed since your last review. Please review the updated commission
+  breakdown before confirming payment."` plus changed categories (commission
+  date, commission amount, agent allocation, collection, cap adjustment,
+  outstanding balance, etc.). The updated preview is displayed with payment
+  method/reference/notes preserved and explicit confirmation unchecked.
+- Identical retries (same file, payout date, payment method and reference)
+  return the original receipt without duplicate rows; a different date,
+  method or reference is rejected as a conflicting request and requires the
+  audited payout correction workflow. Raw signed tokens are never stored in
+  receipts/audit logs (only the fingerprint and confirmation `jti`).
+- A failed/rolled-back transaction does not consume a token, so a legitimate
+  retry with the same still-current confirmation works.
+
+### Production readiness and safe activation
+
+New read-only command `check_commission_cap_readiness` reports current mode,
+spec-engine active state, posting/policy configuration, migration state,
+active agent plan-period coverage, overlapping/invalid periods, missing
+qualifying dates, legacy CapContribution/FileCapPosting mapping status,
+previously paid files lacking recognized settlement history, unresolved
+opening-mapping target differences, outstanding invoices/credits, commission
+basis/collection differences and collection policy/due-day settings, ending in
+`READY FOR ACTIVATION` or `NOT READY FOR ACTIVATION` with numbered blockers.
+It only performs SELECTs. `activate_commission_cap_spec --enable` runs the
+same readiness assessment and refuses activation (even with `--confirm`) while
+any blocker remains; activation never changes `posting_enabled`. `--disable`
+remains available as a safe rollback without deleting history.
+
+### Audited historical opening cap-balance mapping
+
+`import_opening_cap_balance` (default dry-run; `--confirm` to write) maps
+previously collected legacy cap amounts to immutable
+`CapLedgerEntry(settlement_type='import')` rows with explicit agent, cap-period
+plan period, source transaction/date, signed pre-GST amount, separately
+specified signed GST, stable `--source-key`, reason, operator and optional
+administrator actor. It supports references to a legacy `CapContribution`,
+`FileCapPosting` or `AgentPayout`; reject ambiguous files/agents/dates,
+conflicting source-key reuse and double mapping of the same legacy record;
+never guesses amounts/GST; and leaves all legacy rows unchanged. Repeat runs
+with the same source key return the existing entry without duplicates.
+
+### UI safeguards
+
+- **Billing:** admin-only Commission Reconciliation card shows Saved Billing
+  Commission, Effective Actual Commission, GST, Required Collection, Confirmed
+  Collection, Outstanding Collection (or overcollection), status badge, agent
+  basis details, eligible collection references and contextual links to
+  Billing, Commission Details and Collection/Trust. Agents never receive this
+  data in HTML/context.
+- **Payout Push:** structured Section A (transaction information), Section B
+  (collection verification), Section C (commission breakdown with prominent
+  final payout) and Section D (confirmation with blockers next to the disabled
+  action), fresh-token review action, preserved inputs, durable receipt display
+  after posting and mobile/long-value wrapping.
+- **Manage Agents:** specification mode shows current plan terms, required
+  scheduled-change explanation, `Schedule plan change` action, cap used before
+  GST, remaining cap, forecast charges, actual posted charges, pending
+  adjustments, current/prior/scheduled periods and preserves cap usage across
+  On Hold → Active.
 
 ## Canonical implementation
 
@@ -81,12 +205,14 @@ Nullable additive policy fields:
   Django admin edits/deletes are blocked; referenced history uses `PROTECT`.
 - **Payout Push:** one outer atomic transaction acquires the file write lock,
   locks affected plan periods/obligations deterministically, re-reads all
-  authoritative inputs, verifies the preview token, and writes all participants'
-  `AgentPayout` rows, signed cap ledger lines, invoices/credits, existing
-  obligation applications, durable `CapPayoutReceipt` rows and audit entries
-  together. Identical same-date retries return original receipts even when
-  forecasts changed; a different date/request token cannot bypass the original
-  payout. Failed lines roll back everything.
+  authoritative inputs, validates canonical collection reconciliation, verifies
+  the signed, unexpired admin/file/state preview confirmation, and writes all
+  participants' `AgentPayout` rows, signed cap ledger lines, invoices/credits,
+  existing obligation applications, durable `CapPayoutReceipt` rows and audit
+  entries together. Identical retries (same date/method/reference) return
+  original receipts even when forecasts changed; a different date/method/
+  reference is rejected and requires an audited correction. Failed lines roll
+  back everything and do not consume the confirmation.
 - **Obligations:** `CapObligation` immediately records any payout invoice or
   credit (and standalone collapse residual) with pre-GST, GST, inclusive total,
   origin date, due date, originating file, period, reference and admin audit.
@@ -150,8 +276,13 @@ activation.
 .venv/bin/python manage.py cap_collection_due_list --as-of 2025-01-31
 .venv/bin/python manage.py cap_collection_due_list --as-of 2025-01-31 --flag
 
-# Controlled activation / rollback (both require --confirm and audit)
-.venv/bin/python manage.py activate_commission_cap_spec --enable --confirm
+# Read-only production readiness check (never writes)
+.venv/bin/python manage.py check_commission_cap_readiness
+.venv/bin/python manage.py check_commission_cap_readiness --as-of 2026-12-19
+
+# Controlled activation / rollback (both require --confirm and audit;
+# --enable refuses while check_commission_cap_readiness reports blockers)
+.venv/bin/python manage.py activate_commission_cap_spec --enable --confirm --reason "Broker approved after readiness review"
 .venv/bin/python manage.py activate_commission_cap_spec --enable --confirm --collection-policy on --due-days 30 --reason "Broker approved"
 .venv/bin/python manage.py activate_commission_cap_spec --disable --confirm --reason "Investigation / legacy compatibility"
 
@@ -160,6 +291,16 @@ activation.
   --agent <AgentProfile pk> --effective-from 2025-01-01 --effective-to 2025-12-31 \
   --plan split --split-percentage 10 --annual-cap 10000 --fee-after-cap 250 \
   --gst-rate 0.05 --source-key "opening-2025-agent-<pk>" --reason "Reviewed opening terms" --confirm
+
+# Explicit audited historical collected-cap opening mapping (dry-run default)
+.venv/bin/python manage.py import_opening_cap_balance \
+  --agent <AgentProfile pk> --source-key "legacy-<source-id>" \
+  --amount 4202.89 --gst 210.14 \
+  --transaction-file <file pk or CBE number> --source-date 2025-01-10 \
+  --legacy-contribution <CapContribution pk> \
+  --reason "Verified against legacy ledger and bank records" \
+  --operator "Admin Name" --actor <admin user pk> --dry-run
+# Repeat the same command with --confirm to append the immutable import entry.
 ```
 
 The reconciliation and due-list commands do not write by default. The opening
@@ -169,17 +310,25 @@ never deletes legacy history.
 
 ### Suggested production cutover procedure
 
-1. Take a full `backup_db` backup and preserve `private_media/`.
-2. Run `reconcile_commission_cap` by agent/year twice; review legacy
-   CapContribution/FileCapPosting/AgentPayout records, missing dates/actuals,
-   legacy tax-inclusive flags and unexplained differences.
+1. Take a full `backup_db` backup, verify the backup copy, and preserve
+   `private_media/`.
+2. Run `check_commission_cap_readiness` and `reconcile_commission_cap` by
+   agent/year twice; review legacy CapContribution/FileCapPosting/AgentPayout
+   records, missing dates/actuals, legacy tax-inclusive flags and unexplained
+   differences.
 3. Confirm/schedule effective-dated plan periods (or use the explicit opening
-   import with stable source IDs); do not guess historical terms.
-4. Verify `posting_enabled`, review functions and trust prerequisites.
-5. Enable with `activate_commission_cap_spec --enable --confirm` (optionally
-   enable the collection policy separately). Run reconcile again and inspect
-   Manage Agents/Billing/Payout previews before first Push.
-6. **Rollback:** disable posting for investigation or run
+   plan import with stable source IDs); do not guess historical terms.
+4. For previously collected legacy cap amounts, perform explicit dry-run
+   `import_opening_cap_balance` mappings with evidence/source references, then
+   repeat with `--confirm`; rerun `check_commission_cap_readiness` until no
+   blockers remain.
+5. Verify `posting_enabled` separately (activation never enables it), review
+   functions and trust prerequisites.
+6. Enable with `activate_commission_cap_spec --enable --confirm` (readiness
+   blockers cannot be bypassed; optionally enable collection policy
+   separately). Run reconcile/readiness again and inspect Manage
+   Agents/Billing/Payout previews (Sections A–D) before the first Push.
+7. **Rollback:** disable posting for investigation or run
    `activate_commission_cap_spec --disable --confirm` to return to legacy mode.
    Never delete CapLedgerEntry/CapObligation/AgentPayout/Trust history; resolve
    open obligations/corrections before resuming legacy writes.
@@ -204,3 +353,13 @@ never deletes legacy history.
 - Existing legacy CapContribution/FileCapPosting data may contain
   tax-inclusive display amounts and unresolved historical terms; the read-only
   reconciliation flags these without rewriting them.
+
+- Preview confirmation expiry is configurable through the
+  `PAYOUT_PREVIEW_TTL_SECONDS` environment setting (default 900 seconds/15
+  minutes); decide the production value during configuration review.
+- Overcollection from a properly reconciled actual-commission decrease is
+  flagged for authorized Trust/refund/return review; no automatic brokerage
+  income, credit or refund is created by this module.
+- Preview confirmation is required in legacy compatibility mode as well as
+  cap-spec mode; existing automated test setup now obtains a valid preview
+  before posting, while legacy calculations remain unchanged.

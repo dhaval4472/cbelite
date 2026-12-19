@@ -10,8 +10,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Sum
 
 from agents.cap_engine import (
-    CapLedgerEntry, CapObligation, CapPlanPeriod, carryforward_plan_for_date,
-    preview_cap_period_reconciliation, cap_spec_enabled,
+    CapLedgerEntry, CapObligation, CapPayoutReceipt, CapPlanPeriod,
+    carryforward_plan_for_date, preview_cap_period_reconciliation,
+    cap_spec_enabled,
 )
 from agents.models import (
     AgentCommissionRecord, CapContribution, FileCapPosting,
@@ -109,6 +110,62 @@ class Command(BaseCommand):
             f'{format_cad_cents(sum(e.amount_cents + e.gst_cents for e in spec_ledger))}. '
             f'Obligations: {len(obligations)}.'
         )
+        import_entries = list(CapLedgerEntry.objects.filter(
+            agent=agent, settlement_type='import',
+        ).select_related('deal', 'plan_period').order_by('pk'))
+        mapped_legacy_pairs = {
+            (
+                str((entry.calculation_detail or {}).get('legacy_record_type') or ''),
+                str((entry.calculation_detail or {}).get('legacy_record_id') or ''),
+            )
+            for entry in import_entries
+        }
+        mapped_payout_ids = {
+            str((entry.calculation_detail or {}).get('legacy_payout_id'))
+            for entry in import_entries
+            if (entry.calculation_detail or {}).get('legacy_payout_id') not in (None, '')
+        }
+        unmapped_contributions = [
+            item for item in legacy_contributions
+            if ('legacy_contribution', str(item.pk)) not in mapped_legacy_pairs
+        ]
+        unmapped_postings = [
+            item for item in legacy_file_postings
+            if ('legacy_file_cap_posting', str(item.pk)) not in mapped_legacy_pairs
+        ]
+        self.stdout.write(
+            f'Opening mappings: {len(import_entries)} import ledger line(s) · '
+            f'unmapped legacy CapContribution {len(unmapped_contributions)} · '
+            f'unmapped legacy FileCapPosting {len(unmapped_postings)}.'
+        )
+        if import_entries:
+            self.stdout.write(
+                '  Mapped opening entries: '
+                + '; '.join(
+                    f'ledger #{entry.pk} -> {entry.deal.file_number if entry.deal else entry.deal_key} '
+                    f'{format_cad_cents(entry.amount_cents)} + GST {format_cad_cents(entry.gst_cents)} '
+                    f'(source {entry.calculation_detail.get("source_key", "—")})'
+                    for entry in import_entries
+                )
+            )
+        receipt_payout_ids = set(
+            CapPayoutReceipt.objects.filter(agent=agent).values_list('payout_id', flat=True)
+        )
+        unreconciled_payouts = [
+            payout for payout in legacy_payouts
+            if payout.kind == 'payout'
+            and payout.pk not in receipt_payout_ids
+            and str(payout.pk) not in mapped_payout_ids
+            and payout.file_id not in {entry.deal_id for entry in import_entries if entry.deal_id}
+        ]
+        if unreconciled_payouts:
+            self.stdout.write(
+                '  Previously paid files without recognized spec receipt or opening mapping: '
+                + ', '.join(
+                    f'{payout.file.file_number} (payout #{payout.pk})'
+                    for payout in unreconciled_payouts
+                )
+            )
         legacy_file_ids = {
             item.transaction_id for item in legacy_contributions if item.transaction_id
         } | {item.file_id for item in legacy_file_postings}

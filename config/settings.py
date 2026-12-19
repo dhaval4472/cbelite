@@ -190,6 +190,9 @@ EMAIL_VERIFICATION_TIMEOUT_HOURS = int(
     os.environ.get('EMAIL_VERIFICATION_TIMEOUT_HOURS', '48')
 )
 PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT', '7200'))
+# Payout preview confirmation lifetime (default 15 minutes). A stale or
+# expired signed preview confirmation must never authorize a payout.
+PAYOUT_PREVIEW_TTL_SECONDS = int(os.environ.get('PAYOUT_PREVIEW_TTL_SECONDS', '900'))
 PASSWORD_RESET_REQUEST_LIMIT = int(os.environ.get('PASSWORD_RESET_REQUEST_LIMIT', '5'))
 PASSWORD_RESET_REQUEST_WINDOW_MINUTES = int(
     os.environ.get('PASSWORD_RESET_REQUEST_WINDOW_MINUTES', '60')

@@ -1,8 +1,13 @@
 """Office workflows: assignments, allocations, waivers, conditions, payouts, completion."""
 import hashlib
 import json
+import secrets
+from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
+from django.core import signing
+from django.core.signing import BadSignature
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
@@ -50,7 +55,7 @@ def sync_file_assignments(transaction_file, buyer_agents=None, seller_agents=Non
             for assignment in list(transaction_file.agent_assignments.all()):
                 if (assignment.agent_id, assignment.side) not in desired:
                     assignment.delete()
-            for agent_id, side_name in desired:
+            for agent_id, side_name in sorted(desired):
                 FileAgentAssignment.objects.get_or_create(
                     file=transaction_file, agent_id=agent_id, side=side_name,
                     defaults={'created_by': actor},
@@ -127,13 +132,19 @@ def agent_allocations_plan(transaction_file):
                 f'{side_name.title()} side has multiple agents but no explicit allocation rule. '
                 'Record a percentage or fixed allocation before using these amounts for payout.'
             )
+        from agents.cap_engine import compute_side_allocation_amounts
+        computed_amounts = compute_side_allocation_amounts(
+            sorted(agent.pk for agent in agents),
+            {agent.pk: allocations.get(agent.pk) for agent in agents},
+            available,
+        )
+        if len(agents) == 1 and agents[0].pk not in allocations:
+            computed_amounts[agents[0].pk] = available
         total_allocated = 0
         missing = False
         for agent in agents:
             allocation = allocations.get(agent.pk)
-            amount = _allocation_amount_cents(allocation, available) if allocation else None
-            if len(agents) == 1 and allocation is None:
-                amount = available
+            amount = computed_amounts.get(agent.pk)
             if amount is None:
                 missing = True
             else:
@@ -226,10 +237,17 @@ def save_agent_allocation(transaction_file, *, agent, side, allocation_type,
         allocation_type=allocation_type, percentage=percentage,
         fixed_amount_cents=fixed_amount_cents, notes=(notes or '').strip(),
     )
+    from agents.cap_engine import compute_side_allocation_amounts
+    allocation_map = {
+        assigned.pk: (proposed if assigned.pk == agent.pk else existing.get(assigned.pk))
+        for assigned in assigned_agents
+    }
+    computed_amounts = compute_side_allocation_amounts(
+        sorted(assigned.pk for assigned in assigned_agents), allocation_map, available,
+    )
     total = 0
     for assigned in assigned_agents:
-        row = proposed if assigned.pk == agent.pk else existing.get(assigned.pk)
-        amount = _allocation_amount_cents(row, available) if row else None
+        amount = computed_amounts.get(assigned.pk)
         if assigned.pk == agent.pk and amount is None:
             amount = 0
         if amount is not None:
@@ -630,6 +648,14 @@ def _cap_spec_settlement_row(transaction_file, agent):
         'Posted payout' if has_posted_payout
         else ('Forecast only — not posted' if not blockers else 'Blocked — resolution required')
     )
+    previous_adjustments_pre = sum(
+        int(line.get('amount_cents') or 0)
+        for line in lines if line.get('kind') == 'adjustment'
+    )
+    previous_adjustments_gst = sum(
+        int(line.get('gst_cents') or 0)
+        for line in lines if line.get('kind') == 'adjustment'
+    )
     cap_settlement = {
         'period': period,
         'period_start': plan.get('period_start'),
@@ -673,6 +699,9 @@ def _cap_spec_settlement_row(transaction_file, agent):
         'dues_applied_cents': dues_applied,
         'dues_shortfall_cents': dues_shortfall,
         'dues_comment': deduction.comment if deduction else '',
+        'previous_adjustments_before_gst_cents': previous_adjustments_pre,
+        'previous_adjustments_gst_cents': previous_adjustments_gst,
+        'previous_adjustments_total_cents': previous_adjustments_pre + previous_adjustments_gst,
         'net_before_obligations_cents': net_before_obligations,
         'obligation_plan': obligation_plan,
         'obligation_applications': existing_applications,
@@ -697,6 +726,9 @@ def _cap_spec_settlement_row(transaction_file, agent):
         'office_split_cents': cap_ded_total,
         'other_deductions_cents': dues_applied,
         'net_payout_cents': net_payout,
+        'previous_adjustments_before_gst_cents': previous_adjustments_pre,
+        'previous_adjustments_gst_cents': previous_adjustments_gst,
+        'previous_adjustments_total_cents': previous_adjustments_pre + previous_adjustments_gst,
         'cap_status': cap_status,
         'cap_deduction_before_gst_cents': cap_ded_pre,
         'cap_deduction_gst_cents': cap_ded_gst,
@@ -721,67 +753,916 @@ def _cap_spec_settlement_row(transaction_file, agent):
     }
 
 
-def _cap_preview_token(preview):
-    payload = {
-        'file': preview['file'].pk if preview.get('file') is not None else None,
-        'blockers': preview.get('blockers', []),
-        'required_collection_date': (
-            preview.get('required_collection_date').isoformat()
-            if preview.get('required_collection_date') else ''
-        ),
-        'rows': [],
+PREVIEW_CONFIRM_SALT = 'transactions.payout-push.preview-confirmation'
+DEFAULT_PREVIEW_TTL_SECONDS = 900
+
+
+class PreviewConfirmationError(ValueError):
+    """Rejected preview confirmation with a stable code and safe message."""
+
+    def __init__(self, code, message, *, changed_categories=None):
+        super().__init__(message)
+        self.code = code
+        self.changed_categories = list(changed_categories or [])
+
+
+def _iso(value):
+    if value is None:
+        return None
+    return value.isoformat()
+
+
+def _canonical_json(value):
+    return json.dumps(
+        _cap_json_safe(value), sort_keys=True, separators=(',', ':'), default=str,
+    )
+
+
+def _digest(value):
+    return hashlib.sha256(_canonical_json(value).encode('utf-8')).hexdigest()
+
+
+def _preview_ttl_seconds():
+    try:
+        value = int(getattr(settings, 'PAYOUT_PREVIEW_TTL_SECONDS', DEFAULT_PREVIEW_TTL_SECONDS))
+    except (TypeError, ValueError):
+        return DEFAULT_PREVIEW_TTL_SECONDS
+    return max(1, value)
+
+
+def _preview_category_labels():
+    return {
+        'transaction': 'Transaction information changed.',
+        'qualifying_dates': 'Commission date changed.',
+        'commission': 'Commission amount updated.',
+        'allocation': 'Agent allocation changed.',
+        'collection': 'Collection updated.',
+        'cap_plan': 'Commission plan or cap period changed.',
+        'cap_calculation': 'Cap adjustment updated.',
+        'obligations': 'Outstanding balance updated.',
+        'final_payment': 'Payout amount or payment details updated.',
+        'configuration': 'Financial configuration changed.',
     }
-    for row in preview.get('rows', []):
+
+
+def _preview_snapshot(transaction_file, preview):
+    """Deterministic material snapshot for preview confirmation/invalidation.
+
+    Includes every authoritative input that can affect financial eligibility,
+    cap attribution or settlement. Deliberately excludes possession dates,
+    payout-date inputs (validated separately), contact notes, comments,
+    timestamps such as updated_at and other non-financial text.
+    """
+    from agents.cap_engine import (
+        CapDealOverride, CapLedgerEntry, CapObligation, CapObligationSettlement,
+        CapPlanPeriod, DEADLINE_FIELDS,
+    )
+    from billing.models import BillingSide, FileMonthlyDueDeduction
+    from transactions.models import (
+        AgentPayout, FileAgentAllocation, SplitWaiver, TrustFileProfile,
+    )
+    recon = preview.get('reconciliation')
+    if recon is None:
+        from agents.reconciliation import commission_reconciliation
+        recon = commission_reconciliation(transaction_file)
+    config = BusinessConfig.get_singleton()
+    agent_ids = sorted({
+        row['agent'].pk for row in preview.get('rows', [])
+        if row.get('agent') is not None
+    })
+    categories = {}
+    categories['transaction'] = {
+        'file_id': transaction_file.pk,
+        'file_number': transaction_file.file_number,
+        'status': transaction_file.status,
+        'review_status': transaction_file.review_status,
+        'representation': transaction_file.representation,
+        'deal_type': transaction_file.deal_type,
+        'is_completed': bool(transaction_file.is_completed),
+        'workflow': recon.get('workflow'),
+        'created_at': _iso(transaction_file.created_at),
+    }
+    profile = TrustFileProfile.objects.filter(file=transaction_file).first()
+    overrides = list(CapDealOverride.objects.filter(
+        file=transaction_file,
+    ).order_by('agent_id', 'pk'))
+    override_rows = [
+        {
+            'agent_id': item.agent_id,
+            'expected_commission_cents': item.expected_commission_cents,
+            'actual_commission_cents': item.actual_commission_cents,
+            'qualifying_date': _iso(item.qualifying_date),
+            'qualifying_date_source': item.qualifying_date_source or '',
+        }
+        for item in overrides
+    ]
+    override_by_agent = {item.agent_id: item for item in overrides}
+    qualifying_agents = []
+    for agent_id in agent_ids:
+        row = next(r for r in preview.get('rows', []) if r['agent'].pk == agent_id)
         cap = row.get('cap_settlement', {})
-        payload['rows'].append({
-            'agent': row['agent'].pk,
-            'gross': row['gross_before_gst_cents'],
-            'gst': row['gst_cents'],
-            'total': row['gross_including_gst_cents'],
-            'cap_ded_pre': cap.get('deduction_before_gst_cents'),
-            'cap_ded_gst': cap.get('deduction_gst_cents'),
-            'cap_ded_total': cap.get('deduction_with_gst_cents'),
-            'target': cap.get('target_cents'),
-            'target_gst': cap.get('target_gst_cents'),
-            'toward': cap.get('toward_cap_cents'),
-            'remaining_after': cap.get('remaining_after_cents'),
-            'invoice': cap.get('invoice_total_cents'),
-            'credit': cap.get('credit_total_cents'),
-            'dues': cap.get('dues_applied_cents'),
-            'obligations': [
-                [item['obligation_id'], item['amount_cents']]
-                for item in cap.get('obligation_applications', [])
-            ],
-            'net': row['net_payout_cents'],
-            'period': (
-                cap.get('period').pk
-                if hasattr(cap.get('period'), 'pk')
-                else (
-                    cap.get('period_start').isoformat()
-                    if cap.get('period_start') else None
-                )
+        override = override_by_agent.get(agent_id)
+        qualifying_agents.append({
+            'agent_id': agent_id,
+            'cap_date': _iso(cap.get('cap_date')),
+            'cap_date_source': cap.get('cap_date_source') or '',
+            'override_qualifying_date': _iso(getattr(override, 'qualifying_date', None)),
+            'override_source': getattr(override, 'qualifying_date_source', '') or '',
+            'period_id': (
+                cap.get('period').pk if hasattr(cap.get('period'), 'pk')
+                else None
             ),
-            'plan_snapshot': cap.get('plan_snapshot', {}),
-            'lines': [
-                {
-                    'key': str(line.get('key')),
-                    'kind': line.get('kind'),
-                    'amount': line.get('amount_cents'),
-                    'gst': line.get('gst_cents'),
-                    'target': line.get('target_cents'),
-                    'target_gst': line.get('target_gst_cents'),
-                    'already': line.get('already_charged_cents'),
-                    'already_gst': line.get('already_charged_gst_cents'),
-                }
-                for line in cap.get('lines', [])
-            ],
+            'period_start': _iso(cap.get('period_start')),
+            'period_end': _iso(cap.get('period_end')),
         })
-    raw = json.dumps(payload, sort_keys=True, separators=(',', ':'), default=str)
-    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+    categories['qualifying_dates'] = {
+        'condition_removal_date': _iso(transaction_file.condition_removal_date),
+        'deadlines': {
+            field_name: _iso(getattr(transaction_file, field_name, None))
+            for field_name in DEADLINE_FIELDS
+        },
+        'trust_acceptance_date': _iso(getattr(profile, 'acceptance_date', None)),
+        'trust_profile_status': getattr(profile, 'status', ''),
+        'trust_hold_reason': getattr(profile, 'hold_reason', '') or '',
+        'overrides': override_rows,
+        'agents': qualifying_agents,
+    }
+    billing_sides = []
+    for side in BillingSide.objects.filter(file=transaction_file).order_by('side', 'pk'):
+        billing_sides.append({
+            'side': side.side,
+            'agent_id': side.agent_id,
+            'commission_mode': side.commission_mode,
+            'entered_value': str(side.entered_value) if side.entered_value is not None else None,
+            'percentage_base_cents': side.percentage_base_cents,
+            'calculation_state': side.calculation_state,
+            'commission_amount_cents': side.commission_amount_cents,
+            'gst_cents': side.gst_cents,
+            'total_cents': side.total_cents,
+        })
+    allocations = [
+        {
+            'id': item.pk,
+            'file_id': item.file_id,
+            'agent_id': item.agent_id,
+            'side': item.side,
+            'allocation_type': item.allocation_type,
+            'percentage': str(item.percentage) if item.percentage is not None else None,
+            'fixed_amount_cents': item.fixed_amount_cents,
+        }
+        for item in FileAgentAllocation.objects.filter(
+            file=transaction_file,
+        ).order_by('side', 'agent_id', 'pk')
+    ]
+    waivers = [
+        {
+            'id': item.pk,
+            'agent_id': item.agent_id,
+            'side': item.side,
+            'active': bool(item.active),
+        }
+        for item in SplitWaiver.objects.filter(file=transaction_file).order_by('pk')
+    ]
+    dues = [
+        {
+            'agent_id': item.agent_id,
+            'amount_cents': item.amount_cents,
+        }
+        for item in FileMonthlyDueDeduction.objects.filter(
+            file=transaction_file,
+        ).order_by('agent_id', 'pk')
+    ]
+    recon_agents = [
+        {
+            'agent_id': item['agent_id'],
+            'sides': item['sides'],
+            'share_complete': bool(item['share'].get('complete')),
+            'allocation_errors': item['share'].get('allocation_errors') or [],
+            'waived_sides': item['waived_sides'],
+            'base_billing_commission_cents': item['base_billing_commission_cents'],
+            'base_billing_gst_cents': item['base_billing_gst_cents'],
+            'base_billing_total_cents': item['base_billing_total_cents'],
+            'expected_commission_cents': item['expected_commission_cents'],
+            'actual_commission_cents': item['actual_commission_cents'],
+            'effective_commission_cents': item['effective_commission_cents'],
+            'effective_gst_cents': item['effective_gst_cents'],
+            'effective_total_cents': item['effective_total_cents'],
+            'effective_commission_source': item['effective_commission_source'],
+            'gst_rate': item['gst_rate'],
+            'allocation_summary': item['allocation_summary'],
+        }
+        for item in recon.get('agents', [])
+    ]
+    categories['commission'] = {
+        'saved_billing_commission_cents': recon.get('saved_billing_commission_cents'),
+        'saved_billing_gst_cents': recon.get('saved_billing_gst_cents'),
+        'saved_billing_total_cents': recon.get('saved_billing_total_cents'),
+        'outside_brokerage_commission_cents': recon.get('outside_brokerage_commission_cents'),
+        'outside_brokerage_gst_cents': recon.get('outside_brokerage_gst_cents'),
+        'outside_brokerage_total_cents': recon.get('outside_brokerage_total_cents'),
+        'effective_commission_cents': recon.get('effective_commission_cents'),
+        'effective_gst_cents': recon.get('effective_gst_cents'),
+        'effective_total_cents': recon.get('effective_total_cents'),
+        'billing_difference_cents': recon.get('billing_difference_cents'),
+        'billing_sides': billing_sides,
+        'agents': recon_agents,
+        'overrides': override_rows,
+        'monthly_dues': dues,
+    }
+    categories['allocation'] = {
+        'side_agent_ids': {
+            side_name: [
+                member.pk for member in side_agent_lists_for_snapshot(transaction_file, side_name)
+            ]
+            for side_name in ('buyer', 'seller')
+        },
+        'allocations': allocations,
+        'waivers': waivers,
+        'monthly_dues': dues,
+        'agents': recon_agents,
+    }
+    sources = []
+    for source in recon.get('eligible_collection_sources', []):
+        sources.append({
+            'kind': source.get('kind'),
+            'id': source.get('id'),
+            'date': _iso(source.get('date')),
+            'amount_cents': source.get('amount_cents'),
+            'reference': source.get('reference'),
+            'source': source.get('source'),
+        })
+    transfer_rows = [
+        {
+            'id': row.get('id'),
+            'date': _iso(row.get('date')),
+            'amount_cents': row.get('amount_cents'),
+            'reference': row.get('reference'),
+            'eligible': row.get('eligible'),
+            'reversed': row.get('reversed'),
+            'void': row.get('void'),
+        }
+        for row in recon.get('transfer_rows', [])
+    ]
+    receipt_rows = [
+        {
+            'id': row.get('id'),
+            'date': _iso(row.get('date')),
+            'amount_cents': row.get('amount_cents'),
+            'reference': row.get('reference'),
+            'source': row.get('source'),
+            'eligible': row.get('eligible'),
+        }
+        for row in recon.get('receipt_rows', [])
+    ]
+    categories['collection'] = {
+        'workflow': recon.get('workflow'),
+        'required_collection_cents': recon.get('required_collection_cents'),
+        'confirmed_collection_cents': recon.get('confirmed_collection_cents'),
+        'outstanding_collection_cents': recon.get('outstanding_collection_cents'),
+        'overcollection_cents': recon.get('overcollection_cents'),
+        'required_collection_date': _iso(recon.get('required_collection_date')),
+        'prerequisite_status': recon.get('prerequisite_status'),
+        'collection_blockers': recon.get('collection_blockers'),
+        'collection_prerequisites': {
+            'blockers': recon.get('collection_prerequisites', {}).get('blockers', []),
+            'prerequisite_status': recon.get('collection_prerequisites', {}).get(
+                'prerequisite_status', '',
+            ),
+            'required_collection_date': _iso(
+                recon.get('collection_prerequisites', {}).get('required_collection_date')
+            ),
+        },
+        'eligible_sources': sources,
+        'transfer_rows': transfer_rows,
+        'receipt_rows': receipt_rows,
+        'blockers': recon.get('blockers'),
+    }
+    periods = [
+        {
+            'id': item.pk,
+            'agent_id': item.agent_id,
+            'plan': item.plan,
+            'split_percentage': str(item.split_percentage) if item.split_percentage is not None else None,
+            'fixed_fee_cents': item.fixed_fee_cents,
+            'annual_cap_cents': item.annual_cap_cents,
+            'fee_after_cap_cents': item.fee_after_cap_cents,
+            'gst_rate': str(item.gst_rate),
+            'effective_from': _iso(item.effective_from),
+            'effective_to': _iso(item.effective_to),
+        }
+        for item in CapPlanPeriod.objects.filter(
+            agent_id__in=agent_ids or [-1],
+        ).order_by('agent_id', 'effective_from', 'pk')
+    ]
+    categories['cap_plan'] = {'periods': periods}
+    ledger_rows = [
+        {
+            'id': entry.pk,
+            'agent_id': entry.agent_id,
+            'deal_id': entry.deal_id,
+            'deal_key': entry.deal_key,
+            'plan_period_id': entry.plan_period_id,
+            'cap_period_start': _iso(entry.cap_period_start),
+            'cap_period_end': _iso(entry.cap_period_end),
+            'source_date': _iso(entry.source_date),
+            'entry_type': entry.entry_type,
+            'amount_cents': entry.amount_cents,
+            'gst_cents': entry.gst_cents,
+            'settlement_type': entry.settlement_type,
+            'settling_payout_id': entry.settling_payout_id,
+            'obligation_id': entry.obligation_id,
+            'payout_key': entry.payout_key,
+            'idempotency_key': entry.idempotency_key,
+        }
+        for entry in CapLedgerEntry.objects.filter(
+            agent_id__in=agent_ids or [-1],
+        ).order_by('agent_id', 'cap_period_start', 'pk')
+    ]
+    row_snapshots = []
+    for row in sorted(preview.get('rows', []), key=lambda item: item['agent'].pk):
+        cap = row.get('cap_settlement', {})
+        targets = []
+        for target in cap.get('targets') or []:
+            if isinstance(target, dict):
+                targets.append({
+                    'key': str(target.get('key')),
+                    'deal_key': target.get('deal_key'),
+                    'cap_date': _iso(target.get('cap_date')),
+                    'cap_date_source': target.get('cap_date_source'),
+                    'commission_cents': target.get('commission_cents'),
+                    'commission_source': target.get('commission_source'),
+                    'collapsed': bool(target.get('collapsed')),
+                    'normal_cents': target.get('normal_cents'),
+                    'target_cents': target.get('target_cents'),
+                    'toward_cap_cents': target.get('toward_cap_cents'),
+                    'gst_cents': target.get('gst_cents'),
+                    'remaining_before_cents': target.get('remaining_before_cents'),
+                    'remaining_after_cents': target.get('remaining_after_cents'),
+                    'gst_rate': str(target.get('gst_rate')),
+                })
+        lines = [
+            {
+                'key': str(line.get('key')),
+                'kind': line.get('kind'),
+                'cap_date': _iso(line.get('cap_date')),
+                'amount_cents': line.get('amount_cents'),
+                'gst_cents': line.get('gst_cents'),
+                'target_cents': line.get('target_cents'),
+                'target_gst_cents': line.get('target_gst_cents'),
+                'already_charged_cents': line.get('already_charged_cents'),
+                'already_charged_gst_cents': line.get('already_charged_gst_cents'),
+                'collapsed': bool(line.get('collapsed')),
+            }
+            for line in cap.get('lines') or []
+        ]
+        row_snapshots.append({
+            'agent_id': row['agent'].pk,
+            'sides': row.get('sides'),
+            'gross_before_gst_cents': row.get('gross_before_gst_cents'),
+            'gst_cents': row.get('gst_cents'),
+            'gross_including_gst_cents': row.get('gross_including_gst_cents'),
+            'office_split_cents': row.get('office_split_cents'),
+            'other_deductions_cents': row.get('other_deductions_cents'),
+            'net_payout_cents': row.get('net_payout_cents'),
+            'classification': row.get('classification'),
+            'blockers': row.get('blockers'),
+            'warnings': row.get('warnings'),
+            'cap': {
+                'period_id': (
+                    cap.get('period').pk if hasattr(cap.get('period'), 'pk') else None
+                ),
+                'period_start': _iso(cap.get('period_start')),
+                'period_end': _iso(cap.get('period_end')),
+                'period_snapshot': {
+                    key: value for key, value in (cap.get('period_snapshot') or {}).items()
+                    if key in {
+                        'plan', 'split_percentage', 'fixed_fee_cents',
+                        'annual_cap_cents', 'fee_after_cap_cents', 'gst_rate',
+                        'effective_from', 'effective_to',
+                    }
+                },
+                'cap_date': _iso(cap.get('cap_date')),
+                'cap_date_source': cap.get('cap_date_source'),
+                'qualifying_date': _iso(cap.get('qualifying_date')),
+                'expected_commission_cents': cap.get('expected_commission_cents'),
+                'actual_commission_cents': cap.get('actual_commission_cents'),
+                'commission_source': cap.get('commission_source'),
+                'normal_cents': cap.get('normal_cents'),
+                'target_cents': cap.get('target_cents'),
+                'target_gst_cents': cap.get('target_gst_cents'),
+                'toward_cap_cents': cap.get('toward_cap_cents'),
+                'remaining_before_cents': cap.get('remaining_before_cents'),
+                'remaining_after_cents': cap.get('remaining_after_cents'),
+                'already_charged_cents': cap.get('already_charged_cents'),
+                'already_charged_gst_cents': cap.get('already_charged_gst_cents'),
+                'deduction_before_gst_cents': cap.get('deduction_before_gst_cents'),
+                'deduction_gst_cents': cap.get('deduction_gst_cents'),
+                'deduction_with_gst_cents': cap.get('deduction_with_gst_cents'),
+                'invoice_before_gst_cents': cap.get('invoice_before_gst_cents'),
+                'invoice_gst_cents': cap.get('invoice_gst_cents'),
+                'invoice_total_cents': cap.get('invoice_total_cents'),
+                'credit_before_gst_cents': cap.get('credit_before_gst_cents'),
+                'credit_gst_cents': cap.get('credit_gst_cents'),
+                'credit_total_cents': cap.get('credit_total_cents'),
+                'dues_requested_cents': cap.get('dues_requested_cents'),
+                'dues_applied_cents': cap.get('dues_applied_cents'),
+                'dues_shortfall_cents': cap.get('dues_shortfall_cents'),
+                'net_before_obligations_cents': cap.get('net_before_obligations_cents'),
+                'net_payout_cents': cap.get('net_payout_cents'),
+                'obligation_applications': [
+                    {
+                        'obligation_id': item.get('obligation_id'),
+                        'direction': item.get('direction'),
+                        'amount_cents': item.get('amount_cents'),
+                    }
+                    for item in cap.get('obligation_applications') or []
+                ],
+                'targets': targets,
+                'lines': lines,
+            },
+        })
+    categories['cap_calculation'] = {
+        'rows': row_snapshots,
+        'ledger_entries': ledger_rows,
+        'allocations': recon_agents,
+    }
+    obligations = list(CapObligation.objects.filter(
+        agent_id__in=agent_ids or [-1],
+    ).order_by('agent_id', 'pk'))
+    obligation_ids = [item.pk for item in obligations]
+    obligation_rows = [
+        {
+            'id': item.pk,
+            'agent_id': item.agent_id,
+            'origin_file_id': item.origin_file_id,
+            'origin_payout_id': item.origin_payout_id,
+            'cap_period_start': _iso(item.cap_period_start),
+            'cap_period_end': _iso(item.cap_period_end),
+            'direction': item.direction,
+            'principal_cents': item.principal_cents,
+            'gst_cents': item.gst_cents,
+            'total_cents': item.total_cents,
+            'origin_date': _iso(item.origin_date),
+            'due_date': _iso(item.due_date),
+            'idempotency_key': item.idempotency_key,
+        }
+        for item in obligations
+    ]
+    settlement_rows = [
+        {
+            'id': item.pk,
+            'obligation_id': item.obligation_id,
+            'amount_cents': item.amount_cents,
+            'principal_cents': item.principal_cents,
+            'gst_cents': item.gst_cents,
+            'settled_on': _iso(item.settled_on),
+            'method': item.method,
+            'payout_id': item.payout_id,
+            'idempotency_key': item.idempotency_key,
+        }
+        for item in CapObligationSettlement.objects.filter(
+            obligation_id__in=obligation_ids or [-1],
+        ).order_by('obligation_id', 'pk')
+    ]
+    categories['obligations'] = {
+        'obligations': obligation_rows,
+        'settlements': settlement_rows,
+        'rows': [
+            {
+                'agent_id': row['agent'].pk,
+                'obligation_applications': [
+                    {
+                        'obligation_id': item.get('obligation_id'),
+                        'direction': item.get('direction'),
+                        'amount_cents': item.get('amount_cents'),
+                    }
+                    for item in row.get('cap_settlement', {}).get('obligation_applications') or []
+                ],
+            }
+            for row in sorted(preview.get('rows', []), key=lambda item: item['agent'].pk)
+        ],
+    }
+    existing_payouts = [
+        {
+            'id': payout.pk,
+            'agent_id': payout.agent_id,
+            'kind': payout.kind,
+            'payout_date': _iso(payout.payout_date),
+            'gross_commission_cents': payout.gross_commission_cents,
+            'gst_cents': payout.gst_cents,
+            'total_commission_cents': payout.total_commission_cents,
+            'office_split_cents': payout.office_split_cents,
+            'other_deductions_cents': payout.other_deductions_cents,
+            'net_payout_cents': payout.net_payout_cents,
+            'payment_method': payout.payment_method,
+            'reference': payout.reference,
+            'idempotency_key': payout.idempotency_key,
+        }
+        for payout in AgentPayout.objects.filter(
+            file=transaction_file,
+        ).order_by('payout_date', 'pk')
+    ]
+    existing_receipts = [
+        {
+            'id': receipt.pk,
+            'payout_id': receipt.payout_id,
+            'agent_id': receipt.agent_id,
+            'gross_commission_cents': receipt.gross_commission_cents,
+            'gst_cents': receipt.gst_cents,
+            'deduction_before_gst_cents': receipt.deduction_before_gst_cents,
+            'deduction_gst_cents': receipt.deduction_gst_cents,
+            'invoice_total_cents': receipt.invoice_total_cents,
+            'credit_total_cents': receipt.credit_total_cents,
+            'other_deductions_cents': receipt.other_deductions_cents,
+            'net_payout_cents': receipt.net_payout_cents,
+            'preview_token': receipt.preview_token,
+            'idempotency_key': receipt.idempotency_key,
+        }
+        for receipt in CapPayoutReceiptForSnapshot(transaction_file)
+    ]
+    agent_payout_history = [
+        {
+            'id': payout.pk,
+            'agent_id': payout.agent_id,
+            'file_id': payout.file_id,
+            'kind': payout.kind,
+            'payout_date': _iso(payout.payout_date),
+            'gross_commission_cents': payout.gross_commission_cents,
+            'gst_cents': payout.gst_cents,
+            'office_split_cents': payout.office_split_cents,
+            'other_deductions_cents': payout.other_deductions_cents,
+            'net_payout_cents': payout.net_payout_cents,
+            'payment_method': payout.payment_method,
+            'reference': payout.reference,
+            'idempotency_key': payout.idempotency_key,
+        }
+        for payout in AgentPayout.objects.filter(
+            agent_id__in=agent_ids or [-1],
+        ).order_by('agent_id', 'payout_date', 'pk')
+    ]
+    agent_receipt_history = [
+        {
+            'id': receipt.pk,
+            'file_id': receipt.file_id,
+            'agent_id': receipt.agent_id,
+            'payout_id': receipt.payout_id,
+            'gross_commission_cents': receipt.gross_commission_cents,
+            'gst_cents': receipt.gst_cents,
+            'deduction_before_gst_cents': receipt.deduction_before_gst_cents,
+            'deduction_gst_cents': receipt.deduction_gst_cents,
+            'invoice_total_cents': receipt.invoice_total_cents,
+            'credit_total_cents': receipt.credit_total_cents,
+            'net_payout_cents': receipt.net_payout_cents,
+            'preview_token': receipt.preview_token,
+            'idempotency_key': receipt.idempotency_key,
+        }
+        for receipt in CapPayoutReceiptForSnapshot(None, agent_ids=agent_ids)
+    ]
+    categories['final_payment'] = {
+        'required_collection_date': _iso(preview.get('required_collection_date')),
+        'prerequisite_status': preview.get('prerequisite_status'),
+        'blockers': preview.get('blockers'),
+        'can_push': preview.get('can_push'),
+        'rows': [
+            {
+                'agent_id': row['agent'].pk,
+                'gross_before_gst_cents': row.get('gross_before_gst_cents'),
+                'gst_cents': row.get('gst_cents'),
+                'gross_including_gst_cents': row.get('gross_including_gst_cents'),
+                'office_split_cents': row.get('office_split_cents'),
+                'other_deductions_cents': row.get('other_deductions_cents'),
+                'net_payout_cents': row.get('net_payout_cents'),
+                'cap_deduction_before_gst_cents': row.get('cap_deduction_before_gst_cents'),
+                'cap_deduction_gst_cents': row.get('cap_deduction_gst_cents'),
+                'cap_deduction_with_gst_cents': row.get('cap_deduction_with_gst_cents'),
+                'invoice_total_cents': row.get('invoice_total_cents'),
+                'credit_total_cents': row.get('credit_total_cents'),
+            }
+            for row in sorted(preview.get('rows', []), key=lambda item: item['agent'].pk)
+        ],
+        'existing_payouts': existing_payouts,
+        'existing_receipts': existing_receipts,
+        'agent_payout_history': agent_payout_history,
+        'agent_receipt_history': agent_receipt_history,
+    }
+    categories['configuration'] = {
+        'cap_trigger_mode': config.cap_trigger_mode,
+        'posting_enabled': config.posting_enabled,
+        'policies_configured': config.policies_configured,
+        'percentage_base_mode': config.percentage_base_mode,
+        'agent_split_meaning': config.agent_split_meaning,
+        'gst_in_payable': config.gst_in_payable,
+        'side_applicability': config.side_applicability,
+        'cap_reset_policy': config.cap_reset_policy,
+        'cap_crossing_policy': config.cap_crossing_policy,
+        'dual_transaction_count': config.dual_transaction_count,
+        'gst_rate': str(config.gst_rate),
+        'cap_collection_policy_enabled': bool(config.cap_collection_policy_enabled),
+    }
+    return categories
 
 
-def _cap_spec_payout_push_preview(transaction_file):
+def side_agent_lists_for_snapshot(transaction_file, side_name):
+    from transactions.services import side_agent_lists
+    return side_agent_lists(transaction_file).get(side_name, [])
+
+
+def CapPayoutReceiptForSnapshot(transaction_file, *, agent_ids=None):
     from agents.models import CapPayoutReceipt
+    if transaction_file is None:
+        return CapPayoutReceipt.objects.filter(
+            agent_id__in=agent_ids or [-1],
+        ).order_by('agent_id', 'pk')
+    return CapPayoutReceipt.objects.filter(file=transaction_file).order_by('pk')
+
+
+def _legacy_preview_snapshot(transaction_file, preview):
+    """Material snapshot for legacy payout previews (pre-activation mode)."""
+    from billing.models import BillingSide
+    from transactions.models import (
+        AgentPayout, FileAgentAllocation, SplitWaiver,
+        TrustFileProfile,
+    )
+    config = BusinessConfig.get_singleton()
+    sides = [
+        {
+            'side': side.side,
+            'agent_id': side.agent_id,
+            'commission_mode': side.commission_mode,
+            'entered_value': str(side.entered_value) if side.entered_value is not None else None,
+            'percentage_base_cents': side.percentage_base_cents,
+            'calculation_state': side.calculation_state,
+            'commission_amount_cents': side.commission_amount_cents,
+            'gst_cents': side.gst_cents,
+            'total_cents': side.total_cents,
+        }
+        for side in BillingSide.objects.filter(file=transaction_file).order_by('side')
+    ]
+    allocations = [
+        {
+            'id': item.pk, 'agent_id': item.agent_id, 'side': item.side,
+            'allocation_type': item.allocation_type,
+            'percentage': str(item.percentage) if item.percentage is not None else None,
+            'fixed_amount_cents': item.fixed_amount_cents,
+        }
+        for item in FileAgentAllocation.objects.filter(file=transaction_file).order_by('pk')
+    ]
+    waivers = [
+        {'id': item.pk, 'agent_id': item.agent_id, 'side': item.side, 'active': bool(item.active)}
+        for item in SplitWaiver.objects.filter(file=transaction_file).order_by('pk')
+    ]
+    profile = TrustFileProfile.objects.filter(file=transaction_file).first()
+    collection = preview.get('collection_prerequisites') or {}
+    categories = {
+        'transaction': {
+            'file_id': transaction_file.pk,
+            'file_number': transaction_file.file_number,
+            'status': transaction_file.status,
+            'review_status': transaction_file.review_status,
+            'representation': transaction_file.representation,
+            'deal_type': transaction_file.deal_type,
+            'is_completed': bool(transaction_file.is_completed),
+            'condition_removal_date': _iso(transaction_file.condition_removal_date),
+            'trust_acceptance_date': _iso(getattr(profile, 'acceptance_date', None)),
+            'trust_profile_status': getattr(profile, 'status', ''),
+            'created_at': _iso(transaction_file.created_at),
+        },
+        'commission': {'billing_sides': sides},
+        'allocation': {'allocations': allocations, 'waivers': waivers},
+        'collection': {
+            'blockers': collection.get('blockers') or [],
+            'prerequisite_status': collection.get('prerequisite_status', ''),
+            'required_collection_date': _iso(preview.get('required_collection_date')),
+            'commission_collection': (
+                {
+                    'expected_cents': (collection.get('commission_collection') or {}).get('expected_cents'),
+                    'eligible_received_cents': (collection.get('commission_collection') or {}).get('eligible_received_cents'),
+                    'other_receipts_cents': (collection.get('commission_collection') or {}).get('other_receipts_cents'),
+                    'outstanding_cents': (collection.get('commission_collection') or {}).get('outstanding_cents'),
+                    'collection_date': _iso((collection.get('commission_collection') or {}).get('collection_date')),
+                    'status': (collection.get('commission_collection') or {}).get('status'),
+                }
+                if collection.get('commission_collection') else None
+            ),
+        },
+        'cap_plan': {},
+        'cap_calculation': {},
+        'obligations': {},
+        'final_payment': {
+            'required_collection_date': _iso(preview.get('required_collection_date')),
+            'prerequisite_status': preview.get('prerequisite_status'),
+            'blockers': preview.get('blockers') or [],
+            'can_push': preview.get('can_push'),
+            'rows': [
+                {
+                    'agent_id': row['agent'].pk,
+                    'sides_label': row.get('sides_label'),
+                    'gross_before_gst_cents': row.get('gross_before_gst_cents'),
+                    'gst_cents': row.get('gst_cents'),
+                    'gross_including_gst_cents': row.get('gross_including_gst_cents'),
+                    'office_split_cents': row.get('office_split_cents'),
+                    'other_deductions_cents': row.get('other_deductions_cents'),
+                    'net_payout_cents': row.get('net_payout_cents'),
+                }
+                for row in sorted(preview.get('rows', []), key=lambda item: item['agent'].pk)
+            ],
+            'existing_payouts': [
+                {
+                    'id': payout.pk, 'agent_id': payout.agent_id, 'kind': payout.kind,
+                    'payout_date': _iso(payout.payout_date),
+                    'gross_commission_cents': payout.gross_commission_cents,
+                    'gst_cents': payout.gst_cents,
+                    'total_commission_cents': payout.total_commission_cents,
+                    'office_split_cents': payout.office_split_cents,
+                    'other_deductions_cents': payout.other_deductions_cents,
+                    'net_payout_cents': payout.net_payout_cents,
+                    'payment_method': payout.payment_method,
+                    'reference': payout.reference,
+                    'idempotency_key': payout.idempotency_key,
+                }
+                for payout in AgentPayout.objects.filter(file=transaction_file).order_by(
+                    'payout_date', 'pk',
+                )
+            ],
+        },
+        'configuration': {
+            'cap_trigger_mode': config.cap_trigger_mode,
+            'posting_enabled': config.posting_enabled,
+            'policies_configured': config.policies_configured,
+            'percentage_base_mode': config.percentage_base_mode,
+            'agent_split_meaning': config.agent_split_meaning,
+            'gst_in_payable': config.gst_in_payable,
+            'side_applicability': config.side_applicability,
+            'cap_reset_policy': config.cap_reset_policy,
+            'cap_crossing_policy': config.cap_crossing_policy,
+            'dual_transaction_count': config.dual_transaction_count,
+            'gst_rate': str(config.gst_rate),
+        },
+    }
+    return categories
+
+
+def _preview_snapshot_and_digests(transaction_file, preview):
+    if preview.get('cap_spec_mode'):
+        categories = _preview_snapshot(transaction_file, preview)
+    else:
+        categories = _legacy_preview_snapshot(transaction_file, preview)
+    digests = {
+        key: _digest(value) for key, value in sorted(categories.items())
+    }
+    fingerprint = _digest({'categories': digests})
+    return categories, digests, fingerprint
+
+
+def _issue_preview_token(transaction_file, preview, *, actor=None,
+                         issued_at=None, expires_in_seconds=None):
+    now = issued_at or timezone.now()
+    ttl = (
+        int(expires_in_seconds) if expires_in_seconds is not None
+        else _preview_ttl_seconds()
+    )
+    payload = {
+        'v': 2,
+        'admin_id': getattr(actor, 'pk', None),
+        'file_id': transaction_file.pk,
+        'fingerprint': preview['preview_fingerprint'],
+        'categories': preview['preview_categories'],
+        'jti': secrets.token_hex(16),
+        'iat': now.isoformat(),
+        'exp': (now + timedelta(seconds=ttl)).isoformat(),
+        'mode': BusinessConfig.get_singleton().cap_trigger_mode,
+        'spec': bool(preview.get('cap_spec_mode')),
+    }
+    token = signing.dumps(payload, salt=PREVIEW_CONFIRM_SALT, compress=True)
+    preview['preview_token'] = token
+    preview['preview_issued_at'] = now
+    preview['preview_expires_at'] = now + timedelta(seconds=ttl)
+    preview['preview_confirmation_jti'] = payload['jti']
+    preview['preview_payload'] = payload
+    return token
+
+
+def _stale_preview_message(changed_labels):
+    base = (
+        'The payout information has changed since your last review. '
+        'Please review the updated commission breakdown before confirming payment.'
+    )
+    if changed_labels:
+        return base + ' Changed: ' + ' '.join(changed_labels)
+    return base
+
+
+def verify_preview_confirmation(preview, token, *, actor, transaction_file):
+    """Authoritatively validate a signed, unexpired, current preview token."""
+    raw = '' if token is None else str(token).strip()
+    if not raw:
+        raise PreviewConfirmationError(
+            'missing',
+            'Open and review the payout preview before confirming payment. '
+            'A valid current preview confirmation is required.',
+        )
+    try:
+        payload = signing.loads(raw, salt=PREVIEW_CONFIRM_SALT)
+    except BadSignature:
+        raise PreviewConfirmationError(
+            'invalid',
+            'This payout preview confirmation is invalid. Reopen the payout '
+            'preview and review the updated commission breakdown before confirming.',
+        )
+    except Exception:
+        raise PreviewConfirmationError(
+            'invalid',
+            'This payout preview confirmation is invalid. Reopen the payout '
+            'preview and review the updated commission breakdown before confirming.',
+        )
+    if not isinstance(payload, dict) or payload.get('v') != 2:
+        raise PreviewConfirmationError(
+            'invalid',
+            'This payout preview confirmation is invalid. Reopen the payout '
+            'preview and review the updated commission breakdown before confirming.',
+        )
+    actor_id = getattr(actor, 'pk', None)
+    if payload.get('admin_id') != actor_id:
+        raise PreviewConfirmationError(
+            'wrong_admin',
+            'This payout preview confirmation belongs to another administrator. '
+            'Reopen the payout preview and confirm payment yourself.',
+        )
+    if payload.get('file_id') != transaction_file.pk:
+        raise PreviewConfirmationError(
+            'wrong_file',
+            'This payout preview confirmation belongs to another transaction file. '
+            'Reopen this file\'s payout preview before confirming.',
+        )
+    exp_value = payload.get('exp')
+    try:
+        from datetime import datetime
+        expires_at = datetime.fromisoformat(exp_value) if exp_value else None
+    except (TypeError, ValueError):
+        expires_at = None
+    if expires_at is None or timezone.is_naive(expires_at):
+        raise PreviewConfirmationError(
+            'invalid',
+            'This payout preview confirmation is invalid. Reopen the payout '
+            'preview and review the updated commission breakdown before confirming.',
+        )
+    if timezone.now() >= expires_at:
+        raise PreviewConfirmationError(
+            'expired',
+            'This payout preview confirmation has expired. Review the current '
+            'payout breakdown and confirm again.',
+        )
+    current_mode = BusinessConfig.get_singleton().cap_trigger_mode
+    if payload.get('mode') != current_mode or bool(payload.get('spec')) != bool(preview.get('cap_spec_mode')):
+        raise PreviewConfirmationError(
+            'stale',
+            _stale_preview_message(['Financial configuration changed.']),
+            changed_categories=['configuration'],
+        )
+    if payload.get('fingerprint') != preview.get('preview_fingerprint'):
+        old_categories = payload.get('categories') or {}
+        current_categories = preview.get('preview_categories') or {}
+        labels = _preview_category_labels()
+        changed = [
+            key for key in sorted(set(old_categories) | set(current_categories))
+            if old_categories.get(key) != current_categories.get(key)
+        ]
+        changed_labels = [labels.get(key, f'{key} changed.') for key in changed]
+        raise PreviewConfirmationError(
+            'stale',
+            _stale_preview_message(changed_labels),
+            changed_categories=changed,
+        )
+    return payload
+
+
+def _attach_preview_confirmation(transaction_file, preview, actor=None):
+    categories, digests, fingerprint = _preview_snapshot_and_digests(
+        transaction_file, preview,
+    )
+    preview['preview_snapshot'] = categories
+    preview['preview_categories'] = digests
+    preview['preview_fingerprint'] = fingerprint
+    _issue_preview_token(transaction_file, preview, actor=actor)
+    return preview
+
+
+def _cap_preview_token(preview):
+    """Backward-compatible deterministic fingerprint helper."""
+    if preview.get('preview_fingerprint'):
+        return preview['preview_fingerprint']
+    transaction_file = preview.get('file')
+    if transaction_file is None:
+        return ''
+    categories, _digests, fingerprint = _preview_snapshot_and_digests(
+        transaction_file, preview,
+    )
+    return fingerprint
+
+
+def _cap_spec_payout_push_preview(transaction_file, *, actor=None):
+    from agents.models import CapPayoutReceipt
+    from agents.reconciliation import commission_reconciliation
     from billing.services import (
         billing_sides_summary, billing_totals_summary,
     )
@@ -790,13 +1671,7 @@ def _cap_spec_payout_push_preview(transaction_file):
     sides_summary = billing_sides_summary(transaction_file)
     totals = billing_totals_summary(transaction_file, sides_summary)
     plan = agent_allocations_plan(transaction_file)
-    represented = {
-        side for side in ('buyer', 'seller')
-        if any(
-            entry.get('represented')
-            for name, entry in sides_summary.items() if name == side
-        )
-    }
+    reconciliation = commission_reconciliation(transaction_file, sides=sides_summary)
     blockers = []
     if transaction_file.review_status != 'approved':
         blockers.append('File review must be approved before recording a payout.')
@@ -816,10 +1691,25 @@ def _cap_spec_payout_push_preview(transaction_file):
             'Financial posting is disabled or business policies are not configured. '
             'Confirm posting controls before recording a payout.'
         )
-    collection = payout_collection_prerequisites(
-        transaction_file, expected_cents=totals.get('total_cents') or 0,
+    for blocker in reconciliation.get('blockers') or []:
+        if blocker not in blockers:
+            blockers.append(blocker)
+    collection = dict(reconciliation.get('collection_prerequisites') or {})
+    collection['reconciliation'] = reconciliation
+    collection['required_collection_date'] = reconciliation.get('required_collection_date')
+    collection['blockers'] = list(reconciliation.get('collection_blockers') or [])
+    collection['prerequisite_status'] = (
+        reconciliation.get('prerequisite_status')
+        or collection.get('prerequisite_status')
+        or ''
     )
-    blockers.extend(collection['blockers'])
+    collection['required_collection_cents'] = reconciliation.get('required_collection_cents')
+    collection['confirmed_collection_cents'] = reconciliation.get('confirmed_collection_cents')
+    collection['outstanding_collection_cents'] = reconciliation.get('outstanding_collection_cents')
+    collection['overcollection_cents'] = reconciliation.get('overcollection_cents')
+    collection['eligible_collection_sources'] = reconciliation.get(
+        'eligible_collection_sources', []
+    )
     side_lists = side_agent_lists(transaction_file)
     seen_agents = []
     for side_name in ('buyer', 'seller'):
@@ -849,27 +1739,33 @@ def _cap_spec_payout_push_preview(transaction_file):
         'receipts': existing_receipts,
         'allocation_plan': plan,
         'collection_prerequisites': collection,
-        'required_collection_date': collection['required_collection_date'],
+        'required_collection_date': reconciliation.get('required_collection_date'),
         'prerequisite_status': collection['prerequisite_status'],
+        'reconciliation': reconciliation,
         'cap_spec_mode': True,
     }
-    preview['preview_token'] = _cap_preview_token(preview)
+    _attach_preview_confirmation(transaction_file, preview, actor=actor)
     return preview
 
 
-def payout_push_preview(transaction_file):
+def payout_push_preview(transaction_file, *, actor=None):
     """Preview payout breakdown for every represented agent before Push.
 
     In activated cap-spec mode this uses the canonical engine rows; otherwise
     the established legacy calculator remains untouched.
     """
     from agents.cap_engine import cap_spec_enabled
+    from transactions.models import TransactionFile
+    if getattr(transaction_file, 'pk', None):
+        fresh = TransactionFile.objects.filter(pk=transaction_file.pk).first()
+        if fresh is not None:
+            transaction_file = fresh
     if cap_spec_enabled():
-        return _cap_spec_payout_push_preview(transaction_file)
-    return _legacy_payout_push_preview(transaction_file)
+        return _cap_spec_payout_push_preview(transaction_file, actor=actor)
+    return _legacy_payout_push_preview(transaction_file, actor=actor)
 
 
-def _legacy_payout_push_preview(transaction_file):
+def _legacy_payout_push_preview(transaction_file, *, actor=None):
     """Legacy preview payout breakdown for every represented agent before Push."""
     from billing.services import (
         billing_sides_summary, billing_totals_summary, office_breakdowns,
@@ -1044,7 +1940,7 @@ def _legacy_payout_push_preview(transaction_file):
             if payout.kind in {'payout', 'adjustment'}
         )
         row['has_posted_payout'] = any(p.kind == 'payout' for p in posted)
-    return {
+    preview = {
         'file': transaction_file,
         'billing_totals': totals,
         'rows': rows,
@@ -1055,7 +1951,10 @@ def _legacy_payout_push_preview(transaction_file):
         'collection_prerequisites': collection,
         'required_collection_date': collection['required_collection_date'],
         'prerequisite_status': collection['prerequisite_status'],
+        'cap_spec_mode': False,
     }
+    _attach_preview_confirmation(transaction_file, preview, actor=actor)
+    return preview
 
 
 def _existing_payout_result(transaction_file, payouts, *, preview=None):
@@ -1075,10 +1974,55 @@ def _existing_payout_result(transaction_file, payouts, *, preview=None):
         }
     return {
         'already_posted': True,
-        'rows': payouts,
+        'rows': list(payouts),
         'receipts': receipts,
         'preview': preview,
     }
+
+
+def _posted_payouts_for_file(transaction_file):
+    from transactions.models import AgentPayout
+    return list(
+        AgentPayout.objects.filter(
+            file=transaction_file, kind='payout',
+        ).select_related('agent').order_by('payout_date', 'agent_id', 'pk')
+    )
+
+
+def _request_payment_matches(payouts, *, payout_date, payment_method, reference):
+    if not payouts:
+        return False
+    expected_method = payment_method or 'e_transfer'
+    expected_reference = (reference or '').strip()
+    return all(
+        payout.payout_date == payout_date
+        and (payout.payment_method or 'e_transfer') == expected_method
+        and (payout.reference or '').strip() == expected_reference
+        for payout in payouts
+    )
+
+
+def _replay_or_conflict_payout(transaction_file, *, payout_date, payment_method,
+                               reference):
+    """Return matching committed payouts for an identical retry, else raise."""
+    existing = _posted_payouts_for_file(transaction_file)
+    if not existing:
+        return None
+    if _request_payment_matches(
+        existing, payout_date=payout_date, payment_method=payment_method,
+        reference=reference,
+    ):
+        return existing
+    if any(payout.payout_date != payout_date for payout in existing):
+        raise ValueError(
+            'A payout has already been pushed for this file on another date. '
+            'Use an audited payout correction/adjustment instead of rewriting it.'
+        )
+    raise ValueError(
+        'A payout has already been pushed for this file with different payment '
+        'details (method or reference). Use an audited payout correction/adjustment '
+        'instead of rewriting it.'
+    )
 
 
 def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
@@ -1105,21 +2049,12 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
             'Financial posting is disabled or business policies are not configured.'
         )
     key_base = f'payout-push:{transaction_file.pk}:{payout_date.isoformat()}'
-    existing = list(
-        transaction_file.agent_payouts.filter(kind='payout').select_related('agent')
-        .order_by('payout_date', 'agent_id')
+    replay = _replay_or_conflict_payout(
+        transaction_file, payout_date=payout_date,
+        payment_method=payment_method, reference=reference,
     )
-    if existing:
-        matching = [
-            payout for payout in existing
-            if payout.idempotency_key.startswith(key_base + ':')
-        ]
-        if matching and len(matching) == len(existing):
-            return _existing_payout_result(transaction_file, matching)
-        raise ValueError(
-            'A payout has already been pushed for this file on another date. '
-            'Use an audited payout correction/adjustment instead of rewriting it.'
-        )
+    if replay is not None:
+        return _existing_payout_result(transaction_file, replay)
     from transactions.models import TransactionFile
     with transaction.atomic():
         # SQLite serializes writes through this first UPDATE; PostgreSQL also
@@ -1128,20 +2063,12 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
             updated_at=timezone.now(),
         )
         transaction_file.refresh_from_db()
-        existing = list(
-            transaction_file.agent_payouts.filter(kind='payout')
-            .select_related('agent').order_by('payout_date', 'agent_id')
+        replay = _replay_or_conflict_payout(
+            transaction_file, payout_date=payout_date,
+            payment_method=payment_method, reference=reference,
         )
-        if existing:
-            matching = [
-                payout for payout in existing
-                if payout.idempotency_key.startswith(key_base + ':')
-            ]
-            if matching and len(matching) == len(existing):
-                return _existing_payout_result(transaction_file, matching)
-            raise ValueError(
-                'A payout has already been pushed for this file on another date.'
-            )
+        if replay is not None:
+            return _existing_payout_result(transaction_file, replay)
         preview_initial = payout_push_preview(transaction_file)
         if preview_initial['blockers']:
             raise ValueError(' '.join(preview_initial['blockers']))
@@ -1150,8 +2077,6 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
         # Deterministic locks across all affected agent/period scopes.
         agent_ids = sorted({row['agent'].pk for row in preview_initial['rows']})
         from agents.models import CapObligation
-        # Acquire agent-period locks first in deterministic order, then payout
-        # obligations, so two files for the same agent cannot race a settlement.
         if agent_ids:
             list(CapPlanPeriod.objects.select_for_update().filter(
                 agent_id__in=agent_ids,
@@ -1163,11 +2088,11 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
         preview = payout_push_preview(transaction_file)
         if preview['blockers']:
             raise ValueError(' '.join(preview['blockers']))
-        if preview_token and preview_token != preview['preview_token']:
-            raise ValueError(
-                'The payout figures or prerequisites changed after the preview. '
-                'Review the updated preview before confirming.'
-            )
+        # Mandatory signed preview confirmation bound to admin, file, current
+        # financial snapshot and expiry. Revalidated inside this transaction.
+        confirmation = verify_preview_confirmation(
+            preview, preview_token, actor=actor, transaction_file=transaction_file,
+        )
         required_date = preview.get('required_collection_date')
         if required_date is not None and payout_date < required_date:
             raise ValueError(
@@ -1262,8 +2187,11 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
                     payout=payout, actor=actor,
                     idempotency_key=f'cap-obligation-apply:{payout.pk}:{obligation.pk}',
                 )
+            preview_fingerprint = (preview.get('preview_fingerprint') or '')[:64]
             receipt_data = {
-                'preview_token': preview.get('preview_token', ''),
+                'preview_fingerprint': preview_fingerprint,
+                'confirmation_jti': confirmation.get('jti'),
+                'confirmation_expires_at': confirmation.get('exp'),
                 'payout_reference': payout_reference,
                 'created_by': actor.username if actor is not None else '',
                 'cap_date': cap.get('period_snapshot', {}),
@@ -1304,6 +2232,15 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
                 'dues_applied_cents': cap.get('dues_applied_cents'),
                 'net_payout_cents': row['net_payout_cents'],
                 'ledger_entries_created': len(ledger_result.get('entries') or []),
+                'reconciliation': _cap_json_safe({
+                    'saved_billing_commission_cents': preview.get('reconciliation', {}).get('saved_billing_commission_cents'),
+                    'effective_commission_cents': preview.get('reconciliation', {}).get('effective_commission_cents'),
+                    'effective_gst_cents': preview.get('reconciliation', {}).get('effective_gst_cents'),
+                    'required_collection_cents': preview.get('reconciliation', {}).get('required_collection_cents'),
+                    'confirmed_collection_cents': preview.get('reconciliation', {}).get('confirmed_collection_cents'),
+                    'outstanding_collection_cents': preview.get('reconciliation', {}).get('outstanding_collection_cents'),
+                    'overcollection_cents': preview.get('reconciliation', {}).get('overcollection_cents'),
+                }),
                 'statement_note': (
                     'Original payout receipt; posted history is immutable and '
                     'later changes create separate signed adjustments.'
@@ -1329,7 +2266,7 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
                 credit_total_cents=cap['credit_total_cents'],
                 other_deductions_cents=cap['dues_applied_cents'],
                 net_payout_cents=row['net_payout_cents'],
-                preview_token=preview.get('preview_token', '')[:64],
+                preview_token=preview_fingerprint,
                 receipt_data=_cap_json_safe(receipt_data),
                 idempotency_key=f'cap-receipt:{payout.idempotency_key}',
                 created_by=actor,
@@ -1359,7 +2296,8 @@ def push_file_payout(transaction_file, *, actor, payout_date, payment_method='e_
 
     In activated cap-spec mode one outer atomic transaction settles all
     participants' payouts, cap ledger lines, invoices/credits and receipts.
-    Legacy mode preserves its established behavior.
+    Legacy mode preserves its established calculation but requires the same
+    signed current preview confirmation.
     """
     from agents.cap_engine import cap_spec_enabled
     if cap_spec_enabled():
@@ -1371,18 +2309,18 @@ def push_file_payout(transaction_file, *, actor, payout_date, payment_method='e_
     return _legacy_push_file_payout(
         transaction_file, actor=actor, payout_date=payout_date,
         payment_method=payment_method, reference=reference, notes=notes,
-        confirmed=confirmed,
+        confirmed=confirmed, preview_token=preview_token,
     )
 
 
 def _legacy_push_file_payout(transaction_file, *, actor, payout_date,
                              payment_method='e_transfer', reference='',
-                             notes='', confirmed=False):
+                             notes='', confirmed=False, preview_token=None):
     """Create immutable AgentPayout rows from an explicit office confirmation.
 
     No bank transfer, cheque, trust entry or TrustPayout is created. Repeated
-    same-date submissions are idempotent; different-date rewrites require an
-    audited payout correction.
+    identical submissions return the original posted result; stale preview
+    confirmation is rejected and corrections remain separate audits.
     """
     from transactions.models import AgentPayout
 
@@ -1393,88 +2331,75 @@ def _legacy_push_file_payout(transaction_file, *, actor, payout_date,
         raise ValueError('Enter the actual payout date.')
     if payout_date > timezone.localdate():
         raise ValueError('The payout date cannot be in the future.')
-    preview = payout_push_preview(transaction_file)
-    if preview['blockers']:
-        raise ValueError(' '.join(preview['blockers']))
-    if not preview['rows']:
-        raise ValueError('There is no agent payout breakdown to record.')
-    required_date = preview.get('required_collection_date')
-    if required_date is not None and payout_date < required_date:
-        raise ValueError(
-            'The agent payout date cannot be earlier than the applicable commission '
-            f'collection or trust-to-chequing transfer date ({required_date.isoformat()}).'
-        )
+    replay = _replay_or_conflict_payout(
+        transaction_file, payout_date=payout_date,
+        payment_method=payment_method, reference=reference,
+    )
+    if replay is not None:
+        return _existing_payout_result(transaction_file, replay)
     key_base = f'payout-push:{transaction_file.pk}:{payout_date.isoformat()}'
-    existing = list(AgentPayout.objects.filter(
-        file=transaction_file, kind='payout', idempotency_key__startswith=key_base + ':',
-    ).select_related('agent'))
-    if existing:
-        return {'already_posted': True, 'rows': existing, 'preview': preview}
-    if AgentPayout.objects.filter(file=transaction_file, kind='payout').exists():
-        raise ValueError(
-            'A payout has already been pushed for this file on another date. '
-            'Use an audited payout correction/adjustment instead of rewriting it.'
-        )
     created = []
-    try:
-        with transaction.atomic():
-            # Serialize concurrent push attempts on SQLite via a write update.
-            from transactions.models import TransactionFile
-            TransactionFile.objects.filter(pk=transaction_file.pk).update(
-                updated_at=timezone.now(),
+    with transaction.atomic():
+        # Serialize concurrent push attempts on SQLite via a write update.
+        from transactions.models import TransactionFile
+        TransactionFile.objects.filter(pk=transaction_file.pk).update(
+            updated_at=timezone.now(),
+        )
+        transaction_file.refresh_from_db()
+        replay = _replay_or_conflict_payout(
+            transaction_file, payout_date=payout_date,
+            payment_method=payment_method, reference=reference,
+        )
+        if replay is not None:
+            return _existing_payout_result(transaction_file, replay)
+        preview = payout_push_preview(transaction_file)
+        if preview['blockers']:
+            raise ValueError(' '.join(preview['blockers']))
+        if not preview['rows']:
+            raise ValueError('There is no agent payout breakdown to record.')
+        verify_preview_confirmation(
+            preview, preview_token, actor=actor, transaction_file=transaction_file,
+        )
+        required_date = preview.get('required_collection_date')
+        if required_date is not None and payout_date < required_date:
+            raise ValueError(
+                'The agent payout date cannot be earlier than the applicable '
+                'commission collection or trust-to-chequing transfer date '
+                f'({required_date.isoformat()}).'
             )
-            # Re-check prerequisites after acquiring the write transaction.
-            preview = payout_push_preview(transaction_file)
-            if preview['blockers']:
-                raise ValueError(' '.join(preview['blockers']))
-            required_date = preview.get('required_collection_date')
-            if required_date is not None and payout_date < required_date:
+        for row in preview['rows']:
+            if row.get('has_posted_payout'):
                 raise ValueError(
-                    'The agent payout date cannot be earlier than the applicable '
-                    'commission collection or trust-to-chequing transfer date '
-                    f'({required_date.isoformat()}).'
+                    f"A payout is already posted for {row['agent'].full_name}."
                 )
-            for row in preview['rows']:
-                if row.get('has_posted_payout'):
-                    raise ValueError(
-                        f"A payout is already posted for {row['agent'].full_name}."
-                    )
-                created.append(AgentPayout.objects.create(
-                    file=transaction_file,
-                    agent=row['agent'],
-                    kind='payout',
-                    side=row.get('side', ''),
-                    gross_commission_cents=row['gross_before_gst_cents'],
-                    gst_cents=row['gst_cents'],
-                    total_commission_cents=row['gross_including_gst_cents'],
-                    office_split_cents=row['office_split_cents'],
-                    other_deductions_cents=row['other_deductions_cents'],
-                    net_payout_cents=row['net_payout_cents'],
-                    payout_date=payout_date,
-                    payment_method=payment_method or 'e_transfer',
-                    reference=(reference or '').strip(),
-                    notes=(notes or '').strip(),
-                    idempotency_key=f'{key_base}:{row["agent"].pk}',
-                    created_by=actor,
-                ))
-            update_fields = ['updated_at']
-            transaction_file.payout_date = payout_date
-            update_fields.append('payout_date')
-            transaction_file.save(update_fields=update_fields)
-            AuditLog.record(
-                actor, 'Agent payout pushed', 'TransactionFile', transaction_file.pk,
-                f'{transaction_file.file_number}: payout recorded for '
-                f'{len(created)} agent(s) dated {payout_date}. Office-confirmed record only; '
-                'no bank transfer or trust debit was created.',
-            )
-    except Exception as exc:
-        # Handle a concurrent identical insert gracefully.
-        existing = list(AgentPayout.objects.filter(
-            file=transaction_file, kind='payout', idempotency_key__startswith=key_base + ':',
-        ).select_related('agent'))
-        if existing and len(existing) == len(preview['rows']):
-            return {'already_posted': True, 'rows': existing, 'preview': preview}
-        raise exc
+            created.append(AgentPayout.objects.create(
+                file=transaction_file,
+                agent=row['agent'],
+                kind='payout',
+                side=row.get('side', ''),
+                gross_commission_cents=row['gross_before_gst_cents'],
+                gst_cents=row['gst_cents'],
+                total_commission_cents=row['gross_including_gst_cents'],
+                office_split_cents=row['office_split_cents'],
+                other_deductions_cents=row['other_deductions_cents'],
+                net_payout_cents=row['net_payout_cents'],
+                payout_date=payout_date,
+                payment_method=payment_method or 'e_transfer',
+                reference=(reference or '').strip(),
+                notes=(notes or '').strip(),
+                idempotency_key=f'{key_base}:{row["agent"].pk}',
+                created_by=actor,
+            ))
+        update_fields = ['updated_at']
+        transaction_file.payout_date = payout_date
+        update_fields.append('payout_date')
+        transaction_file.save(update_fields=update_fields)
+        AuditLog.record(
+            actor, 'Agent payout pushed', 'TransactionFile', transaction_file.pk,
+            f'{transaction_file.file_number}: payout recorded for '
+            f'{len(created)} agent(s) dated {payout_date}. Office-confirmed record only; '
+            'no bank transfer or trust debit was created.',
+        )
     return {'already_posted': False, 'rows': created, 'preview': preview}
 
 

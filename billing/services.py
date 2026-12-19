@@ -42,8 +42,10 @@ def _spec_office_breakdown_summary(transaction_file, sides=None, agent=None):
     payout Push settles the authoritative calculation against posted history.
     """
     from agents.cap_engine import (
-        preview_cap_deal_for_file, strict_plan_for_date, get_deal_share,
+        effective_commission_amounts, preview_cap_deal_for_file,
+        strict_plan_for_date, get_deal_share,
     )
+    from agents.models import CapDealOverride
 
     mapping = agent_sides(transaction_file)
     if agent is None:
@@ -107,22 +109,19 @@ def _spec_office_breakdown_summary(transaction_file, sides=None, agent=None):
     commission_total = share['total_cents'] or 0
     target_row = preview.get('target_row')
     # If a confirmed actual/expected override changes the commission basis,
-    # the displayed gross/GST/net use that effective basis consistently with
-    # the authoritative payout preview.
-    if (
-        complete and target_row is not None
-        and target_row.get('commission_cents') is not None
-        and int(target_row['commission_cents']) != int(gross_before)
-    ):
-        from agents.cap_engine import gst_for as cap_gst_for
-        effective_gross = int(target_row['commission_cents'])
-        if gross_before:
-            commission_rate = Decimal(commission_gst) / Decimal(gross_before)
-        else:
-            commission_rate = gst_rate
-        commission_gst = cap_gst_for(effective_gross, commission_rate)
-        gross_before = effective_gross
-        commission_total = gross_before + commission_gst
+    # the displayed gross/GST/net use the same canonical effective basis as
+    # the authoritative payout preview and reconciliation service.
+    if complete:
+        override = CapDealOverride.objects.filter(
+            file=transaction_file, agent=agent,
+        ).first()
+        effective = effective_commission_amounts(
+            share, override, period if period is not None else None,
+        )
+        if effective.get('gross_cents') is not None:
+            gross_before = int(effective['gross_cents'])
+            commission_gst = int(effective['gst_cents'])
+            commission_total = int(effective['total_cents'])
     target_cents = int((target_row or {}).get('target_cents') or 0)
     target_gst_cents = int((target_row or {}).get('gst_cents') or 0)
     cap_deduction_total = target_cents + target_gst_cents

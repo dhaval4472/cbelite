@@ -164,3 +164,12 @@ def contact_form_payload(**extra):
     }
     payload.update(extra)
     return payload
+
+
+def push_file_payout_with_preview(file, *, actor, payout_date, **kwargs):
+    """Test helper: obtain a valid current preview before posting a payout."""
+    from transactions.operations import payout_push_preview, push_file_payout
+    preview = payout_push_preview(file, actor=actor)
+    kwargs.setdefault('confirmed', True)
+    kwargs.setdefault('preview_token', preview['preview_token'])
+    return push_file_payout(file, actor=actor, payout_date=payout_date, **kwargs)
