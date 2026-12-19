@@ -567,6 +567,13 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
         'TrustPayout', null=True, blank=True, on_delete=models.PROTECT,
         related_name='reversed_by_deposit',
     )
+    is_void = models.BooleanField(default=False)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    void_reason = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+', verbose_name='Recorded by',
@@ -629,10 +636,12 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
 
     @property
     def status_label(self):
+        if self.is_void:
+            return 'Voided'
         if not self.is_posted:
             return 'Received' if self.date_received else 'Entered'
         if self.has_reversal:
-            return 'NSF / reversed'
+            return 'Returned / NSF'
         return 'Cleared' if self.is_cleared else 'Deposited'
 
     @property
@@ -686,6 +695,13 @@ class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
         'TrustPayout', null=True, blank=True, on_delete=models.PROTECT,
         related_name='reversed_by_balance',
     )
+    is_void = models.BooleanField(default=False)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    void_reason = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+', verbose_name='Recorded by',
@@ -738,9 +754,17 @@ class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
         return bool(self.date_cleared)
 
     @property
+    def has_reversal(self):
+        return TrustPayout.objects.filter(reverses_balance_payment=self).exists()
+
+    @property
     def status_label(self):
+        if self.is_void:
+            return 'Voided'
         if not self.is_posted:
             return 'Received' if self.date_received else 'Entered'
+        if self.has_reversal:
+            return 'Returned / NSF'
         return 'Cleared' if self.is_cleared else 'Deposited'
 
 
@@ -767,6 +791,11 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
         ('deposit_refund', 'Deposit refund'),
         ('listing_brokerage', 'Deposit to listing brokerage'),
         ('nsf_reversal', 'NSF / returned deposit reversal'),
+        ('correction_reversal', 'Documented correction reversal'),
+    ]
+    REVERSAL_KIND_CHOICES = [
+        ('nsf', 'NSF / returned cheque'),
+        ('correction', 'Documented correction'),
     ]
     METHOD_CHOICES = [
         ('cheque', 'Cheque'),
@@ -811,6 +840,30 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
         related_name='refund_payouts',
         help_text='Original deposit associated with an authorized refund.',
     )
+    refund_of_balance_payment = models.ForeignKey(
+        TrustBalancePayment, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='refund_payouts',
+        help_text='Original balance payment associated with an authorized refund.',
+    )
+    reversal_kind = models.CharField(
+        max_length=20, choices=REVERSAL_KIND_CHOICES, blank=True,
+    )
+    refund_recipient_type = models.CharField(
+        max_length=30, blank=True,
+        choices=[
+            ('original_depositor', 'Original depositor'),
+            ('purchaser', 'Verified purchaser'),
+            ('seller_lawyer', "Seller's lawyer"),
+        ],
+    )
+    instruction_date = models.DateField(null=True, blank=True)
+    is_void = models.BooleanField(default=False)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    void_reason = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+', verbose_name='Recorded by',
@@ -821,7 +874,8 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
     immutable_financial_fields = (
         'file_id', 'payment_type', 'side', 'amount_cents', 'paid_to', 'date_paid',
         'cheque_date', 'reference', 'notes', 'method', 'migrated', 'reverses_deposit_id',
-        'reverses_balance_payment_id', 'refund_of_deposit_id', 'created_by_id',
+        'reverses_balance_payment_id', 'refund_of_deposit_id',
+        'refund_of_balance_payment_id', 'created_by_id',
     )
 
     class Meta:
@@ -847,11 +901,21 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
         )
 
     @property
+    def is_credit_reversal(self):
+        return bool(
+            self.reverses_deposit_id
+            or self.reverses_balance_payment_id
+            or self.payment_type in {'nsf_reversal', 'correction_reversal'}
+        )
+
+    @property
     def status_label(self):
+        if self.is_void:
+            return 'Voided'
         if not self.is_posted:
             return 'Entered'
-        if self.payment_type == 'nsf_reversal':
-            return 'NSF reversal'
+        if self.is_credit_reversal:
+            return 'Correction reversal' if self.payment_type == 'correction_reversal' else 'Returned / NSF'
         if self.has_reversal:
             return 'Reversed'
         return 'Cleared' if self.is_cleared else 'Issued'
@@ -867,7 +931,37 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
             'deposit_refund': 'Deposit refund',
             'listing_brokerage': 'Listing brokerage',
             'nsf_reversal': 'NSF reversal',
+            'correction_reversal': 'Correction reversal',
         }.get(self.payment_type, 'Payout')
+
+
+class TrustRefundAllocation(models.Model):
+    """Auditable allocation of one refund payout across eligible source credits."""
+
+    payout = models.ForeignKey(
+        TrustPayout, on_delete=models.PROTECT, related_name='refund_allocations',
+    )
+    deposit = models.ForeignKey(
+        TrustDeposit, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='refund_allocations',
+    )
+    balance_payment = models.ForeignKey(
+        TrustBalancePayment, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='refund_allocations',
+    )
+    amount_cents = models.BigIntegerField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['payout_id', 'pk']
+
+    def __str__(self):
+        source = f'deposit #{self.deposit_id}' if self.deposit_id else f'balance #{self.balance_payment_id}'
+        return f'Refund payout #{self.payout_id} → {source} ({self.amount_cents} cents)'
 
 
 class NonTrustReceipt(PostedFinancialRecordMixin, models.Model):
@@ -1007,6 +1101,42 @@ class OutsideBrokeragePayment(models.Model):
         if self.amount_state == 'not_required':
             return 'No payment required'
         return self.get_status_display()
+
+
+class OutsideBrokerageAgreement(models.Model):
+    """Administrator-only record of an agreed reduced outside-brokerage share.
+
+    This records the settlement agreement separately from the original Billing
+    entitlement and never rewrites commission calculations or posted payments.
+    """
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.PROTECT,
+        related_name='outside_brokerage_agreements',
+    )
+    commission_snapshot = models.ForeignKey(
+        'CommissionCalculationSnapshot', null=True, blank=True,
+        on_delete=models.PROTECT, related_name='+',
+    )
+    original_entitlement_cents = models.BigIntegerField()
+    agreed_amount_cents = models.BigIntegerField()
+    agreement_date = models.DateField()
+    supporting_document = models.FileField(
+        storage=private_document_storage,
+        upload_to='trust/outside-agreements/', blank=True,
+    )
+    reason = models.TextField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-agreement_date', '-pk']
+
+    def __str__(self):
+        return f'{self.file.file_number} · outside brokerage agreement ({self.agreed_amount_cents})'
 
 
 # -- transaction workspace -------------------------------------------------

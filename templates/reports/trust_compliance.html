@@ -303,6 +303,12 @@
       {% for item in year_end.trial_balances %}<div class="rounded border border-line p-2"><p class="text-ink-3">{{ item.month_end|date:'M Y' }}</p><p class="num font-semibold">{{ item.total_cents|money }}</p></div>{% endfor %}
     </div>
     <p class="field-hint mt-3">Fiscal-year receipts: {{ year_end.receipts.total_cents|money }} · disbursements: {{ year_end.disbursements.total_cents|money }} · file ledgers: {{ year_end.file_ledgers|length }} · uploaded reconciliations: {{ year_end.reconciliations|length }}.</p>
+    {% if year_end.reconciliation_completeness.messages %}
+      <div class="notice notice-warn mt-3" role="alert"><div>{% for message in year_end.reconciliation_completeness.messages %}<p class="text-xs">{{ message }}</p>{% endfor %}</div></div>
+    {% endif %}
+    {% if year_end.validation %}
+      <p class="field-hint mt-2">Opening ledgers {{ year_end.validation.file_ledger_opening_total_cents|money }} · closing ledgers {{ year_end.validation.file_ledger_closing_total_cents|money }} · year-end trial balance {{ year_end.validation.trial_closing_total_cents|money }}{% if year_end.validation.closing_total_matches_trial_balance %} · reconciled{% else %} · CHECK REQUIRED{% endif %}.</p>
+    {% endif %}
   </div>
 </section>
 </div>

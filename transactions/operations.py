@@ -928,7 +928,8 @@ def file_completion_blockers(transaction_file):
     if profile is not None and profile.status == 'on_hold':
         blockers.append('Resolve the trust hold/dispute before completing the file.')
     if transaction_file.trust_payouts.filter(
-        payment_type='nsf_reversal', reverses_deposit__isnull=False,
+        payment_type__in=['nsf_reversal', 'correction_reversal'],
+        reverses_deposit__isnull=False,
     ).exists():
         # An NSF reversal is an unresolved financial event even if later funds
         # happen to make the ledger non-negative.

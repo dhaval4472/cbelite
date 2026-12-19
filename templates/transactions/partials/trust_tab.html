@@ -654,7 +654,7 @@
             {% if trust_payout_editing and trust_payout_editing != 'add' %}<input type="hidden" name="payout" value="{{ trust_payout_editing }}">{% endif %}
             <div class="md:col-span-2">
               <label class="field-label" for="payout-purpose">Approved payment purpose</label>
-              <select name="payment_type" id="payout-purpose" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" required data-authorized-listing-brokerage="{{ buyer_trust_summary.authorized_listing_brokerage }}">
+              <select name="payment_type" id="payout-purpose" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" required data-authorized-listing-brokerage="{{ buyer_trust_summary.authorized_listing_brokerage }}" data-condition-status="{{ trust_profile.condition_status }}">
                 <option value="">Choose approved purpose</option>
                 <option value="deposit_refund">Authorized deposit refund</option>
                 {% if listing_brokerage_transfer_eligible %}
@@ -665,6 +665,28 @@
               {% if listing_brokerage_transfer_eligible %}
                 <p class="field-hint mt-1" data-listing-transfer-hint>{{ buyer_trust_summary.listing_transfer_block_reason }}{% if buyer_trust_summary.listing_transfer_deadline %} Transfer deadline: {{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y' }}.{% endif %}</p>
               {% endif %}
+            </div>
+            <div class="md:col-span-2 grid sm:grid-cols-2 gap-3">
+              <div>
+                <label class="field-label" for="refund-source-deposit">Original cleared deposit (for refunds)</label>
+                <select name="refund_of_deposit" id="refund-source-deposit" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+                  <option value="">Auto-select eligible cleared deposit</option>
+                  {% for source in refund_sources %}{% if source.kind == 'deposit' %}
+                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · remaining {{ source.remaining_cents|money }}{% if source.reversed %} · RETURNED/NSF{% endif %}</option>
+                  {% endif %}{% endfor %}
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="refund-source-balance">Original cleared balance payment (optional)</label>
+                <select name="refund_of_balance_payment" id="refund-source-balance" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+                  <option value="">Auto-select eligible cleared balance payment</option>
+                  {% for source in refund_sources %}{% if source.kind == 'balance' %}
+                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · remaining {{ source.remaining_cents|money }}{% if source.reversed %} · RETURNED/NSF{% endif %}</option>
+                  {% endif %}{% endfor %}
+                </select>
+              </div>
+              {% include 'components/form_field.html' with field=trust_payout_form.refund_recipient_type %}
+              {% include 'components/form_field.html' with field=trust_payout_form.instruction_date %}
             </div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.paid_to %}</div>
@@ -760,6 +782,29 @@
       </div>
     {% elif not outside_form %}
       <div class="card-body"><p class="text-sm text-ink-3">No outside brokerage record yet. Use <span class="font-semibold text-ink">Add record</span> to keep the cheque details beside the Billing-derived amount.</p></div>
+    {% endif %}
+    {% if not read_only %}
+      <div class="card-body border-t border-line">
+        <details>
+          <summary class="cursor-pointer text-xs font-semibold text-accent">Outside brokerage reduced-settlement agreement record</summary>
+          {% if outside_agreements %}
+            <ul class="mt-2 text-xs space-y-1">{% for agreement in outside_agreements %}<li>{{ agreement.agreement_date|date:'M j, Y' }} · original {{ agreement.original_entitlement_cents|money }} · agreed {{ agreement.agreed_amount_cents|money }} · {{ agreement.reason }}{% if agreement.supporting_document %} · <a class="underline text-accent" href="/files/{{ file.pk }}/trust/attachment/outside_agreement/{{ agreement.pk }}/">document</a>{% endif %}</li>{% endfor %}</ul>
+          {% endif %}
+          {% if outside_agreement_form %}
+          <form method="post" action="{% url 'trust_outside_agreement_save' pk=file.pk %}" enctype="multipart/form-data" class="mt-3 grid sm:grid-cols-2 gap-3">
+            {% csrf_token %}
+            {% for error in outside_agreement_form.non_field_errors %}<p class="field-error sm:col-span-2" role="alert">{{ error }}</p>{% endfor %}
+            <div>{% include 'components/form_field.html' with field=outside_agreement_form.original_entitlement %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_agreement_form.agreed_amount %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_agreement_form.agreement_date %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_agreement_form.supporting_document %}</div>
+            <div class="sm:col-span-2">{% include 'components/form_field.html' with field=outside_agreement_form.reason %}</div>
+            <div class="sm:col-span-2"><button type="submit" class="btn btn-secondary btn-sm">Record agreement for review</button></div>
+          </form>
+          <p class="field-hint mt-2">Recording an agreement never rewrites the saved commission calculation or posted payments. Additional releases while total commission is underfunded remain blocked until brokerage/accountant approval defines that authority.</p>
+          {% endif %}
+        </details>
+      </div>
     {% endif %}
   </section>
   {% endif %}
@@ -961,7 +1006,15 @@
   {# ---------- 7. Trust History ---------- #}
   <section class="card overflow-hidden" aria-label="Trust transaction history">
     <div class="card-head">
-      <div><h2 class="section-title">Trust History</h2><p class="section-hint">Every trust entry for this file, oldest first. An entry is counted in Current Trust once it has a date and an amount; a negative amount is an adjustment and a payout is a debit, so both reduce the balance. This is the same source used by the Trust Ledger reports.</p></div>
+      <div><h2 class="section-title">Trust History</h2><p class="section-hint">Every trust entry for this file, oldest first. An entry is counted in Current Trust once it has a date and an amount; a negative amount is an adjustment and a payout is a debit, so both reduce the balance. This is the same source used by the Trust Ledger reports. Filters only change this history list, never authoritative totals.</p>
+        {% if not read_only %}<div class="mt-2 flex flex-wrap gap-1 text-[11px]" aria-label="Trust history filters">
+          <a href="?tab=trust&amp;history=active" class="btn btn-ghost btn-sm {% if trust_history_filter == 'active' %}font-bold{% endif %}">Active entries</a>
+          <a href="?tab=trust&amp;history=all" class="btn btn-ghost btn-sm {% if trust_history_filter == 'all' %}font-bold{% endif %}">All history</a>
+          <a href="?tab=trust&amp;history=reversed" class="btn btn-ghost btn-sm {% if trust_history_filter == 'reversed' %}font-bold{% endif %}">Reversed</a>
+          <a href="?tab=trust&amp;history=nsf" class="btn btn-ghost btn-sm {% if trust_history_filter == 'nsf' %}font-bold{% endif %}">Returned / NSF</a>
+          <a href="?tab=trust&amp;history=voided" class="btn btn-ghost btn-sm {% if trust_history_filter == 'voided' %}font-bold{% endif %}">Voided</a>
+        </div>{% endif %}
+      </div>
       {% if not read_only %}
         <div class="flex flex-wrap items-center gap-2">
           {% if not file.is_completed %}<a href="?tab=trust&amp;payout=add{% if buyer_trust_summary.listing_transfer_eligible %}&amp;purpose=listing_brokerage{% endif %}" data-modal-link class="btn btn-secondary btn-sm">Record Refund / Transfer</a>{% endif %}
@@ -992,9 +1045,18 @@
                 </td>
                 <td class="cell-amount num font-semibold {% if row.signed_cents < 0 %}text-rose-700{% endif %}">{{ row.signed_cents|money_signed }}</td>
                 <td>
-                  {% if row.posted %}
-                    {% if row.kind == 'payout' %}<span class="badge badge-pending">{% if row.entry.is_cleared %}Cleared{% else %}Issued{% endif %}</span>
-                    {% elif row.kind == 'deposit' or row.kind == 'balance' %}<span class="badge {% if row.entry.is_cleared %}badge-active{% else %}badge-pending{% endif %}">{% if row.entry.is_cleared %}Cleared{% else %}Deposited{% endif %}</span>
+                  {% if row.is_void %}
+                    <span class="badge badge-void">Voided</span>
+                    {% if row.void_reason %}<span class="block mt-1 text-[10px] text-ink-3">Reason: {{ row.void_reason }}</span>{% endif %}
+                    {% if row.voided_at %}<span class="block text-[10px] text-ink-3">{{ row.voided_at|date:'M j, Y g:i a' }}</span>{% endif %}
+                  {% elif row.posted %}
+                    {% if row.kind == 'payout' %}
+                      {% if row.entry.is_credit_reversal %}<span class="badge badge-void">{{ row.entry.status_label }}</span>
+                      {% elif row.entry.has_reversal %}<span class="badge badge-void">Reversed</span>
+                      {% elif row.entry.is_cleared %}<span class="badge badge-active">Cleared</span>{% else %}<span class="badge badge-pending">Issued</span>{% endif %}
+                    {% elif row.kind == 'deposit' or row.kind == 'balance' %}
+                      {% if row.entry.has_reversal %}<span class="badge badge-void">Returned / NSF</span>
+                      {% elif row.entry.is_cleared %}<span class="badge badge-active">Cleared</span>{% else %}<span class="badge badge-pending">Deposited</span>{% endif %}
                     {% else %}<span class="badge badge-neutral">Counted</span>{% endif %}
                     {% if row.entry.is_adjustment %}<span class="badge badge-void">Adjustment / DR</span>{% endif %}
                     {% if row.entry.reverses_payout_id %}<span class="badge badge-neutral">Reversed</span>{% endif %}
@@ -1021,7 +1083,7 @@
                           {% csrf_token %}<input type="hidden" name="cleared_date" value="{% now 'Y-m-d' %}">
                           <button type="submit" class="btn btn-ghost btn-sm">Mark cleared</button>
                         </form>
-                      {% elif row.kind == 'balance' and not row.entry.is_cleared %}
+                      {% elif row.kind == 'balance' and not row.entry.is_cleared and not row.entry.has_reversal %}
                         <form method="post" action="{% url 'trust_balance_clear' pk=file.pk payment_pk=row.entry.pk %}" class="inline">
                           {% csrf_token %}<input type="hidden" name="cleared_date" value="{% now 'Y-m-d' %}">
                           <button type="submit" class="btn btn-ghost btn-sm">Mark cleared</button>
@@ -1032,17 +1094,29 @@
                           <button type="submit" class="btn btn-ghost btn-sm">Mark bank cleared</button>
                         </form>
                       {% endif %}
-                      {% if row.kind == 'deposit' and row.signed_cents > 0 and not row.entry.has_reversal %}
+                      {% if row.kind == 'deposit' and row.signed_cents > 0 and not row.entry.has_reversal and not row.entry.is_void %}
                         <details class="inline-details text-left" data-no-row-link>
                           <summary class="text-[11px] font-semibold text-rose-700 cursor-pointer">Reverse / NSF</summary>
                           <form method="post" action="{% url 'trust_deposit_reverse' pk=file.pk deposit_pk=row.entry.pk %}" class="mt-1 space-y-1 min-w-[180px]">
                             {% csrf_token %}
+                            <select name="reversal_type" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Reversal type"><option value="nsf">NSF / returned cheque</option><option value="correction">Documented correction</option></select>
                             <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Reversal date">
                             <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 px-2 rounded border border-line-strong text-xs w-full">
                             <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
                           </form>
                         </details>
-                      {% elif row.kind == 'payout' and row.posted and not row.entry.has_reversal %}
+                      {% elif row.kind == 'balance' and row.posted and not row.entry.has_reversal %}
+                        <details class="inline-details text-left" data-no-row-link>
+                          <summary class="text-[11px] font-semibold text-rose-700 cursor-pointer">Reverse balance payment</summary>
+                          <form method="post" action="{% url 'trust_balance_reverse' pk=file.pk payment_pk=row.entry.pk %}" class="mt-1 space-y-1 min-w-[180px]">
+                            {% csrf_token %}
+                            <select name="reversal_type" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Reversal type"><option value="nsf">NSF / returned cheque</option><option value="correction">Documented correction</option></select>
+                            <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Reversal date">
+                            <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 px-2 rounded border border-line-strong text-xs w-full">
+                            <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
+                          </form>
+                        </details>
+                      {% elif row.kind == 'payout' and row.posted and not row.entry.has_reversal and not row.entry.is_credit_reversal %}
                         <details class="inline-details text-left" data-no-row-link>
                           <summary class="text-[11px] font-semibold text-rose-700 cursor-pointer">Reverse</summary>
                           <form method="post" action="{% url 'trust_payout_reverse' pk=file.pk payout_pk=row.entry.pk %}" class="mt-1 space-y-1 min-w-[180px]">
@@ -1053,11 +1127,12 @@
                           </form>
                         </details>
                       {% endif %}
-                    {% else %}
+                    {% elif not row.is_void %}
                       <a href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% elif row.kind == 'balance' %}balance{% else %}payout{% endif %}={{ row.entry.pk }}" data-modal-link class="btn btn-ghost btn-sm">Edit</a>
-                      <form method="post" action="{% if row.kind == 'deposit' %}{% url 'trust_deposit_delete' pk=file.pk deposit_pk=row.entry.pk %}{% elif row.kind == 'balance' %}{% url 'trust_balance_delete' pk=file.pk payment_pk=row.entry.pk %}{% else %}{% url 'trust_payout_delete' pk=file.pk payout_pk=row.entry.pk %}{% endif %}" class="inline">
+                      <form method="post" action="{% url 'trust_entry_void' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="inline-flex items-center gap-1">
                         {% csrf_token %}
-                        <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this trust entry?">Remove</button>
+                        <input type="text" name="reason" placeholder="Void reason (required)" required class="h-8 px-2 rounded border border-line-strong text-xs w-36" aria-label="Void reason">
+                        <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Void this pending financial entry? The original record will be preserved.">Void Entry</button>
                       </form>
                     {% endif %}
                   {% endif %}
@@ -1097,18 +1172,21 @@
             {% endif %}
             <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span class="text-[11px] text-ink-3">Balance <span class="num font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{% if row.balance_cents is not None %}{{ row.balance_cents|money_signed }}{% else %}—{% endif %}</span></span>
-              {% if row.posted %}
+              {% if row.is_void %}
+                <span class="badge badge-void">Voided{% if row.void_reason %} · {{ row.void_reason }}{% endif %}</span>
+              {% elif row.posted %}
                 <span class="badge badge-active">Counted</span>
               {% else %}
                 <span class="badge badge-neutral">Not counted yet</span>
               {% endif %}
             </div>
-            {% if not read_only and not row.posted %}
-              <div class="mt-3 flex items-center justify-end gap-2">
+            {% if not read_only and not row.posted and not row.is_void %}
+              <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
                 <a href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% elif row.kind == 'balance' %}balance{% else %}payout{% endif %}={{ row.entry.pk }}" data-modal-link class="btn btn-secondary btn-sm">Edit</a>
-                <form method="post" action="{% if row.kind == 'deposit' %}{% url 'trust_deposit_delete' pk=file.pk deposit_pk=row.entry.pk %}{% elif row.kind == 'balance' %}{% url 'trust_balance_delete' pk=file.pk payment_pk=row.entry.pk %}{% else %}{% url 'trust_payout_delete' pk=file.pk payout_pk=row.entry.pk %}{% endif %}">
+                <form method="post" action="{% url 'trust_entry_void' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="flex items-center gap-1">
                   {% csrf_token %}
-                  <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this trust entry?">Remove</button>
+                  <input type="text" name="reason" placeholder="Void reason" required class="h-8 px-2 rounded border border-line-strong text-xs w-32">
+                  <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Void this pending financial entry? The original record will be preserved.">Void</button>
                 </form>
               </div>
             {% endif %}
@@ -1132,9 +1210,18 @@
     var paidTo = document.getElementById('id_paid_to');
     if (!purpose || !paidTo) return;
     var authorized = purpose.getAttribute('data-authorized-listing-brokerage') || '';
+    var conditionStatus = purpose.getAttribute('data-condition-status') || '';
+    var depositSource = document.getElementById('refund-source-deposit');
     function syncRecipient() {
       if (purpose.value === 'listing_brokerage') {
         if (authorized && !paidTo.value) paidTo.value = authorized;
+        paidTo.readOnly = true;
+        paidTo.setAttribute('aria-readonly', 'true');
+      } else if (purpose.value === 'deposit_refund' && depositSource
+                 && depositSource.value && conditionStatus !== 'satisfied') {
+        var option = depositSource.options[depositSource.selectedIndex];
+        var payer = option ? option.getAttribute('data-payer') : '';
+        if (payer) paidTo.value = payer;
         paidTo.readOnly = true;
         paidTo.setAttribute('aria-readonly', 'true');
       } else {
@@ -1143,6 +1230,7 @@
       }
     }
     purpose.addEventListener('change', syncRecipient);
+    if (depositSource) depositSource.addEventListener('change', syncRecipient);
     syncRecipient();
   })();
   </script>

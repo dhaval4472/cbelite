@@ -739,7 +739,7 @@ class TrustPayoutTests(TestCase):
         self.client.post(f'/files/{self.file.pk}/trust/payout/{payout.pk}/delete/')
         self.assertTrue(self.file.trust_payouts.filter(pk=payout.pk).exists())
 
-    def test_an_unposted_payout_can_be_edited_and_removed(self):
+    def test_an_unposted_payout_can_be_edited_and_voided_never_deleted(self):
         self._payout(amount='1500', paid_to='Pay Agent')
         payout = self.file.trust_payouts.get()
         edit_page = self.client.get(f'/files/{self.file.pk}/?tab=trust&payout={payout.pk}')
@@ -755,8 +755,16 @@ class TrustPayoutTests(TestCase):
         self.assertEqual(payout.amount_cents, to_cents('1750'))
         self.assertFalse(payout.is_posted)
 
-        self.client.post(f'/files/{self.file.pk}/trust/payout/{payout.pk}/delete/')
-        self.assertFalse(self.file.trust_payouts.filter(pk=payout.pk).exists())
+        response = self.client.post(
+            f'/files/{self.file.pk}/trust/payout/{payout.pk}/void/',
+            {'reason': 'Entered for wrong payment date'},
+        )
+        self.assertEqual(response.status_code, 302)
+        payout.refresh_from_db()
+        self.assertTrue(self.file.trust_payouts.filter(pk=payout.pk).exists())
+        self.assertTrue(payout.is_void)
+        self.assertEqual(payout.void_reason, 'Entered for wrong payment date')
+        self.assertEqual(payout.created_by, self.admin)
 
     def test_the_payout_appears_in_the_ledger_report_as_a_debit(self):
         self._deposit('5000', '2026-05-02')

@@ -1060,6 +1060,7 @@ class TrustPayoutForm(forms.ModelForm):
         fields = [
             'amount', 'paid_to', 'method', 'date_paid', 'cheque_date',
             'date_cleared', 'reference', 'notes', 'scan', 'migrated',
+            'refund_recipient_type', 'instruction_date',
         ]
         widgets = {
             'paid_to': forms.TextInput(attrs={'class': INPUT}),
@@ -1071,18 +1072,43 @@ class TrustPayoutForm(forms.ModelForm):
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
             'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
             'migrated': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'refund_recipient_type': forms.Select(attrs={'class': SELECT}),
+            'instruction_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
         }
         labels = {
             'date_paid': 'Date paid',
             'cheque_date': 'Cheque date',
             'notes': 'Reason / description',
             'migrated': 'Migrated / Historical Transaction',
+            'refund_recipient_type': 'Refund recipient authority',
+            'instruction_date': 'Written instruction date',
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+        allowed_methods = [
+            ('cheque', 'Cheque'),
+            ('e_transfer', 'E-transfer'),
+            ('direct_transfer', 'Direct transfer'),
+            ('wire_transfer', 'Wire transfer'),
+            ('eft', 'Electronic funds transfer'),
+        ]
+        if self.instance.pk and self.instance.method in {'money_order', 'other'}:
+            allowed_methods.append((
+                self.instance.method,
+                'Historical: ' + self.instance.get_method_display(),
+            ))
+        self.fields['method'].choices = allowed_methods
+        self.fields['refund_recipient_type'].required = False
+        self.fields['instruction_date'].required = False
+        self.fields['refund_recipient_type'].choices = [
+            ('', 'Not applicable'),
+            ('original_depositor', 'Original depositor'),
+            ('purchaser', 'Verified purchaser'),
+            ('seller_lawyer', "Seller's lawyer"),
+        ]
         self.fields['notes'].help_text = (
             'Optional. Record why the money was paid out so the trust history '
             'explains it.'
@@ -1692,3 +1718,37 @@ class PayoutCorrectionForm(forms.Form):
         label='Reference (optional)', max_length=120, required=False,
         widget=forms.TextInput(attrs={'class': INPUT}),
     )
+
+class OutsideBrokerageAgreementForm(forms.Form):
+    original_entitlement = forms.DecimalField(
+        label='Original outside brokerage entitlement', max_digits=14,
+        decimal_places=2, min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    agreed_amount = forms.DecimalField(
+        label='Agreed settlement amount', max_digits=14, decimal_places=2,
+        min_value=Decimal('0'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
+    )
+    agreement_date = forms.DateField(
+        label='Agreement date', required=True,
+        widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+    )
+    supporting_document = forms.FileField(
+        label='Supporting agreement document (PDF/JPG/PNG)', required=False,
+        widget=forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
+    )
+    reason = forms.CharField(
+        label='Reason / explanation', required=True, max_length=1000,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+    )
+
+    def clean_supporting_document(self):
+        return clean_trust_scan(self.cleaned_data.get('supporting_document'))
+
+    def clean_agreement_date(self):
+        value = self.cleaned_data.get('agreement_date')
+        if value and value > timezone.localdate():
+            raise ValidationError('Agreement date cannot be in the future.')
+        return value
+

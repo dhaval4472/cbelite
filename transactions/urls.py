@@ -80,6 +80,10 @@ urlpatterns = [
         '<int:pk>/trust/outside-brokerage/',
         views.trust_outside_brokerage_save, name='trust_outside_brokerage_save',
     ),
+    path(
+        '<int:pk>/trust/outside-brokerage/agreement/',
+        views.trust_outside_agreement_save, name='trust_outside_agreement_save',
+    ),
     path('<int:pk>/trust/profile/', views.trust_profile_save, name='trust_profile_save'),
     path('<int:pk>/trust/hold/', views.trust_hold_toggle, name='trust_hold_toggle'),
     path(
@@ -93,6 +97,14 @@ urlpatterns = [
     path(
         '<int:pk>/trust/balance/<int:payment_pk>/clear/',
         views.trust_balance_clear, name='trust_balance_clear',
+    ),
+    path(
+        '<int:pk>/trust/balance/<int:payment_pk>/reverse/',
+        views.trust_balance_reverse, name='trust_balance_reverse',
+    ),
+    path(
+        '<int:pk>/trust/<str:kind>/<int:entry_pk>/void/',
+        views.trust_entry_void, name='trust_entry_void',
     ),
     path(
         '<int:pk>/trust/payout/<int:payout_pk>/clear/',

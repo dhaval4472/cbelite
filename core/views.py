@@ -930,22 +930,54 @@ def _year_end_zip_response(context):
     receipts_headers, receipts_rows = _receipts_export_table(package_context)
     disb_headers, disb_rows = _disbursements_export_table(package_context)
     outstanding_headers, outstanding_rows = _outstanding_export_table(package_context)
+    def _party_name(entry):
+        if entry is None:
+            return ''
+        return (
+            getattr(entry, 'paid_to', '')
+            or getattr(entry, 'payer', '')
+            or getattr(entry, 'received_from', '')
+            or ''
+        )
+
     ledger_rows = []
     for ledger in package.get('file_ledgers', []):
+        opening = _money_export(ledger.get('opening_cents', 0))
+        closing = _money_export(ledger.get('closing_cents', 0))
+        if not ledger['rows']:
+            ledger_rows.append([
+                ledger['file_number'],
+                ledger.get('property_address', ''),
+                opening,
+                '',
+                'OPENING',
+                _party_name(None),
+                'Opening balance carried forward (no activity in fiscal year)',
+                '',
+                '',
+                opening,
+                closing,
+            ])
+            continue
         for row in ledger['rows']:
             source = row.get('entry')
             ledger_rows.append([
                 ledger['file_number'],
+                ledger.get('property_address', ''),
+                opening,
                 row['date'].isoformat() if row.get('date') else '',
                 getattr(source, 'reference', '') if source is not None else '',
+                _party_name(source),
                 row.get('particulars', ''),
                 _money_export(row.get('credit_cents')) if row.get('credit_cents') else '',
                 _money_export(row.get('debit_cents')) if row.get('debit_cents') else '',
                 _money_export(row.get('balance_cents')),
+                closing,
             ])
     ledger_headers = [
-        'File number', 'Transaction date', 'Reference', 'Description',
-        'Money in / CR', 'Money out / DR', 'Running balance',
+        'File number', 'Property address', 'Opening balance', 'Transaction date',
+        'Reference', 'Payer / payee', 'Description', 'Money in / CR',
+        'Money out / DR', 'Running balance', 'Closing balance',
     ]
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(
@@ -1034,23 +1066,43 @@ def _year_end_zip_response(context):
                 content,
             )
         summary_rows = []
-        for recon in package.get('reconciliations', []):
-            actual = actual_portal_trust_balance_cents(recon.month_end)
-            recon_status = recon.status_for(actual)
-            summary_rows.append([
-                recon.month_end.isoformat(),
-                _money_export(actual),
-                _money_export(recon.trust_account_balance_cents),
-                _money_export(recon.difference_for_portal(actual)),
-                recon_status,
-            ])
+        completeness = package.get('reconciliation_completeness') or {}
+        completeness_months = completeness.get('months') or []
+        if completeness_months:
+            for item in completeness_months:
+                summary_rows.append([
+                    item['month_end'].isoformat(),
+                    _money_export(item.get('actual_portal_cents')),
+                    _money_export(item.get('quickbooks_cents')),
+                    _money_export(item.get('difference_cents')),
+                    'Evidence attached' if item.get('has_evidence') else 'Evidence missing',
+                    item.get('status', ''),
+                ])
+        else:
+            for recon in package.get('reconciliations', []):
+                actual = actual_portal_trust_balance_cents(recon.month_end)
+                recon_status = recon.status_for(actual)
+                summary_rows.append([
+                    recon.month_end.isoformat(),
+                    _money_export(actual),
+                    _money_export(recon.trust_account_balance_cents),
+                    _money_export(recon.difference_for_portal(actual)),
+                    'Evidence attached' if recon.uploaded_file else 'Evidence missing',
+                    recon_status,
+                ])
         archive.writestr(
             f'{prefix}/reconciliation-summary.csv',
             build_csv_bytes(
                 ['Month end', 'Portal trial balance', 'QuickBooks balance',
-                 'Difference', 'Status'],
+                 'Difference', 'Supporting evidence', 'Status'],
                 summary_rows,
             ),
+        )
+        archive.writestr(
+            f'{prefix}/year-end-completeness.txt',
+            '\n'.join(completeness.get('messages') or [
+                'All twelve months are reconciled with supporting evidence attached.'
+            ]),
         )
         migration_rows = [
             [

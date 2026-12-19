@@ -449,6 +449,10 @@ class TrustAcceptanceFormsTests(TestCase):
         self.post_deposit(
             firm, '5000', cleared=self.base, payer='Firm Buyer', reference='FIRM-1',
         )
+        lawyer_contact = Contact.objects.create(company='Seller Lawyer LLP')
+        FileContact.objects.create(
+            file=firm, contact=lawyer_contact, role='lawyer_seller',
+        )
         self.post_profile(
             firm, condition_status='satisfied', seller_lawyer='Seller Lawyer LLP',
         )

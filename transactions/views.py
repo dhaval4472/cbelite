@@ -31,7 +31,8 @@ from core.money import format_cad_cents, from_cents, to_cents
 from transactions.forms import (
     AgentDraftFileForm, AgentFileVoidForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
     FileConditionForm, FileDetailsForm, FileStatusReasonForm,
-    NonTrustReceiptForm, OutsideBrokerageForm, PayoutCorrectionForm, PayoutPushForm,
+    NonTrustReceiptForm, OutsideBrokerageAgreementForm, OutsideBrokerageForm,
+    PayoutCorrectionForm, PayoutPushForm,
     ReviewFinalizeForm, TaskTemplateForm, TaskTemplateItemForm,
     TransactionFileForm, TrustBalancePaymentForm, TrustBalanceRecordForm,
     TrustDepositForm, TrustFileProfileForm, TrustPayoutForm,
@@ -40,7 +41,8 @@ from transactions.forms import (
 )
 from transactions.models import (
     AgentFileAction, AgentPayout, FileAgentAllocation, FileAgentAssignment,
-    FileCondition, FileReviewComment, NonTrustReceipt, OutsideBrokeragePayment,
+    FileCondition, FileReviewComment, NonTrustReceipt, OutsideBrokerageAgreement,
+    OutsideBrokeragePayment,
     SplitWaiver, TaskTemplate, TaskTemplateItem, TransactionFile,
     TrustBalancePayment, TrustDeposit, TrustFileProfile, TrustPayout,
     WorkspaceDocument, WorkspaceParticipant, WorkspaceTask,
@@ -53,11 +55,14 @@ from transactions.trust_workflow import (
     buyer_deposit_transfer_figures, cleared_available_cents, close_trust_file,
     deposit_deadline, file_trust_summary, holiday_configuration_warnings,
     reconciliation_configuration_warnings,
-    mark_balance_payment_cleared, mark_deposit_cleared, mark_payout_cleared,
-    period_is_locked, post_trust_payout, reconcile_to_quickbooks,
-    record_non_trust_receipt, refund_deposit_for_payee, release_trust_hold,
-    reviewed_workflow_enabled, reverse_deposit_nsf, reverse_payout,
-    set_trust_hold, trust_close_balance_message, trust_profile_for,
+    create_refund_allocations, mark_balance_payment_cleared,
+    mark_deposit_cleared, mark_payout_cleared, period_is_locked,
+    post_trust_payout, reconcile_to_quickbooks, record_non_trust_receipt,
+    refund_deposit_for_payee, refund_plan_for_payment, refund_primary_fields,
+    release_trust_hold, reviewed_workflow_enabled, reverse_balance_payment,
+    reverse_deposit_nsf, reverse_payout, set_trust_hold,
+    trust_close_balance_message, trust_profile_for, void_trust_entry,
+    _all_refund_sources,
     validate_trust_credit_fields, validate_trust_payout_fields,
 )
 from transactions.trust_exports import (
@@ -1632,6 +1637,41 @@ def _render_trust_with_errors(request, file, **extra):
     return render(request, 'transactions/file_detail.html', context)
 
 
+def _void_pending_entry(request, pk, kind, entry_pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    model = {
+        'deposit': TrustDeposit, 'balance': TrustBalancePayment,
+        'payout': TrustPayout,
+    }[kind]
+    entry = get_object_or_404(model, pk=entry_pk, file=file)
+    reason = (
+        request.POST.get('reason') or request.POST.get('void_reason') or ''
+    ).strip()
+    try:
+        _, already = void_trust_entry(entry, reason=reason, actor=request.user)
+    except (ValueError, PermissionError) as exc:
+        messages.error(request, str(exc))
+    else:
+        if already:
+            messages.info(request, 'This entry was already voided. No duplicate action was recorded.')
+        else:
+            messages.success(
+                request,
+                'Pending entry voided. The original amount, dates, reference and '
+                'history were preserved.',
+            )
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
+@require_POST
+def trust_entry_void(request, pk, kind, entry_pk):
+    if kind not in {'deposit', 'balance', 'payout'}:
+        raise Http404('Unknown trust entry kind.')
+    return _void_pending_entry(request, pk, kind, entry_pk)
+
+
 @require_POST
 def trust_deposit_save(request, pk):
     file, denied = _trust_admin_file(request, pk)
@@ -1641,10 +1681,10 @@ def trust_deposit_save(request, pk):
     instance = None
     if deposit_raw.isdigit():
         instance = get_object_or_404(TrustDeposit, pk=int(deposit_raw), file=file)
-        if instance.is_posted:
+        if instance.is_posted or instance.is_void:
             messages.error(
                 request,
-                'A deposited trust entry is posted history and cannot be changed. '
+                'A posted or voided trust entry cannot be changed. '
                 'Record a correction for review instead.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
@@ -1731,25 +1771,8 @@ def trust_deposit_save(request, pk):
 
 @require_POST
 def trust_deposit_delete(request, pk, deposit_pk):
-    file, denied = _trust_admin_file(request, pk)
-    if denied:
-        return denied
-    deposit = get_object_or_404(TrustDeposit, pk=deposit_pk, file=file)
-    if deposit.is_posted:
-        messages.error(
-            request,
-            'A deposited trust entry is posted history and cannot be deleted. '
-            'Record a correction for review instead.',
-        )
-    else:
-        AuditLog.record(
-            request.user, 'Trust deposit removed', 'TrustDeposit', deposit.pk,
-            f'{file.file_number}: removed an undeposited cheque of '
-            f'{deposit.amount_cents or 0} cents',
-        )
-        deposit.delete()
-        messages.success(request, 'Undeposited trust cheque removed.')
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+    """Compatibility route: saved pending entries are voided, never deleted."""
+    return _void_pending_entry(request, pk, 'deposit', deposit_pk)
 
 
 @require_POST
@@ -1761,10 +1784,10 @@ def trust_balance_save(request, pk):
     instance = None
     if payment_raw.isdigit():
         instance = get_object_or_404(TrustBalancePayment, pk=int(payment_raw), file=file)
-        if instance.is_posted:
+        if instance.is_posted or instance.is_void:
             messages.error(
                 request,
-                'A deposited balance payment is posted history and cannot be changed. '
+                'A posted or voided balance payment cannot be changed. '
                 'Record a correction for review instead.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
@@ -1853,25 +1876,8 @@ def trust_balance_save(request, pk):
 
 @require_POST
 def trust_balance_delete(request, pk, payment_pk):
-    file, denied = _trust_admin_file(request, pk)
-    if denied:
-        return denied
-    payment = get_object_or_404(TrustBalancePayment, pk=payment_pk, file=file)
-    if payment.is_posted:
-        messages.error(
-            request,
-            'A deposited balance payment is posted history and cannot be deleted. '
-            'Record a correction for review instead.',
-        )
-    else:
-        AuditLog.record(
-            request.user, 'Balance payment removed', 'TrustBalancePayment', payment.pk,
-            f'{file.file_number}: removed an undeposited balance payment of '
-            f'{payment.amount_cents or 0} cents',
-        )
-        payment.delete()
-        messages.success(request, 'Undeposited balance payment removed.')
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+    """Compatibility route: saved pending entries are voided, never deleted."""
+    return _void_pending_entry(request, pk, 'balance', payment_pk)
 
 
 @require_POST
@@ -1883,10 +1889,10 @@ def trust_payout_save(request, pk):
     instance = None
     if payout_raw.isdigit():
         instance = get_object_or_404(TrustPayout, pk=int(payout_raw), file=file)
-        if instance.is_posted:
+        if instance.is_posted or instance.is_void:
             messages.error(
                 request,
-                'A paid payout is posted history and cannot be changed. '
+                'A posted or voided payout cannot be changed. '
                 'Record a correction for review instead.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
@@ -1912,6 +1918,26 @@ def trust_payout_save(request, pk):
         )
     if payment_type == 'trust_return' and file.status != 'cancelled':
         form.add_error(None, 'Trust returns are only available on cancelled files.')
+    raw_refund_deposit = (
+        request.POST.get('refund_of_deposit')
+        or request.POST.get('refund_deposit_id') or ''
+    ).strip()
+    raw_refund_balance = (
+        request.POST.get('refund_of_balance_payment')
+        or request.POST.get('refund_balance_payment_id') or ''
+    ).strip()
+    refund_deposit_id = None
+    refund_balance_payment_id = None
+    if raw_refund_deposit:
+        if not raw_refund_deposit.isdigit():
+            form.add_error(None, 'Choose a valid original deposit for this refund.')
+        else:
+            refund_deposit_id = int(raw_refund_deposit)
+    if raw_refund_balance:
+        if not raw_refund_balance.isdigit():
+            form.add_error(None, 'Choose a valid original balance payment for this refund.')
+        else:
+            refund_balance_payment_id = int(raw_refund_balance)
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
@@ -1953,6 +1979,10 @@ def trust_payout_save(request, pk):
                     cheque_date=record.cheque_date,
                     migrated=record.migrated,
                     exclude_pk=instance.pk if instance else None,
+                    refund_deposit_id=refund_deposit_id,
+                    refund_balance_payment_id=refund_balance_payment_id,
+                    instruction_date=record.instruction_date,
+                    refund_recipient_type=record.refund_recipient_type or '',
                 )
                 if record.is_posted and instance is None:
                     duplicate = TrustPayout.objects.filter(
@@ -1966,12 +1996,34 @@ def trust_payout_save(request, pk):
                             'A matching trust payment was already recorded. This looks '
                             'like a duplicate submission; no second payment was posted.'
                         )
+                refund_plan = None
                 if record.payment_type in {'deposit_refund', 'trust_return'} \
-                        and record.refund_of_deposit_id is None:
-                    record.refund_of_deposit = refund_deposit_for_payee(
-                        file, record.paid_to or '',
+                        and record.date_paid is not None:
+                    refund_plan = refund_plan_for_payment(
+                        file, payment_type=record.payment_type,
+                        payee=record.paid_to or '',
+                        amount_cents=record.amount_cents,
+                        date_paid=record.date_paid,
+                        scan=record.scan if record.scan else (
+                            request.FILES.get('scan') if request.FILES else None
+                        ),
+                        refund_deposit_id=refund_deposit_id,
+                        refund_balance_payment_id=refund_balance_payment_id,
+                        exclude_payout_id=instance.pk if instance else None,
                     )
+                    primary = refund_primary_fields(refund_plan)
+                    if refund_plan:
+                        record.refund_of_deposit = primary['refund_of_deposit']
+                        record.refund_of_balance_payment = primary['refund_of_balance_payment']
+                        record.refund_recipient_type = (
+                            record.refund_recipient_type
+                            or primary['refund_recipient_type']
+                        )
                 record.save()
+                if refund_plan:
+                    create_refund_allocations(
+                        record, refund_plan, actor=request.user,
+                    )
                 AuditLog.record(
                     request.user,
                     'Trust return saved' if record.payment_type == 'trust_return'
@@ -2011,25 +2063,8 @@ def trust_payout_save(request, pk):
 
 @require_POST
 def trust_payout_delete(request, pk, payout_pk):
-    file, denied = _trust_admin_file(request, pk)
-    if denied:
-        return denied
-    payout = get_object_or_404(TrustPayout, pk=payout_pk, file=file)
-    if payout.is_posted:
-        messages.error(
-            request,
-            'A paid payout is posted history and cannot be deleted. '
-            'Record a correction for review instead.',
-        )
-    else:
-        AuditLog.record(
-            request.user, 'Trust payout removed', 'TrustPayout', payout.pk,
-            f'{file.file_number}: removed an unpaid payout of '
-            f'{payout.amount_cents or 0} cents',
-        )
-        payout.delete()
-        messages.success(request, 'Unpaid payout removed.')
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+    """Compatibility route: saved pending entries are voided, never deleted."""
+    return _void_pending_entry(request, pk, 'payout', payout_pk)
 
 
 @require_POST
@@ -2056,6 +2091,39 @@ def trust_outside_brokerage_save(request, pk):
     messages.error(request, 'Please correct the outside brokerage errors below.')
     return _render_trust_with_errors(
         request, file, outside_form=form, outside_editing=True,
+    )
+
+
+@require_POST
+def trust_outside_agreement_save(request, pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    form = OutsideBrokerageAgreementForm(request.POST, request.FILES or None)
+    if form.is_valid():
+        data = form.cleaned_data
+        try:
+            agreement = record_outside_brokerage_agreement(
+                file,
+                original_entitlement_cents=to_cents(data['original_entitlement']),
+                agreed_amount_cents=to_cents(data['agreed_amount']),
+                agreement_date=data['agreement_date'],
+                supporting_document=data.get('supporting_document'),
+                reason=data.get('reason') or '',
+                actor=request.user,
+            )
+        except (ValueError, PermissionError) as exc:
+            form.add_error(None, str(exc))
+        else:
+            messages.success(
+                request,
+                'Outside brokerage agreement recorded for review. '
+                'Original commission calculation and posting rules were not changed.',
+            )
+            return redirect(f"{file.get_absolute_url()}?tab=trust")
+    messages.error(request, 'Please correct the outside brokerage agreement errors below.')
+    return _render_trust_with_errors(
+        request, file, outside_agreement_form=form,
     )
 
 
@@ -2490,15 +2558,21 @@ def trust_attachment_download(request, pk, kind, entry_pk):
     file = get_object_or_404(TransactionFile, pk=pk)
     if kind == 'deposit':
         entry = get_object_or_404(TrustDeposit, pk=entry_pk, file=file)
+        attachment = entry.scan
     elif kind == 'balance':
         entry = get_object_or_404(TrustBalancePayment, pk=entry_pk, file=file)
+        attachment = entry.scan
     elif kind == 'payout':
         entry = get_object_or_404(TrustPayout, pk=entry_pk, file=file)
+        attachment = entry.scan
     elif kind == 'non_trust':
         entry = get_object_or_404(NonTrustReceipt, pk=entry_pk, file=file)
+        attachment = entry.scan
+    elif kind == 'outside_agreement':
+        entry = get_object_or_404(OutsideBrokerageAgreement, pk=entry_pk, file=file)
+        attachment = entry.supporting_document
     else:
         raise Http404('Unknown attachment type.')
-    attachment = getattr(entry, 'scan', None)
     if not attachment:
         messages.error(request, 'No supporting document is attached to that entry.')
         return redirect(f'{file.get_absolute_url()}?tab=trust')
@@ -2671,6 +2745,7 @@ def trust_deposit_reverse(request, pk, deposit_pk):
         payout, already = reverse_deposit_nsf(
             deposit, reversal_date=reversal_date, actor=request.user,
             reason=(request.POST.get('reason') or '').strip(),
+            reversal_type=(request.POST.get('reversal_type') or 'nsf').strip(),
         )
     except ValueError as exc:
         messages.error(request, str(exc))
@@ -2716,6 +2791,37 @@ def trust_payout_reverse(request, pk, payout_pk):
     return redirect(f"{file.get_absolute_url()}?tab=trust")
 
 
+@require_POST
+def trust_balance_reverse(request, pk, payment_pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    payment = get_object_or_404(TrustBalancePayment, pk=payment_pk, file=file)
+    raw = (request.POST.get('reversal_date') or '').strip()
+    reversal_date = parse_date(raw) if raw else timezone.localdate()
+    if reversal_date is None:
+        messages.error(request, 'Enter a valid reversal date.')
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
+    try:
+        payout, already = reverse_balance_payment(
+            payment, reversal_date=reversal_date, actor=request.user,
+            reason=(request.POST.get('reason') or '').strip(),
+            reversal_type=(request.POST.get('reversal_type') or 'nsf').strip(),
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        if already:
+            messages.info(request, 'This balance payment already has a reversal entry.')
+        else:
+            messages.success(
+                request,
+                'Balance payment reversal posted as a new debit entry. '
+                'The original posted payment was not changed.',
+            )
+    return redirect(f"{file.get_absolute_url()}?tab=trust")
+
+
 def _plain_money(cents):
     amount = from_cents(cents or 0)
     if amount < 0:
@@ -2735,14 +2841,24 @@ def _buyer_trust_summary(file, billing_totals):
         refund_paid = figures['refunded_cents']
         unsettled = figures['remaining_transferable_cents']
     else:
-        deposits = list(file.trust_deposits.all()) + list(file.trust_balance_payments.all())
-        held_cents = sum(
-            entry.amount_cents for entry in deposits
-            if entry.is_posted and (entry.amount_cents or 0) > 0
+        from transactions.trust_workflow import (
+            balance_payment_reversed_as_of, deposit_reversed_as_of,
         )
+        deposits = list(file.trust_deposits.all()) + list(file.trust_balance_payments.all())
+        active_deposits = [
+            entry for entry in deposits
+            if entry.is_posted and not entry.is_void
+            and (entry.amount_cents or 0) > 0
+            and not (
+                deposit_reversed_as_of(entry)
+                if isinstance(entry, TrustDeposit)
+                else balance_payment_reversed_as_of(entry)
+            )
+        ]
+        held_cents = sum(entry.amount_cents for entry in active_deposits)
         cleared_cents = sum(
-            entry.amount_cents for entry in deposits
-            if entry.is_posted and entry.date_cleared and (entry.amount_cents or 0) > 0
+            entry.amount_cents for entry in active_deposits
+            if entry.date_cleared
         )
         pending_clearance = max(0, held_cents - cleared_cents)
         listing_paid = figures['transferred_cents']
@@ -3359,6 +3475,46 @@ def _detail_context(request, file, read_only):
     else:
         pass
 
+    history_filter = (request.GET.get('history') or 'all').strip().lower()
+    if history_filter not in {'all', 'active', 'reversed', 'nsf', 'voided'}:
+        history_filter = 'all'
+    if read_only:
+        filtered_trust_history_rows = agent_trust_history_rows
+    else:
+        all_history_rows = trust_history_rows(file)
+        if history_filter == 'all':
+            filtered_trust_history_rows = all_history_rows
+        elif history_filter == 'active':
+            filtered_trust_history_rows = [
+                row for row in all_history_rows if not row.get('is_void')
+            ]
+        elif history_filter == 'voided':
+            filtered_trust_history_rows = [
+                row for row in all_history_rows if row.get('is_void')
+            ]
+        elif history_filter == 'reversed':
+            filtered_trust_history_rows = [
+                row for row in all_history_rows
+                if not row.get('is_void') and (
+                    getattr(row['entry'], 'has_reversal', False)
+                or getattr(row['entry'], 'reverses_payout_id', None)
+                or getattr(row['entry'], 'reverses_balance_payment_id', None)
+                or getattr(row['entry'], 'reverses_deposit_id', None)
+                or getattr(row['entry'], 'is_credit_reversal', False)
+                )
+            ]
+        else:  # nsf
+            filtered_trust_history_rows = [
+                row for row in all_history_rows
+                if getattr(row['entry'], 'payment_type', '') == 'nsf_reversal'
+                or (
+                    getattr(row['entry'], 'reversal_kind', '') == 'nsf'
+                )
+                or (
+                    getattr(row['entry'], 'has_reversal', False)
+                    and not getattr(row['entry'], 'reverses_payout_id', None)
+                )
+            ]
     return {
         'file': file,
         'read_only': read_only,
@@ -3388,7 +3544,8 @@ def _detail_context(request, file, read_only):
         'trust_paid_out_cents': trust_paid_out_cents,
         'trust_deposits_received_cents': trust_deposits_received_cents,
         'trust_breakdown': trust_breakdown if read_only else trust_opening_breakdown(file),
-        'trust_history_rows': agent_trust_history_rows if read_only else trust_history_rows(file),
+        'trust_history_rows': filtered_trust_history_rows,
+        'trust_history_filter': history_filter,
         'trust_net_cents': trust_net_cents if read_only else (
             0 if (
                 file.representation == 'buyer'
@@ -3435,12 +3592,21 @@ def _detail_context(request, file, read_only):
         'return_trust_form': return_trust_form,
         'return_trust_editing': return_trust_editing,
         'trust_payouts': payouts,
+        'refund_sources': [] if read_only else _all_refund_sources(file),
         'void_form': void_form,
         'void_editing': void_editing,
         'cancel_form': cancel_form,
         'cancel_editing': cancel_editing,
         'outside_brokerage': outside,
         'outside_form': outside_form,
+        'outside_agreements': (
+            [] if read_only else list(
+                file.outside_brokerage_agreements.select_related('created_by').all()
+            )
+        ),
+        'outside_agreement_form': (
+            None if read_only else OutsideBrokerageAgreementForm()
+        ),
         'outside_editing': outside_editing,
         'payout_records': payout_records,
         'paid_to_rows': paid_to_rows,

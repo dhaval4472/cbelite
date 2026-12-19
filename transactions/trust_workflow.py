@@ -23,8 +23,8 @@ from transactions.models import (
     TrustMigrationReview, TrustPeriodLock, TrustPayout, TrustReceiptCounter,
 )
 from transactions.services import (
-    balance_type, outside_brokerage_required_cents, trust_current_balance_cents,
-    trust_ledger_trial_balance, trust_transactions,
+    balance_type, outside_brokerage_required_cents, trust_account_report,
+    trust_current_balance_cents, trust_ledger_trial_balance, trust_transactions,
 )
 
 LEDGER_FINGERPRINT_VERSION = 2
@@ -507,7 +507,10 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
                                  date_cleared=None, paid_to='', method='',
                                  reference='', notes='', scan=None,
                                  cheque_date=None, migrated=False,
-                                 exclude_pk=None):
+                                 exclude_pk=None, refund_deposit_id=None,
+                                 refund_balance_payment_id=None,
+                                 instruction_date=None,
+                                 refund_recipient_type=''):
     """Single authoritative validation for every outgoing trust withdrawal."""
     if payment_type in {'agent_payout'}:
         raise ValueError(
@@ -629,75 +632,22 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
                     f'Available buyer deposit for transfer: {_plain_money(available_to_transfer)}.'
                 )
 
-        # Refund recipient, authority and over-refund restrictions are checked
-        # before generic balance checks so the error explains the refund rule.
+        # Deposit-specific refund eligibility, recipient authority and caps.
         if payment_type in {'deposit_refund', 'trust_return'}:
             payee = (paid_to or '').strip()
-            payer_rows = _refundable_payers(transaction_file)
             legacy_cancelled_return = (
                 payment_type == 'trust_return'
                 and transaction_file.status == 'cancelled'
-                and not payer_rows
+                and not _all_refund_sources(transaction_file, as_of=date_paid, exclude_payout_id=exclude_pk)
                 and trust_current_balance_cents(transaction_file) > 0
             )
-            if not payer_rows and not legacy_cancelled_return:
-                raise ValueError(
-                    'No original depositor is recorded for this trust refund.'
-                )
-            matched = _match_refund_payer(payee, payer_rows)
-            if legacy_cancelled_return:
-                # Legacy cancelled files may not have a payer snapshot; the
-                # authorized cancellation return records the approved recipient
-                # without inventing a deposit row.
-                matched = None
-            elif profile.condition_status == 'subject':
-                if matched is None:
-                    raise ValueError(
-                        'While conditions are not satisfied, a deposit refund can only '
-                        'be paid to the original depositor.'
-                    )
-            elif profile.condition_status == 'satisfied':
-                if not scan:
-                    raise ValueError(
-                        'Firm-sale refund requires written instructions from the '
-                        'seller\'s lawyer and an uploaded supporting document.'
-                    )
-                allowed_names = {name for name, _ in payer_rows}
-                lawyer = (profile.seller_lawyer or '').strip()
-                if lawyer:
-                    allowed_names.add(lawyer)
-                if not any(
-                    payee.casefold() == name.casefold()
-                    for name in allowed_names if name
-                ):
-                    raise ValueError(
-                        'Firm-sale refund recipient must be the seller\'s lawyer or purchaser.'
-                    )
-                matched = _match_refund_payer(payee, payer_rows)
-                if matched is None:
-                    # Authorized seller's-lawyer refund: enforce the cap across
-                    # the original depositor funds while keeping the lawyer payee.
-                    matched = (
-                        payee,
-                        sum(total for _, total in payer_rows),
-                    )
-            else:
-                if matched is None:
-                    raise ValueError(
-                        'A collapsed/disputed refund can only be paid to the original depositor.'
-                    )
-            if matched is not None:
-                payer_name, original_cents = matched
-                refunded_cents = _posted_refunds_for_payer(transaction_file, payer_name)
-                remaining = original_cents - refunded_cents
-                if amount_cents > remaining:
-                    raise ValueError(
-                        f'Refund exceeds the original refundable amount for {payer_name} '
-                        f'({format_cad_cents(max(0, remaining))} remaining).'
-                    )
-            elif payment_type == 'deposit_refund':
-                raise ValueError(
-                    'Refund recipient must match an original depositor with refundable funds.'
+            if not legacy_cancelled_return:
+                plan_refund_sources(
+                    transaction_file, payee=payee, amount_cents=amount_cents,
+                    date_paid=date_paid, profile=profile, scan=scan,
+                    deposit_id=refund_deposit_id,
+                    balance_payment_id=refund_balance_payment_id,
+                    exclude_payout_id=exclude_pk,
                 )
             if amount_cents > available:
                 raise ValueError('Refunds may be paid only from cleared funds.')
@@ -815,56 +765,383 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
                 'duplicate submission; no second payment was posted.'
             )
     if date_paid is not None:
+        # Ordinary outgoing trust withdrawals are cheque or recorded
+        # electronic transfer only. Historical migrated rows keep their stored
+        # method; internal reversals are created directly by reversal services.
         allowed_methods = {
-            value for value, _ in TrustPayout._meta.get_field('method').choices
+            'cheque', 'e_transfer', 'direct_transfer', 'wire_transfer', 'eft',
         }
         method = (method or 'cheque').strip()
-        if method not in allowed_methods:
-            raise ValueError('Choose an approved payment method.')
-        if method == 'other' and not (notes or '').strip():
-            raise ValueError(
-                'Describe the specifically approved payment method in the notes.'
-            )
+        if method not in allowed_methods and not migrated:
+            if method == 'money_order':
+                raise ValueError(
+                    'Money orders are not an approved outgoing Trust withdrawal method. '
+                    'Use cheque or a recorded electronic transfer.'
+                )
+            if method == 'other':
+                raise ValueError(
+                    'Unrestricted "Other" is not an approved outgoing Trust withdrawal method. '
+                    'Use cheque or a recorded electronic transfer.'
+                )
+            raise ValueError('Choose an approved outgoing Trust payment method.')
     return True
 
 
-def _refundable_payers(transaction_file):
-    totals = {}
-    for deposit in transaction_file.trust_deposits.select_related().all():
-        if not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
-            continue
-        name = (deposit.payer or '').strip()
-        if name:
-            totals[name] = totals.get(name, 0) + deposit.amount_cents
-    for payment in transaction_file.trust_balance_payments.all():
-        if not payment.is_posted or (payment.amount_cents or 0) <= 0:
-            continue
-        name = (payment.payer or payment.received_from or '').strip()
-        if name:
-            totals[name] = totals.get(name, 0) + payment.amount_cents
-    return list(totals.items())
+def _file_contact_variants(link):
+    names = set()
+    contact = getattr(link, 'contact', None)
+    if contact is not None:
+        for value in (
+            contact.company, contact.display_name,
+            f'{contact.first_name} {contact.last_name}'.strip(),
+            contact.first_name, contact.last_name,
+        ):
+            if value and value.strip():
+                names.add(value.strip().casefold())
+    for value in (
+        link.snapshot_company, link.snapshot_display_name,
+        f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip(),
+    ):
+        if value and value.strip():
+            names.add(value.strip().casefold())
+    names.discard('')
+    return names
 
 
-def _match_refund_payer(payee, payer_rows):
-    target = (payee or '').strip().casefold()
-    for name, total in payer_rows:
-        if name.casefold() == target:
-            return name, total
-    return None
+def verified_purchaser_names(transaction_file):
+    from contacts.models import FileContact
+    names = set()
+    for link in FileContact.objects.filter(
+        file=transaction_file, role__in=['buyer', 'dual'],
+    ).select_related('contact'):
+        names.update(_file_contact_variants(link))
+    return names
 
 
-def _posted_refunds_for_payer(transaction_file, payer_name):
-    target = (payer_name or '').strip().casefold()
+def verified_seller_lawyer_names(transaction_file):
+    from contacts.models import FileContact
+    names = set()
+    for link in FileContact.objects.filter(
+        file=transaction_file, role__in=['lawyer_seller', 'lawyer_dual'],
+    ).select_related('contact'):
+        names.update(_file_contact_variants(link))
+    return names
+
+
+def _refund_source_payer(kind, entry):
+    if kind == 'deposit':
+        return (entry.payer or '').strip()
+    return (entry.payer or entry.received_from or '').strip()
+
+
+def _refund_allocated_to_source(source, *, as_of=None, exclude_payout_id=None):
+    from transactions.models import TrustPayout, TrustRefundAllocation
+    entry = source['entry']
     total = 0
-    for payout in transaction_file.trust_payouts.all():
-        if not payout.is_posted:
+    payouts = TrustPayout.objects.filter(
+        file=source['file'],
+        payment_type__in=['deposit_refund', 'trust_return'],
+        date_paid__isnull=False,
+        amount_cents__isnull=False,
+    ).exclude(is_void=True).order_by('date_paid', 'pk')
+    for payout in payouts:
+        if exclude_payout_id and payout.pk == exclude_payout_id:
             continue
-        if payout.payment_type not in {'deposit_refund', 'trust_return'}:
+        if as_of is not None and payout.date_paid and payout.date_paid > as_of:
             continue
-        if (payout.paid_to or '').strip().casefold() == target:
+        if payout_reversed_as_of(payout, as_of):
+            continue
+        allocations = list(payout.refund_allocations.all())
+        if allocations:
+            for allocation in allocations:
+                if source['kind'] == 'deposit' and allocation.deposit_id == entry.pk:
+                    total += allocation.amount_cents
+                elif source['kind'] == 'balance' and allocation.balance_payment_id == entry.pk:
+                    total += allocation.amount_cents
+            continue
+        # Legacy linked refund without an allocation row.
+        if source['kind'] == 'deposit' and payout.refund_of_deposit_id == entry.pk:
+            total += abs(payout.amount_cents or 0)
+        elif source['kind'] == 'balance' and payout.refund_of_balance_payment_id == entry.pk:
             total += abs(payout.amount_cents or 0)
     return total
 
+
+def _all_refund_sources(transaction_file, *, as_of=None, exclude_payout_id=None):
+    sources = []
+    for deposit in transaction_file.trust_deposits.order_by('date_deposited', 'pk'):
+        if deposit.is_void or not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
+            continue
+        if as_of is not None and deposit.date_deposited and deposit.date_deposited > as_of:
+            continue
+        reversed_flag = deposit_reversed_as_of(deposit, as_of)
+        cleared = bool(
+            deposit.date_cleared and (as_of is None or deposit.date_cleared <= as_of)
+        )
+        source = {
+            'kind': 'deposit', 'entry': deposit, 'file': transaction_file,
+            'payer': _refund_source_payer('deposit', deposit),
+            'original_cents': deposit.amount_cents,
+            'receipt_no': deposit.receipt_no,
+            'date_deposited': deposit.date_deposited,
+            'date_cleared': deposit.date_cleared,
+            'reversed': reversed_flag,
+            'cleared': cleared,
+        }
+        allocated = _refund_allocated_to_source(
+            source, as_of=as_of, exclude_payout_id=exclude_payout_id,
+        )
+        source['refunded_cents'] = allocated
+        source['remaining_cents'] = max(0, deposit.amount_cents - allocated)
+        source['eligible'] = bool(cleared and not reversed_flag and source['remaining_cents'] > 0)
+        sources.append(source)
+    for payment in transaction_file.trust_balance_payments.order_by('date_deposited', 'pk'):
+        if payment.is_void or not payment.is_posted or (payment.amount_cents or 0) <= 0:
+            continue
+        if as_of is not None and payment.date_deposited and payment.date_deposited > as_of:
+            continue
+        reversed_flag = balance_payment_reversed_as_of(payment, as_of)
+        cleared = bool(
+            payment.date_cleared and (as_of is None or payment.date_cleared <= as_of)
+        )
+        source = {
+            'kind': 'balance', 'entry': payment, 'file': transaction_file,
+            'payer': _refund_source_payer('balance', payment),
+            'original_cents': payment.amount_cents,
+            'receipt_no': payment.receipt_no,
+            'date_deposited': payment.date_deposited,
+            'date_cleared': payment.date_cleared,
+            'reversed': reversed_flag,
+            'cleared': cleared,
+        }
+        allocated = _refund_allocated_to_source(
+            source, as_of=as_of, exclude_payout_id=exclude_payout_id,
+        )
+        source['refunded_cents'] = allocated
+        source['remaining_cents'] = max(0, payment.amount_cents - allocated)
+        source['eligible'] = bool(cleared and not reversed_flag and source['remaining_cents'] > 0)
+        sources.append(source)
+    return sources
+
+
+def plan_refund_sources(transaction_file, *, payee, amount_cents, date_paid,
+                        profile, scan=None, deposit_id=None,
+                        balance_payment_id=None, exclude_payout_id=None):
+    """Validate deposit-specific refund eligibility and return an allocation plan."""
+    payee = (payee or '').strip()
+    if not payee:
+        raise ValueError('Enter the authorized refund recipient.')
+    sources = _all_refund_sources(
+        transaction_file, as_of=date_paid, exclude_payout_id=exclude_payout_id,
+    )
+    condition = getattr(profile, 'condition_status', 'subject')
+    recipient_type = 'original_depositor'
+    firm_sale = condition == 'satisfied'
+    purchaser_names = set()
+    lawyer_names = set()
+    if firm_sale:
+        if not scan:
+            raise ValueError(
+                'Firm-sale refund requires written instructions from the seller\'s '
+                'lawyer and an uploaded supporting document.'
+            )
+        purchaser_names = verified_purchaser_names(transaction_file)
+        lawyer_names = verified_seller_lawyer_names(transaction_file)
+        if not purchaser_names and not lawyer_names:
+            raise ValueError(
+                'Firm-sale refund requires a verified purchaser or seller\'s lawyer '
+                'contact on the transaction Contacts tab. Add the missing contact '
+                'before recording this refund.'
+            )
+        name_key = payee.casefold()
+        if name_key in lawyer_names:
+            recipient_type = 'seller_lawyer'
+        elif name_key in purchaser_names:
+            recipient_type = 'purchaser'
+        else:
+            raise ValueError(
+                'Firm-sale refund recipient must be either a verified purchaser or '
+                'the verified seller\'s lawyer from the transaction Contacts tab.'
+            )
+    else:
+        if condition == 'collapsed':
+            if not (getattr(profile, 'collapse_confirmed', False)
+                    and getattr(profile, 'collapse_document', None)):
+                raise ValueError(
+                    'Upload and confirm the condition-not-satisfied evidence before '
+                    'refunding a collapsed transaction.'
+                )
+        recipient_type = 'original_depositor'
+
+    # Explicit source selection, if supplied.
+    if deposit_id is not None or balance_payment_id is not None:
+        if deposit_id is not None:
+            source = next(
+                (item for item in sources
+                 if item['kind'] == 'deposit' and item['entry'].pk == int(deposit_id)),
+                None,
+            )
+            if source is None:
+                from transactions.models import TrustDeposit as _TD
+                exists_other = _TD.objects.filter(pk=deposit_id).exists()
+                if exists_other and not _TD.objects.filter(
+                    pk=deposit_id, file=transaction_file,
+                ).exists():
+                    raise ValueError('Refund source must belong to this transaction file.')
+                raise ValueError(
+                    'Choose an original posted positive deposit on this transaction file.'
+                )
+        else:
+            source = next(
+                (item for item in sources
+                 if item['kind'] == 'balance' and item['entry'].pk == int(balance_payment_id)),
+                None,
+            )
+            if source is None:
+                from transactions.models import TrustBalancePayment as _TB
+                exists_other = _TB.objects.filter(pk=balance_payment_id).exists()
+                if exists_other and not _TB.objects.filter(
+                    pk=balance_payment_id, file=transaction_file,
+                ).exists():
+                    raise ValueError('Refund source must belong to this transaction file.')
+                raise ValueError(
+                    'Choose an original posted positive balance payment on this transaction file.'
+                )
+        if not source['cleared']:
+            raise ValueError(
+                'Refund of an uncleared deposit is not allowed; refunds may be paid '
+                'only from cleared funds.'
+            )
+        if source['reversed']:
+            raise ValueError('A returned/NSF deposit cannot be refunded.')
+        if source['remaining_cents'] <= 0:
+            raise ValueError('This deposit has no remaining refundable amount.')
+        if not firm_sale and source['payer'].casefold() != payee.casefold():
+            raise ValueError(
+                'While conditions are not satisfied, a deposit refund can only be '
+                'paid to the original depositor.'
+            )
+        candidates = [source]
+    else:
+        if firm_sale:
+            candidates = [item for item in sources if item['eligible']]
+        else:
+            candidates = [
+                item for item in sources
+                if item['eligible'] and item['payer'].casefold() == payee.casefold()
+            ]
+
+    if not candidates:
+        # Explain whether the failure is uncleared/reversed money or wrong payee.
+        raw_matching = [
+            item for item in sources
+            if firm_sale or item['payer'].casefold() == payee.casefold()
+        ]
+        if not raw_matching and not firm_sale:
+            raise ValueError(
+                'While conditions are not satisfied, a deposit refund can only be '
+                'paid to the original depositor.'
+            )
+        if any(item['reversed'] for item in raw_matching):
+            raise ValueError('A returned/NSF deposit cannot be refunded.')
+        if any(not item['cleared'] for item in raw_matching):
+            raise ValueError(
+                'Refund of an uncleared deposit is not allowed; refunds may be paid '
+                'only from cleared funds.'
+            )
+        if raw_matching:
+            raise ValueError(
+                f'Refund exceeds the original refundable amount for {payee} '
+                '(no remaining refundable balance).'
+            )
+        raise ValueError(
+            'Refund recipient must match an original depositor with refundable funds.'
+        )
+
+    available_remaining = sum(item['remaining_cents'] for item in candidates)
+    if amount_cents > available_remaining:
+        raise ValueError(
+            f'Refund exceeds the original refundable amount for {payee} '
+            f'({format_cad_cents(available_remaining)} remaining).'
+        )
+    allocations = []
+    left = amount_cents
+    for item in candidates:
+        if left <= 0:
+            break
+        take = min(left, item['remaining_cents'])
+        if take > 0:
+            allocations.append({
+                'kind': item['kind'],
+                'deposit': item['entry'] if item['kind'] == 'deposit' else None,
+                'balance_payment': item['entry'] if item['kind'] == 'balance' else None,
+                'amount_cents': take,
+                'source': item,
+            })
+            left -= take
+    return {'allocations': allocations, 'recipient_type': recipient_type}
+
+
+def refund_plan_for_payment(transaction_file, *, payment_type, payee,
+                            amount_cents, date_paid, scan=None,
+                            refund_deposit_id=None,
+                            refund_balance_payment_id=None,
+                            exclude_payout_id=None):
+    if payment_type not in {'deposit_refund', 'trust_return'}:
+        return None
+    profile = trust_profile_for(transaction_file)
+    sources = _all_refund_sources(
+        transaction_file, as_of=date_paid, exclude_payout_id=exclude_payout_id,
+    )
+    legacy_cancelled_return = (
+        payment_type == 'trust_return'
+        and transaction_file.status == 'cancelled'
+        and not sources
+        and trust_current_balance_cents(transaction_file) > 0
+    )
+    if legacy_cancelled_return:
+        return None
+    return plan_refund_sources(
+        transaction_file, payee=payee, amount_cents=amount_cents,
+        date_paid=date_paid, profile=profile, scan=scan,
+        deposit_id=refund_deposit_id,
+        balance_payment_id=refund_balance_payment_id,
+        exclude_payout_id=exclude_payout_id,
+    )
+
+
+def create_refund_allocations(payout, plan, actor=None):
+    from transactions.models import TrustRefundAllocation
+    for allocation in plan.get('allocations', []):
+        TrustRefundAllocation.objects.create(
+            payout=payout,
+            deposit=allocation.get('deposit'),
+            balance_payment=allocation.get('balance_payment'),
+            amount_cents=allocation['amount_cents'],
+            created_by=actor,
+        )
+
+
+def refund_primary_fields(plan):
+    allocations = plan.get('allocations', []) if plan else []
+    first = allocations[0] if allocations else None
+    return {
+        'refund_of_deposit': first.get('deposit') if first else None,
+        'refund_of_balance_payment': first.get('balance_payment') if first else None,
+        'refund_recipient_type': plan.get('recipient_type', '') if plan else '',
+    }
+
+
+def refund_deposit_for_payee(transaction_file, payee):
+    """Return the earliest eligible cleared deposit matching a refund payee."""
+    target = (payee or '').strip().casefold()
+    if not target:
+        return None
+    for source in _all_refund_sources(transaction_file):
+        if source['kind'] == 'deposit' and source['eligible'] \
+                and source['payer'].casefold() == target:
+            return source['entry']
+    return None
 
 def trust_profile_for(transaction_file):
     deal_type = transaction_file.deal_type or 'resale'
@@ -1218,15 +1495,17 @@ def buyer_deposit_transfer_figures(transaction_file, as_of=None):
 
     Only posted positive buyer trust deposits (including reversal credits that
     restore a refunded/transferred deposit) count. Lawyer/builder balance rows
-    and commission receipts are excluded. Posted listing transfers and
-    authorized buyer refunds reduce the remaining transferable amount.
+    and commission receipts are excluded. Reversed deposits, refunds and prior
+    listing transfers reduce the remaining transferable amount.
     """
     total_held = 0
     cleared = 0
     for deposit in transaction_file.trust_deposits.all():
-        if not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
+        if deposit.is_void or not deposit.is_posted or (deposit.amount_cents or 0) <= 0:
             continue
         if as_of is not None and deposit.date_deposited and deposit.date_deposited > as_of:
+            continue
+        if deposit_reversed_as_of(deposit, as_of):
             continue
         total_held += deposit.amount_cents
         if deposit.date_cleared and (
@@ -1235,33 +1514,29 @@ def buyer_deposit_transfer_figures(transaction_file, as_of=None):
             cleared += deposit.amount_cents
     transferred = 0
     refunded = 0
-    reversed_deposits = 0
     for payout in transaction_file.trust_payouts.all():
-        if not payout.is_posted:
+        if payout.is_void or not payout.is_posted or payout.is_credit_reversal:
             continue
         if as_of is not None and payout.date_paid and payout.date_paid > as_of:
+            continue
+        if payout_reversed_as_of(payout, as_of):
             continue
         amount = abs(payout.amount_cents or 0)
         if payout.payment_type == 'listing_brokerage':
             transferred += amount
         elif payout.payment_type in {'deposit_refund', 'trust_return'}:
             refunded += amount
-        elif payout.payment_type == 'nsf_reversal':
-            reversed_deposits += amount
-    net_held = max(0, total_held - reversed_deposits)
-    net_cleared = max(0, cleared - reversed_deposits)
     return {
-        'total_buyer_deposit_cents': net_held,
-        'cleared_buyer_deposit_cents': net_cleared,
-        'pending_clearance_cents': max(0, net_held - net_cleared),
+        'total_buyer_deposit_cents': total_held,
+        'cleared_buyer_deposit_cents': cleared,
+        'pending_clearance_cents': max(0, total_held - cleared),
         'transferred_cents': transferred,
         'refunded_cents': refunded,
-        'reversed_deposits_cents': reversed_deposits,
+        'reversed_deposits_cents': 0,
         'remaining_transferable_cents': max(
-            0, net_cleared - transferred - refunded,
+            0, cleared - transferred - refunded,
         ),
     }
-
 
 def is_late_deposit(entry):
     deadline = entry_deadline_info(entry)['deadline']
@@ -1327,13 +1602,13 @@ def ledger_rows_with_candidate(transaction_file, candidate=None):
     """Running dated balance including a proposed candidate entry for checks."""
     rows = []
     for deposit in transaction_file.trust_deposits.all():
-        if deposit.is_posted:
+        if deposit.is_posted and not deposit.is_void:
             rows.append((deposit.date_deposited, 'deposit', deposit.pk, deposit.amount_cents))
     for payment in transaction_file.trust_balance_payments.all():
-        if payment.is_posted:
+        if payment.is_posted and not payment.is_void:
             rows.append((payment.date_deposited, 'balance', payment.pk, payment.amount_cents))
     for payout in transaction_file.trust_payouts.all():
-        if payout.is_posted:
+        if payout.is_posted and not payout.is_void:
             rows.append((payout.date_paid, 'payout', payout.pk, -abs(payout.amount_cents)))
     if candidate is not None:
         rows.append((candidate['date'], candidate.get('kind', 'candidate'),
@@ -1357,29 +1632,81 @@ def ledger_rows_with_candidate(transaction_file, candidate=None):
     return negative_on, running
 
 
-def cleared_available_cents(transaction_file, as_of=None):
-    """Cleared incoming money less all posted issued withdrawals for one file.
+def credit_reversal_active_as_of(reversal, as_of=None):
+    """Whether a linked credit-reversal payout is effective by ``as_of``."""
+    if reversal is None:
+        return False
+    if as_of is not None and reversal.date_paid and reversal.date_paid > as_of:
+        return False
+    return True
 
-    An issued payment reduces available funds immediately, even if it has not
-    cleared the bank. A reversal credit adds funds back as a separate posted
-    credit, so reversed payments are counted exactly once on both sides.
+
+def deposit_reversed_as_of(deposit, as_of=None):
+    reversal = TrustPayout.objects.filter(reverses_deposit=deposit).first()
+    return credit_reversal_active_as_of(reversal, as_of)
+
+
+def balance_payment_reversed_as_of(payment, as_of=None):
+    reversal = TrustPayout.objects.filter(reverses_balance_payment=payment).first()
+    return credit_reversal_active_as_of(reversal, as_of)
+
+
+def payout_reversed_as_of(payout, as_of=None):
+    reversal = (
+        TrustDeposit.objects.filter(reverses_payout=payout).first()
+        or TrustBalancePayment.objects.filter(reverses_payout=payout).first()
+    )
+    if reversal is None:
+        return False
+    reversal_date = reversal.date_deposited or reversal.date_received
+    if as_of is not None and reversal_date and reversal_date > as_of:
+        return False
+    return True
+
+
+def entry_voided_as_of(entry, as_of=None):
+    """Whether an individually voided pending entry is excluded by ``as_of``."""
+    if not getattr(entry, 'is_void', False):
+        return False
+    if as_of is None:
+        return True
+    if entry.voided_at is None:
+        return True
+    return timezone.localdate(entry.voided_at) <= as_of
+
+
+def cleared_available_cents(transaction_file, as_of=None):
+    """Cleared incoming money less ordinary posted issued withdrawals.
+
+    An issued ordinary payment reduces available funds immediately, even if it
+    has not cleared the bank. A reversal credit for a payout adds funds back as
+    a separate posted credit. A credit reversal (NSF/returned cheque) is not an
+    ordinary withdrawal: it removes the reversed credit only if that credit was
+    actually cleared and included for the date, so reversing an uncleared
+    deposit never reduces cleared funds twice.
     """
     credits = 0
     for deposit in transaction_file.trust_deposits.all():
-        if not deposit.is_posted or deposit.date_cleared is None:
+        if deposit.is_void or not deposit.is_posted or deposit.date_cleared is None:
             continue
         if as_of is not None and deposit.date_cleared > as_of:
             continue
+        if deposit_reversed_as_of(deposit, as_of):
+            continue
         credits += deposit.amount_cents
     for payment in transaction_file.trust_balance_payments.all():
-        if not payment.is_posted or payment.date_cleared is None:
+        if payment.is_void or not payment.is_posted or payment.date_cleared is None:
             continue
         if as_of is not None and payment.date_cleared > as_of:
+            continue
+        if balance_payment_reversed_as_of(payment, as_of):
             continue
         credits += payment.amount_cents
     payouts = 0
     for payout in transaction_file.trust_payouts.all():
-        if not payout.is_posted:
+        if payout.is_void or not payout.is_posted:
+            continue
+        if payout.is_credit_reversal:
             continue
         if as_of is not None and payout.date_paid > as_of:
             continue
@@ -1475,8 +1802,14 @@ def mark_deposit_cleared(entry, cleared_date, actor=None):
     _require_admin_actor(actor)
     with transaction.atomic():
         entry = TrustDeposit.objects.select_for_update().get(pk=entry.pk)
+        if entry.is_void:
+            raise ValueError('A voided entry cannot be marked cleared.')
         if not entry.is_posted:
             raise ValueError('Record the deposit date before marking it cleared.')
+        if entry.has_reversal:
+            raise ValueError(
+                'A returned/NSF or reversed deposit cannot be marked cleared.'
+            )
         if entry.date_cleared is not None:
             raise ValueError('This deposit is already marked cleared; posted dates cannot be rewritten.')
         if cleared_date is None or cleared_date < entry.date_deposited:
@@ -1496,8 +1829,14 @@ def mark_balance_payment_cleared(entry, cleared_date, actor=None):
     _require_admin_actor(actor)
     with transaction.atomic():
         entry = TrustBalancePayment.objects.select_for_update().get(pk=entry.pk)
+        if entry.is_void:
+            raise ValueError('A voided entry cannot be marked cleared.')
         if not entry.is_posted:
             raise ValueError('Record the deposit date before marking it cleared.')
+        if entry.has_reversal:
+            raise ValueError(
+                'A returned/NSF or reversed balance payment cannot be marked cleared.'
+            )
         if entry.date_cleared is not None:
             raise ValueError('This balance payment is already marked cleared; posted dates cannot be rewritten.')
         if cleared_date is None or cleared_date < entry.date_deposited:
@@ -1518,8 +1857,12 @@ def mark_payout_cleared(payout, cleared_date, actor=None):
     _require_admin_actor(actor)
     with transaction.atomic():
         payout = TrustPayout.objects.select_for_update().get(pk=payout.pk)
+        if payout.is_void:
+            raise ValueError('A voided payout cannot be marked cleared.')
         if not payout.is_posted:
             raise ValueError('Enter the payment issue date before marking it cleared.')
+        if payout.has_reversal:
+            raise ValueError('A reversed payout cannot be marked cleared.')
         if payout.date_cleared is not None:
             raise ValueError('This payment is already marked cleared; posted dates cannot be rewritten.')
         if cleared_date is None or cleared_date < payout.date_paid:
@@ -1565,7 +1908,9 @@ def _outside_brokerage_paid_cents(transaction_file):
 def post_trust_payout(transaction_file, *, payment_type, amount_cents, date_paid,
                       paid_to, method='cheque', reference='', cheque_date=None,
                       notes='', date_cleared=None, scan=None, migrated=False,
-                      actor=None, enforce_reviewed_rules=None):
+                      actor=None, enforce_reviewed_rules=None,
+                      refund_deposit_id=None, refund_balance_payment_id=None,
+                      instruction_date=None, refund_recipient_type=''):
     """Post an outgoing trust payment (issued debit) with draft safety checks."""
     _require_admin_actor(actor)
     if payment_type not in ALLOWED_PAYOUT_PURPOSES:
@@ -1604,13 +1949,19 @@ def post_trust_payout(transaction_file, *, payment_type, amount_cents, date_paid
             reference=reference, cheque_date=cheque_date, notes=notes,
             date_cleared=date_cleared, scan=scan, migrated=migrated, actor=actor,
             enforce_reviewed_rules=enforce_reviewed_rules,
+            refund_deposit_id=refund_deposit_id,
+            refund_balance_payment_id=refund_balance_payment_id,
+            instruction_date=instruction_date,
+            refund_recipient_type=refund_recipient_type,
         )
 
 
 def _post_trust_payout_locked(transaction_file, *, payment_type, amount_cents,
                               date_paid, paid_to, method, reference, cheque_date,
                               notes, date_cleared, scan, migrated, actor,
-                              enforce_reviewed_rules=None):
+                              enforce_reviewed_rules=None, refund_deposit_id=None,
+                              refund_balance_payment_id=None, instruction_date=None,
+                              refund_recipient_type=''):
     # All paths use the same mandatory safety rules; the legacy flag cannot
     # disable uncleared-funds, hold, lock, future-date, historical-balance or
     # purpose protections.
@@ -1627,8 +1978,19 @@ def _post_trust_payout_locked(transaction_file, *, payment_type, amount_cents,
         scan=scan,
         cheque_date=cheque_date,
         migrated=migrated,
+        refund_deposit_id=refund_deposit_id,
+        refund_balance_payment_id=refund_balance_payment_id,
+        instruction_date=instruction_date,
+        refund_recipient_type=refund_recipient_type,
     )
     with transaction.atomic():
+        plan = refund_plan_for_payment(
+            transaction_file, payment_type=payment_type, payee=paid_to,
+            amount_cents=amount_cents, date_paid=date_paid, scan=scan,
+            refund_deposit_id=refund_deposit_id,
+            refund_balance_payment_id=refund_balance_payment_id,
+        )
+        primary = refund_primary_fields(plan)
         payout = TrustPayout.objects.create(
             file=transaction_file,
             payment_type=payment_type,
@@ -1642,8 +2004,16 @@ def _post_trust_payout_locked(transaction_file, *, payment_type, amount_cents,
             notes=(notes or '').strip(),
             scan=scan or None,
             migrated=migrated,
+            refund_of_deposit=primary['refund_of_deposit'],
+            refund_of_balance_payment=primary['refund_of_balance_payment'],
+            refund_recipient_type=(
+                refund_recipient_type or primary['refund_recipient_type']
+            ),
+            instruction_date=instruction_date,
             created_by=actor,
         )
+        if plan:
+            create_refund_allocations(payout, plan, actor=actor)
         AuditLog.record(
             actor, 'Trust payout posted', 'TrustPayout', payout.pk,
             f'{transaction_file.file_number}: {amount_cents} cents '
@@ -1652,84 +2022,196 @@ def _post_trust_payout_locked(transaction_file, *, payment_type, amount_cents,
         return payout
 
 
-def reverse_deposit_nsf(deposit, reversal_date=None, actor=None, reason=''):
-    """Reverse a deposited credit (NSF/returned cheque) once, never editing it."""
-    _require_admin_actor(actor)
-    existing = TrustPayout.objects.filter(reverses_deposit=deposit).first()
-    if existing is not None:
-        return existing, True
-    if not deposit.is_posted:
-        raise ValueError('Only a posted deposit can be reversed.')
-    reversal_date = reversal_date or timezone.localdate()
-    _check_not_future(reversal_date, 'Reversal date')
-    _check_posting_period(reversal_date)
-    reason = (reason or '').strip()
-    if not reason:
-        raise ValueError('Enter a reason for the NSF / returned deposit reversal.')
-    if transaction_file_completed(deposit.file):
-        raise ValueError('This file is Completed and locked against financial corrections.')
-    transaction_file = deposit.file
-    with transaction.atomic():
-        payout = TrustPayout.objects.create(
-            file=transaction_file,
-            payment_type='nsf_reversal',
-            amount_cents=abs(deposit.amount_cents),
-            paid_to=(deposit.payer or 'Original depositor')[:150],
-            date_paid=reversal_date,
-            method='other',
-            reference=f'NSF-{deposit.pk}',
-            notes=reason,
-            reverses_deposit=deposit,
-            created_by=actor,
+def transaction_file_completed(transaction_file):
+    return bool(getattr(transaction_file, 'completed_at', None))
+
+
+def _reversal_date_error(reversal_date, original_date, label):
+    if reversal_date < original_date:
+        return (
+            f'{label} cannot be earlier than the original deposit date of '
+            f'{original_date:%B} {original_date.day}, {original_date.year}.'
         )
-        negative_on, balance = ledger_rows_with_candidate(
-            transaction_file, None,
+    return ''
+
+
+def _create_credit_reversal_payout(*, transaction_file, payment_type,
+                                   amount_cents, reversal_date, paid_to,
+                                   reference, reason, reversal_kind, actor,
+                                   reverses_deposit=None,
+                                   reverses_balance_payment=None):
+    payout = TrustPayout.objects.create(
+        file=transaction_file,
+        payment_type=payment_type,
+        amount_cents=abs(amount_cents),
+        paid_to=(paid_to or 'Original depositor')[:150],
+        date_paid=reversal_date,
+        method='other',
+        reference=reference,
+        notes=reason,
+        reverses_deposit=reverses_deposit,
+        reverses_balance_payment=reverses_balance_payment,
+        reversal_kind=reversal_kind,
+        created_by=actor,
+    )
+    negative_on, balance = ledger_rows_with_candidate(transaction_file, None)
+    if balance < 0:
+        profile = trust_profile_for(transaction_file)
+        previous_status = profile.status
+        profile.status = 'on_hold'
+        label = 'deposit' if reverses_deposit is not None else 'balance payment'
+        profile.hold_reason = (
+            f'Urgent shortfall: NSF / returned {label} reversal #{payout.pk} created '
+            f'a shortfall of {format_cad_cents(abs(balance))}.'
         )
-        if balance < 0:
-            profile = trust_profile_for(transaction_file)
-            previous_status = profile.status
-            profile.status = 'on_hold'
-            profile.hold_reason = (
-                f'Urgent shortfall: NSF reversal of deposit #{deposit.pk} created '
-                f'a shortfall of {format_cad_cents(abs(balance))}.'
-            )
-            profile.updated_by = actor
-            profile.save(update_fields=['status', 'hold_reason', 'updated_by', 'updated_at'])
-            AuditLog.record(
-                actor, 'Trust file placed on hold', 'TransactionFile', transaction_file.pk,
-                f'{transaction_file.file_number}: NSF reversal created an urgent '
-                f'shortfall of {format_cad_cents(abs(balance))}; status '
-                f'{previous_status} -> on_hold.',
-            )
+        profile.updated_by = actor
+        profile.save(update_fields=['status', 'hold_reason', 'updated_by', 'updated_at'])
         AuditLog.record(
-            actor, 'Trust deposit reversed (NSF)', 'TrustDeposit', deposit.pk,
+            actor, 'Trust file placed on hold', 'TransactionFile', transaction_file.pk,
+            f'{transaction_file.file_number}: NSF reversal created an urgent '
+            f'shortfall of {format_cad_cents(abs(balance))}; status '
+            f'{previous_status} -> on_hold.',
+        )
+    return payout
+
+
+def reverse_deposit_nsf(deposit, reversal_date=None, actor=None, reason='',
+                        reversal_type='nsf'):
+    """Reverse a deposited credit once (NSF/returned cheque or correction)."""
+    _require_admin_actor(actor)
+    reversal_type = (reversal_type or 'nsf').strip().lower()
+    if reversal_type not in {'nsf', 'correction'}:
+        raise ValueError('Choose NSF / returned cheque or documented correction.')
+    reversal_date = reversal_date or timezone.localdate()
+    with transaction.atomic():
+        deposit = TrustDeposit.objects.select_for_update().get(pk=deposit.pk)
+        existing = TrustPayout.objects.filter(reverses_deposit=deposit).first()
+        if existing is not None:
+            return existing, True
+        if deposit.is_void:
+            raise ValueError('A voided deposit cannot be reversed.')
+        if not deposit.is_posted:
+            raise ValueError('Only a posted deposit can be reversed.')
+        _check_not_future(reversal_date, 'Reversal date')
+        error = _reversal_date_error(
+            reversal_date, deposit.date_deposited, 'Reversal date',
+        )
+        if error:
+            raise ValueError(error)
+        _check_posting_period(reversal_date)
+        reason = (reason or '').strip()
+        if not reason:
+            raise ValueError('Enter a reason for the NSF / returned deposit reversal.')
+        if transaction_file_completed(deposit.file):
+            raise ValueError('This file is Completed and locked against financial corrections.')
+        transaction_file = deposit.file
+        payment_type = 'nsf_reversal' if reversal_type == 'nsf' else 'correction_reversal'
+        prefix = 'NSF' if reversal_type == 'nsf' else 'REV'
+        payout = _create_credit_reversal_payout(
+            transaction_file=transaction_file,
+            payment_type=payment_type,
+            amount_cents=deposit.amount_cents,
+            reversal_date=reversal_date,
+            paid_to=deposit.payer,
+            reference=f'{prefix}-{deposit.pk}',
+            reason=reason,
+            reversal_kind=reversal_type,
+            actor=actor,
+            reverses_deposit=deposit,
+        )
+        AuditLog.record(
+            actor,
+            'Trust deposit reversed (NSF)' if reversal_type == 'nsf'
+            else 'Trust deposit reversed (correction)',
+            'TrustDeposit', deposit.pk,
             f'{transaction_file.file_number}: reversal payout #{payout.pk} for '
             f'{payout.amount_cents} cents. Reason: {reason}',
         )
         return payout, False
 
 
-def transaction_file_completed(transaction_file):
-    return bool(getattr(transaction_file, 'completed_at', None))
+def reverse_balance_payment(payment, reversal_date=None, actor=None, reason='',
+                            reversal_type='nsf'):
+    """Reverse a posted lawyer/builder balance payment once, never editing it."""
+    _require_admin_actor(actor)
+    reversal_type = (reversal_type or 'nsf').strip().lower()
+    if reversal_type not in {'nsf', 'correction'}:
+        raise ValueError('Choose NSF / returned cheque or documented correction.')
+    reversal_date = reversal_date or timezone.localdate()
+    with transaction.atomic():
+        payment = TrustBalancePayment.objects.select_for_update().get(pk=payment.pk)
+        existing = TrustPayout.objects.filter(reverses_balance_payment=payment).first()
+        if existing is not None:
+            return existing, True
+        if payment.is_void:
+            raise ValueError('A voided balance payment cannot be reversed.')
+        if not payment.is_posted:
+            raise ValueError('Only a posted balance payment can be reversed.')
+        _check_not_future(reversal_date, 'Reversal date')
+        error = _reversal_date_error(
+            reversal_date, payment.date_deposited, 'Reversal date',
+        )
+        if error:
+            raise ValueError(error)
+        _check_posting_period(reversal_date)
+        reason = (reason or '').strip()
+        if not reason:
+            raise ValueError('Enter a reason for the balance payment reversal.')
+        if transaction_file_completed(payment.file):
+            raise ValueError('This file is Completed and locked against financial corrections.')
+        transaction_file = payment.file
+        payment_type = 'nsf_reversal' if reversal_type == 'nsf' else 'correction_reversal'
+        prefix = 'NSF-BAL' if reversal_type == 'nsf' else 'REV-BAL'
+        payout = _create_credit_reversal_payout(
+            transaction_file=transaction_file,
+            payment_type=payment_type,
+            amount_cents=payment.amount_cents,
+            reversal_date=reversal_date,
+            paid_to=payment.payer or payment.received_from,
+            reference=f'{prefix}-{payment.pk}',
+            reason=reason,
+            reversal_kind=reversal_type,
+            actor=actor,
+            reverses_balance_payment=payment,
+        )
+        AuditLog.record(
+            actor,
+            'Trust balance payment reversed (NSF)' if reversal_type == 'nsf'
+            else 'Trust balance payment reversed (correction)',
+            'TrustBalancePayment', payment.pk,
+            f'{transaction_file.file_number}: reversal payout #{payout.pk} for '
+            f'{payout.amount_cents} cents. Reason: {reason}',
+        )
+        return payout, False
 
 
 def reverse_payout(payout, reversal_date=None, actor=None, reason=''):
     """Credit back a posted payout via a reversal deposit, once."""
     _require_admin_actor(actor)
-    existing = TrustDeposit.objects.filter(reverses_payout=payout).first()
-    if existing is not None:
-        return existing, True
-    if not payout.is_posted:
-        raise ValueError('Only a posted payout can be reversed.')
     reversal_date = reversal_date or timezone.localdate()
-    _check_not_future(reversal_date, 'Reversal date')
-    _check_posting_period(reversal_date)
-    reason = (reason or '').strip()
-    if not reason:
-        raise ValueError('Enter a reason for the reversal.')
-    if transaction_file_completed(payout.file):
-        raise ValueError('This file is Completed and locked against financial corrections.')
     with transaction.atomic():
+        payout = TrustPayout.objects.select_for_update().get(pk=payout.pk)
+        existing = TrustDeposit.objects.filter(reverses_payout=payout).first()
+        if existing is not None:
+            return existing, True
+        if payout.is_void:
+            raise ValueError('A voided payout cannot be reversed.')
+        if not payout.is_posted:
+            raise ValueError('Only a posted payout can be reversed.')
+        if payout.is_credit_reversal:
+            raise ValueError('A reversal entry cannot itself be reversed.')
+        _check_not_future(reversal_date, 'Reversal date')
+        if reversal_date < payout.date_paid:
+            raise ValueError(
+                'Reversal date cannot be earlier than the original payout issue '
+                f'date of {payout.date_paid:%B} {payout.date_paid.day}, {payout.date_paid.year}.'
+            )
+        _check_posting_period(reversal_date)
+        reason = (reason or '').strip()
+        if not reason:
+            raise ValueError('Enter a reason for the reversal.')
+        if transaction_file_completed(payout.file):
+            raise ValueError('This file is Completed and locked against financial corrections.')
         receipt_no = allocate_receipt_number()
         entry = TrustDeposit.objects.create(
             file=payout.file,
@@ -1753,6 +2235,41 @@ def reverse_payout(payout, reversal_date=None, actor=None, reason=''):
         )
         return entry, False
 
+
+def void_trust_entry(entry, *, reason, actor=None):
+    """Void an unposted financial entry without deleting its history."""
+    _require_admin_actor(actor)
+    reason = (reason or '').strip()
+    if not reason:
+        raise ValueError('Enter a reason before voiding this entry.')
+    model = type(entry)
+    with transaction.atomic():
+        locked = model.objects.select_for_update().get(pk=entry.pk)
+        if locked.is_void:
+            return locked, True
+        if locked.is_posted:
+            raise ValueError(
+                'Posted financial transactions cannot be voided. '
+                'Use a linked reversal with a reason.'
+            )
+        locked.is_void = True
+        locked.voided_at = timezone.now()
+        locked.voided_by = actor
+        locked.void_reason = reason
+        locked.save(update_fields=[
+            'is_void', 'voided_at', 'voided_by', 'void_reason', 'updated_at',
+        ])
+        label = {
+            'TrustDeposit': 'deposit',
+            'TrustBalancePayment': 'balance payment',
+            'TrustPayout': 'payout',
+        }.get(model.__name__, 'entry')
+        AuditLog.record(
+            actor, f'Trust {label} voided', model.__name__, locked.pk,
+            f'{locked.file.file_number}: unposted {label} #{locked.pk} voided; '
+            f'amount {locked.amount_cents or 0} cents preserved; reason: {reason}',
+        )
+        return locked, False
 
 def trust_close_balance_message(balance_cents):
     return (
@@ -1967,7 +2484,7 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
     )
     numeric_refs = []
     for payout in payouts:
-        if not payout.is_posted or not _date_in_range(payout.date_paid, date_from, date_to):
+        if payout.is_void or not payout.is_posted or not _date_in_range(payout.date_paid, date_from, date_to):
             continue
         ref = (payout.reference or '').strip()
         # Only cheque-like references are used for gap review; unrelated
@@ -1993,12 +2510,15 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
             'reference': ref,
             'numeric_ref': numeric,
             'clearance_status': (
-                'Reversed' if payout.has_reversal
+                'Returned / NSF reversal' if payout.is_credit_reversal
                 else (
-                    'Cleared'
-                    if payout.date_cleared
-                    and (as_of is None or payout.date_cleared <= as_of)
-                    else 'Issued / outstanding'
+                    'Reversed' if payout.has_reversal
+                    else (
+                        'Cleared'
+                        if payout.date_cleared
+                        and (as_of is None or payout.date_cleared <= as_of)
+                        else 'Issued / outstanding'
+                    )
                 )
             ),
             'amount_cents': abs(payout.amount_cents),
@@ -2031,12 +2551,15 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
 def outstanding_items(as_of=None):
     """Outstanding items as of a historical date when supplied.
 
-    A cheque that cleared after ``as_of`` was still outstanding on that date;
-    an item that had not occurred yet is excluded.
+    A cheque that cleared or was reversed after ``as_of`` was still outstanding
+    on that date; an item that had not occurred yet is excluded. Individually
+    voided pending entries are included only for dates before their void.
     """
     undeposited, uncleared, uncleared_cheques = [], [], []
     for entry in TrustDeposit.objects.select_related('file').order_by('date_received', 'pk'):
         if not entry.is_posted and entry.amount_cents:
+            if entry_voided_as_of(entry, as_of):
+                continue
             if as_of is not None and entry.date_received and entry.date_received > as_of:
                 continue
             undeposited.append({
@@ -2047,6 +2570,8 @@ def outstanding_items(as_of=None):
         elif entry.is_posted and entry.amount_cents > 0:
             if as_of is not None and entry.date_deposited and entry.date_deposited > as_of:
                 continue
+            if deposit_reversed_as_of(entry, as_of):
+                continue
             if entry.date_cleared is None or (as_of is not None and entry.date_cleared > as_of):
                 uncleared.append({
                     'kind': 'Deposit', 'entry': entry, 'file': entry.file,
@@ -2055,6 +2580,8 @@ def outstanding_items(as_of=None):
                 })
     for entry in TrustBalancePayment.objects.select_related('file').order_by('date_received', 'pk'):
         if not entry.is_posted and entry.amount_cents:
+            if entry_voided_as_of(entry, as_of):
+                continue
             if as_of is not None and entry.date_received and entry.date_received > as_of:
                 continue
             undeposited.append({
@@ -2065,6 +2592,8 @@ def outstanding_items(as_of=None):
         elif entry.is_posted and entry.amount_cents > 0:
             if as_of is not None and entry.date_deposited and entry.date_deposited > as_of:
                 continue
+            if balance_payment_reversed_as_of(entry, as_of):
+                continue
             if entry.date_cleared is None or (as_of is not None and entry.date_cleared > as_of):
                 uncleared.append({
                     'kind': 'Balance payment', 'entry': entry, 'file': entry.file,
@@ -2072,13 +2601,13 @@ def outstanding_items(as_of=None):
                     'reference': entry.reference,
                 })
     for payout in TrustPayout.objects.select_related('file').order_by('date_paid', 'pk'):
-        if not payout.is_posted or payout.payment_type == 'nsf_reversal':
+        if not payout.is_posted or payout.is_void or payout.is_credit_reversal:
             continue
         if as_of is not None and payout.date_paid and payout.date_paid > as_of:
             continue
+        if payout_reversed_as_of(payout, as_of):
+            continue
         if payout.date_cleared is None or (as_of is not None and payout.date_cleared > as_of):
-            if payout.has_reversal:
-                continue
             uncleared_cheques.append({
                 'kind': payout.entry_type, 'entry': payout, 'file': payout.file,
                 'date': payout.date_paid, 'amount_cents': abs(payout.amount_cents),
@@ -2092,7 +2621,6 @@ def outstanding_items(as_of=None):
         'count': len(undeposited) + len(uncleared) + len(uncleared_cheques),
         'as_of': as_of,
     }
-
 
 def late_deposits(date_from=None, date_to=None, as_of=None):
     as_of = as_of or timezone.localdate()
@@ -2132,6 +2660,8 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
     for entry in TrustDeposit.objects.select_related('file').filter(
         date_received__isnull=False, date_deposited__isnull=True,
     ).order_by('date_received', 'pk'):
+        if entry_voided_as_of(entry, as_of):
+            continue
         deadline_info = entry_deadline_info(entry)
         deadline = deadline_info['deadline']
         if deadline and deadline < as_of and (not date_from or deadline >= date_from) \
@@ -2354,36 +2884,147 @@ def year_end_package(fiscal_year_end=None):
             month_end__gte=start, month_end__lte=fiscal_year_end,
         ).order_by('month_end')
     )
-    from transactions.models import TransactionFile
+    # Reuse the authoritative date-filtered file ledger report. It includes
+    # files with opening balances even when there is no activity in the year.
+    report = trust_account_report(date_from=start, date_to=fiscal_year_end)
     file_ledgers = []
-    file_ids = set(
-        list(TrustDeposit.objects.filter(date_deposited__gte=start, date_deposited__lte=fiscal_year_end).values_list('file_id', flat=True))
-        + list(TrustPayout.objects.filter(date_paid__gte=start, date_paid__lte=fiscal_year_end).values_list('file_id', flat=True))
-        + list(TrustBalancePayment.objects.filter(date_deposited__gte=start, date_deposited__lte=fiscal_year_end).values_list('file_id', flat=True))
-    )
-    for transaction_file in TransactionFile.objects.filter(pk__in=file_ids).order_by('file_number'):
+    for group in report['groups']:
+        transaction_file = group['file']
+        if group['opening_cents'] == 0 and group['closing_cents'] == 0 and not group['rows']:
+            continue
         file_ledgers.append({
             'file': transaction_file,
             'file_number': transaction_file.file_number,
-            'rows': trust_transactions(transaction_file, as_of=fiscal_year_end),
+            'property_address': transaction_file.address,
+            'opening_cents': group['opening_cents'],
+            'closing_cents': group['closing_cents'],
+            'rows': group['rows'],
+            'activity_count': len(group['rows']),
+            'carried_forward_only': group.get('carried_forward_only', False),
         })
     migrations = list(
         TrustMigrationReview.objects.select_related('approved_by', 'created_by')
         .filter(cutover_date__lte=fiscal_year_end)[:12]
     )
+    recon_by_month = {recon.month_end: recon for recon in reconciliations}
+    reconciliation_months = []
+    missing_recon_months = []
+    missing_evidence_months = []
+    difference_months = []
+    review_required_months = []
+    for month_end in month_ends:
+        recon = recon_by_month.get(month_end)
+        actual = actual_portal_trust_balance_cents(month_end)
+        if recon is None:
+            missing_recon_months.append(month_end)
+            reconciliation_months.append({
+                'month_end': month_end,
+                'actual_portal_cents': actual,
+                'quickbooks_cents': None,
+                'difference_cents': None,
+                'has_evidence': False,
+                'status': 'Missing reconciliation',
+                'recon': None,
+            })
+            continue
+        status = recon.status_for(actual)
+        difference = recon.difference_for_portal(actual)
+        has_evidence = bool(recon.uploaded_file)
+        if not has_evidence:
+            missing_evidence_months.append(month_end)
+        if difference not in (0, None):
+            difference_months.append(month_end)
+        if status == 'Review Required':
+            review_required_months.append(month_end)
+        reconciliation_months.append({
+            'month_end': month_end,
+            'actual_portal_cents': actual,
+            'quickbooks_cents': recon.trust_account_balance_cents,
+            'difference_cents': difference,
+            'has_evidence': has_evidence,
+            'status': status,
+            'recon': recon,
+        })
+    messages = []
+    if missing_recon_months:
+        messages.append(
+            'Missing reconciliation for: ' + ', '.join(
+                f'{value:%B %Y}' for value in missing_recon_months
+            ) + '.'
+        )
+    if missing_evidence_months:
+        messages.append(
+            'Missing supporting reconciliation evidence for: ' + ', '.join(
+                f'{value:%B %Y}' for value in missing_evidence_months
+            ) + '.'
+        )
+    if difference_months:
+        messages.append(
+            'Unresolved reconciliation differences remain for: ' + ', '.join(
+                f'{value:%B %Y}' for value in difference_months
+            ) + '.'
+        )
+    if review_required_months:
+        messages.append(
+            'Months requiring renewed reconciliation review: ' + ', '.join(
+                f'{value:%B %Y}' for value in review_required_months
+            ) + '.'
+        )
+    if not reconciliation_months or any(
+        item['status'] != 'Reconciled' for item in reconciliation_months
+    ):
+        messages.append(
+            'This year-end package is not fully reconciled. Do not present it as complete until all reconciliation items are resolved.'
+        )
+    reconciliation_completeness = {
+        'complete': not messages,
+        'months': reconciliation_months,
+        'missing_reconciliation_months': missing_recon_months,
+        'missing_evidence_months': missing_evidence_months,
+        'difference_months': difference_months,
+        'review_required_months': review_required_months,
+        'messages': messages,
+    }
+    receipts = receipts_journal(start, fiscal_year_end)
+    disbursements = disbursements_journal(start, fiscal_year_end, as_of=fiscal_year_end)
+    opening_total_cents = sum(item['opening_cents'] for item in file_ledgers)
+    closing_total_cents = sum(item['closing_cents'] for item in file_ledgers)
+    ledger_credit_total_cents = sum(
+        row.get('credit_cents') or 0
+        for ledger in file_ledgers for row in ledger['rows']
+    )
+    ledger_debit_total_cents = sum(
+        row.get('debit_cents') or 0
+        for ledger in file_ledgers for row in ledger['rows']
+    )
+    trial_closing_total_cents = trial_balances[-1]['total_cents'] if trial_balances else 0
+    trial_opening_total_cents = trust_ledger_trial_balance(
+        as_of=start - timedelta(days=1),
+    )['all_total_cents']
+    validation = {
+        'closing_total_matches_trial_balance': closing_total_cents == trial_closing_total_cents,
+        'opening_total_matches_previous_close': opening_total_cents == trial_opening_total_cents,
+        'receipts_match_ledger_credits': receipts['total_cents'] == ledger_credit_total_cents,
+        'disbursements_match_ledger_debits': disbursements['total_cents'] == ledger_debit_total_cents,
+        'trial_closing_total_cents': trial_closing_total_cents,
+        'file_ledger_closing_total_cents': closing_total_cents,
+        'trial_opening_total_cents': trial_opening_total_cents,
+        'file_ledger_opening_total_cents': opening_total_cents,
+    }
     return {
         'fiscal_year_start': start,
         'fiscal_year_end': fiscal_year_end,
         'month_ends': month_ends,
         'trial_balances': trial_balances,
-        'receipts': receipts_journal(start, fiscal_year_end),
-        'disbursements': disbursements_journal(start, fiscal_year_end, as_of=fiscal_year_end),
+        'receipts': receipts,
+        'disbursements': disbursements,
         'outstanding': outstanding_items(as_of=fiscal_year_end),
         'file_ledgers': file_ledgers,
         'reconciliations': reconciliations,
+        'reconciliation_completeness': reconciliation_completeness,
+        'validation': validation,
         'migration_reviews': migrations,
     }
-
 
 def reconcile_to_quickbooks(transaction_file, as_of_date):
     """Compare one file's trust balance with the external QuickBooks balance.
@@ -2459,3 +3100,71 @@ def record_migration_review(*, cutover_date, portal_trust_balance_cents=None,
         f'{current_fingerprint}; {review.approved_status}.',
     )
     return review
+
+def record_outside_brokerage_agreement(transaction_file, *,
+                                       original_entitlement_cents,
+                                       agreed_amount_cents, agreement_date,
+                                       supporting_document=None, reason='',
+                                       commission_snapshot=None, actor=None):
+    """Record an administrator-only agreed outside-brokerage settlement.
+
+    The original Billing/commission calculation is never rewritten. Posting
+    releases remain under the existing outside-brokerage workflow until the
+    brokerage/accountant confirms any additional shortfall-release authority.
+    """
+    _require_admin_actor(actor)
+    from transactions.models import CommissionCalculationSnapshot, OutsideBrokerageAgreement
+    if original_entitlement_cents is None or original_entitlement_cents < 0:
+        raise ValueError('Enter a non-negative original outside brokerage entitlement.')
+    if agreed_amount_cents is None or agreed_amount_cents < 0:
+        raise ValueError('Agreed settlement amount cannot be negative.')
+    if agreed_amount_cents > original_entitlement_cents:
+        raise ValueError('Agreed settlement amount cannot exceed the original entitlement.')
+    if agreement_date is None:
+        raise ValueError('Enter the agreement date.')
+    _check_not_future(agreement_date, 'Agreement date')
+    reason = (reason or '').strip()
+    if not reason:
+        raise ValueError('Enter the reason or explanation for the agreement.')
+    if supporting_document is not None:
+        suffix = '.' + supporting_document.name.rsplit('.', 1)[-1].lower() if '.' in supporting_document.name else ''
+        if suffix not in {'.pdf', '.jpg', '.jpeg', '.png'}:
+            raise ValueError('Agreement supporting documents must be PDF, JPG or PNG files.')
+        if supporting_document.size > 10 * 1024 * 1024:
+            raise ValueError('Agreement supporting documents must be 10 MB or smaller.')
+    already_paid = _outside_brokerage_paid_cents(transaction_file)
+    if agreed_amount_cents < already_paid:
+        raise ValueError(
+            'The agreement cannot reduce the outside brokerage amount below payments '
+            'already recorded. Use the authorized correction workflow instead.'
+        )
+    if commission_snapshot is None:
+        commission_snapshot = CommissionCalculationSnapshot.objects.filter(
+            file=transaction_file,
+        ).order_by('-version', '-pk').first()
+        if commission_snapshot is None:
+            from transactions.services import capture_commission_snapshot
+            commission_snapshot = capture_commission_snapshot(
+                transaction_file, actor=actor,
+            )
+    elif commission_snapshot.file_id != transaction_file.pk:
+        raise ValueError('The commission snapshot must belong to this transaction file.')
+    agreement = OutsideBrokerageAgreement.objects.create(
+        file=transaction_file,
+        commission_snapshot=commission_snapshot,
+        original_entitlement_cents=original_entitlement_cents,
+        agreed_amount_cents=agreed_amount_cents,
+        agreement_date=agreement_date,
+        supporting_document=supporting_document or None,
+        reason=reason,
+        created_by=actor,
+    )
+    AuditLog.record(
+        actor, 'Outside brokerage agreement recorded', 'OutsideBrokerageAgreement',
+        agreement.pk,
+        f'{transaction_file.file_number}: original entitlement '
+        f'{original_entitlement_cents} cents, agreed amount {agreed_amount_cents} cents, '
+        f'agreement date {agreement_date}. Original commission calculation unchanged.',
+    )
+    return agreement
+

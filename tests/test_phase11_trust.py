@@ -253,7 +253,9 @@ class TrustAcceptanceTests(TestCase):
             deposited=self.base + timedelta(days=11),
             cleared=self.base + timedelta(days=12), payer='Later Depositor',
         )
-        with self.assertRaisesRegex(ValueError, 'negative'):
+        # A backdated refund cannot draw on a later depositor's uncleared/future
+        # funds; the earlier approved refund remains the only payout.
+        with self.assertRaisesRegex(ValueError, 'original depositor|cleared funds|remaining'):
             self._payout('deposit_refund', '5000', paid_to='Later Depositor',
                          date_paid=self.base + timedelta(days=5), reference='CHQ-BACK')
         self.assertEqual(self.file.trust_payouts.count(), 1)

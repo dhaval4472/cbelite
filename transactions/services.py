@@ -2,6 +2,7 @@ import re
 from calendar import monthrange
 from datetime import date, timedelta
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -253,7 +254,9 @@ def _payout_particulars(payout) -> str:
     elif payout.payment_type == 'listing_brokerage':
         particulars = f'Deposit to listing brokerage — {payee}'
     elif payout.payment_type == 'nsf_reversal':
-        particulars = f'NSF / returned deposit reversal — {payee}'
+        particulars = f'NSF / returned cheque reversal — {payee}'
+    elif payout.payment_type == 'correction_reversal':
+        particulars = f'Documented correction reversal — {payee}'
     else:
         particulars = f'Payout to {payee}'
     if payout.reference:
@@ -297,7 +300,7 @@ def trust_transactions(transaction_file, as_of=None) -> list:
     deposits = list(transaction_file.trust_deposits.all())
     entries = []
     for deposit in deposits:
-        if not deposit.is_posted:
+        if deposit.is_void or not deposit.is_posted:
             continue
         if as_of is not None and deposit.date_deposited > as_of:
             continue
@@ -313,7 +316,7 @@ def trust_transactions(transaction_file, as_of=None) -> list:
         })
 
     for payment in transaction_file.trust_balance_payments.all():
-        if not payment.is_posted:
+        if payment.is_void or not payment.is_posted:
             continue
         if as_of is not None and payment.date_deposited > as_of:
             continue
@@ -331,7 +334,7 @@ def trust_transactions(transaction_file, as_of=None) -> list:
         })
 
     for payout in transaction_file.trust_payouts.all():
-        if not payout.is_posted:
+        if payout.is_void or not payout.is_posted:
             continue
         if as_of is not None and payout.date_paid > as_of:
             continue
@@ -387,6 +390,9 @@ def trust_history_rows(transaction_file) -> list:
             'amount_cents': deposit.amount_cents,
             'signed_cents': deposit.amount_cents,
             'posted': deposit.is_posted,
+            'is_void': deposit.is_void,
+            'voided_at': deposit.voided_at,
+            'void_reason': deposit.void_reason,
             'sort_date': deposit.date_deposited or deposit.date_received,
         })
     for payment in transaction_file.trust_balance_payments.all():
@@ -403,6 +409,9 @@ def trust_history_rows(transaction_file) -> list:
             'amount_cents': payment.amount_cents,
             'signed_cents': payment.amount_cents,
             'posted': payment.is_posted,
+            'is_void': payment.is_void,
+            'voided_at': payment.voided_at,
+            'void_reason': payment.void_reason,
             'sort_date': payment.date_deposited or payment.date_received,
         })
     for payout in transaction_file.trust_payouts.all():
@@ -419,6 +428,9 @@ def trust_history_rows(transaction_file) -> list:
             'amount_cents': payout.amount_cents,
             'signed_cents': -abs(payout.amount_cents) if payout.amount_cents else None,
             'posted': payout.is_posted,
+            'is_void': payout.is_void,
+            'voided_at': payout.voided_at,
+            'void_reason': payout.void_reason,
             'sort_date': payout.date_paid,
         })
 
@@ -802,23 +814,30 @@ def commission_payout_summary(transaction_file) -> dict:
         and current_cents > 0 and cleared_cents > 0
     )
 
+    from transactions.trust_workflow import (
+        balance_payment_reversed_as_of, deposit_reversed_as_of,
+    )
+    active_deposits = [
+        entry for entry in transaction_file.trust_deposits.all()
+        if entry.is_posted and not entry.is_void
+        and (entry.amount_cents or 0) > 0
+        and not deposit_reversed_as_of(entry)
+    ]
+    active_balance_payments = [
+        entry for entry in transaction_file.trust_balance_payments.all()
+        if entry.is_posted and not entry.is_void
+        and (entry.amount_cents or 0) > 0
+        and not balance_payment_reversed_as_of(entry)
+    ]
     received_cents = sum(
-        (entry.amount_cents or 0)
-        for entry in transaction_file.trust_deposits.all()
-        if entry.is_posted and (entry.amount_cents or 0) > 0
+        entry.amount_cents for entry in active_deposits
     ) + sum(
-        (entry.amount_cents or 0)
-        for entry in transaction_file.trust_balance_payments.all()
-        if entry.is_posted and (entry.amount_cents or 0) > 0
+        entry.amount_cents for entry in active_balance_payments
     )
     pending_clearance_cents = sum(
-        (entry.amount_cents or 0)
-        for entry in transaction_file.trust_deposits.all()
-        if entry.is_posted and (entry.amount_cents or 0) > 0 and not entry.date_cleared
+        entry.amount_cents for entry in active_deposits if not entry.date_cleared
     ) + sum(
-        (entry.amount_cents or 0)
-        for entry in transaction_file.trust_balance_payments.all()
-        if entry.is_posted and (entry.amount_cents or 0) > 0 and not entry.date_cleared
+        entry.amount_cents for entry in active_balance_payments if not entry.date_cleared
     )
     agent_payment_status = (
         'Paid' if transaction_file.agent_payouts.filter(kind='payout').exists()
@@ -1088,7 +1107,8 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
     """
     from transactions.models import TrustPayout
     from transactions.trust_workflow import (
-        refund_deposit_for_payee, validate_trust_payout_fields,
+        create_refund_allocations, refund_plan_for_payment,
+        refund_primary_fields, validate_trust_payout_fields,
     )
 
     if amount_cents is None or amount_cents <= 0:
@@ -1157,26 +1177,34 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
                 "The excess return payment is only offered while Current Trust is "
                 'more than the expected total.'
             )
-    refund_deposit = None
-    if payment_type in {'deposit_refund', 'trust_return'}:
-        refund_deposit = refund_deposit_for_payee(transaction_file, paid_to)
-    return TrustPayout.objects.create(
-        file=transaction_file,
-        payment_type=payment_type,
-        side=side or '',
-        amount_cents=amount_cents,
-        paid_to=paid_to.strip(),
-        date_paid=date_paid,
-        cheque_date=cheque_date,
-        date_cleared=date_cleared,
-        method=method or 'cheque',
-        reference=(reference or '').strip(),
-        notes=(notes or '').strip(),
-        scan=scan or None,
-        migrated=migrated,
-        refund_of_deposit=refund_deposit,
-        created_by=actor,
-    )
+    with transaction.atomic():
+        plan = refund_plan_for_payment(
+            transaction_file, payment_type=payment_type, payee=paid_to,
+            amount_cents=amount_cents, date_paid=date_paid, scan=scan,
+        )
+        primary = refund_primary_fields(plan)
+        payout = TrustPayout.objects.create(
+            file=transaction_file,
+            payment_type=payment_type,
+            side=side or '',
+            amount_cents=amount_cents,
+            paid_to=paid_to.strip(),
+            date_paid=date_paid,
+            cheque_date=cheque_date,
+            date_cleared=date_cleared,
+            method=method or 'cheque',
+            reference=(reference or '').strip(),
+            notes=(notes or '').strip(),
+            scan=scan or None,
+            migrated=migrated,
+            refund_of_deposit=primary['refund_of_deposit'],
+            refund_of_balance_payment=primary['refund_of_balance_payment'],
+            refund_recipient_type=primary['refund_recipient_type'],
+            created_by=actor,
+        )
+        if plan:
+            create_refund_allocations(payout, plan, actor=actor)
+        return payout
 
 
 def pending_trust_amount_cents(transaction_file) -> int:
@@ -1184,10 +1212,10 @@ def pending_trust_amount_cents(transaction_file) -> int:
     total = 0
     deposits = list(transaction_file.trust_deposits.all())
     for deposit in deposits:
-        if not deposit.is_posted and deposit.amount_cents:
+        if not deposit.is_void and not deposit.is_posted and deposit.amount_cents:
             total += deposit.amount_cents
     for payment in transaction_file.trust_balance_payments.all():
-        if not payment.is_posted and payment.amount_cents:
+        if not payment.is_void and not payment.is_posted and payment.amount_cents:
             total += payment.amount_cents
     if not deposits:
         legacy_cents = transaction_file.trust_balance_cents or 0
