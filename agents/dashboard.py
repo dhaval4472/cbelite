@@ -15,8 +15,9 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.utils import timezone
 
-from agents.models import AgentCommissionRecord
+from agents.models import AgentCommissionRecord, CapContribution
 from agents.services import cap_snapshot
+from core.money import format_cad_cents, format_cad_signed, format_percentage
 from crm.models import CrmContact
 from transactions.services import side_agent_lists
 
@@ -114,11 +115,13 @@ def _agent_upcoming_commission(agent, base_files):
             'address': transaction_file.address,
             'status': transaction_file.get_status_display(),
             'possession_date': transaction_file.possession_date,
+            'payout_date': transaction_file.payout_date,
+            'forecast_date': transaction_file.payout_date or transaction_file.possession_date,
             'commission_cents': file_commission,
             'gst_cents': file_gst,
             'total_cents': file_total,
         })
-    rows.sort(key=lambda row: (row['possession_date'] is None, row['possession_date'] or date.max, row['address']))
+    rows.sort(key=lambda row: (row['forecast_date'] is None, row['forecast_date'] or date.max, row['address']))
     return {
         'rows': rows,
         'count': len(rows),
@@ -129,101 +132,161 @@ def _agent_upcoming_commission(agent, base_files):
     }
 
 
-def _sales_graph(base_files, period, today):
-    """Actual closed-sale volume series and SVG path for the main dashboard graph.
+METRIC_OPTIONS = [
+    ('sales_volume', 'Sales Volume'),
+    ('commission_earned', 'Commission Earned'),
+    ('cap_contributions', 'Cap Contributions'),
+    ('upcoming_commission', 'Upcoming Commission'),
+]
+METRIC_LABELS = dict(METRIC_OPTIONS)
+COMPARABLE_METRICS = {'sales_volume', 'commission_earned'}
+EMPTY_MESSAGES = {
+    'sales_volume': 'No sales recorded for this period.',
+    'commission_earned': 'No commission earned for this period.',
+    'cap_contributions': 'No cap contributions recorded for this period.',
+    'upcoming_commission': 'No upcoming commission for this period.',
+}
 
-    Week shows the current Mon-Sun week by day; Month shows the last six months
-    including the current month; Year shows Jan-Dec of the current year. Missing
-    values are treated as zero rather than inventing figures.
-    """
-    buckets = []
+
+def _day_range_text(start, end):
+    if start == end:
+        return f'{start:%b} {start.day}, {start.year}'
+    if start.year == end.year:
+        return f'{start:%b} {start.day} – {end:%b} {end.day}, {end.year}'
+    return f'{start:%b} {start.day}, {start.year} – {end:%b} {end.day}, {end.year}'
+
+
+def _period_context(period, today):
     if period == 'week':
-        week_start = today - timedelta(days=today.weekday())
-        for offset, label in enumerate(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']):
-            day = week_start + timedelta(days=offset)
-            buckets.append({'label': label, 'start': day, 'end': day, 'key': day})
-        end_date = week_start + timedelta(days=6)
-        start_date = week_start
-    elif period == 'year':
-        for month in range(1, 13):
-            start = date(today.year, month, 1)
-            end = date(today.year, month, monthrange(today.year, month)[1])
-            buckets.append({
-                'label': start.strftime('%b'), 'start': start, 'end': end,
-                'key': (start.year, start.month),
-            })
-        start_date = date(today.year, 1, 1)
-        end_date = date(today.year, 12, 31)
+        start = today - timedelta(days=today.weekday())
+        end = start + timedelta(days=6)
+        labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        show_labels = [True] * 7
+        elapsed = today.weekday() + 1
+        prev_start = start - timedelta(days=7)
+        prev_end = prev_start + timedelta(days=elapsed - 1)
+        previous_label = 'Previous week'
+        period_label = 'This week'
+    elif period == 'month':
+        days = monthrange(today.year, today.month)[1]
+        start = date(today.year, today.month, 1)
+        end = date(today.year, today.month, days)
+        labels = [str(day) for day in range(1, days + 1)]
+        tick_days = set(range(1, days + 1, 7))
+        if days - max(tick_days) > 3:
+            tick_days.add(days)
+        show_labels = [(day in tick_days) for day in range(1, days + 1)]
+        elapsed = today.day
+        previous_end_month = start - timedelta(days=1)
+        prev_start = previous_end_month.replace(day=1)
+        prev_days = previous_end_month.day
+        prev_end = date(prev_start.year, prev_start.month, min(today.day, prev_days))
+        previous_label = 'Previous month'
+        period_label = 'This month'
     else:
-        month_keys = []
-        year, month = today.year, today.month
-        for _ in range(6):
-            month_keys.append((year, month))
-            month -= 1
-            if month == 0:
-                month = 12
-                year -= 1
-        month_keys.reverse()
-        for key in month_keys:
-            start = date(key[0], key[1], 1)
-            end = date(key[0], key[1], monthrange(key[0], key[1])[1])
-            buckets.append({
-                'label': start.strftime('%b'), 'start': start, 'end': end, 'key': key,
-            })
-        start_date, end_date = buckets[0]['start'], buckets[-1]['end']
-
-    totals = {bucket['key']: 0 for bucket in buckets}
-    sold_files = base_files.filter(
-        status='sold', close_date__gte=start_date, close_date__lte=end_date,
-    ).only('close_date', 'sale_price_cents')
-    for transaction_file in sold_files:
-        if transaction_file.close_date is None or transaction_file.sale_price_cents is None:
-            continue
-        if period == 'week':
-            key = transaction_file.close_date
-        elif period == 'year':
-            key = (transaction_file.close_date.year, transaction_file.close_date.month)
-        else:
-            key = (transaction_file.close_date.year, transaction_file.close_date.month)
-        if key in totals:
-            totals[key] += transaction_file.sale_price_cents
-
-    values = [totals[bucket['key']] for bucket in buckets]
-    max_value = max(values) if values else 0
-    chart_width, chart_height = 1000, 220
-    left, right, top, bottom = 20, 980, 18, 196
-    count = len(buckets)
-    points = []
-    for index, bucket in enumerate(buckets):
-        value = totals[bucket['key']]
-        x = 50 if count == 1 else left + (right - left) * index / (count - 1)
-        y = bottom if max_value <= 0 else top + (bottom - top) * (1 - value / max_value)
-        points.append({
-            'label': bucket['label'],
-            'volume_cents': value,
-            'x': round(x, 1),
-            'y': round(y, 1),
-        })
-    line_path = ' '.join(
-        ('M' if index == 0 else 'L') + f" {point['x']:.1f} {point['y']:.1f}"
-        for index, point in enumerate(points)
-    )
-    area_path = ''
-    if points:
-        area_path = (
-            f"{line_path} L {points[-1]['x']:.1f} {bottom + 4} "
-            f"L {points[0]['x']:.1f} {bottom + 4} Z"
+        start = date(today.year, 1, 1)
+        end = date(today.year, 12, 31)
+        labels = [date(today.year, month, 1).strftime('%b') for month in range(1, 13)]
+        show_labels = [True] * 12
+        elapsed = today.month
+        prev_year = today.year - 1
+        prev_start = date(prev_year, 1, 1)
+        prev_end = date(
+            prev_year, today.month, monthrange(prev_year, today.month)[1],
         )
+        previous_label = str(prev_year)
+        period_label = str(today.year)
     return {
         'period': period,
-        'points': points,
-        'line_path': line_path,
-        'area_path': area_path,
-        'max_cents': max_value,
-        'has_data': max_value > 0,
-        'view_width': chart_width,
-        'view_height': chart_height,
+        'start': start,
+        'end': end,
+        'labels': labels,
+        'show_labels': show_labels,
+        'elapsed': elapsed,
+        'prev_start': prev_start,
+        'prev_end': prev_end,
+        'period_label': period_label,
+        'previous_label': previous_label,
+        'period_display': _day_range_text(start, end),
+        'previous_period_display': _day_range_text(prev_start, prev_end),
     }
+
+
+def _bucket_index(period, value_date, start):
+    if period == 'week':
+        index = (value_date - start).days
+    elif period == 'month':
+        index = value_date.day - 1
+    else:
+        index = value_date.month - 1
+    return index
+
+
+def _comparison_difference(total, previous_total):
+    if previous_total is None:
+        return {
+            'difference_cents': None,
+            'difference_display': '',
+            'percentage': None,
+            'percentage_display': '',
+            'direction': '',
+            'reason': 'Comparison data is not available.',
+        }
+    difference = total - (previous_total or 0)
+    if difference > 0:
+        direction = 'up'
+        difference_display = '+' + format_cad_cents(difference)
+    elif difference < 0:
+        direction = 'down'
+        difference_display = format_cad_signed(difference)
+    else:
+        direction = 'same'
+        difference_display = format_cad_cents(0)
+    if previous_total:
+        percentage = round(difference * 100 / previous_total, 1)
+        percentage_display = f"{percentage:+g}%".replace('+-', '-')
+        reason = ''
+    else:
+        percentage = None
+        percentage_display = ''
+        reason = 'No previous-period value to compare.'
+    return {
+        'difference_cents': difference,
+        'difference_display': difference_display,
+        'percentage': percentage,
+        'percentage_display': percentage_display,
+        'direction': direction,
+        'reason': reason,
+    }
+
+
+def _comparison_summary(previous_total, difference):
+    if previous_total is None:
+        return 'Not available'
+    summary = f'{format_cad_cents(previous_total)} · {difference["difference_display"]}'
+    if difference['percentage_display']:
+        summary += f' ({difference["percentage_display"]})'
+    else:
+        summary += ' · percentage unavailable'
+    return summary
+
+
+def _last_period_closed_files(base_files, start, end):
+    return list(
+        base_files.filter(
+            status='sold', close_date__range=(start, end),
+        ).distinct().order_by('close_date', 'pk')
+    )
+
+
+def _previous_bucket_index(period, value_date, prev_start, elapsed):
+    if period == 'week':
+        index = (value_date - prev_start).days
+    elif period == 'month':
+        index = value_date.day - 1
+    else:
+        index = value_date.month - 1
+    return index if 0 <= index < elapsed else None
 
 
 def _volume_trend(base_files, today):
@@ -265,13 +328,29 @@ def _volume_trend(base_files, today):
     return buckets
 
 
-def agent_dashboard_metrics(agent, today=None, period='year'):
+def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volume', compare=False):
     today = today or timezone.localdate()
-    period = period if period in {'day', 'week', 'month', 'year'} else 'year'
+    period = period if period in {'week', 'month', 'year'} else 'month'
     year = today.year
     start, end = date(year, 1, 1), date(year, 12, 31)
+    metrics_info = _period_context(period, today)
+    period_start, period_end, period_label = (
+        metrics_info['start'], metrics_info['end'], metrics_info['period_label'],
+    )
     base_files = files_user_approved(agent)
-    period_start, period_end, period_label = _period_bounds(period, today)
+
+    metric_options = [
+        (value, label) for value, label in METRIC_OPTIONS
+        if value != 'cap_contributions'
+        or (agent.plan == 'split' and agent.annual_cap_cents)
+    ]
+    allowed_metrics = {value for value, _ in metric_options}
+    if metric not in allowed_metrics:
+        metric = 'sales_volume'
+    metric_label = METRIC_LABELS[metric]
+    compare_requested = bool(compare)
+    compare_available = metric in COMPARABLE_METRICS
+    compare_enabled = bool(compare_requested and compare_available)
 
     active_count = base_files.filter(status='active').distinct().count()
     pending_count = base_files.filter(status='pending').distinct().count()
@@ -281,11 +360,7 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
         )[:5]
     )
 
-    closed_files = list(
-        base_files.filter(
-            status='sold', close_date__range=(period_start, period_end),
-        ).distinct().order_by('close_date', 'pk')
-    )
+    closed_files = _last_period_closed_files(base_files, period_start, period_end)
     commission_map = {
         record.transaction_id: record.commission_cents
         for record in AgentCommissionRecord.objects.filter(
@@ -294,7 +369,7 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
     }
     volume_rows = []
     total_volume = 0
-    total_income = 0
+    period_commission_cents = 0
     missing_volume = 0
     missing_commission = 0
     for transaction_file in closed_files:
@@ -307,7 +382,7 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
         if commission is None:
             missing_commission += 1
         else:
-            total_income += commission
+            period_commission_cents += commission
         volume_rows.append({
             'file_pk': transaction_file.pk,
             'file_number': transaction_file.display_file_number,
@@ -325,11 +400,11 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
             if total_volume else 0
         )
 
-    # Earned commission remains year-to-date so it is clearly distinct from the
-    # period-selected sales volume and from upcoming forecast commission.
+    # Earned commission card remains year-to-date, distinct from the
+    # period-selected graph metric and from upcoming forecast commission.
     year_closed_files = (
         closed_files if (period_start, period_end) == (start, end)
-        else list(base_files.filter(status='sold', close_date__range=(start, end)).distinct())
+        else _last_period_closed_files(base_files, start, end)
     )
     year_commission_map = {
         record.transaction_id: record.commission_cents
@@ -343,16 +418,258 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
 
     upcoming = _agent_upcoming_commission(agent, base_files)
     trend = _volume_trend(base_files, today)
-    sales_graph = _sales_graph(base_files, period, today)
     cap_progress = None
     if agent.plan == 'split' and agent.annual_cap_cents:
         cap_progress = cap_snapshot(agent, today=today)
+
+    bucket_count = len(metrics_info['labels'])
+    current_values = [0] * bucket_count
+    previous_values = [0] * bucket_count
+    record_count = 0
+    previous_record_count = 0
+    unavailable_reason = ''
+    empty_message = EMPTY_MESSAGES[metric]
+    previous_total = None
+    has_data = False
+
+    if metric == 'sales_volume':
+        for transaction_file in closed_files:
+            if transaction_file.close_date is None or transaction_file.sale_price_cents is None:
+                continue
+            index = _bucket_index(period, transaction_file.close_date, period_start)
+            if 0 <= index < bucket_count:
+                current_values[index] += transaction_file.sale_price_cents
+        record_count = len(closed_files)
+        if compare_available:
+            previous_closed = _last_period_closed_files(
+                base_files, metrics_info['prev_start'], metrics_info['prev_end'],
+            )
+            for transaction_file in previous_closed:
+                if transaction_file.close_date is None or transaction_file.sale_price_cents is None:
+                    continue
+                index = _previous_bucket_index(
+                    period, transaction_file.close_date,
+                    metrics_info['prev_start'], metrics_info['elapsed'],
+                )
+                if index is not None and index < bucket_count:
+                    previous_values[index] += transaction_file.sale_price_cents
+            previous_record_count = len(previous_closed)
+        has_data = any(value > 0 for value in current_values)
+    elif metric == 'commission_earned':
+        for transaction_file in closed_files:
+            value = commission_map.get(transaction_file.pk)
+            if transaction_file.close_date is None or value is None:
+                continue
+            index = _bucket_index(period, transaction_file.close_date, period_start)
+            if 0 <= index < bucket_count:
+                current_values[index] += value
+                record_count += 1
+        if compare_available:
+            previous_closed = _last_period_closed_files(
+                base_files, metrics_info['prev_start'], metrics_info['prev_end'],
+            )
+            previous_map = {
+                record.transaction_id: record.commission_cents
+                for record in AgentCommissionRecord.objects.filter(
+                    agent=agent, transaction__in=previous_closed,
+                )
+            }
+            for transaction_file in previous_closed:
+                value = previous_map.get(transaction_file.pk)
+                if transaction_file.close_date is None or value is None:
+                    continue
+                index = _previous_bucket_index(
+                    period, transaction_file.close_date,
+                    metrics_info['prev_start'], metrics_info['elapsed'],
+                )
+                if index is not None and index < bucket_count:
+                    previous_values[index] += value
+                    previous_record_count += 1
+        has_data = any(value > 0 for value in current_values)
+    elif metric == 'cap_contributions':
+        has_any_history = CapContribution.objects.filter(agent=agent).exists()
+        accumulated = cap_progress['accumulated_cents'] if cap_progress else 0
+        if not has_any_history and accumulated > 0:
+            unavailable_reason = 'Cap contribution history is unavailable for this period.'
+        else:
+            contributions = list(
+                CapContribution.objects.filter(
+                    agent=agent, created_at__date__range=(period_start, period_end),
+                ).values('created_at', 'amount_cents')
+            )
+            for row in contributions:
+                created_at = row['created_at']
+                local_day = (
+                    timezone.localtime(created_at).date()
+                    if timezone.is_aware(created_at) else created_at.date()
+                )
+                index = _bucket_index(period, local_day, period_start)
+                if 0 <= index < bucket_count:
+                    current_values[index] += row['amount_cents'] or 0
+            record_count = len(contributions)
+            has_data = any(value != 0 for value in current_values)
+    else:  # upcoming_commission
+        for row in upcoming['rows']:
+            forecast_date = row.get('forecast_date')
+            if not forecast_date:
+                continue
+            index = _bucket_index(period, forecast_date, period_start)
+            if 0 <= index < bucket_count:
+                current_values[index] += row['total_cents'] or 0
+                record_count += 1
+        has_data = any(value > 0 for value in current_values)
+
+    total = sum(current_values)
+    if compare_available:
+        previous_total = sum(previous_values)
+    difference = _comparison_difference(total, previous_total)
+    comparison = {
+        'available': compare_available,
+        'enabled': compare_enabled,
+        'previous_total_cents': previous_total,
+        'previous_period_label': metrics_info['previous_label'],
+        'previous_period_display': metrics_info['previous_period_display'],
+        **difference,
+    }
+
+    # Chart geometry shared by primary and optional comparison series.
+    chart_width, chart_height = 1000, 220
+    left, right, top, bottom = 20, 980, 18, 196
+    all_values = list(current_values)
+    if compare_enabled:
+        all_values += previous_values
+    low = min([0] + all_values) if all_values else 0
+    high = max([0] + all_values) if all_values else 0
+    if high == low:
+        high = low + 1
+
+    def point_y(value):
+        return round(top + (bottom - top) * (1 - (value - low) / (high - low)), 1)
+
+    points = []
+    for index, (label, value, show_label) in enumerate(zip(
+        metrics_info['labels'], current_values, metrics_info['show_labels'],
+    )):
+        x = 50 if bucket_count == 1 else left + (right - left) * index / (bucket_count - 1)
+        points.append({
+            'label': label,
+            'axis_label': label if show_label else '',
+            'show_label': show_label,
+            'value_cents': value,
+            'volume_cents': value,
+            'x': round(x, 1),
+            'y': point_y(value),
+        })
+    line_path = ' '.join(
+        ('M' if index == 0 else 'L') + f" {point['x']:.1f} {point['y']:.1f}"
+        for index, point in enumerate(points)
+    )
+    area_path = ''
+    if points:
+        area_path = (
+            f"{line_path} L {points[-1]['x']:.1f} {bottom + 4} "
+            f"L {points[0]['x']:.1f} {bottom + 4} Z"
+        )
+    compare_points = []
+    compare_line_path = ''
+    if compare_enabled:
+        for index, value in enumerate(previous_values):
+            x = 50 if bucket_count == 1 else left + (right - left) * index / (bucket_count - 1)
+            compare_points.append({
+                'label': metrics_info['labels'][index],
+                'value_cents': value,
+                'x': round(x, 1),
+                'y': point_y(value),
+            })
+        compare_line_path = ' '.join(
+            ('M' if index == 0 else 'L') + f" {point['x']:.1f} {point['y']:.1f}"
+            for index, point in enumerate(compare_points)
+        )
+
+    period_display = metrics_info['period_display']
+    insights = []
+    if metric == 'sales_volume':
+        insights = [
+            {'label': 'Total sales volume', 'value': format_cad_cents(total)},
+            {'label': 'Completed sales', 'value': str(len(closed_files))},
+            {'label': 'Period', 'value': period_display},
+        ]
+        if compare_available:
+            insights.append({
+                'label': 'Previous period',
+                'value': _comparison_summary(previous_total, difference),
+            })
+    elif metric == 'commission_earned':
+        insights = [
+            {'label': 'Commission earned', 'value': format_cad_cents(total)},
+            {'label': 'Applicable transactions', 'value': str(record_count)},
+            {'label': 'Period', 'value': period_display},
+        ]
+        if compare_available:
+            insights.append({
+                'label': 'Previous period',
+                'value': _comparison_summary(previous_total, difference),
+            })
+    elif metric == 'cap_contributions':
+        cap = cap_progress or {}
+        insights = [
+            {'label': 'Annual cap', 'value': format_cad_cents(cap.get('annual_cap_cents', 0))},
+            {'label': 'Contributed to date', 'value': format_cad_cents(cap.get('accumulated_cents', 0))},
+            {'label': 'Remaining cap', 'value': format_cad_cents(cap.get('remaining_cents', 0))},
+            {'label': 'Progress', 'value': f"{cap.get('progress_percent', 0)}%"},
+        ]
+    else:
+        dated_rows = [
+            row for row in upcoming['rows']
+            if row.get('forecast_date')
+            and period_start <= row['forecast_date'] <= period_end
+        ]
+        dated_rows.sort(key=lambda row: (row['forecast_date'], row['address']))
+        date_text = '; '.join(
+            f"{row['forecast_date']:%b} {row['forecast_date'].day} — {row['address']}"
+            for row in dated_rows[:5]
+        )
+        if len(dated_rows) > 5:
+            date_text += ' …'
+        if not date_text:
+            date_text = 'None in this period'
+        insights = [
+            {'label': 'Expected commission', 'value': format_cad_cents(total)},
+            {'label': 'Upcoming transactions', 'value': str(record_count)},
+            {'label': 'Period', 'value': period_display},
+            {'label': 'Expected dates', 'value': date_text},
+        ]
+
+    graph = {
+        'period': period,
+        'metric': metric,
+        'metric_label': metric_label,
+        'series_label': period_label,
+        'compare_label': metrics_info['previous_label'],
+        'points': points,
+        'line_path': line_path,
+        'area_path': area_path,
+        'compare_points': compare_points,
+        'compare_line_path': compare_line_path,
+        'max_cents': max(current_values) if current_values else 0,
+        'has_data': has_data,
+        'total_cents': total,
+        'empty_message': empty_message,
+        'unavailable_reason': unavailable_reason,
+        'view_width': chart_width,
+        'view_height': chart_height,
+        'period_display': period_display,
+        'insights': insights,
+    }
 
     goal_cents = agent.yearly_income_goal_cents or 0
     remaining_cents = max(goal_cents - earned_commission, 0)
     progress_percent = (
         min(100, round(earned_commission * 100 / goal_cents, 1))
         if goal_cents > 0 else 0
+    )
+    upcoming_undated_count = sum(
+        1 for row in upcoming['rows'] if not row.get('forecast_date')
     )
     return {
         'year': year,
@@ -363,14 +680,30 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
         'range_options': [
             ('week', 'Week'), ('month', 'Month'), ('year', 'Year'),
         ],
+        'metric': metric,
+        'metric_label': metric_label,
+        'metric_options': metric_options,
+        'compare_requested': compare_requested,
+        'compare_available': compare_available,
+        'compare_enabled': compare_enabled,
+        'comparison': comparison,
+        'performance': graph,
+        'graph_total_cents': total,
+        'graph_has_data': has_data,
+        'graph_empty_message': empty_message,
+        'graph_unavailable_reason': unavailable_reason,
+        'graph_insights': insights,
+        'period_display': period_display,
+        'upcoming_undated_count': upcoming_undated_count,
         'active_count': active_count,
         'pending_count': pending_count,
         'open_files': open_files,
         'homes_sold_count': len(closed_files),
         'total_sales_volume_cents': total_volume,
+        'period_commission_cents': period_commission_cents,
         'volume_rows': volume_rows,
         'volume_trend': trend,
-        'sales_graph': sales_graph,
+        'sales_graph': graph,
         'income_cents': earned_commission,
         'earned_commission_cents': earned_commission,
         'upcoming_commission': upcoming,

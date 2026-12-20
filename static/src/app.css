@@ -126,7 +126,7 @@
   }
 
   .tabs {
-    @apply sticky top-16 z-10 -mx-4 md:-mx-6 mb-5 flex gap-1 overflow-x-auto border-b border-line bg-canvas/95 px-4 backdrop-blur md:px-6;
+    @apply sticky top-0 z-10 -mx-4 md:-mx-6 mb-5 flex gap-1 overflow-x-auto border-b border-line bg-canvas/95 px-4 backdrop-blur md:px-6;
     scrollbar-width: thin;
     scroll-padding-inline: 1rem;
     -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
@@ -264,6 +264,46 @@
     @apply absolute right-1.5 top-1.5 grid h-4 min-w-[16px] place-items-center rounded-full bg-accent px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white;
   }
   .dashboard-eyebrow { @apply text-xs font-semibold text-ink-3; }
+  .dashboard-overview-grid { @apply flex flex-col gap-5; }
+  .dashboard-overview-main, .dashboard-overview-side { display: contents; }
+  .dashboard-summary-row { order: 1; }
+  .dashboard-for-you { order: 2; }
+  .dashboard-upcoming { order: 3; }
+  .dashboard-recent { order: 4; }
+  @media (min-width: 1280px) {
+    .dashboard-overview-grid {
+      @apply grid grid-cols-[minmax(0,1fr)_430px] gap-5 items-start;
+    }
+    .dashboard-overview-main, .dashboard-overview-side {
+      @apply flex min-w-0 flex-col gap-5;
+      display: flex;
+    }
+    .dashboard-overview-grid .dashboard-summary-row,
+    .dashboard-overview-grid .dashboard-for-you,
+    .dashboard-overview-grid .dashboard-upcoming,
+    .dashboard-overview-grid .dashboard-recent { order: initial; }
+  }
+  .dashboard-status-card { @apply block p-4 transition-colors hover:border-accent/40 hover:shadow-card; }
+  .dashboard-status-card-alert { @apply border-accent/30 bg-accent-soft/45; }
+  .dashboard-status-label { @apply inline-flex items-center gap-2 text-sm font-semibold text-ink-2; }
+  .dashboard-status-badge { @apply inline-grid h-5 min-w-[20px] place-items-center rounded-full px-1.5 text-[11px] font-bold leading-none text-white; background: #c73348; }
+  .dashboard-status-value { @apply mt-2 text-3xl font-semibold tracking-tight text-ink; }
+  .performance-metric-select { @apply h-10 cursor-pointer rounded-full border border-line-strong bg-white pl-4 pr-9 text-[16px] font-bold text-ink focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23122740' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 0.75rem center; }
+  .performance-timeframe-link { @apply rounded-full px-4 py-2 text-[15px] font-medium transition-colors; }
+  .performance-timeframe-active { @apply bg-accent-soft font-bold text-accent; }
+  .performance-insights summary { @apply inline-flex cursor-pointer items-center gap-1 text-sm font-semibold text-accent hover:underline; }
+  .performance-insights summary::-webkit-details-marker { display: none; }
+  .performance-insights[open] summary [data-insights-arrow] { transform: rotate(90deg); }
+  .performance-insights [data-insights-arrow] { transition: transform .15s ease; }
+  .performance-insights-grid { @apply mt-3 grid gap-x-8 gap-y-2 border-t border-line pt-3 text-sm sm:grid-cols-2; }
+  .performance-insights-grid dt { @apply text-xs text-ink-3; }
+  .performance-insights-grid dd { @apply font-medium text-ink; }
+  .chart-tooltip { @apply pointer-events-none absolute z-20 whitespace-nowrap rounded-lg bg-navy-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-panel; }
+  .chart-point { @apply cursor-pointer; }
+  .chart-point:focus { outline: none; }
+  @media (hover: hover) {
+    .chart-point:hover { r: 6; }
+  }
   .dashboard-title { @apply mt-2 text-3xl font-semibold tracking-[-0.03em] text-ink md:text-4xl; }
   .dashboard-subtitle { @apply mt-2 max-w-2xl text-sm leading-6 text-ink-2; }
   .metric-tile { @apply rounded-xl border border-line bg-white p-4 transition-colors hover:border-accent/40; }

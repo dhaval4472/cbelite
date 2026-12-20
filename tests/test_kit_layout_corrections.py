@@ -1,5 +1,6 @@
 """Tests for the CB Elite Video 1 layout-correction kit requirements."""
 import re
+from calendar import monthrange
 from datetime import date, timedelta
 
 from django.test import Client, TestCase
@@ -33,8 +34,7 @@ class AdminKitLayoutTests(TestCase):
         self.assertEqual(len(empty.context['pending_agent_submissions']), 0)
         self.assertNotContains(empty, 'data-for-you-prev')
         self.assertNotContains(empty, 'data-for-you-next')
-        self.assertContains(empty, 'No pending agent files.')
-        self.assertContains(empty, 'No new agent submissions to review.')
+        self.assertContains(empty, 'No new files to review.')
 
         one = self._pending(self.agent, '10 Single Submission Road')
         one_page = self.client.get('/overview/')
@@ -58,7 +58,8 @@ class AdminKitLayoutTests(TestCase):
             self.assertContains(multiple, f'/files/{item.pk}/?tab=details')
             self.assertContains(multiple, item.address)
         # Latest submitted file appears first in the carousel and list.
-        self.assertContains(multiple, 'New submission <span data-for-you-position>1 / 3</span>')
+        self.assertContains(multiple, 'New submission')
+        self.assertContains(multiple, 'data-for-you-position>1 / 3</span>')
         self.assertLess(multiple.content.decode().index('10 Single Submission Road'),
                         multiple.content.decode().index('20 Second Submission Road'))
 
@@ -78,9 +79,9 @@ class AdminKitLayoutTests(TestCase):
         self.assertEqual({item['kind'] for item in items}, {'Possession', 'Payout'})
         self.assertEqual(items[0]['file'], sooner)
         html = page.content.decode()
-        self.assertLess(html.index('id="pending-agent-files"'), html.index('id="for-you"'))
+        self.assertLess(html.index('id="dashboard-summary-grid"'), html.index('id="for-you"'))
         self.assertLess(html.index('id="for-you"'), html.index('id="upcoming"'))
-        self.assertLess(html.index('id="upcoming"'), html.index('Recent files'))
+        self.assertContains(page, 'id="recent-files"')
         self.assertContains(page, later.address)
         self.assertContains(page, sooner.address)
         self.assertContains(page, 'Upcoming possessions and payouts')
@@ -204,8 +205,8 @@ class AgentKitLayoutTests(TestCase):
         self.assertEqual(month_page.context['dashboard']['range'], 'month')
         graph = month_page.context['dashboard']['sales_graph']
         self.assertEqual(graph['period'], 'month')
-        self.assertEqual(len(graph['points']), 6)
-        self.assertEqual(graph['points'][-1]['label'], today.strftime('%b'))
+        self.assertEqual(len(graph['points']), monthrange(today.year, today.month)[1])
+        self.assertEqual(graph['points'][-1]['label'], str(monthrange(today.year, today.month)[1]))
         self.assertEqual(
             sum(point['volume_cents'] for point in graph['points']),
             month_page.context['dashboard']['total_sales_volume_cents'],
@@ -214,7 +215,8 @@ class AgentKitLayoutTests(TestCase):
         html = month_page.content.decode()
         for label in ('Week', 'Month', 'Year'):
             self.assertIn(f'>{label}<', html)
-            self.assertIn(f'?range={label.lower()}#sales-volume', html)
+            self.assertIn(f'range={label.lower()}', html)
+            self.assertIn(f'#sales-volume', html)
         for label in ('Sales volume', 'Upcoming commission', 'Commission earned', 'Commission cap progress', 'Monthly Dues'):
             self.assertIn(label, html)
         self.assertLess(html.index('Sales volume'), html.index('Upcoming commission'))

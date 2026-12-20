@@ -20,13 +20,18 @@ def portal(request):
     if user and user.is_authenticated:
         if role == 'agent' and profile is not None:
             greeting_name = (
-                profile.first_name
-                or user.get_short_name()
-                or user.username
+                (profile.first_name or '').strip()
+                or (user.first_name or '').strip()
+                or (user.username or '').strip()
+                or (user.get_short_name() or '').strip()
                 or 'there'
             )
         else:
-            greeting_name = user.get_short_name() or 'there'
+            greeting_name = (
+                (user.first_name or '').strip()
+                or (user.get_short_name() or '').strip()
+                or 'there'
+            )
 
     notifications = []
     notification_count = 0
@@ -83,4 +88,5 @@ def portal(request):
         'sidebar_notifications': notifications,
         'sidebar_notification_count': notification_count,
         'pending_agent_review_count': pending_agent_review_count,
+        'can_add_agents': role == 'admin',
     }

@@ -1668,6 +1668,56 @@
       });
     });
 
+    // Performance graph point tooltips: hover, keyboard focus and tap.
+    var chartTooltips = document.querySelectorAll('[data-performance-chart] [data-chart-tooltip]');
+    function hideChartTooltips(except) {
+      chartTooltips.forEach(function (tip) {
+        if (tip !== except) tip.hidden = true;
+      });
+    }
+    document.querySelectorAll('[data-performance-chart]').forEach(function (chart) {
+      var tooltip = chart.querySelector('[data-chart-tooltip]');
+      if (!tooltip) return;
+      function showPoint(point, clientX, clientY) {
+        if (!point) return;
+        hideChartTooltips(tooltip);
+        tooltip.textContent = (point.getAttribute('data-chart-label') || '')
+          + ': ' + (point.getAttribute('data-chart-value') || '');
+        tooltip.hidden = false;
+        var rect = chart.getBoundingClientRect();
+        var tipRect = tooltip.getBoundingClientRect();
+        var left = clientX - rect.left - tipRect.width / 2;
+        left = Math.max(4, Math.min(left, rect.width - tipRect.width - 4));
+        var top = clientY - rect.top - tipRect.height - 12;
+        if (top < 0) top = clientY - rect.top + 16;
+        tooltip.style.left = left + 'px';
+        tooltip.style.top = top + 'px';
+      }
+      chart.addEventListener('pointermove', function (event) {
+        var point = event.target.closest && event.target.closest('[data-chart-point]');
+        if (point) showPoint(point, event.clientX, event.clientY);
+        else tooltip.hidden = true;
+      });
+      chart.addEventListener('pointerleave', function () { tooltip.hidden = true; });
+      chart.addEventListener('click', function (event) {
+        var point = event.target.closest && event.target.closest('[data-chart-point]');
+        if (point) showPoint(point, event.clientX, event.clientY);
+      });
+      chart.addEventListener('focusin', function (event) {
+        var point = event.target.closest && event.target.closest('[data-chart-point]');
+        if (!point) return;
+        var box = point.getBoundingClientRect();
+        showPoint(point, box.left + box.width / 2, box.top);
+      });
+      chart.addEventListener('focusout', function () { tooltip.hidden = true; });
+    });
+    document.addEventListener('pointerdown', function (event) {
+      if (!event.target.closest || !event.target.closest('[data-chart-point]')) hideChartTooltips(null);
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') hideChartTooltips(null);
+    });
+
     window.AppUI = {
       toast: showToast,
       openDialog: openDialog,

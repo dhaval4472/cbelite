@@ -77,7 +77,12 @@ def file_suggestions(request):
         return JsonResponse({'results': []})
     files = TransactionFile.objects.filter(
         Q(file_number__icontains=q) | Q(address__icontains=q) | Q(city__icontains=q)
-    ).exclude(status='void').order_by('file_number')[:8]
+        | Q(agent__first_name__icontains=q) | Q(agent__last_name__icontains=q)
+        | Q(buyer_agent__first_name__icontains=q) | Q(buyer_agent__last_name__icontains=q)
+        | Q(seller_agent__first_name__icontains=q) | Q(seller_agent__last_name__icontains=q)
+        | Q(agent_assignments__agent__first_name__icontains=q)
+        | Q(agent_assignments__agent__last_name__icontains=q)
+    ).exclude(status='void').distinct().order_by('file_number')[:8]
     return JsonResponse({'results': [{
         'pk': file.pk,
         'file_number': file.file_number,
@@ -165,6 +170,7 @@ class OverviewView(AdminRequiredMixin, TemplateView):
                   for choice, _ in status_labels}
         context['status_counts'] = counts
         context['status_labels'] = status_labels
+        context['finalized_count'] = counts.get('active', 0)
         context['total_files'] = files.count()
         context['today'] = timezone.localdate()
         context['recent_files'] = files.order_by('-created_at', '-pk')[:8]

@@ -66,12 +66,13 @@ class NumberingAndSubmissionWorkflowTests(TestCase):
         overview = admin.get('/overview/')
         self.assertEqual(overview.context['pending_agent_count'], 1)
         self.assertEqual(overview.context['pending_agent_review_count'], 1)
-        self.assertContains(overview, 'Pending agent files')
+        self.assertContains(overview, 'Pending')
         self.assertContains(overview, 'Aanal Gajjar')
         self.assertContains(overview, '250 Tanager Trail')
-        self.assertContains(overview, 'Pending review')
         self.assertContains(overview, 'data-review-badge')
+        self.assertContains(overview, 'data-for-you-slide')
         self.assertContains(overview, f'/files/{file.pk}/')
+        self.assertContains(overview, '/files/agent-created/?review=under_review')
 
     def test_admin_assigns_file_number_and_duplicate_is_rejected(self):
         self.client.post('/my-files/add/', self._draft_payload())
@@ -639,8 +640,9 @@ class DashboardsAndDesignationTests(TestCase):
         self.assertIn(possession, response.context['upcoming_possessions'])
         self.assertIn(possession, response.context['upcoming_payouts'])
         html = response.content.decode()
-        self.assertLess(html.index('Pending agent files'), html.index('Upcoming possessions'))
-        self.assertLess(html.index('Upcoming possessions'), html.index('Recent files'))
+        self.assertLess(html.index('id="pending-summary"'), html.index('id="upcoming"'))
+        self.assertContains(response, 'id="for-you"')
+        self.assertContains(response, 'id="recent-files"')
         self.assertNotContains(response, '700 Draft Only Road')
 
     def test_agent_dashboard_priorities_ranges_isolation_and_cap_accuracy(self):

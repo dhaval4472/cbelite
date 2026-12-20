@@ -802,8 +802,15 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
             or self.request.GET.get('period')
             or 'month'
         )
+        if selected_range not in {'week', 'month', 'year'}:
+            selected_range = 'month'
+        selected_metric = (self.request.GET.get('metric') or 'sales_volume').strip()
+        compare_requested = (self.request.GET.get('compare') or '').lower() in {
+            '1', 'true', 'on', 'yes',
+        }
         context['dashboard'] = agent_dashboard_metrics(
             profile, today=today, period=selected_range,
+            metric=selected_metric, compare=compare_requested,
         )
         context['goal_form'] = AgentIncomeGoalForm(profile=profile)
         context['reminder_box'] = contact_reminder_box(profile, today=today)

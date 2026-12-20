@@ -123,26 +123,11 @@
 </aside>
 
 <div class="md:pl-[76px] flex flex-col min-h-screen">
-  <header class="sticky top-0 z-20 h-16 bg-white/85 backdrop-blur border-b border-line">
-    <div class="h-16 px-4 md:px-8 flex items-center gap-3">
-      <button type="button" id="nav-toggle" aria-label="Open navigation" aria-controls="portal-sidebar" aria-expanded="false"
-              class="md:hidden w-10 h-10 grid place-items-center rounded-full border border-line bg-white text-ink">
-        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu</span>
-      </button>
-      <nav class="flex items-center gap-2 text-xs text-ink-2 min-w-0" aria-label="Breadcrumb">
-        <span class="font-semibold text-ink">CB Elite</span>
-        <span class="material-symbols-outlined text-[16px] text-slate-400" aria-hidden="true">chevron_right</span>
-        {% block breadcrumb %}<span class="font-semibold text-accent">Portal</span>{% endblock %}
-      </nav>
-      <div class="flex-1"></div>
-      <span class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-inset border border-line text-[11px] font-medium text-ink-2">
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-        {{ request.user.designation_label }} portal
-      </span>
-    </div>
-  </header>
-
-  <main id="main-content" class="w-full max-w-[1440px] mx-auto px-4 md:px-8 py-6 md:py-10 flex-1">
+  <button type="button" id="nav-toggle" aria-label="Open navigation" aria-controls="portal-sidebar" aria-expanded="false"
+          class="md:hidden fixed left-3 top-3 z-30 grid h-10 w-10 place-items-center rounded-full border border-line bg-white text-ink shadow-card">
+    <span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu</span>
+  </button>
+  <main id="main-content" class="w-full max-w-[1440px] mx-auto px-4 md:px-8 pt-16 pb-8 md:pt-7 md:pb-10 flex-1">
     {% block content %}{% endblock %}
   </main>
 </div>
