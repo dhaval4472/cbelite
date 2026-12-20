@@ -112,3 +112,30 @@ def signed_percentage(value):
     if amount > 0:
         return f'+{format_percentage(amount)}%'
     return f'{format_percentage(amount)}%'
+
+
+@register.filter
+def short_ago(value):
+    """Compact relative label such as '1 h ago' for dashboard submission lists."""
+    if not value:
+        return ''
+    from django.utils import timezone
+
+    now = timezone.now()
+    delta = now - value
+    seconds = int(delta.total_seconds())
+    if seconds < 60:
+        return 'Just now'
+    minutes = seconds // 60
+    if minutes < 60:
+        return f'{minutes} min ago'
+    hours = minutes // 60
+    if hours < 24:
+        return f'{hours} h ago'
+    days = hours // 24
+    if days < 14:
+        return f'{days} d ago'
+    weeks = days // 7
+    if weeks < 8:
+        return f'{weeks} w ago'
+    return timezone.localtime(value).strftime('%b %-d, %Y')

@@ -108,12 +108,6 @@
       {% endif %}
     {% endif %}
 
-    <span class="side-divider" aria-hidden="true"></span>
-    <button type="button" data-panel-toggle="notifications-panel" aria-controls="notifications-panel" aria-expanded="false" class="side-rail-link" aria-label="Notifications{% if sidebar_notification_count %} ({{ sidebar_notification_count }}){% endif %}" title="Notifications">
-      <span class="material-symbols-outlined text-[21px]" aria-hidden="true">notifications</span>
-      {% if sidebar_notification_count %}<span class="notification-unread-dot" aria-hidden="true">{% if sidebar_notification_count > 9 %}9+{% else %}{{ sidebar_notification_count }}{% endif %}</span>{% endif %}
-      <span class="side-rail-label" role="tooltip">Notifications</span>
-    </button>
   </nav>
 
   <div class="border-t border-line p-3">
@@ -178,6 +172,11 @@
     </form>
   </div>
 </div>
+
+<button type="button" class="notification-fab" data-panel-toggle="notifications-panel" aria-controls="notifications-panel" aria-expanded="false" aria-label="Notifications{% if sidebar_notification_count %} ({{ sidebar_notification_count }}){% endif %}" title="Notifications">
+  <span class="material-symbols-outlined" aria-hidden="true">notifications</span>
+  {% if sidebar_notification_count %}<span class="notification-fab-dot" aria-hidden="true">{% if sidebar_notification_count > 9 %}9+{% else %}{{ sidebar_notification_count }}{% endif %}</span>{% endif %}
+</button>
 
 <div id="side-panel-backdrop" class="side-panel-backdrop" data-panel-close hidden></div>
 <aside id="notifications-panel" class="side-drawer" role="dialog" aria-modal="true" aria-labelledby="notifications-title" tabindex="-1" hidden>

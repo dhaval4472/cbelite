@@ -1,182 +1,206 @@
 {% extends 'base.html' %}
 {% load portal_tags %}
-{% block title %}Overview — CB Elite{% endblock %}
-{% block breadcrumb %}<span class="font-semibold text-accent">Overview</span>{% endblock %}
+{% block title %}Home — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Home</span>{% endblock %}
 {% block content %}
-<header class="mb-5 flex flex-wrap items-end justify-between gap-4">
+<header class="mb-6 flex flex-wrap items-center justify-between gap-4">
   <div>
     <h1 class="dashboard-title !mt-0">{{ portal_greeting }}{% if portal_greeting_name %}, {{ portal_greeting_name }}{% endif %}.</h1>
-    <p class="text-sm text-ink-2 mt-1">Today is {{ today|date:'M j, Y' }}.</p>
   </div>
-  <div class="flex flex-wrap gap-2">
-    <a href="{% url 'agent_add' %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">person_add</span>Add Agent</a>
-    <a href="{% url 'file_add' %}" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add File</a>
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="{% url 'file_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add File</a>
   </div>
 </header>
 
-<section class="card overflow-visible mb-5 border-accent/40" id="pending-agent-files" aria-label="Pending agent files">
-  <div class="card-head !py-3.5">
-    <div>
-      <h2 class="section-title">Pending Agent Files</h2>
-      <p class="field-hint">{{ pending_agent_count }} submitted file{{ pending_agent_count|pluralize }} awaiting office review</p>
+<div class="grid xl:grid-cols-[minmax(0,1fr)_448px] gap-5 items-start mb-6">
+  <section class="card overflow-visible" id="pending-agent-files" aria-label="Pending agent files">
+    <div class="flex flex-wrap items-center justify-between gap-3 px-7 pt-6 pb-3">
+      <h2 class="text-[21px] font-bold tracking-tight text-ink">Pending agent files</h2>
+      {% if pending_agent_submissions %}
+        <a href="{% url 'agent_created_files' %}?review=under_review" class="inline-flex items-center justify-center rounded-full bg-accent-soft px-5 py-2 text-[15px] font-bold text-accent hover:bg-accent/15">View all <span class="material-symbols-outlined text-[18px] ml-1" aria-hidden="true">arrow_forward</span></a>
+      {% endif %}
     </div>
-    <a href="{% url 'agent_created_files' %}?review=under_review" class="btn btn-secondary btn-sm">Open review queue</a>
-  </div>
-  {% if pending_agent_submissions %}
-    <div class="overflow-x-auto">
-      <table class="data-table min-w-[660px]">
-        <thead><tr><th>Agent</th><th>Property</th><th>File #</th><th>Submitted</th><th>Status</th><th class="text-right"></th></tr></thead>
-        <tbody>
-          {% for file in pending_agent_submissions %}
-            <tr data-row-href="{% url 'file_detail' pk=file.pk %}?tab=details" tabindex="0" role="link" aria-label="Open pending submission {{ file.address }}" class="cursor-pointer">
-              <td class="font-semibold">{{ file.created_by.get_full_name|default:file.created_by.username|default:file.agent.full_name }}</td>
-              <td><a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="font-semibold hover:text-accent">{{ file.address }}</a>{% if file.city %}<span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span>{% endif %}</td>
-              <td class="num">{{ file.file_number|default:"—" }}</td>
-              <td class="num text-xs">{% if file.submitted_at %}{{ file.submitted_at|date:'M j, Y' }}{% if file.submitted_at|date:'Y-m-d' == today|date:'Y-m-d' %} · Today{% endif %}{% else %}—{% endif %}</td>
-              <td><span class="badge badge-pending">Pending Review</span></td>
-              <td class="text-right"><a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary btn-sm">Review</a></td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% else %}
-    <div class="px-4 py-5 text-sm text-ink-2">No pending agent submissions. New submitted files will appear here first.</div>
-  {% endif %}
-</section>
-
-<div class="grid lg:grid-cols-2 gap-4 mb-5">
-  <section class="card overflow-hidden" aria-label="Upcoming possessions">
-    <div class="card-head !py-3">
-      <div><h2 class="section-title">Upcoming possessions</h2><p class="field-hint">Approved files with a future possession date.</p></div>
-      <span class="badge badge-neutral">{{ upcoming_possessions|length }}</span>
-    </div>
-    {% if upcoming_possessions %}
-      <ul class="divide-y divide-line">
-        {% for file in upcoming_possessions %}
-          <li class="px-4 py-2.5 flex items-center justify-between gap-3">
-            <div class="min-w-0"><a href="{% url 'file_detail' pk=file.pk %}" class="text-sm font-semibold hover:text-accent">{{ file.address }}</a><p class="text-xs text-ink-3">{{ file.assigned_agents_label }} · <span class="num">{{ file.display_file_number }}</span></p></div>
-            <span class="num text-xs font-semibold whitespace-nowrap">{{ file.possession_date|date:'M j, Y' }}</span>
+    {% if pending_agent_submissions %}
+      <ul class="divide-y divide-line px-7 pb-2">
+        {% for file in pending_agent_submissions %}
+          <li class="py-5 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-pending-row data-row-href="{% url 'file_detail' pk=file.pk %}?tab=details" tabindex="0" role="link" aria-label="Open pending file {{ file.address }}">
+            <div class="min-w-0 w-full flex-1">
+              <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="block text-[18px] font-bold leading-snug text-ink hover:text-accent">{{ file.address }}</a>
+              <p class="mt-1.5 text-[15px] text-ink-2">{{ file.created_by.get_full_name|default:file.created_by.username|default:file.agent.full_name }} <span aria-hidden="true">·</span> {{ file.submitted_at|default:file.updated_at|short_ago }}</p>
+            </div>
+            <div class="flex w-full flex-wrap items-center gap-3 sm:w-auto sm:shrink-0 sm:gap-5">
+              <span class="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-4 py-2 text-[15px] font-bold text-amber-800"><span class="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true"></span>Pending review</span>
+              <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="whitespace-nowrap text-[15px] font-bold text-accent hover:underline">Open file <span aria-hidden="true">→</span></a>
+            </div>
           </li>
         {% endfor %}
       </ul>
     {% else %}
-      <div class="px-4 py-4 text-sm text-ink-2">No upcoming possessions recorded.</div>
-    {% endif %}
-  </section>
-  <section class="card overflow-hidden" aria-label="Upcoming payouts">
-    <div class="card-head !py-3">
-      <div><h2 class="section-title">Upcoming payouts</h2><p class="field-hint">Approved files with a future payout date.</p></div>
-      <span class="badge badge-neutral">{{ upcoming_payouts|length }}</span>
-    </div>
-    {% if upcoming_payouts %}
-      <ul class="divide-y divide-line">
-        {% for file in upcoming_payouts %}
-          <li class="px-4 py-2.5 flex items-center justify-between gap-3">
-            <div class="min-w-0"><a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="text-sm font-semibold hover:text-accent">{{ file.address }}</a><p class="text-xs text-ink-3">{{ file.assigned_agents_label }} · <span class="num">{{ file.expected_agent_payout_cents|cad_cents }}</span></p></div>
-            <span class="num text-xs font-semibold whitespace-nowrap">{{ file.payout_date|date:'M j, Y' }}</span>
-          </li>
-        {% endfor %}
-      </ul>
-    {% else %}
-      <div class="px-4 py-4 text-sm text-ink-2">No upcoming payouts recorded.</div>
-    {% endif %}
-  </section>
-</div>
-
-<section class="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-5" aria-label="Files by status">
-  {% for value, label in status_labels %}
-    <a href="{% url 'file_list' %}?status={{ value }}" class="card group p-4 transition duration-150 hover:border-accent/40">
-      <div class="flex items-center justify-between gap-2">
-        {% include 'components/status_badge.html' with status=value %}
-        <span class="material-symbols-outlined text-[17px] text-ink-3 group-hover:text-accent" aria-hidden="true">arrow_outward</span>
-      </div>
-      <p class="num mt-3 text-2xl font-semibold tracking-tight">{{ status_counts|get_item:value }}</p>
-      <p class="mt-0.5 text-[11px] text-ink-3">Approved files in this status</p>
-    </a>
-  {% endfor %}
-</section>
-
-<div class="grid lg:grid-cols-3 gap-5">
-  <section class="card overflow-hidden lg:col-span-2" aria-label="Recent files">
-    <div class="card-head !py-3">
-      <div><h2 class="section-title">Recent files</h2><p class="field-hint">{{ total_files }} approved files in the brokerage</p></div>
-      <a href="{% url 'file_list' %}" class="text-xs font-semibold text-accent hover:underline">View all files</a>
-    </div>
-    {% if recent_files %}
-      <div class="hidden md:block overflow-x-auto">
-        <table class="data-table min-w-[620px]">
-          <thead><tr><th>File #</th><th>Address</th><th>Agent</th><th>Status</th></tr></thead>
-          <tbody>
-            {% for file in recent_files %}
-              <tr data-row-href="{% url 'file_detail' pk=file.pk %}" tabindex="0" role="link" aria-label="Open {{ file.display_file_number }} — {{ file.address }}" class="cursor-pointer">
-                <td class="num font-semibold"><a href="{% url 'file_detail' pk=file.pk %}" class="text-accent hover:underline">{{ file.file_number|default:"—" }}</a></td>
-                <td class="font-semibold"><a href="{% url 'file_detail' pk=file.pk %}" class="hover:text-accent">{{ file.address }}</a></td>
-                <td>{{ file.assigned_agents_label }}</td>
-                <td>{% include 'components/status_badge.html' with status=file.status %}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <div class="md:hidden divide-y divide-line">
-        {% for file in recent_files %}
-          <a href="{% url 'file_detail' pk=file.pk %}" class="block p-3.5">
-            <div class="flex justify-between gap-3"><div><p class="font-semibold text-sm">{{ file.address }}</p><p class="num text-[11px] text-ink-3">{{ file.display_file_number }}</p></div>
-            {% include 'components/status_badge.html' with status=file.status %}</div>
-            <p class="text-xs text-ink-2 mt-1.5">{{ file.assigned_agents_label }}</p>
-          </a>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="p-5">{% include 'components/empty_state.html' with title='No files yet' description='Add a file to start tracking transactions.' action_url='/files/add/' action_label='Add File' %}</div>
+      <div class="px-7 pb-7 pt-2 text-[15px] text-ink-2">No pending agent files.</div>
     {% endif %}
   </section>
 
-  <div class="space-y-4">
-    <section class="card p-4" aria-label="Find a file">
-      <h2 class="section-title">Find a file</h2>
-      <div class="mt-3">
-        {% url 'file_suggestions' as file_suggestions_url %}
-        <form method="get" action="{% url 'file_list' %}" class="flex flex-col gap-2">
-          <div class="relative" data-typeahead>
-            <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px] pointer-events-none" aria-hidden="true">search</span>
-            <input type="search" name="q" placeholder="File number or address" aria-label="Search by file number or address" autocomplete="off"
-                   data-file-suggest data-suggest-url="{{ file_suggestions_url }}"
-                   class="w-full h-10 pl-10 pr-3 rounded-full border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
-            <div class="typeahead-menu hidden" data-typeahead-menu></div>
+  <div class="space-y-5">
+    <section class="card p-6" id="for-you" aria-label="For You" data-for-you>
+      <div class="flex items-center justify-between gap-3 mb-5">
+        <h2 class="text-[21px] font-bold tracking-tight text-ink">For You</h2>
+        {% if pending_agent_submissions|length > 1 %}
+          <div class="flex items-center gap-2" data-for-you-controls>
+            <button type="button" class="inline-grid h-8 w-8 place-items-center rounded-full text-accent hover:bg-accent-soft" data-for-you-prev aria-label="Previous submission">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">chevron_left</span>
+            </button>
+            <button type="button" class="inline-grid h-8 w-8 place-items-center rounded-full text-accent hover:bg-accent-soft" data-for-you-next aria-label="Next submission">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">chevron_right</span>
+            </button>
           </div>
-          <button type="submit" class="btn btn-secondary btn-sm">Search files</button>
-        </form>
-      </div>
-    </section>
-
-    <section class="card overflow-hidden" id="this-month">
-      <div class="card-head !py-3">
-        <div><h2 class="section-title">This month</h2><p class="field-hint">Birthdays, anniversaries and renewals for {{ today|date:'F Y' }}.</p></div>
-        <span class="badge badge-neutral">{{ this_month_events|length }}</span>
-      </div>
-      <div class="card-body !p-4">
-        <div class="grid grid-cols-2 gap-2">
-          <div class="metric-tile !p-2.5"><p class="metric-label">Birthdays</p><p class="num mt-0.5 text-base font-semibold">{{ this_month_counts.birthday }}</p></div>
-          <div class="metric-tile !p-2.5"><p class="metric-label">Home anniversaries</p><p class="num mt-0.5 text-base font-semibold">{{ this_month_counts.home_anniversary }}</p></div>
-          <div class="metric-tile !p-2.5"><p class="metric-label">Work anniversaries</p><p class="num mt-0.5 text-base font-semibold">{{ this_month_counts.work_anniversary }}</p></div>
-          <div class="metric-tile !p-2.5"><p class="metric-label">MSC renewals</p><p class="num mt-0.5 text-base font-semibold">{{ this_month_counts.msc_renewal }}</p></div>
-        </div>
-        {% if this_month_events %}
-          <ul class="mt-3 divide-y divide-line">
-            {% for event in this_month_events|slice:':8' %}
-              <li class="py-2 first:pt-0 last:pb-0 flex items-start gap-2.5">
-                <span class="w-9 shrink-0 text-center"><span class="block text-[10px] uppercase tracking-wide text-ink-3">{{ event.date|date:'M' }}</span><span class="num text-base font-semibold leading-none">{{ event.date|date:'j' }}</span></span>
-                <span class="min-w-0"><span class="block text-xs font-semibold">{{ event.title }}</span><span class="block text-[11px] text-ink-2">{{ event.kind_label }}{% if event.detail %} · {{ event.detail }}{% endif %}</span></span>
-              </li>
-            {% endfor %}
-          </ul>
-        {% else %}
-          <p class="field-hint mt-3">Nothing falls in this month.</p>
         {% endif %}
       </div>
+      {% if pending_agent_submissions %}
+        <div data-for-you-slides>
+          {% for file in pending_agent_submissions %}
+            <article class="rounded-2xl bg-navy-900 p-6 text-white" data-for-you-slide{% if not forloop.first %} hidden{% endif %}>
+              <p class="text-sm font-bold uppercase tracking-[0.08em] text-[#b6d1ff]">New submission <span data-for-you-position>{{ forloop.counter }} / {{ pending_agent_submissions|length }}</span></p>
+              <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="mt-4 block text-[22px] font-bold leading-snug hover:underline">{{ file.address }}</a>
+              <p class="mt-2 text-[15px] text-white/90">{{ file.created_by.get_full_name|default:file.created_by.username|default:file.agent.full_name }} <span aria-hidden="true">·</span> {{ file.submitted_at|default:file.updated_at|short_ago }}</p>
+              <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="mt-6 inline-flex items-center gap-1 text-base font-bold text-white hover:underline">Open file <span aria-hidden="true">→</span></a>
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="rounded-2xl bg-navy-900 p-6 text-white">
+          <p class="text-sm font-bold uppercase tracking-[0.08em] text-[#b6d1ff]">New submission</p>
+          <p class="mt-4 text-base font-semibold text-white/90">No new agent submissions to review.</p>
+        </div>
+      {% endif %}
     </section>
+
+    <section class="card p-6" id="upcoming" aria-label="Upcoming possessions and payouts">
+      <h2 class="text-[21px] font-bold tracking-tight text-ink mb-4">Upcoming</h2>
+      {% if upcoming_items %}
+        <ul class="space-y-5">
+          {% for item in upcoming_items %}
+            <li>
+              <a href="{% url 'file_detail' pk=item.file.pk %}?tab=details" class="flex items-start justify-between gap-4 group">
+                <span class="min-w-0">
+                  <span class="block text-[16px] font-bold text-ink group-hover:text-accent">{{ item.file.address }}</span>
+                  <span class="block mt-1 text-sm text-ink-2">{{ item.kind }}</span>
+                </span>
+                <span class="num shrink-0 text-[16px] text-ink">{{ item.date|date:"M j" }}</span>
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="text-sm text-ink-2">No upcoming possessions or payouts.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+<div class="space-y-6">
+  <section class="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4" aria-label="Files by status">
+    {% for value, label in status_labels %}
+      <a href="{% url 'file_list' %}?status={{ value }}" class="card group p-5 transition duration-150 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-panel">
+        <div class="flex items-center justify-between gap-2">
+          {% include 'components/status_badge.html' with status=value %}
+          <span class="grid h-8 w-8 place-items-center rounded-full bg-inset text-ink-3 transition-colors group-hover:bg-accent-soft group-hover:text-accent" aria-hidden="true">
+            <span class="material-symbols-outlined text-[17px]">arrow_outward</span>
+          </span>
+        </div>
+        <p class="num mt-4 text-3xl font-semibold tracking-tight">{{ status_counts|get_item:value }}</p>
+        <p class="mt-1 text-[11px] text-ink-3">Approved files in this status</p>
+      </a>
+    {% endfor %}
+  </section>
+
+  <div class="grid lg:grid-cols-3 gap-5">
+    <section class="card overflow-hidden lg:col-span-2" aria-label="Recent files">
+      <div class="card-head">
+        <div><h2 class="section-title">Recent files</h2><p class="section-hint">{{ total_files }} approved files in the brokerage</p></div>
+        <a href="{% url 'file_list' %}" class="text-xs font-semibold text-accent hover:underline">View all files</a>
+      </div>
+      {% if recent_files %}
+        <div class="hidden md:block overflow-x-auto">
+          <table class="data-table min-w-[680px]">
+            <thead><tr><th>File Number</th><th>Property Address</th><th>Assigned Agent</th><th>Status</th><th class="text-right">Action</th></tr></thead>
+            <tbody>
+              {% for file in recent_files %}
+                <tr data-row-href="{% url 'file_detail' pk=file.pk %}" tabindex="0" role="link" aria-label="Open {{ file.file_number }} — {{ file.address }}" class="cursor-pointer">
+                  <td class="num font-semibold text-accent">{{ file.display_file_number }}</td>
+                  <td class="font-semibold">{{ file.address }}</td>
+                  <td>{{ file.assigned_agents_label }}</td>
+                  <td>{% include 'components/status_badge.html' with status=file.status %}</td>
+                  <td class="text-right"><a class="text-xs font-semibold text-accent hover:underline" href="{% url 'file_detail' pk=file.pk %}">Open File</a></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="md:hidden divide-y divide-line">
+          {% for file in recent_files %}
+            <a href="{% url 'file_detail' pk=file.pk %}" class="block p-4">
+              <div class="flex justify-between gap-3"><div><p class="font-semibold text-sm">{{ file.address }}</p><p class="num text-[11px] text-ink-3">{{ file.display_file_number }}</p></div>
+              {% include 'components/status_badge.html' with status=file.status %}</div>
+              <p class="text-xs text-ink-2 mt-2">{{ file.assigned_agents_label }}</p>
+            </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="p-6">{% include 'components/empty_state.html' with title='No files yet' description='Add a file to start tracking transactions.' action_url='/files/add/' action_label='Add File' %}</div>
+      {% endif %}
+    </section>
+
+    <div class="space-y-5">
+      <section class="card p-6" aria-label="Find a file">
+        <div>
+          <h2 class="section-title">Find a file</h2>
+          <p class="section-hint">Search by file number or property address.</p>
+        </div>
+        <div class="mt-4">
+          {% url 'file_suggestions' as file_suggestions_url %}
+          <form method="get" action="{% url 'file_list' %}" class="flex flex-col gap-2.5">
+            <div class="relative" data-typeahead>
+              <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px] pointer-events-none" aria-hidden="true">search</span>
+              <input type="search" name="q" placeholder="File number or address" aria-label="Search by file number or address" autocomplete="off"
+                     data-file-suggest data-suggest-url="{{ file_suggestions_url }}"
+                     class="w-full h-11 pl-10 pr-3 rounded-full border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+              <div class="typeahead-menu hidden" data-typeahead-menu></div>
+            </div>
+            <button type="submit" class="btn btn-secondary">Search files</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="card overflow-hidden" id="this-month">
+        <div class="card-head">
+          <div><h2 class="section-title">This month</h2><p class="section-hint">Agent birthdays, CB Elite anniversaries, MSC renewals and client home purchase anniversaries for {{ today|date:'F Y' }}.</p></div>
+          <span class="badge badge-neutral">{{ this_month_events|length }} event{{ this_month_events|length|pluralize }}</span>
+        </div>
+        <div class="card-body">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="metric-tile !p-3"><p class="metric-label">Birthdays</p><p class="num mt-1 text-lg font-semibold">{{ this_month_counts.birthday }}</p></div>
+            <div class="metric-tile !p-3"><p class="metric-label">Home anniversaries</p><p class="num mt-1 text-lg font-semibold">{{ this_month_counts.home_anniversary }}</p></div>
+            <div class="metric-tile !p-3"><p class="metric-label">Work anniversaries</p><p class="num mt-1 text-lg font-semibold">{{ this_month_counts.work_anniversary }}</p></div>
+            <div class="metric-tile !p-3"><p class="metric-label">MSC renewals</p><p class="num mt-1 text-lg font-semibold">{{ this_month_counts.msc_renewal }}</p></div>
+          </div>
+          {% if this_month_events %}
+            <ul class="mt-4 divide-y divide-line">
+              {% for event in this_month_events|slice:':10' %}
+                <li class="py-2.5 first:pt-0 last:pb-0 flex items-start gap-3">
+                  <span class="w-10 shrink-0 text-center"><span class="block text-[10px] uppercase tracking-wide text-ink-3">{{ event.date|date:'M' }}</span><span class="num text-lg font-semibold leading-none">{{ event.date|date:'j' }}</span></span>
+                  <span class="min-w-0">
+                    <span class="block text-sm font-semibold">{{ event.title }}</span>
+                    <span class="block text-xs text-ink-2">{{ event.kind_label }}{% if event.detail %} · {{ event.detail }}{% endif %}</span>
+                  </span>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="field-hint mt-4">Nothing falls in this month.</p>
+          {% endif %}
+        </div>
+      </section>
+    </div>
   </div>
 </div>
 {% endblock %}

@@ -1,15 +1,14 @@
 {% comment %}Searchable agent picker. Expects field, search_id, label and optional hint.{% endcomment %}
 <div class="min-w-0" data-agent-field>
-  <label class="field-label" for="{{ search_id }}">{{ label|default:'Agent' }}</label>
-  <div class="relative" data-typeahead data-agent-combo data-agent-single-picker>
-    <div class="flex flex-wrap items-center gap-2 mb-1.5" data-agent-tags></div>
-    <div class="flex gap-2">
-      <input id="{{ search_id }}" type="search" class="w-full h-9 px-3 rounded-md border border-line bg-white text-sm focus:border-accent focus:outline-none"
+  <label class="sr-only" for="{{ search_id }}">{{ label|default:'Agent' }}</label>
+  <div class="relative flex flex-wrap items-center gap-2" data-typeahead data-agent-combo data-agent-single-picker>
+    <div class="flex flex-wrap items-center gap-2" data-agent-tags></div>
+    <div class="relative min-w-[220px] flex-1" data-agent-search-wrap>
+      <input id="{{ search_id }}" type="search" class="w-full h-10 px-3 rounded-md border border-line bg-white text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
              placeholder="Search agent by name or MLS ID" autocomplete="off"
              data-combo-search data-target="{{ field.id_for_label }}" aria-label="Search agents for {{ label|default:'Agent' }}">
-      <button type="button" class="btn btn-secondary btn-sm shrink-0 hidden" data-combo-clear="{{ search_id }}">Clear</button>
+      <div class="typeahead-menu hidden" data-typeahead-menu></div>
     </div>
-    <div class="typeahead-menu hidden" data-typeahead-menu></div>
     {{ field }}
   </div>
   {% if hint %}<p class="field-hint">{{ hint }}</p>{% endif %}

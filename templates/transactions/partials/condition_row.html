@@ -1,20 +1,23 @@
-<div class="condition-row flex flex-wrap items-center gap-2" data-condition-row>
+<div class="condition-row" data-condition-row>
   {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
-  <div class="w-40">
-    {{ form.condition_type }}
-  </div>
-  <div class="w-44" data-condition-custom{% if form.condition_type.value != 'other' %} hidden{% endif %}>
+  <span class="text-[15px] font-bold" data-condition-label>{% if form.condition_type.value == 'mortgage' %}Mortgage{% elif form.condition_type.value == 'inspection' %}Inspection{% elif form.condition_type.value == 'lawyer' %}Lawyer Approval{% elif form.condition_type.value == 'other' %}{{ form.custom_label.value|default:'Other' }}{% endif %}</span>
+  <select name="{{ form.condition_type.html_name }}" id="{{ form.condition_type.id_for_label }}" class="condition-type-hidden" aria-label="Condition type">
+    <option value="">---------</option>
+    <option value="lawyer"{% if form.condition_type.value == 'lawyer' %} selected{% endif %}>Lawyer Approval</option>
+    <option value="mortgage"{% if form.condition_type.value == 'mortgage' %} selected{% endif %}>Mortgage</option>
+    <option value="inspection"{% if form.condition_type.value == 'inspection' %} selected{% endif %}>Home Inspection</option>
+    <option value="other"{% if form.condition_type.value == 'other' %} selected{% endif %}>Other</option>
+  </select>
+  <div class="min-w-0" data-condition-custom{% if form.condition_type.value != 'other' %} hidden{% endif %}>
     <input type="text" name="{{ form.custom_label.html_name }}" id="{{ form.custom_label.id_for_label }}"
            value="{{ form.custom_label.value|default:'' }}" placeholder="Condition name"
-           class="w-full h-9 px-2 rounded-md border border-line-strong bg-white text-xs" aria-label="Other condition name">
+           class="condition-custom-input" aria-label="Other condition name">
   </div>
-  <div class="w-40">
-    {{ form.deadline }}
-  </div>
+  <span class="condition-date-wrap">{{ form.deadline }}</span>
   {{ form.notes.as_hidden }}
-  <label class="inline-flex items-center gap-1 text-[11px] text-rose-700" data-condition-delete-wrap>
+  <label class="inline-flex items-center" data-condition-delete-wrap>
     <input type="checkbox" name="{{ form.DELETE.html_name }}" id="{{ form.DELETE.id_for_label }}" class="sr-only" data-condition-delete>
-    <button type="button" class="btn btn-ghost btn-sm text-rose-700 px-2" data-condition-remove aria-label="Remove condition" title="Remove condition">&times;</button>
+    <button type="button" class="condition-remove" data-condition-remove aria-label="Remove condition" title="Remove condition">&times;</button>
   </label>
   {% for error in form.non_field_errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   {% for error in form.condition_type.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}

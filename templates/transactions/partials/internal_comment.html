@@ -1,7 +1,7 @@
-<article class="internal-comment py-2.5 first:pt-0 last:pb-0" data-internal-comment="{{ comment.pk }}">
-  <div class="flex flex-wrap items-baseline justify-between gap-2">
-    <p class="text-xs font-semibold text-ink">{{ comment.author_label }}</p>
-    <time class="text-[10px] text-ink-3 cursor-help" datetime="{{ comment.created_at|date:'c' }}" title="{{ comment.created_at|date:'M j, Y g:i a' }}">{{ comment.created_at|date:'M j, g:i a' }}</time>
+<article class="internal-comment" data-internal-comment="{{ comment.pk }}">
+  <div class="flex flex-wrap items-baseline gap-2">
+    <p class="text-base font-bold text-ink">{{ comment.author_label }}</p>
+    <time class="internal-comment-time text-[11px] text-ink-3 cursor-help" tabindex="0" datetime="{{ comment.created_at|date:'c' }}" title="{{ comment.created_at|date:'M j, Y g:i a' }}">{{ comment.created_at|date:'M j, Y g:i a' }}</time>
   </div>
-  <p class="text-sm text-ink whitespace-pre-line mt-1">{{ comment.body }}</p>
+  <p class="text-base text-ink whitespace-pre-line mt-2">{{ comment.body }}</p>
 </article>

@@ -800,7 +800,7 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
         selected_range = (
             self.request.GET.get('range')
             or self.request.GET.get('period')
-            or 'year'
+            or 'month'
         )
         context['dashboard'] = agent_dashboard_metrics(
             profile, today=today, period=selected_range,

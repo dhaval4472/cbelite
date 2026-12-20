@@ -131,9 +131,10 @@ class FileNumberTests(TestCase):
         page = self.client.get(f'/files/{file.pk}/edit/')
         self.assertContains(page, 'name="list_price"')
         self.assertContains(page, '399000.00')
+        # The compact deal sheet groups List price before Sale price.
         self.assertLess(
-            page.content.index(b'name="sale_price"'),
             page.content.index(b'name="list_price"'),
+            page.content.index(b'name="sale_price"'),
         )
 
         payload = file_form_payload(self.agent, address='45 List Price Lane')
@@ -277,7 +278,7 @@ class ConditionalFieldTests(TestCase):
         admin = create_admin()
         self.client.force_login(admin)
         page = self.client.get('/files/add/')
-        self.assertContains(page, 'data-conditional-section data-rep="buyer"')
+        self.assertContains(page, 'data-conditional-section data-rep="buyer,dual"')
         self.assertContains(page, 'data-conditional-section data-rep="seller,dual"')
         self.assertNotContains(page, 'Seller / Dual details')
         self.assertContains(page, 'Trust cheque record')
@@ -287,10 +288,15 @@ class ConditionalFieldTests(TestCase):
         self.assertContains(page, 'Choose whether one agent covers both sides or two CB Elite agents split the sides.')
         self.assertContains(page, 'data-dual-mode-section')
 
-        seller_section = page.content.decode().split('data-rep="seller,dual"', 1)[1]
+        html = page.content.decode()
+        for field_id in (
+            'id_offer_date', 'id_condition_removal_date', 'id_possession_date',
+        ):
+            self.assertIn(f'id="{field_id}"', html)
+
+        seller_section = html.split('data-rep="seller,dual"', 1)[1]
         field_ids = [
-            'id_list_date', 'id_offer_date', 'id_condition_removal_date',
-            'id_possession_date', 'id_date_cheque_received', 'id_cheque_amount',
+            'id_list_date', 'id_date_cheque_received', 'id_cheque_amount',
             'id_date_cheque_deposited',
         ]
         positions = [seller_section.index(f'id="{field_id}"') for field_id in field_ids]
@@ -301,8 +307,9 @@ class ConditionalFieldTests(TestCase):
         self.client.force_login(admin)
         html = self.client.get('/files/add/').content.decode()
 
-        file_info = html.split('File information', 1)[1].split('</section>', 1)[0]
-        self.assertNotIn('id="id_agent"', file_info)
+        before_representation = html.split('data-representation-section', 1)[0]
+        self.assertNotIn('id="id_agent"', before_representation)
+        self.assertNotIn('name="representation"', before_representation)
 
         representation_section = html.split('data-representation-section', 1)[1].split('</section>', 1)[0]
         self.assertIn('data-agent-single', representation_section)

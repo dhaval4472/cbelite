@@ -2,17 +2,17 @@
 {% block title %}My Files — CB Elite{% endblock %}
 {% block breadcrumb %}<span class="font-semibold text-accent">My Files</span>{% endblock %}
 {% block content %}
-<header class="flex flex-wrap items-center justify-between gap-3 mb-4">
-  <h1 class="text-2xl font-semibold tracking-tight">My Files</h1>
-  <div class="flex flex-wrap gap-2">
-    <a href="{% url 'agent_voided_files' %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">block</span>Voided Files{% if voided_file_count %} ({{ voided_file_count }}){% endif %}</a>
-    <a href="{% url 'agent_file_create' %}" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add File</a>
+<header class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-2xl md:text-3xl font-bold tracking-tight">My Files</h1>
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="{% url 'agent_voided_files' %}" class="inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:underline"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">block</span>Voided Files{% if voided_file_count %} ({{ voided_file_count }}){% endif %}</a>
+    <a href="{% url 'agent_file_create' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add File</a>
   </div>
 </header>
 
-<section class="mb-4">
+<section class="mb-5">
   {% url 'agent_files' as agent_files_url %}
-  {% include 'components/search_bar.html' with action=agent_files_url %}
+  {% include 'components/search_bar.html' with action=agent_files_url placeholder='Search by address, file number or agent' compact=True %}
 </section>
 <section>{% include 'transactions/partials/file_results.html' %}</section>
 {% endblock %}

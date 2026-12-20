@@ -66,10 +66,10 @@ class NumberingAndSubmissionWorkflowTests(TestCase):
         overview = admin.get('/overview/')
         self.assertEqual(overview.context['pending_agent_count'], 1)
         self.assertEqual(overview.context['pending_agent_review_count'], 1)
-        self.assertContains(overview, 'Pending Agent Files')
+        self.assertContains(overview, 'Pending agent files')
         self.assertContains(overview, 'Aanal Gajjar')
         self.assertContains(overview, '250 Tanager Trail')
-        self.assertContains(overview, 'Pending Review')
+        self.assertContains(overview, 'Pending review')
         self.assertContains(overview, 'data-review-badge')
         self.assertContains(overview, f'/files/{file.pk}/')
 
@@ -601,8 +601,9 @@ class MultipleOffersAndPricingTests(TestCase):
         self.assertContains(page, '-5%')
         self.assertContains(page, 'below list price')
         form_page = self.client.get(f'/files/{file.pk}/edit/')
-        self.assertContains(form_page, 'data-price-pair')
-        self.assertLess(form_page.content.index(b'name="sale_price"'), form_page.content.index(b'name="list_price"'))
+        self.assertContains(form_page, 'name="list_price"')
+        self.assertContains(form_page, 'name="sale_price"')
+        self.assertLess(form_page.content.index(b'name="list_price"'), form_page.content.index(b'name="sale_price"'))
 
 
 class DashboardsAndDesignationTests(TestCase):
@@ -638,7 +639,7 @@ class DashboardsAndDesignationTests(TestCase):
         self.assertIn(possession, response.context['upcoming_possessions'])
         self.assertIn(possession, response.context['upcoming_payouts'])
         html = response.content.decode()
-        self.assertLess(html.index('Pending Agent Files'), html.index('Upcoming possessions'))
+        self.assertLess(html.index('Pending agent files'), html.index('Upcoming possessions'))
         self.assertLess(html.index('Upcoming possessions'), html.index('Recent files'))
         self.assertNotContains(response, '700 Draft Only Road')
 

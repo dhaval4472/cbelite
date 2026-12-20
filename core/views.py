@@ -171,7 +171,7 @@ class OverviewView(AdminRequiredMixin, TemplateView):
         context['pending_agent_submissions'] = list(
             pending_agent_review_queryset()
             .select_related('created_by', 'agent__user', 'created_by__agent_profile')
-            .order_by('-submitted_at', '-updated_at', '-pk')[:20]
+            .order_by('-submitted_at', '-updated_at', '-pk')
         )
         context['pending_agent_count'] = pending_agent_review_queryset().count()
         today = timezone.localdate()
@@ -186,6 +186,25 @@ class OverviewView(AdminRequiredMixin, TemplateView):
             .select_related('agent__user')
             .order_by('payout_date', 'pk')[:8]
         )
+        upcoming_items = []
+        for item in context['upcoming_possessions']:
+            upcoming_items.append({
+                'kind': 'Possession',
+                'kind_key': 'possession',
+                'date': item.possession_date,
+                'file': item,
+            })
+        for item in context['upcoming_payouts']:
+            upcoming_items.append({
+                'kind': 'Payout',
+                'kind_key': 'payout',
+                'date': item.payout_date,
+                'file': item,
+            })
+        upcoming_items.sort(key=lambda row: (
+            row['date'], 0 if row['kind_key'] == 'possession' else 1, row['file'].pk,
+        ))
+        context['upcoming_items'] = upcoming_items[:8]
         events = month_events(self.request.user)
         context['this_month_events'] = events
         context['this_month_counts'] = month_event_counts(events)

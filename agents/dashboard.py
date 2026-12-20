@@ -129,6 +129,103 @@ def _agent_upcoming_commission(agent, base_files):
     }
 
 
+def _sales_graph(base_files, period, today):
+    """Actual closed-sale volume series and SVG path for the main dashboard graph.
+
+    Week shows the current Mon-Sun week by day; Month shows the last six months
+    including the current month; Year shows Jan-Dec of the current year. Missing
+    values are treated as zero rather than inventing figures.
+    """
+    buckets = []
+    if period == 'week':
+        week_start = today - timedelta(days=today.weekday())
+        for offset, label in enumerate(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']):
+            day = week_start + timedelta(days=offset)
+            buckets.append({'label': label, 'start': day, 'end': day, 'key': day})
+        end_date = week_start + timedelta(days=6)
+        start_date = week_start
+    elif period == 'year':
+        for month in range(1, 13):
+            start = date(today.year, month, 1)
+            end = date(today.year, month, monthrange(today.year, month)[1])
+            buckets.append({
+                'label': start.strftime('%b'), 'start': start, 'end': end,
+                'key': (start.year, start.month),
+            })
+        start_date = date(today.year, 1, 1)
+        end_date = date(today.year, 12, 31)
+    else:
+        month_keys = []
+        year, month = today.year, today.month
+        for _ in range(6):
+            month_keys.append((year, month))
+            month -= 1
+            if month == 0:
+                month = 12
+                year -= 1
+        month_keys.reverse()
+        for key in month_keys:
+            start = date(key[0], key[1], 1)
+            end = date(key[0], key[1], monthrange(key[0], key[1])[1])
+            buckets.append({
+                'label': start.strftime('%b'), 'start': start, 'end': end, 'key': key,
+            })
+        start_date, end_date = buckets[0]['start'], buckets[-1]['end']
+
+    totals = {bucket['key']: 0 for bucket in buckets}
+    sold_files = base_files.filter(
+        status='sold', close_date__gte=start_date, close_date__lte=end_date,
+    ).only('close_date', 'sale_price_cents')
+    for transaction_file in sold_files:
+        if transaction_file.close_date is None or transaction_file.sale_price_cents is None:
+            continue
+        if period == 'week':
+            key = transaction_file.close_date
+        elif period == 'year':
+            key = (transaction_file.close_date.year, transaction_file.close_date.month)
+        else:
+            key = (transaction_file.close_date.year, transaction_file.close_date.month)
+        if key in totals:
+            totals[key] += transaction_file.sale_price_cents
+
+    values = [totals[bucket['key']] for bucket in buckets]
+    max_value = max(values) if values else 0
+    chart_width, chart_height = 1000, 220
+    left, right, top, bottom = 20, 980, 18, 196
+    count = len(buckets)
+    points = []
+    for index, bucket in enumerate(buckets):
+        value = totals[bucket['key']]
+        x = 50 if count == 1 else left + (right - left) * index / (count - 1)
+        y = bottom if max_value <= 0 else top + (bottom - top) * (1 - value / max_value)
+        points.append({
+            'label': bucket['label'],
+            'volume_cents': value,
+            'x': round(x, 1),
+            'y': round(y, 1),
+        })
+    line_path = ' '.join(
+        ('M' if index == 0 else 'L') + f" {point['x']:.1f} {point['y']:.1f}"
+        for index, point in enumerate(points)
+    )
+    area_path = ''
+    if points:
+        area_path = (
+            f"{line_path} L {points[-1]['x']:.1f} {bottom + 4} "
+            f"L {points[0]['x']:.1f} {bottom + 4} Z"
+        )
+    return {
+        'period': period,
+        'points': points,
+        'line_path': line_path,
+        'area_path': area_path,
+        'max_cents': max_value,
+        'has_data': max_value > 0,
+        'view_width': chart_width,
+        'view_height': chart_height,
+    }
+
+
 def _volume_trend(base_files, today):
     """Simple six-month closed-sale volume trend for the dashboard bars."""
     buckets = []
@@ -246,6 +343,7 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
 
     upcoming = _agent_upcoming_commission(agent, base_files)
     trend = _volume_trend(base_files, today)
+    sales_graph = _sales_graph(base_files, period, today)
     cap_progress = None
     if agent.plan == 'split' and agent.annual_cap_cents:
         cap_progress = cap_snapshot(agent, today=today)
@@ -263,7 +361,7 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
         'range_start': period_start,
         'range_end': period_end,
         'range_options': [
-            ('day', 'Day'), ('week', 'Week'), ('month', 'Month'), ('year', 'Year'),
+            ('week', 'Week'), ('month', 'Month'), ('year', 'Year'),
         ],
         'active_count': active_count,
         'pending_count': pending_count,
@@ -272,6 +370,7 @@ def agent_dashboard_metrics(agent, today=None, period='year'):
         'total_sales_volume_cents': total_volume,
         'volume_rows': volume_rows,
         'volume_trend': trend,
+        'sales_graph': sales_graph,
         'income_cents': earned_commission,
         'earned_commission_cents': earned_commission,
         'upcoming_commission': upcoming,

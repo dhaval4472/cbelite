@@ -495,7 +495,7 @@ def file_create(request):
     if request.method != 'GET' and not has_conditions_data:
         condition_formset, _ = _make_condition_formset(request)
     return render(request, 'transactions/file_form.html', {
-        'form': form, 'title': 'Add File', 'submit_label': 'Save File',
+        'form': form, 'title': 'Add File', 'submit_label': 'Save file',
         'duplicate_address_warning': bool(matches),
         'duplicate_address_matches': matches,
         'condition_formset': condition_formset,
@@ -520,13 +520,27 @@ def file_edit(request, pk):
             'Use the audited completion reopen action with a reason first.',
         )
         return redirect(f'{file.get_absolute_url()}?tab=details')
-    form = TransactionFileForm(request.POST or None, instance=file)
+    form = TransactionFileForm(
+        request.POST or None, instance=file,
+        allow_file_number_assignment=not file.file_number,
+    )
     condition_formset, has_conditions_data = _make_condition_formset(request, file)
     next_url = _safe_next_url(request)
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         with transaction.atomic():
+            assigned_number = (
+                (form.cleaned_data.get('file_number') or '').strip()
+                if 'file_number' in form.fields else ''
+            )
             file = form.save()
+            if assigned_number and not file.file_number:
+                file.file_number = assigned_number
+                file.save(update_fields=['file_number', 'updated_at'])
+                AuditLog.record(
+                    request.user, 'File number assigned', 'TransactionFile', file.pk,
+                    f'{assigned_number} assigned to {file.address}',
+                )
             if has_conditions_data:
                 _sync_condition_formset(condition_formset, file, request.user)
             file.deal_type_review_flagged = False
@@ -554,7 +568,7 @@ def file_edit(request, pk):
     if request.method != 'GET' and not has_conditions_data:
         condition_formset, _ = _make_condition_formset(request, file)
     return render(request, 'transactions/file_form.html', {
-        'form': form, 'file': file, 'title': 'Edit File', 'submit_label': 'Save Changes',
+        'form': form, 'file': file, 'title': 'Edit File', 'submit_label': 'Save file',
         'condition_formset': condition_formset,
         'internal_comments': list(
             file.internal_comments.select_related('author').order_by('created_at', 'pk')
@@ -742,6 +756,9 @@ def agent_file_create(request):
                 )
     form = AgentDraftFileForm(request.POST or None, agent=agent, initial=initial)
     condition_formset, has_conditions_data = _make_condition_formset(request)
+    submit_for_review = (
+        request.method == 'POST' and request.POST.get('action') == 'submit_review'
+    )
     matches = []
     if request.method == 'POST':
         matches = _address_warning_matches(request, form)
@@ -782,10 +799,18 @@ def agent_file_create(request):
                     request.user, 'Agent draft created', 'TransactionFile', file.pk,
                     f'Unnumbered draft — {file.address}',
                 )
-            messages.success(
-                request,
-                'Draft saved. You can edit it until you submit it for office review.',
-            )
+            if submit_for_review:
+                _submit_agent_file(file, request.user, agent)
+                messages.success(
+                    request,
+                    'File submitted for review. It is now read-only while an office administrator '
+                    'reviews it and assigns an official file number.',
+                )
+            else:
+                messages.success(
+                    request,
+                    'Draft saved. You can edit it until you submit it for office review.',
+                )
             return redirect('agent_file_detail', pk=file.pk)
     if request.method != 'GET' and not has_conditions_data:
         condition_formset, _ = _make_condition_formset(request)
@@ -818,6 +843,9 @@ def agent_file_edit(request, pk):
     form = AgentDraftFileForm(
         request.POST or None, instance=transaction_file, agent=agent,
     )
+    submit_for_review = (
+        request.method == 'POST' and request.POST.get('action') == 'submit_review'
+    )
     condition_formset, has_conditions_data = _make_condition_formset(request, transaction_file)
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     if request.method == 'POST' and form.is_valid() and conditions_valid:
@@ -847,7 +875,15 @@ def agent_file_edit(request, pk):
                 request.user, 'Agent draft edited', 'TransactionFile', file.pk,
                 f'{file.file_label} — {file.address}',
             )
-        messages.success(request, 'Draft saved.')
+        if submit_for_review:
+            _submit_agent_file(file, request.user, agent)
+            messages.success(
+                request,
+                'File submitted for review. It is now read-only while an office administrator '
+                'reviews it and assigns an official file number.',
+            )
+        else:
+            messages.success(request, 'Draft saved.')
         return redirect('agent_file_detail', pk=file.pk)
     if request.method != 'GET' and not has_conditions_data:
         condition_formset, _ = _make_condition_formset(request, transaction_file)
@@ -857,6 +893,58 @@ def agent_file_edit(request, pk):
         'title': 'Edit draft',
         'condition_formset': condition_formset,
     })
+
+
+@transaction.atomic
+def _submit_agent_file(transaction_file, actor, agent):
+    """Shared atomic transition from editable draft/corrections to review queue."""
+    resubmission = transaction_file.review_status == 'corrections_requested'
+    now = timezone.now()
+    transaction_file.review_status = 'under_review'
+    transaction_file.submitted_at = now
+    transaction_file.corrections_requested_at = None
+    transaction_file.reviewed_by = None
+    transaction_file.reviewed_at = None
+    transaction_file.save(update_fields=[
+        'review_status', 'submitted_at', 'corrections_requested_at',
+        'reviewed_by', 'reviewed_at', 'updated_at',
+    ])
+    transaction_file.review_comments.filter(is_resolved=False).update(
+        is_resolved=True, resolved_at=now, resolved_by=actor,
+    )
+    AgentFileAction.record(
+        transaction_file, 'resubmitted' if resubmission else 'submitted',
+        actor=actor, agent=agent,
+        detail=(
+            f'Resubmitted after corrections: {transaction_file.address}'
+            if resubmission
+            else f'Submitted for review: {transaction_file.address}'
+        ),
+        snapshot={
+            'address': transaction_file.address,
+            'city': transaction_file.city,
+            'postal_code': transaction_file.postal_code,
+            'type': transaction_file.type,
+            'mls_no': transaction_file.mls_no,
+            'representation': transaction_file.representation,
+            'deal_type': transaction_file.deal_type,
+            'multiple_offers': transaction_file.multiple_offers,
+            'offer_date': transaction_file.offer_date.isoformat() if transaction_file.offer_date else '',
+            'condition_removal_date': transaction_file.condition_removal_date.isoformat() if transaction_file.condition_removal_date else '',
+            'possession_date': transaction_file.possession_date.isoformat() if transaction_file.possession_date else '',
+            'list_date': transaction_file.list_date.isoformat() if transaction_file.list_date else '',
+            'primary_crm_contact': transaction_file.primary_crm_contact.name if transaction_file.primary_crm_contact else '',
+            'primary_crm_contact_role': transaction_file.primary_crm_contact_role,
+        },
+    )
+    AuditLog.record(
+        actor,
+        'Agent file resubmitted for review' if resubmission
+        else 'Agent draft submitted for review',
+        'TransactionFile', transaction_file.pk,
+        f'{transaction_file.file_label} — {transaction_file.address}',
+    )
+    return resubmission
 
 
 @require_POST
@@ -869,53 +957,8 @@ def agent_file_submit(request, pk):
         messages.error(request, 'This file has already been submitted for review.')
         return redirect('agent_file_detail', pk=transaction_file.pk)
     agent = getattr(request.user, 'agent_profile', None)
-    resubmission = transaction_file.review_status == 'corrections_requested'
     with transaction.atomic():
-        now = timezone.now()
-        transaction_file.review_status = 'under_review'
-        transaction_file.submitted_at = now
-        transaction_file.corrections_requested_at = None
-        transaction_file.reviewed_by = None
-        transaction_file.reviewed_at = None
-        transaction_file.save(update_fields=[
-            'review_status', 'submitted_at', 'corrections_requested_at',
-            'reviewed_by', 'reviewed_at', 'updated_at',
-        ])
-        transaction_file.review_comments.filter(is_resolved=False).update(
-            is_resolved=True, resolved_at=now, resolved_by=request.user,
-        )
-        AgentFileAction.record(
-            transaction_file, 'resubmitted' if resubmission else 'submitted',
-            actor=request.user, agent=agent,
-            detail=(
-                f'Resubmitted after corrections: {transaction_file.address}'
-                if resubmission
-                else f'Submitted for review: {transaction_file.address}'
-            ),
-            snapshot={
-                'address': transaction_file.address,
-                'city': transaction_file.city,
-                'postal_code': transaction_file.postal_code,
-                'type': transaction_file.type,
-                'mls_no': transaction_file.mls_no,
-                'representation': transaction_file.representation,
-                'deal_type': transaction_file.deal_type,
-                'multiple_offers': transaction_file.multiple_offers,
-                'offer_date': transaction_file.offer_date.isoformat() if transaction_file.offer_date else '',
-                'condition_removal_date': transaction_file.condition_removal_date.isoformat() if transaction_file.condition_removal_date else '',
-                'possession_date': transaction_file.possession_date.isoformat() if transaction_file.possession_date else '',
-                'list_date': transaction_file.list_date.isoformat() if transaction_file.list_date else '',
-                'primary_crm_contact': transaction_file.primary_crm_contact.name if transaction_file.primary_crm_contact else '',
-                'primary_crm_contact_role': transaction_file.primary_crm_contact_role,
-            },
-        )
-        AuditLog.record(
-            request.user,
-            'Agent file resubmitted for review' if resubmission
-            else 'Agent draft submitted for review',
-            'TransactionFile', transaction_file.pk,
-            f'{transaction_file.file_label} — {transaction_file.address}',
-        )
+        _submit_agent_file(transaction_file, request.user, agent)
     messages.success(
         request,
         'File submitted for review. It is now read-only while an office administrator '

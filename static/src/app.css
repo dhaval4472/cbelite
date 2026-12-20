@@ -192,24 +192,19 @@
       @apply h-auto w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-sm font-medium;
     }
   }
-  .side-rail-link-active { @apply bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent; box-shadow: inset 0 0 0 1px rgba(36, 87, 245, .15); }
-  @media (min-width: 768px) {
-    .side-rail-link-active::before {
-      content: '';
-      @apply absolute -left-[15px] top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-accent;
-    }
-  }
+  .side-rail-link-active { @apply bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent; }
   .side-nav-badge {
-    @apply absolute right-1.5 top-1.5 grid h-4 min-w-[16px] place-items-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white;
+    @apply absolute -right-1 -top-0.5 grid h-[22px] min-w-[22px] place-items-center rounded-full px-1 text-[13px] font-bold leading-none text-white;
+    background: #c73348;
   }
   @media (max-width: 767px) {
-    .side-nav-badge { @apply static order-3 ml-auto ring-0; }
+    .side-nav-badge { @apply static order-3 ml-auto; }
   }
   .nav-count-pill {
     @apply inline-grid h-5 min-w-[20px] place-items-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white;
   }
   .side-rail-label {
-    @apply pointer-events-none invisible absolute left-[calc(100%+10px)] top-1/2 z-[70] -translate-y-1/2 translate-x-[-4px] whitespace-nowrap rounded-lg bg-navy-900 px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-panel transition-all;
+    @apply pointer-events-none invisible absolute left-[calc(100%+10px)] top-1/2 z-[70] -translate-y-1/2 translate-x-[-4px] whitespace-nowrap rounded-lg bg-navy-900 px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-panel;
   }
   .side-rail-link:hover .side-rail-label,
   .side-rail-link:focus-visible .side-rail-label,
@@ -254,10 +249,10 @@
   }
   .side-panel-backdrop { @apply fixed inset-0 z-40 bg-navy-900/20 backdrop-blur-[1px]; }
   .side-drawer {
-    @apply fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-[390px] flex-col border-l border-line bg-white shadow-panel;
+    @apply fixed bottom-[96px] right-6 z-50 flex max-h-[calc(100vh-124px)] w-[390px] max-w-[calc(100vw-3rem)] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-panel;
   }
   @media (max-width: 639px) {
-    .side-drawer { @apply max-w-none border-l-0; }
+    .side-drawer { @apply bottom-[84px] left-3 right-3 max-h-[calc(100dvh-108px)] w-auto max-w-none; }
   }
   .side-drawer[hidden] { display: none !important; }
   .side-drawer:not([hidden]) { animation: drawer-in .2s ease-out; }
@@ -301,12 +296,11 @@
   }
   .toast-stack > * { pointer-events: auto; }
   .toast-item {
-    @apply flex items-start gap-2.5 rounded-xl border bg-white p-3.5 text-sm font-medium leading-5 shadow-panel;
+    @apply flex items-start gap-2 rounded-xl border bg-white p-3 text-xs shadow-panel;
   }
-  .toast-success { @apply border-emerald-300 bg-emerald-50 text-emerald-950; }
-  .toast-error { @apply border-red-300 bg-red-50 text-red-950; }
-  .toast-info { @apply border-amber-300 bg-amber-50 text-amber-950; }
-  .toast-item button { min-height: 24px; min-width: 24px; }
+  .toast-success { @apply border-emerald-200 text-emerald-800; }
+  .toast-error { @apply border-red-200 text-red-800; }
+  .toast-info { @apply border-amber-200 text-amber-900; }
   @media (max-width: 639px) {
     .htmx-toast { @apply left-3 right-3 max-w-none; }
     .toast-stack { @apply left-3 right-3 max-w-none; }
@@ -371,44 +365,127 @@
     @apply absolute right-0 top-full z-[65] mt-2 w-[min(30rem,calc(100vw-2rem))];
   }
   .filter-popover.is-fixed { position: fixed; right: auto; margin-top: 0; z-index: 75; }
+  .row-actions { @apply inline-block; }
   .row-actions > summary { list-style: none; }
   .row-actions > summary::-webkit-details-marker { display: none; }
   .row-actions-menu {
-    @apply absolute right-0 top-full z-[65] mt-1 w-52 rounded-xl border border-line bg-white p-1.5 shadow-panel;
+    @apply absolute right-0 top-full z-[65] mt-2 w-56 rounded-2xl border border-navy-900 bg-navy-900 p-2 text-white shadow-panel;
   }
   .row-actions-menu.is-fixed { position: fixed; right: auto; top: auto; }
   .row-actions-menu a,
   .row-actions-menu button {
-    @apply flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-inset;
+    @apply flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-[15px] font-medium text-white transition-colors hover:bg-white/10;
     background: transparent;
     border: 0;
   }
-  .row-actions-menu a.text-rose-700 { color: #be123c; }
-  .row-actions-menu a.text-rose-700:hover { background: #fef2f2; }
+  .row-actions-menu a.text-rose-700 { color: #fff; }
   .row-actions-menu form { margin: 0; }
   .agent-tag {
-    @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold;
+    @apply inline-flex h-9 items-center gap-1.5 rounded-full border border-transparent px-4 text-[15px] font-semibold;
   }
   .agent-tag-remove {
-    @apply inline-grid h-4 w-4 place-items-center rounded-full text-sm leading-none hover:bg-white/70;
+    @apply inline-grid h-5 w-5 place-items-center rounded-full text-base leading-none hover:bg-white/60;
   }
-  .agent-tag-1 { @apply border-sky-200 bg-sky-50 text-sky-900; }
-  .agent-tag-2 { @apply border-emerald-200 bg-emerald-50 text-emerald-900; }
+  .agent-tag-1 { @apply bg-accent-soft text-accent; }
+  .agent-tag-2 { @apply bg-[#dcf6ee] text-[#08775d]; }
   .agent-tag-3 { @apply border-violet-200 bg-violet-50 text-violet-900; }
   .agent-tag-4 { @apply border-amber-200 bg-amber-50 text-amber-900; }
   .agent-tag-5 { @apply border-rose-200 bg-rose-50 text-rose-900; }
   .agent-tag-6 { @apply border-teal-200 bg-teal-50 text-teal-900; }
+  .agent-add-link {
+    @apply inline-flex h-9 items-center rounded-full px-3 text-[15px] font-medium text-accent hover:bg-accent-soft;
+  }
+  .condition-row {
+    @apply inline-flex flex-wrap items-center gap-1 rounded-full border border-accent/15 bg-accent-soft pl-4 pr-1.5 py-1 text-accent;
+  }
+  .condition-row [data-condition-custom][hidden] { display: none !important; }
+  .condition-row select.condition-type-hidden {
+    @apply sr-only;
+  }
+  .condition-row input[type="date"] {
+    @apply h-8 w-[132px] border-0 bg-transparent p-0 text-[15px] font-semibold text-accent focus:ring-0 focus:outline-none;
+    color-scheme: light;
+  }
+  .condition-row .condition-custom-input {
+    @apply h-8 w-36 rounded-full border border-accent/20 bg-white px-3 text-sm font-semibold text-accent focus:ring-0 focus:outline-none;
+  }
+  .condition-row .condition-remove {
+    @apply inline-grid h-7 w-7 place-items-center rounded-full text-lg leading-none text-accent hover:bg-white/70;
+  }
+  .condition-row:hover .condition-remove,
+  .condition-row:focus-within .condition-remove { background: rgba(255,255,255,.7); }
   .condition-add-menu {
     @apply absolute right-0 top-full z-[65] mt-1.5 w-48 rounded-xl border border-line bg-white p-1.5 shadow-panel;
   }
   .condition-add-menu button {
     @apply block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-ink hover:bg-accent-soft hover:text-accent;
   }
-  .condition-row [data-condition-custom][hidden] { display: none !important; }
-  .condition-row:hover [data-condition-remove],
-  .condition-row:focus-within [data-condition-remove] { background: #fef2f2; color: #9f1239; }
-  @media (hover: none) {
-    .condition-row [data-condition-remove] { background: #fef2f2; color: #9f1239; }
+  .notification-fab {
+    @apply fixed bottom-6 right-6 z-[45] grid h-[58px] w-[58px] place-items-center rounded-full bg-accent text-white shadow-panel transition-colors hover:bg-accent-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
   }
-  .internal-comment + .internal-comment { @apply border-t border-line; }
+  .notification-fab .material-symbols-outlined { font-size: 25px; }
+  .notification-fab-dot {
+    @apply absolute -right-1 -top-1 grid h-5 min-w-[20px] place-items-center rounded-full bg-rose-600 px-1 text-[11px] font-bold leading-none text-white ring-2 ring-white;
+  }
+  @media (max-width: 639px) {
+    .notification-fab { @apply bottom-4 right-4 h-14 w-14; }
+  }
+  .internal-comment + .internal-comment { @apply mt-5; }
+  .internal-comment-time {
+    @apply opacity-0 transition-opacity duration-100;
+  }
+  .internal-comment:hover .internal-comment-time,
+  .internal-comment:focus-within .internal-comment-time { @apply opacity-100; }
+  @media (hover: none) {
+    .internal-comment-time { @apply opacity-100; }
+  }
+  .file-search-shell {
+    @apply flex flex-wrap items-center gap-3;
+  }
+  .search-pill {
+    @apply h-[52px] w-full rounded-2xl border border-line bg-white pl-11 pr-4 text-[16px] text-ink placeholder:text-ink-3 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none;
+  }
+  .filter-pill {
+    @apply inline-flex h-[52px] items-center justify-center gap-1.5 rounded-2xl bg-accent-soft px-5 text-[15px] font-bold text-accent transition-colors hover:bg-accent/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent;
+  }
+  .filter-pill-select {
+    @apply h-[52px] appearance-none rounded-2xl border-0 bg-accent-soft pl-4 pr-9 text-[15px] font-bold text-accent focus:outline-none focus:ring-2 focus:ring-accent;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23235aee' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+  }
+  .deal-sheet-card { @apply rounded-2xl border border-line bg-white shadow-card; }
+  .deal-sheet-row { @apply border-b border-line/70 pb-3 pt-3 first:pt-0 last:border-b-0; }
+  .deal-sheet-label { @apply block text-xs font-medium text-ink-2 mb-1; }
+  .deal-sheet-value { @apply text-[15px] font-semibold text-ink; }
+  .deal-tab { @apply text-[15px] font-semibold text-accent hover:underline; }
+  .deal-tab-active { @apply text-accent; }
+  .deal-footer-btn { @apply inline-flex h-[38px] items-center justify-center rounded-full px-5 text-[15px] font-bold transition-colors; }
+  .deal-footer-save { @apply bg-accent text-white hover:bg-accent-dark; }
+  .deal-footer-cancel { @apply bg-transparent text-ink hover:bg-inset; }
+  .deal-footer-secondary { @apply bg-transparent text-ink hover:bg-inset; }
+  .deal-sheet-input {
+    @apply w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none;
+  }
+  .deal-sheet-body { @apply px-6 py-4 md:px-7; }
+  .compact-deal-sheet .deal-sheet-body input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="date"]),
+  .compact-deal-sheet .deal-sheet-body select:not(.sr-only) {
+    height: 2.25rem;
+    padding-top: 0;
+    padding-bottom: 0;
+    line-height: 1.25rem;
+  }
+  .compact-deal-sheet .deal-sheet-body input[type="date"] {
+    height: 2.25rem;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .compact-deal-sheet .deal-sheet-body label.block {
+    line-height: 1rem;
+    margin-bottom: 2px;
+  }
+  .internal-notes-body { @apply flex flex-1 flex-col px-6 pb-6 pt-5 md:px-7; }
+  .file-table tbody td { @apply py-5; }
+  .file-table thead th { @apply py-4; }
+  .internal-composer { @apply mt-5 rounded-2xl border-0 bg-canvas px-4 py-3 text-[15px] text-ink placeholder:text-ink-3 focus:bg-white focus:ring-1 focus:ring-accent focus:outline-none; }
 }

@@ -185,6 +185,7 @@ class TransactionFileForm(forms.ModelForm):
         }
         widgets = {
             'status': forms.Select(attrs={'class': SELECT}),
+            'dual_agent_mode': forms.Select(attrs={'class': SELECT}),
             'type': forms.Select(attrs={'class': SELECT}),
             'deal_type': forms.Select(attrs={'class': SELECT}),
             'multiple_offers': forms.RadioSelect(attrs={'class': 'accent-accent'}),
@@ -207,10 +208,21 @@ class TransactionFileForm(forms.ModelForm):
             'comments': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 4}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, allow_file_number_assignment=False, **kwargs):
+        self.allow_file_number_assignment = allow_file_number_assignment
         super().__init__(*args, **kwargs)
         if 'dual_agent_mode' in self.fields:
             self.fields['dual_agent_mode'].required = False
+            self.fields['dual_agent_mode'].choices = [
+                ('same', 'Same agent for both sides'),
+                ('different', 'Different buyer and seller agents'),
+            ]
+        if 'representation' in self.fields:
+            self.fields['representation'].choices = [
+                ('buyer', 'Buyer side'),
+                ('seller', 'Seller side'),
+                ('dual', 'Dual side'),
+            ]
         if 'deal_type' in self.fields:
             # Backwards compatible with older form posts that omit deal type;
             # default new files to Resale and keep existing saved value on edit.
@@ -225,9 +237,16 @@ class TransactionFileForm(forms.ModelForm):
                 if choice[0] not in {'void', 'cancelled'}
             ]
         # The number is chosen once on creation and is immutable afterwards.
-        # Removing the field on edit also means a posted file_number is ignored.
+        # An unnumbered agent-created file may be assigned its official number
+        # by the office from the edit/review form.
         if self.instance and self.instance.pk:
-            self.fields.pop('file_number', None)
+            if not (allow_file_number_assignment and not self.instance.file_number):
+                self.fields.pop('file_number', None)
+            else:
+                self.fields['file_number'].label = 'File number'
+                self.fields['file_number'].initial = ''
+                self.fields['file_number'].help_text = ''
+                self.fields['file_number'].widget.attrs['placeholder'] = 'Assign official number (e.g. 001)'
         self._restrict_agent_choices()
         co_queryset = AgentProfile.objects.select_related('user').filter(
             status='active', user__is_active=True,

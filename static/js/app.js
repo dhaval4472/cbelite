@@ -492,20 +492,24 @@
       });
     }
 
-    var repRadios = document.querySelectorAll('input[name="representation"]');
+    var repControls = document.querySelectorAll('[name="representation"]');
     var conditionalSections = document.querySelectorAll('[data-conditional-section]');
-    var dualRadios = document.querySelectorAll('input[name="dual_agent_mode"]');
+    var dualControls = document.querySelectorAll('[name="dual_agent_mode"]');
     var agentSingleSections = document.querySelectorAll('[data-agent-single]');
     var agentPairSections = document.querySelectorAll('[data-agent-pair]');
 
     function currentRepresentation() {
-      var selected = document.querySelector('input[name="representation"]:checked');
-      return selected ? selected.value : 'buyer';
+      var radios = document.querySelectorAll('input[name="representation"]:checked');
+      if (radios.length) return radios[0].value;
+      var select = document.querySelector('select[name="representation"]');
+      return select ? select.value : 'buyer';
     }
 
     function currentDualMode() {
-      var selected = document.querySelector('input[name="dual_agent_mode"]:checked');
-      return selected ? selected.value : 'same';
+      var radios = document.querySelectorAll('input[name="dual_agent_mode"]:checked');
+      if (radios.length) return radios[0].value;
+      var select = document.querySelector('select[name="dual_agent_mode"]');
+      return select ? select.value : 'same';
     }
 
     function syncDualMode() {
@@ -529,12 +533,12 @@
       });
       syncDualMode();
     }
-    if (repRadios.length) {
-      repRadios.forEach(function (radio) { radio.addEventListener('change', syncRepresentation); });
+    if (repControls.length) {
+      repControls.forEach(function (control) { control.addEventListener('change', syncRepresentation); });
       syncRepresentation();
     }
-    if (dualRadios.length) {
-      dualRadios.forEach(function (radio) { radio.addEventListener('change', syncDualMode); });
+    if (dualControls.length) {
+      dualControls.forEach(function (control) { control.addEventListener('change', syncDualMode); });
       syncDualMode();
     }
 
@@ -602,16 +606,18 @@
 
       var tagsWrapper = wrapper ? wrapper.closest('[data-agent-field]') : null;
       var tagsContainer = tagsWrapper ? tagsWrapper.querySelector('[data-agent-tags]') : null;
+      var searchWrap = tagsWrapper ? tagsWrapper.querySelector('[data-agent-search-wrap]') : null;
       var palette = ['agent-tag-1', 'agent-tag-2', 'agent-tag-3', 'agent-tag-4', 'agent-tag-5', 'agent-tag-6'];
       function renderAgentTag() {
         if (!tagsContainer) return;
         tagsContainer.innerHTML = '';
         var selected = target.options[target.selectedIndex];
+        if (searchWrap) searchWrap.classList.toggle('hidden', !!(selected && selected.value));
         if (!selected || !selected.value) return;
         var label = selected.textContent.trim();
         var name = label.split(' — ')[0];
         var tag = document.createElement('span');
-        tag.className = 'agent-tag ' + palette[(parseInt(selected.value, 10) || 0) % palette.length];
+        tag.className = 'agent-tag agent-tag-1';
         tag.title = label;
         var text = document.createElement('span');
         text.textContent = name;
@@ -627,6 +633,7 @@
           target.dispatchEvent(new Event('change', { bubbles: true }));
           syncClear();
           close();
+          if (searchWrap) searchWrap.classList.remove('hidden');
           input.focus();
         });
         tag.appendChild(remove);
@@ -663,7 +670,6 @@
         close();
         syncClear();
         target.dispatchEvent(new Event('change', { bubbles: true }));
-        input.focus();
       }
       function render() {
         if (!menu) return;
@@ -741,6 +747,7 @@
           target.dispatchEvent(new Event('change', { bubbles: true }));
           syncClear();
           render();
+          if (searchWrap) searchWrap.classList.remove('hidden');
           input.focus();
         });
       });
@@ -1203,7 +1210,22 @@
         else if (originalTextNode && originalText !== null) originalTextNode.textContent = originalText;
         else if (button.textContent === 'Saving…') button.textContent = originalLabel || '';
       }
-      form.addEventListener('submit', function () {
+      form.addEventListener('submit', function (event) {
+        // Preserve the clicked submit button's name/value. Disabling the
+        // submitter during the submit event would otherwise remove values
+        // such as action=submit_review from the posted form data.
+        var submitter = event.submitter || null;
+        if (submitter && submitter.name) {
+          var carrier = form.querySelector('input[type="hidden"][data-submitter-value]');
+          if (!carrier) {
+            carrier = document.createElement('input');
+            carrier.type = 'hidden';
+            carrier.setAttribute('data-submitter-value', '');
+            form.appendChild(carrier);
+          }
+          carrier.name = submitter.name;
+          carrier.value = submitter.value;
+        }
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');
         if (label) label.textContent = 'Saving…';
@@ -1354,6 +1376,24 @@
       });
     });
 
+    // For You carousel: switch pending submissions in place without changing
+    // review state or posting anything.
+    document.querySelectorAll('[data-for-you]').forEach(function (card) {
+      var slides = Array.prototype.slice.call(card.querySelectorAll('[data-for-you-slide]'));
+      var prev = card.querySelector('[data-for-you-prev]');
+      var next = card.querySelector('[data-for-you-next]');
+      if (slides.length < 2 || !prev || !next) return;
+      var index = 0;
+      function show(nextIndex) {
+        index = (nextIndex + slides.length) % slides.length;
+        slides.forEach(function (slide, i) {
+          slide.hidden = i !== index;
+        });
+      }
+      prev.addEventListener('click', function () { show(index - 1); });
+      next.addEventListener('click', function () { show(index + 1); });
+    });
+
     // Row actions menus use fixed positioning when opened so table overflow
     // containers never clip the dropdown.
     document.querySelectorAll('[data-row-actions]').forEach(function (details) {
@@ -1363,7 +1403,7 @@
       function positionMenu() {
         if (!details.open) return;
         var rect = summary.getBoundingClientRect();
-        var width = 208;
+        var width = menu.offsetWidth || 224;
         var left = Math.min(window.innerWidth - width - 12, Math.max(12, rect.right - width));
         menu.classList.add('is-fixed');
         menu.style.left = left + 'px';
@@ -1393,7 +1433,7 @@
       var menu = picker.querySelector('[data-typeahead-menu]');
       if (!target || !searchWrap || !addButton || !tagsContainer || !input || !menu) return;
       prepareTypeahead(input, menu);
-      var palette = ['agent-tag-1', 'agent-tag-2', 'agent-tag-3', 'agent-tag-4', 'agent-tag-5', 'agent-tag-6'];
+      var palette = ['agent-tag-2', 'agent-tag-3', 'agent-tag-4', 'agent-tag-5', 'agent-tag-6', 'agent-tag-1'];
       var options = Array.prototype.slice.call(target.options).filter(function (option) {
         return !!option.value;
       }).map(function (option) {
@@ -1418,7 +1458,7 @@
           var label = option.textContent.trim();
           var name = label.split(' — ')[0];
           var tag = document.createElement('span');
-          tag.className = 'agent-tag ' + palette[(parseInt(value, 10) || 0) % palette.length];
+          tag.className = 'agent-tag ' + palette[selected.indexOf(value) % palette.length];
           tag.title = label;
           var text = document.createElement('span');
           text.textContent = name;
@@ -1527,9 +1567,13 @@
           var row = holder.firstElementChild;
           if (!row) return;
           var typeSelect = row.querySelector('select[name$="-condition_type"]');
-          if (typeSelect) typeSelect.value = button.getAttribute('data-condition-add') || 'mortgage';
+          var typeValue = button.getAttribute('data-condition-add') || 'mortgage';
+          if (typeSelect) typeSelect.value = typeValue;
+          var labelMap = { mortgage: 'Mortgage', inspection: 'Inspection', lawyer: 'Lawyer Approval', other: 'Other' };
+          var labelNode = row.querySelector('[data-condition-label]');
+          if (labelNode) labelNode.textContent = labelMap[typeValue] || typeValue;
           var customWrap = row.querySelector('[data-condition-custom]');
-          if (customWrap) customWrap.hidden = (typeSelect ? typeSelect.value : '') !== 'other';
+          if (customWrap) customWrap.hidden = typeValue !== 'other';
           rows.appendChild(row);
           if (totalInput) totalInput.value = total + 1;
           menu.classList.add('hidden');

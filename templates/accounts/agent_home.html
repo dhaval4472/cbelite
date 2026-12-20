@@ -3,156 +3,103 @@
 {% block title %}Home — CB Elite{% endblock %}
 {% block breadcrumb %}<span class="font-semibold text-accent">Home</span>{% endblock %}
 {% block content %}
-<header class="mb-5 flex flex-wrap items-end justify-between gap-4">
+<header class="mb-6 flex flex-wrap items-center justify-between gap-4">
   <div>
     <h1 class="dashboard-title !mt-0">{{ portal_greeting }}{% if portal_greeting_name %}, {{ portal_greeting_name }}{% endif %}.</h1>
-    <p class="text-sm text-ink-2 mt-1">Welcome back, {{ profile.first_name|default:request.user.get_short_name }} — your sales performance and assigned files are in one place.</p>
+    <p class="sr-only">Welcome back, {{ profile.first_name|default:request.user.get_short_name }} — your assigned files, monthly dues and brokerage information are in one place.</p>
   </div>
   <div class="flex flex-wrap items-center gap-2">
-    <span class="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3 py-1.5 text-xs font-semibold text-ink-2 shadow-card"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>Active agent</span>
-    <a href="{% url 'agent_file_create' %}" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">note_add</span>Create a file</a>
+    <a href="{% url 'agent_file_create' %}" class="btn btn-primary" aria-label="Create a file"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add File</a>
   </div>
 </header>
 
-<section class="space-y-4 mb-5" id="performance" aria-label="Business performance">
-  <section class="card overflow-hidden" id="sales-volume" aria-label="Sales volume">
-    <div class="card-head !py-3.5">
+<section class="card overflow-hidden mb-5" id="sales-volume" aria-label="Sales performance">
+  <div class="px-7 pb-5 pt-7 md:px-9 md:pt-8">
+    <div class="flex flex-wrap items-start justify-between gap-4">
       <div>
-        <p class="dashboard-eyebrow">Priority 1</p>
-        <h2 class="section-title">Sales volume — {{ dashboard.range_label }}{% if dashboard.range != 'year' %} {{ dashboard.year }}{% endif %}</h2>
+        <h2 class="text-[21px] font-bold tracking-tight text-ink">Sales volume</h2>
+        <p class="num mt-2 text-[32px] font-bold leading-none tracking-tight text-ink">{{ dashboard.total_sales_volume_cents|cad_amount }}</p>
       </div>
-      <nav class="flex flex-wrap items-center gap-1" aria-label="Sales volume date filter">
+      <nav class="flex items-center gap-2" aria-label="Sales volume timeframe">
         {% for value, label in dashboard.range_options %}
-          <a href="?range={{ value }}#performance" class="px-2.5 py-1 rounded-full border text-xs font-semibold {% if dashboard.range == value %}border-accent bg-accent-soft text-accent{% else %}border-line bg-white text-ink-2 hover:bg-inset{% endif %}" {% if dashboard.range == value %}aria-current="page"{% endif %}>{{ label }}</a>
+          <a href="?range={{ value }}#sales-volume" class="rounded-full px-4 py-2 text-[16px] font-medium transition-colors {% if dashboard.range == value %}bg-accent-soft font-bold text-accent{% else %}text-ink hover:bg-inset{% endif %}" {% if dashboard.range == value %}aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
       </nav>
     </div>
-    <div class="card-body !p-4 space-y-4">
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div class="metric-tile !p-3"><p class="metric-label">Sales volume ({{ dashboard.range_label|lower }})</p><p class="num mt-1 text-2xl font-semibold">{{ dashboard.total_sales_volume_cents|cad_amount }}</p></div>
-        <div class="metric-tile !p-3"><p class="metric-label">Homes sold</p><p class="num mt-1 text-2xl font-semibold">{{ dashboard.homes_sold_count }}</p></div>
-        <div class="metric-tile !p-3"><p class="metric-label">Active deals</p><p class="num mt-1 text-2xl font-semibold">{{ dashboard.active_count }}</p></div>
-        <div class="metric-tile !p-3"><p class="metric-label">Pending deals</p><p class="num mt-1 text-2xl font-semibold">{{ dashboard.pending_count }}</p></div>
+    <div class="mt-5" data-sales-graph>
+      <svg viewBox="0 0 1000 220" class="block h-auto w-full" role="img" aria-label="Sales volume graph for {{ dashboard.range_label|lower }}: {{ dashboard.total_sales_volume_cents|cad_amount }}">
+        <line x1="20" y1="45" x2="980" y2="45" stroke="#edf3ff" stroke-width="1" />
+        <line x1="20" y1="95" x2="980" y2="95" stroke="#edf3ff" stroke-width="1" />
+        <line x1="20" y1="145" x2="980" y2="145" stroke="#edf3ff" stroke-width="1" />
+        <line x1="20" y1="195" x2="980" y2="195" stroke="#edf3ff" stroke-width="1" />
+        {% if dashboard.sales_graph.area_path %}<path d="{{ dashboard.sales_graph.area_path }}" fill="#edf4ff" />{% endif %}
+        <path d="{{ dashboard.sales_graph.line_path }}" fill="none" stroke="#235aee" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <div class="mt-3 grid text-[15px] text-ink-2" style="grid-template-columns: repeat({{ dashboard.sales_graph.points|length }}, minmax(0, 1fr));">
+        {% for point in dashboard.sales_graph.points %}
+          <span class="text-center" title="{{ point.label }}: {{ point.volume_cents|cad_amount }}">{{ point.label }}</span>
+        {% endfor %}
       </div>
-      {% if dashboard.volume_trend %}
-        <div>
-          <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Six-month sales volume trend</p>
-          <div class="flex items-end gap-2 h-24" role="img" aria-label="Sales volume trend for the last six months">
-            {% for bucket in dashboard.volume_trend %}
-              <div class="flex-1 flex flex-col items-center justify-end gap-1 min-w-0" title="{{ bucket.label }} {{ bucket.volume_cents|cad_amount }}">
-                <div class="w-full rounded-t bg-accent/70" style="height: {{ bucket.share|default:0 }}%; min-height: 2px;"></div>
-                <span class="text-[10px] text-ink-3">{{ bucket.label }}</span>
-              </div>
-            {% endfor %}
-          </div>
-        </div>
-      {% endif %}
-      {% if dashboard.volume_rows %}
-        <div class="space-y-1.5">
-          {% for row in dashboard.volume_rows|slice:':5' %}
-            <div>
-              <div class="flex items-center justify-between gap-2 text-xs"><span class="font-semibold truncate">{{ row.address }}</span><span class="num">{{ row.volume_cents|cad_amount }}</span></div>
-              <div class="h-1.5 rounded-full bg-inset overflow-hidden mt-1"><div class="h-full bg-accent" style="width: {{ row.volume_share }}%"></div></div>
-            </div>
-          {% endfor %}
-        </div>
-      {% else %}
-        <p class="field-hint">No approved Sold files with a Close Date in this period.</p>
-      {% endif %}
-      <p class="field-hint">{{ dashboard.sales_basis_note }}</p>
-      {% if dashboard.missing_volume_count %}<p class="field-hint text-amber-700">{{ dashboard.missing_volume_count }} closed file(s) have no sale price and are excluded from volume.</p>{% endif %}
-      {% if dashboard.open_files %}
-        <div class="flex flex-wrap gap-1.5 pt-1">
-          {% for file in dashboard.open_files %}
-            <a href="{% url 'agent_file_detail' pk=file.pk %}" class="inline-flex items-center gap-1.5 rounded-full border border-line bg-inset px-2.5 py-1 text-[11px] text-ink-2 hover:border-accent hover:text-accent"><span class="num font-semibold">{{ file.display_file_number }}</span>{{ file.address }}</a>
-          {% endfor %}
-        </div>
-      {% endif %}
     </div>
-  </section>
-
-  <div class="grid md:grid-cols-3 gap-4">
-    <section class="card overflow-hidden" id="upcoming-commission" aria-label="Upcoming commission">
-      <div class="card-head !py-3"><div><p class="dashboard-eyebrow">Priority 2</p><h2 class="section-title">Upcoming commission</h2></div><span class="badge badge-neutral">{{ dashboard.upcoming_commission.count }} forecast</span></div>
-      <div class="card-body !p-4 space-y-2">
-        <p class="num text-2xl font-semibold">{{ dashboard.upcoming_commission.total_cents|cad_amount }}</p>
-        <p class="field-hint">Expected from saved billing on approved Pending/Finalized files. Forecast only — not received or paid.</p>
-        {% if dashboard.upcoming_commission.rows %}
-          <ul class="divide-y divide-line text-xs">
-            {% for row in dashboard.upcoming_commission.rows|slice:':5' %}
-              <li class="py-2 flex items-center justify-between gap-2"><a href="{% url 'agent_file_detail' pk=row.file_pk %}" class="font-semibold truncate hover:text-accent">{{ row.address }}</a><span class="num whitespace-nowrap">{{ row.total_cents|money }}</span></li>
-            {% endfor %}
-          </ul>
-        {% endif %}
-        {% if dashboard.upcoming_commission.incomplete_count %}<p class="field-hint text-amber-700">{{ dashboard.upcoming_commission.incomplete_count }} file(s) have incomplete billing and are excluded.</p>{% endif %}
-      </div>
-    </section>
-
-    <section class="card overflow-hidden" id="commission-earned" aria-label="Commission earned">
-      <div class="card-head !py-3"><div><p class="dashboard-eyebrow">Priority 3</p><h2 class="section-title">Commission earned ({{ dashboard.year }})</h2></div></div>
-      <div class="card-body !p-4 space-y-2">
-        <p class="num text-2xl font-semibold">{{ dashboard.earned_commission_cents|cad_amount }}</p>
-        <p class="field-hint">Recorded agent commission on approved Sold files closed in {{ dashboard.year }} — distinct from upcoming forecast commission. This provisional basis is pending client confirmation.</p>
-        <div class="pt-2 border-t border-line">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <p class="text-sm font-semibold">Yearly income goal</p>
-            <span class="num text-sm font-semibold">{{ dashboard.income_cents|cad_amount }} / {{ dashboard.income_goal_cents|cad_amount }}</span>
-          </div>
-          <div class="h-2 rounded-full bg-inset border border-line overflow-hidden mt-2" role="progressbar" aria-label="Yearly income goal progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ dashboard.income_progress_percent }}"><div class="h-full bg-accent" style="width: {{ dashboard.income_progress_percent }}%"></div></div>
-          <p class="text-xs text-ink-2 mt-1.5">Remaining gap: <span class="num font-semibold">{{ dashboard.income_remaining_cents|cad_amount }}</span>{% if dashboard.income_progress_percent >= 100 %} · Goal reached{% endif %}</p>
-          <p class="field-hint mt-1">{{ dashboard.income_basis_note }}</p>
-          {% if dashboard.missing_commission_count %}<p class="field-hint text-amber-700">{{ dashboard.missing_commission_count }} closed file(s) have no saved commission figure and are excluded from income progress.</p>{% endif %}
-          <form method="post" action="{% url 'agent_income_goal' %}" class="mt-2 flex flex-wrap items-end gap-2">
-            {% csrf_token %}
-            <div class="flex-1 min-w-[140px]">
-              <label class="field-label" for="{{ goal_form.yearly_income_goal.id_for_label }}">Set yearly income goal</label>
-              {{ goal_form.yearly_income_goal }}
-              {% for error in goal_form.yearly_income_goal.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
-            </div>
-            <button type="submit" class="btn btn-secondary btn-sm">Save goal</button>
-          </form>
-        </div>
-      </div>
-    </section>
-
-    <section class="card overflow-hidden" id="commission-cap" aria-label="Commission cap progress">
-      <div class="card-head !py-3"><div><p class="dashboard-eyebrow">Priority 4</p><h2 class="section-title">Commission cap progress</h2></div></div>
-      <div class="card-body !p-4 space-y-2">
-        {% if dashboard.cap_progress %}
-          {% with cap=dashboard.cap_progress %}
-            <div class="flex flex-wrap justify-between gap-2 text-xs">
-              <span class="text-ink-2">Contribution to date</span>
-              <span class="num font-semibold">{{ cap.accumulated_cents|cad_amount }} / {{ cap.annual_cap_cents|cad_amount }}</span>
-            </div>
-            <div class="h-2 rounded-full bg-inset border border-line overflow-hidden" role="progressbar" aria-label="Annual cap progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ cap.progress_percent }}"><div class="h-full bg-accent" style="width: {{ cap.progress_percent }}%"></div></div>
-            <p class="text-xs text-ink-2">Remaining cap: <span class="num font-semibold">{{ cap.remaining_cents|cad_amount }}</span> · Progress {{ cap.progress_percent }}%</p>
-            <p class="field-hint">Period {{ cap.period_start|date:'M j, Y' }} – {{ cap.period_end|date:'M j, Y' }} · Reset policy: {{ cap.reset_policy_label }}. From your current plan terms.</p>
-          {% endwith %}
-        {% elif dashboard.cap_plan == 'fixed' %}
-          <p class="text-sm font-semibold">Fixed commission plan</p>
-          <p class="field-hint">Cap progress does not apply to the fixed plan. No annual cap progress is shown to avoid misleading figures.</p>
-        {% else %}
-          <p class="text-sm font-semibold">Cap progress unavailable</p>
-          <p class="field-hint">No accurate annual cap record is available for your plan.</p>
-        {% endif %}
-      </div>
-    </section>
+    {% if dashboard.missing_volume_count %}<p class="field-hint text-amber-700 mt-3">{{ dashboard.missing_volume_count }} closed file(s) have no sale price and are excluded from volume.</p>{% endif %}
+    {% if not dashboard.sales_graph.has_data %}<p class="sr-only">No approved Sold files with a Close Date in this period.</p>{% endif %}
   </div>
+</section>
+
+<section class="grid md:grid-cols-3 gap-4 mb-5" aria-label="Commission and cap summary">
+  <div class="card p-6" id="upcoming-commission">
+    <p class="text-[16px] text-ink">Upcoming commission</p>
+    <p class="num mt-3 text-[22px] font-bold text-ink" title="{{ dashboard.upcoming_commission.count }} forecast file{{ dashboard.upcoming_commission.count|pluralize }} from saved billing">{{ dashboard.upcoming_commission.total_cents|cad_amount }}</p>
+    <p class="sr-only">Expected from saved billing on approved Pending/Finalized files. Forecast only — not received or paid.</p>
+  </div>
+  <div class="card p-6" id="commission-earned">
+    <p class="text-[16px] text-ink">Earned this year</p>
+    <span class="sr-only">Commission earned</span>
+    <p class="num mt-3 text-[22px] font-bold text-ink" title="Provisional: recorded agent commission on approved Sold files closed in {{ dashboard.year }} — provisional, not paid">{{ dashboard.earned_commission_cents|cad_amount }}</p>
+    <p class="sr-only">Commission earned ({{ dashboard.year }}): recorded agent commission on approved Sold files closed in {{ dashboard.year }}, distinct from upcoming forecast commission. {{ dashboard.income_basis_note }}</p>
+  </div>
+  <div class="card p-6" id="commission-cap">
+    <p class="text-[16px] text-ink">Annual cap progress</p>
+    <span class="sr-only">Commission cap progress</span>
+    {% if dashboard.cap_progress %}
+      {% with cap=dashboard.cap_progress %}
+        <p class="num mt-3 text-[22px] font-bold text-ink" tabindex="0" title="Contribution to date {{ cap.accumulated_cents|cad_amount }} of {{ cap.annual_cap_cents|cad_amount }}; remaining cap {{ cap.remaining_cents|cad_amount }}" aria-label="Annual cap progress {{ cap.progress_percent }} percent. Contribution to date {{ cap.accumulated_cents|cad_amount }} of {{ cap.annual_cap_cents|cad_amount }}. Remaining cap {{ cap.remaining_cents|cad_amount }}.">{{ cap.progress_percent }}%</p>
+        <p class="sr-only">Annual cap: {{ cap.annual_cap_cents|cad_amount }}. Contribution to date: {{ cap.accumulated_cents|cad_amount }}. Remaining cap: {{ cap.remaining_cents|cad_amount }}. Progress: {{ cap.progress_percent }}%. Period {{ cap.period_start|date:'M j, Y' }} – {{ cap.period_end|date:'M j, Y' }}.</p>
+      {% endwith %}
+    {% elif dashboard.cap_plan == 'fixed' %}
+      <p class="mt-3 text-[18px] font-semibold text-ink-2">Fixed plan</p>
+      <p class="sr-only">Fixed commission plan — annual cap progress does not apply.</p>
+    {% else %}
+      <p class="mt-3 text-[18px] font-semibold text-ink-2">Not available</p>
+      <p class="sr-only">No accurate annual cap record is available for your plan.</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card mb-10 flex flex-wrap items-center justify-between gap-3 px-7 py-5" id="monthly-dues" aria-label="Monthly office dues">
+  <div>
+    <p class="text-[16px] font-medium text-ink">Monthly office dues</p>
+    <span class="sr-only">Monthly Dues · Outstanding monthly dues</span>
+  </div>
+  <a href="{% if agent_profile_visible %}{% url 'my_profile' %}?tab=monthly-dues#monthly-dues{% else %}{% url 'agent_files' %}{% endif %}" class="num text-[16px] font-medium text-ink hover:text-accent">{{ due_ledger.outstanding|cad_amount }}</a>
 </section>
 
 {% include 'crm/partials/reminder_box.html' %}
 
-<section class="grid md:grid-cols-2 gap-4 mb-5" id="followups">
+<section class="grid md:grid-cols-2 gap-5 mb-5" id="followups">
   <div class="card overflow-hidden">
-    <div class="card-head !py-3">
-      <div><h2 class="section-title">Client follow-ups</h2><p class="field-hint">CRM, contact and lead follow-ups due soon.</p></div>
+    <div class="card-head">
+      <div>
+        <h2 class="section-title">Client follow-ups</h2>
+        <p class="section-hint">CRM, contact and lead follow-ups due soon.</p>
+      </div>
       {% if followup_due_count %}<span class="badge badge-pending">{{ followup_due_count }} due</span>{% endif %}
     </div>
-    <div class="card-body !p-4">
+    <div class="card-body">
       {% if client_followups %}
         <ul class="divide-y divide-line">
           {% for item in client_followups|slice:':6' %}
-            <li class="py-2 first:pt-0 last:pb-0 flex flex-wrap items-start justify-between gap-2">
+            <li class="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
@@ -166,16 +113,23 @@
             </li>
           {% endfor %}
         </ul>
-      {% else %}<p class="field-hint">No client follow-ups are due in the next 60 days.</p>{% endif %}
+      {% else %}
+        <p class="field-hint">No client follow-ups are due in the next 60 days.</p>
+      {% endif %}
     </div>
   </div>
   <div class="card overflow-hidden">
-    <div class="card-head !py-3"><div><h2 class="section-title">File follow-ups</h2><p class="field-hint">File deadlines, tasks and linked activities due soon.</p></div></div>
-    <div class="card-body !p-4">
+    <div class="card-head">
+      <div>
+        <h2 class="section-title">File follow-ups</h2>
+        <p class="section-hint">File deadlines, file tasks and file-linked activities due soon.</p>
+      </div>
+    </div>
+    <div class="card-body">
       {% if file_followups %}
         <ul class="divide-y divide-line">
           {% for item in file_followups|slice:':6' %}
-            <li class="py-2 first:pt-0 last:pb-0 flex flex-wrap items-start justify-between gap-2">
+            <li class="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
@@ -189,17 +143,19 @@
             </li>
           {% endfor %}
         </ul>
-      {% else %}<p class="field-hint">No file follow-ups are due in the next 60 days.</p>{% endif %}
+      {% else %}
+        <p class="field-hint">No file follow-ups are due in the next 60 days.</p>
+      {% endif %}
     </div>
   </div>
 </section>
 
 <section class="card overflow-hidden mb-5" id="today-actions">
-  <div class="card-head !py-3">
-    <div><h2 class="section-title">Today's Actions</h2><p class="field-hint">Overdue, due today and upcoming reminders. Portal reminders work even if Google is disconnected.</p></div>
+  <div class="card-head">
+    <div><h2 class="section-title">Today's Actions</h2><p class="section-hint">Overdue, due today and upcoming transaction, contact, lead and CRM reminders. Portal reminders work even if Google is disconnected.</p></div>
     <a href="{% url 'notification_preferences' %}" class="text-xs font-semibold text-accent hover:underline">Notification preferences</a>
   </div>
-  <div class="card-body !p-4 space-y-4">
+  <div class="card-body space-y-5">
     {% if action_groups.overdue or action_groups.today %}
       <div>
         <p class="text-xs font-bold uppercase tracking-wide text-rose-700 mb-2">Needs attention ({{ today_action_count }})</p>
@@ -208,8 +164,10 @@
           {% for item in action_groups.today %}{% include 'accounts/partials/action_item.html' with item=item %}{% endfor %}
         </ul>
       </div>
-    {% else %}<p class="field-hint">Nothing is overdue or due today.</p>{% endif %}
-    <div class="border-t border-line pt-3">
+    {% else %}
+      <p class="field-hint">Nothing is overdue or due today.</p>
+    {% endif %}
+    <div class="border-t border-line pt-4">
       <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Upcoming (next 60 days)</p>
       {% if action_groups.upcoming %}
         <ul class="divide-y divide-line">
@@ -222,103 +180,95 @@
 
 {% if show_setup_prompt %}
 <section class="card overflow-hidden mb-5 border-accent/40" id="account-setup">
-  <div class="card-head bg-accent-soft !py-3">
-    <div><h2 class="section-title">Finish your account setup</h2><p class="field-hint">Optional: add an email for password-reset links and connect your own Google account.</p></div>
+  <div class="card-head bg-accent-soft">
+    <div>
+      <h2 class="section-title">Finish your account setup</h2>
+      <p class="section-hint">Optional: add an email for password-reset links and connect your own Google account. You can skip this and keep using your username and password.</p>
+    </div>
     <span class="material-symbols-outlined text-accent" aria-hidden="true">waving_hand</span>
   </div>
-  <div class="card-body grid md:grid-cols-3 gap-3 !p-4">
-    <div class="rounded-xl border border-line bg-inset/30 p-3">
+  <div class="card-body grid md:grid-cols-3 gap-4">
+    <div class="rounded-xl border border-line bg-inset/30 p-4">
       <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Email</p>
       {% if not request.user.email %}
         <p class="text-sm font-semibold mt-1">Not added</p>
-        <a href="{% url 'my_profile_account' %}" class="btn btn-secondary btn-sm mt-2">Add email</a>
+        <p class="text-xs text-ink-2 mt-1">Add and verify an email for password resets.</p>
+        <a href="{% url 'my_profile_account' %}" class="btn btn-secondary btn-sm mt-3">Add email</a>
       {% elif not request.user.email_verified %}
         <p class="text-sm font-semibold mt-1 break-all">{{ request.user.email }}</p>
-        <form method="post" action="{% url 'my_profile_email_resend' %}" class="mt-2">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">Resend verification</button></form>
+        <p class="text-xs text-ink-2 mt-1">Waiting for verification.</p>
+        <form method="post" action="{% url 'my_profile_email_resend' %}" class="mt-3">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">Resend verification</button></form>
       {% else %}
-        <p class="text-sm font-semibold mt-1 break-all">{{ request.user.email }}</p><p class="text-xs text-emerald-700 mt-1">Verified</p>
+        <p class="text-sm font-semibold mt-1 break-all">{{ request.user.email }}</p>
+        <p class="text-xs text-emerald-700 mt-1">Verified</p>
       {% endif %}
     </div>
-    <div class="rounded-xl border border-line bg-inset/30 p-3">
+    <div class="rounded-xl border border-line bg-inset/30 p-4">
       <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Google</p>
       {% if google_connection and google_connection.is_connected %}
-        <p class="text-sm font-semibold mt-1">Connected</p><p class="text-xs text-ink-2 mt-1 break-all">{{ google_connection.google_account_email|default:'Google account' }}</p><a href="{% url 'google_status' %}" class="btn btn-secondary btn-sm mt-2">Manage</a>
+        <p class="text-sm font-semibold mt-1">Connected</p>
+        <p class="text-xs text-ink-2 mt-1 break-all">{{ google_connection.google_account_email|default:'Google account' }}</p>
+        <a href="{% url 'google_status' %}" class="btn btn-secondary btn-sm mt-3">Manage</a>
       {% elif google_configured %}
-        <p class="text-sm font-semibold mt-1">Not connected</p><a href="{% url 'my_profile_account' %}" class="btn btn-secondary btn-sm mt-2">Connect Google</a>
+        <p class="text-sm font-semibold mt-1">Not connected</p>
+        <p class="text-xs text-ink-2 mt-1">Optional calendar display and contacts import.</p>
+        <a href="{% url 'my_profile_account' %}" class="btn btn-secondary btn-sm mt-3">Connect Google</a>
       {% else %}
-        <p class="text-sm font-semibold mt-1">Not configured</p><p class="text-xs text-ink-2 mt-1">The brokerage has not enabled Google yet.</p>
+        <p class="text-sm font-semibold mt-1">Not configured</p>
+        <p class="text-xs text-ink-2 mt-1">The brokerage has not enabled Google yet.</p>
       {% endif %}
     </div>
-    <div class="flex flex-col justify-between rounded-xl border border-line bg-white/70 p-3">
-      <div><p class="text-xs font-bold uppercase tracking-wide text-ink-3">Later</p><p class="text-sm font-semibold mt-1">Skip for now</p></div>
-      <form method="post" action="{% url 'agent_onboarding_dismiss' %}" class="mt-2">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">Skip for now</button></form>
+    <div class="flex flex-col justify-between rounded-xl border border-line bg-white/70 p-4">
+      <div>
+        <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Later</p>
+        <p class="text-sm font-semibold mt-1">Skip for now</p>
+        <p class="text-xs text-ink-2 mt-1">You can return from My Profile → Account setup.</p>
+      </div>
+      <form method="post" action="{% url 'agent_onboarding_dismiss' %}" class="mt-3">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">Skip for now</button></form>
     </div>
   </div>
 </section>
 {% endif %}
 
 <section class="card overflow-hidden mb-5" id="this-month">
-  <div class="card-head !py-3">
-    <div><h2 class="section-title">This month</h2><p class="field-hint">Birthdays, home purchase anniversaries and work anniversaries for {{ request.user.agent_profile.full_name }} and contacts on your files.</p></div>
+  <div class="card-head">
+    <div>
+      <h2 class="section-title">This month</h2>
+      <p class="section-hint">Birthdays, home purchase anniversaries, work anniversaries for {{ request.user.agent_profile.full_name }} and the contacts on your files.</p>
+    </div>
     <a href="{% url 'notification_preferences' %}" class="text-xs font-semibold text-accent hover:underline">Reminder preferences</a>
   </div>
-  <div class="card-body !p-4">
-    <div class="grid grid-cols-3 gap-2.5">
-      <div class="metric-tile !p-2.5"><p class="metric-label">Birthdays</p><p class="num mt-0.5 text-base font-semibold">{{ this_month_counts.birthday }}</p></div>
-      <div class="metric-tile !p-2.5"><p class="metric-label">Home anniversaries</p><p class="num mt-0.5 text-base font-semibold">{{ this_month_counts.home_anniversary }}</p></div>
-      <div class="metric-tile !p-2.5"><p class="metric-label">Work anniversaries</p><p class="num mt-0.5 text-base font-semibold">{{ this_month_counts.work_anniversary }}</p></div>
+  <div class="card-body">
+    <div class="grid grid-cols-2 lg:grid-cols-3 gap-3">
+      <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Birthdays</p><p class="num text-xl font-semibold">{{ this_month_counts.birthday }}</p></div>
+      <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Home anniversaries</p><p class="num text-xl font-semibold">{{ this_month_counts.home_anniversary }}</p></div>
+      <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Work anniversaries</p><p class="num text-xl font-semibold">{{ this_month_counts.work_anniversary }}</p></div>
     </div>
     {% if this_month_events %}
-      <ul class="mt-3 divide-y divide-line">
+      <ul class="mt-4 divide-y divide-line">
         {% for event in this_month_events|slice:':8' %}
-          <li class="py-2 first:pt-0 last:pb-0 flex items-start gap-2.5">
-            <span class="w-9 shrink-0 text-center"><span class="block text-[10px] uppercase tracking-wide text-ink-3">{{ event.date|date:'M' }}</span><span class="num text-base font-semibold leading-none">{{ event.date|date:'j' }}</span></span>
-            <span class="min-w-0"><span class="block text-xs font-semibold">{{ event.title }}</span><span class="block text-[11px] text-ink-2">{{ event.kind_label }}{% if event.detail %} · {{ event.detail }}{% endif %}</span></span>
+          <li class="py-2.5 first:pt-0 last:pb-0 flex items-start gap-3">
+            <span class="w-10 shrink-0 text-center"><span class="block text-[10px] uppercase tracking-wide text-ink-3">{{ event.date|date:'M' }}</span><span class="num text-lg font-semibold leading-none">{{ event.date|date:'j' }}</span></span>
+            <span class="min-w-0">
+              <span class="block text-sm font-semibold">{{ event.title }}</span>
+              <span class="block text-xs text-ink-2">{{ event.kind_label }}{% if event.detail %} · {{ event.detail }}{% endif %}</span>
+            </span>
           </li>
         {% endfor %}
       </ul>
-    {% else %}<p class="field-hint mt-3">Nothing falls in this month for your profile or assigned files.</p>{% endif %}
+    {% else %}
+      <p class="field-hint mt-4">Nothing falls in this month for your profile or assigned files.</p>
+    {% endif %}
   </div>
 </section>
 
-<section class="card overflow-hidden mb-5" id="monthly-dues">
-  <div class="card-head !py-3">
-    <div><h2 class="section-title">Monthly Dues</h2><p class="field-hint">Outstanding monthly dues and recent history. Read-only.</p></div>
-    <div class="flex items-center gap-2">
-      <span class="num text-sm font-semibold">{{ due_ledger.outstanding|cad_amount }}</span>
-      {% if agent_profile_visible %}<a href="{% url 'my_profile' %}?tab=monthly-dues#monthly-dues" class="text-xs font-semibold text-accent hover:underline">Full history</a>{% endif %}
+<div class="grid lg:grid-cols-3 gap-5 mb-5">
+  <section class="card overflow-hidden lg:col-span-2" id="recent-files">
+    <div class="card-head">
+      <div><h2 class="section-title">Recent files</h2><p class="section-hint">Read-only access to your assigned files.</p></div>
+      <a href="{% url 'agent_files' %}" class="text-xs font-semibold text-accent hover:underline">View all files</a>
     </div>
-  </div>
-  <div class="card-body !p-4">
-    <p class="metric-label">Outstanding monthly dues</p>
-    <p class="metric-value num !mt-1 !text-xl">{{ due_ledger.outstanding|cad_amount }}</p>
-    {% if due_ledger.rows %}
-      <div class="hidden overflow-x-auto md:block mt-3">
-        <table class="data-table min-w-[520px]">
-          <thead><tr><th>Month</th><th class="cell-amount">Due</th><th class="cell-amount">Paid</th><th class="cell-amount">Remaining</th><th>Status</th></tr></thead>
-          <tbody>
-            {% for row in due_ledger.rows|slice:':4' %}
-              <tr><td class="font-semibold">{{ row.due.period|date:'F Y' }}</td><td class="cell-amount num">{{ row.amount|cad_amount }}</td><td class="cell-amount num">{{ row.paid|cad_amount }}</td><td class="cell-amount num font-semibold">{{ row.remaining|cad_amount }}</td><td>{% if row.status == 'paid' %}<span class="badge badge-active">Paid</span>{% elif row.status == 'part_paid' %}<span class="badge badge-pending">Part paid</span>{% else %}<span class="badge badge-neutral">Unpaid</span>{% endif %}</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <div class="divide-y divide-line md:hidden mt-2">
-        {% for row in due_ledger.rows|slice:':4' %}
-          <div class="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-xs">
-            <span class="font-semibold">{{ row.due.period|date:'F Y' }}</span>
-            <span class="num">{{ row.remaining|cad_amount }} remaining</span>
-          </div>
-        {% endfor %}
-      </div>
-    {% else %}<p class="field-hint mt-2">No monthly dues recorded.</p>{% endif %}
-  </div>
-</section>
-
-<div class="grid lg:grid-cols-3 gap-5">
-  <section class="card overflow-hidden" id="recent-files">
-    <div class="card-head !py-3"><div><h2 class="section-title">Recent files</h2><p class="field-hint">Assigned files, read-only.</p></div></div>
-    <div class="card-body !p-4 space-y-2.5">
+    <div class="card-body grid sm:grid-cols-2 gap-3">
       {% for file in recent_files %}
         <a href="{% url 'agent_file_detail' pk=file.pk %}" class="block border border-line rounded-md p-3 hover:border-accent transition-colors">
           <p class="text-sm font-semibold">{{ file.address }}</p>
@@ -327,24 +277,85 @@
             {% if file.review_status != 'approved' %}{% include 'components/review_status_badge.html' with review_status=file.review_status %}{% endif %}
           </div>
         </a>
-      {% empty %}<p class="text-sm text-ink-2">No files are assigned to you yet.</p>{% endfor %}
+      {% empty %}
+        <p class="text-sm text-ink-2">No files are assigned to you yet.</p>
+      {% endfor %}
     </div>
   </section>
 
-  <section class="card overflow-hidden lg:col-span-2">
-    <div class="card-head !py-3"><h2 class="section-title">Quick links</h2></div>
-    <div class="card-body !p-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+  <section class="card overflow-hidden">
+    <div class="card-head"><h2 class="section-title">Quick links</h2></div>
+    <div class="card-body grid gap-2">
       <a href="{% url 'agent_file_create' %}" class="btn btn-primary justify-start"><span class="material-symbols-outlined text-[18px]">note_add</span>Create a file</a>
       <a href="{% url 'agent_files' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">topic</span>Open my files</a>
       <a href="{% url 'crm_home' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">handshake</span>Open my CRM</a>
       <a href="{% url 'calendar_events' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">calendar_month</span>Open my calendar</a>
       <a href="{% url 'agent_gst_report' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">receipt_long</span>GST report</a>
-      <a href="{% url 'agent_period_report' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">request_quote</span>Period report</a>
+      <a href="{% url 'agent_period_report' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">request_quote</span>Period commission report</a>
       <a href="{% url 'agent_commission_report' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">payments</span>Upcoming commission &amp; cap</a>
-      {% if agent_profile_visible %}<a href="{% url 'my_profile' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">account_box</span>My Profile</a>{% endif %}
+      {% if agent_profile_visible %}<a href="{% url 'my_profile' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">account_box</span>View my profile</a>{% endif %}
       <a href="{% url 'my_profile_password' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">password</span>Change my password</a>
+      <a href="{% url 'notification_preferences' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">notifications</span>Reminder preferences</a>
       <a href="{% url 'my_profile_account' %}" class="btn btn-secondary justify-start"><span class="material-symbols-outlined text-[18px]">manage_accounts</span>Account setup</a>
     </div>
   </section>
 </div>
+
+<section class="card overflow-hidden" id="dashboard-goals">
+  <div class="card-head">
+    <div><h2 class="section-title">{{ dashboard.year }} dashboard details</h2><p class="section-hint">Active and pending deals, closed sales and yearly income goal. Figures are read-only and provisional where noted.</p></div>
+    <a href="{% url 'agent_files' %}" class="text-xs font-semibold text-accent hover:underline">My files</a>
+  </div>
+  <div class="card-body space-y-5">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Active deals</p><p class="num text-2xl font-semibold">{{ dashboard.active_count }}</p></div>
+      <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Pending deals</p><p class="num text-2xl font-semibold">{{ dashboard.pending_count }}</p></div>
+      <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Homes sold ({{ dashboard.year }})</p><p class="num text-2xl font-semibold">{{ dashboard.homes_sold_count }}</p></div>
+      <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Total sales volume</p><p class="num text-2xl font-semibold">{{ dashboard.total_sales_volume_cents|cad_amount }}</p></div>
+    </div>
+    {% if dashboard.open_files %}
+      <div class="flex flex-wrap gap-2">
+        {% for file in dashboard.open_files %}
+          <a href="{% url 'agent_file_detail' pk=file.pk %}" class="inline-flex items-center gap-1.5 rounded-full border border-line bg-inset px-3 py-1 text-xs text-ink-2 hover:border-accent hover:text-accent"><span class="num font-semibold">{{ file.display_file_number }}</span> {{ file.address }}</a>
+        {% endfor %}
+      </div>
+    {% endif %}
+    <div class="grid lg:grid-cols-2 gap-5">
+      <div class="rounded-xl border border-line bg-inset/30 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-sm font-semibold">Yearly income goal</p>
+          <span class="num text-sm font-semibold">{{ dashboard.income_cents|cad_amount }} / {{ dashboard.income_goal_cents|cad_amount }}</span>
+        </div>
+        <div class="h-2 rounded-full bg-inset border border-line overflow-hidden mt-3" role="progressbar" aria-label="Yearly income goal progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ dashboard.income_progress_percent }}"><div class="h-full bg-accent" style="width: {{ dashboard.income_progress_percent }}%"></div></div>
+        <p class="text-xs text-ink-2 mt-2">Remaining gap: <span class="num font-semibold">{{ dashboard.income_remaining_cents|cad_amount }}</span>{% if dashboard.income_progress_percent >= 100 %} · Goal reached{% endif %}</p>
+        <p class="field-hint mt-2">{{ dashboard.income_basis_note }}</p>
+        {% if dashboard.missing_commission_count %}<p class="field-hint text-amber-700">{{ dashboard.missing_commission_count }} closed file(s) have no saved commission figure and are excluded from income progress.</p>{% endif %}
+        <form method="post" action="{% url 'agent_income_goal' %}" class="mt-3 flex flex-wrap items-end gap-2">
+          {% csrf_token %}
+          <div class="flex-1 min-w-[160px]">
+            <label class="field-label" for="{{ goal_form.yearly_income_goal.id_for_label }}">Set yearly income goal</label>
+            {{ goal_form.yearly_income_goal }}
+            {% for error in goal_form.yearly_income_goal.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+          <button type="submit" class="btn btn-secondary">Save goal</button>
+        </form>
+      </div>
+      <div class="rounded-xl border border-line bg-inset/30 p-4">
+        <p class="text-sm font-semibold">Volume by property</p>
+        {% if dashboard.volume_rows %}
+          <div class="mt-3 space-y-2">
+            {% for row in dashboard.volume_rows|slice:':8' %}
+              <div>
+                <div class="flex items-center justify-between gap-2 text-xs"><span class="font-semibold truncate">{{ row.address }}</span><span class="num">{{ row.volume_cents|cad_amount }}</span></div>
+                <div class="h-1.5 rounded-full bg-inset overflow-hidden mt-1"><div class="h-full bg-accent" style="width: {{ row.volume_share }}%"></div></div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}<p class="field-hint mt-2">No approved Sold files with a Close Date in {{ dashboard.year }} yet.</p>{% endif %}
+        <p class="field-hint mt-3">{{ dashboard.sales_basis_note }}</p>
+        {% if dashboard.missing_volume_count %}<p class="field-hint text-amber-700">{{ dashboard.missing_volume_count }} closed file(s) have no sale price and are excluded from volume.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+</section>
 {% endblock %}

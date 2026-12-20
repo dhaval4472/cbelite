@@ -1,16 +1,14 @@
 {% comment %}Searchable multi-agent tag picker. Expects field, search_id, label.{% endcomment %}
 <div class="min-w-0" data-agent-field data-agent-multi-picker>
-  <label class="field-label" for="{{ search_id }}">{{ label|default:'Agents' }}</label>
-  <div class="relative" data-agent-combo>
+  <label class="sr-only" for="{{ search_id }}">{{ label|default:'Agents' }}</label>
+  <div class="relative flex flex-wrap items-center gap-2" data-agent-combo>
     <div class="flex flex-wrap items-center gap-2" data-agent-tags></div>
-    <div class="flex flex-wrap items-center gap-2 mt-1.5">
-      <button type="button" class="btn btn-secondary btn-sm" data-agent-add-toggle><span class="material-symbols-outlined text-[16px]" aria-hidden="true">person_add</span>+ Add Agent</button>
-      <div class="relative flex-1 min-w-[180px] hidden" data-agent-search-wrap data-typeahead>
-        <input id="{{ search_id }}" type="search" class="w-full h-9 px-3 rounded-md border border-line bg-white text-sm focus:border-accent focus:outline-none"
-               placeholder="Search agent by name or MLS ID" autocomplete="off"
-               data-combo-multi-search data-target="{{ field.id_for_label }}" aria-label="Search agents for {{ label|default:'Agents' }}">
-        <div class="typeahead-menu hidden" data-typeahead-menu></div>
-      </div>
+    <button type="button" class="agent-add-link" data-agent-add-toggle>+ Add Agent</button>
+    <div class="relative w-full hidden" data-agent-search-wrap data-typeahead>
+      <input id="{{ search_id }}" type="search" class="w-full h-10 px-3 rounded-md border border-line bg-white text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+             placeholder="Search agent by name or MLS ID" autocomplete="off"
+             data-combo-multi-search data-target="{{ field.id_for_label }}" aria-label="Search agents for {{ label|default:'Agents' }}">
+      <div class="typeahead-menu hidden" data-typeahead-menu></div>
     </div>
     {{ field }}
   </div>
