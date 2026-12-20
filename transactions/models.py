@@ -99,7 +99,12 @@ class TransactionFile(models.Model):
     ]
     PRIMARY_CRM_ROLE_CHOICES = [('buyer', 'Buyer'), ('seller', 'Seller')]
 
-    file_number = models.CharField(max_length=20, unique=True, editable=False)
+    # Official office file number assigned by an administrator. NULL means an
+    # agent-created file that has not yet been numbered by the office; SQLite
+    # allows multiple NULLs while still enforcing uniqueness for real numbers.
+    file_number = models.CharField(
+        max_length=20, unique=True, editable=False, null=True, blank=True,
+    )
     agent = models.ForeignKey(
         AgentProfile, on_delete=models.PROTECT, related_name='files',
         verbose_name='Assigned Agent',
@@ -151,13 +156,13 @@ class TransactionFile(models.Model):
     )
     DEAL_TYPE_CHOICES = [
         ('resale', 'Resale'),
-        ('new_home', 'New home'),
+        ('new_home', 'New Construction'),
         ('shay_homes', 'Shay Homes'),
     ]
     deal_type = models.CharField(
         max_length=15, choices=DEAL_TYPE_CHOICES, default='resale',
-        verbose_name='Deal type (New / Resale)',
-        help_text='Resale, New home or Shay Homes. Synced with the trust file profile; existing records are flagged for review.',
+        verbose_name='Deal Type',
+        help_text='Resale, New Construction or Shay Homes.',
     )
     deal_type_review_flagged = models.BooleanField(
         default=False,
@@ -177,6 +182,16 @@ class TransactionFile(models.Model):
     city = models.CharField(max_length=100, blank=True)
     postal_code = models.CharField(max_length=20, blank=True)
     representation = models.CharField(max_length=10, choices=REPRESENTATION_CHOICES, default='buyer')
+    MULTIPLE_OFFERS_CHOICES = [
+        ('', 'Not entered'),
+        ('yes', 'Yes'),
+        ('no', 'No'),
+    ]
+    multiple_offers = models.CharField(
+        'Multiple Offers?', max_length=3, choices=MULTIPLE_OFFERS_CHOICES,
+        blank=True, default='',
+        help_text='Leave unanswered until confirmed; drafts allow it to be blank.',
+    )
 
     # Buyer-side dates
     offer_date = models.DateField(null=True, blank=True)
@@ -242,7 +257,7 @@ class TransactionFile(models.Model):
         ordering = ['-created_at', '-pk']
 
     def __str__(self):
-        return f'{self.file_number} — {self.address}'
+        return f'{self.display_file_number} — {self.address}'
 
     def get_absolute_url(self):
         from django.urls import reverse
@@ -251,6 +266,21 @@ class TransactionFile(models.Model):
     @property
     def status_label(self):
         return self.get_status_display()
+
+    @property
+    def display_file_number(self):
+        """Official number for display; never invent a number for unnumbered drafts."""
+        return self.file_number or '—'
+
+    @property
+    def file_label(self):
+        """Readable label for messages and audit summaries."""
+        return self.file_number or 'Unnumbered'
+
+    @property
+    def price_comparison(self):
+        from transactions.services import price_comparison
+        return price_comparison(self.list_price_cents, self.sale_price_cents)
 
     @property
     def badge_class(self):
@@ -445,7 +475,7 @@ class AgentFileAction(models.Model):
 
     @classmethod
     def record(cls, file, action, actor=None, agent=None, detail='', snapshot=None):
-        file_number = file.file_number if file is not None else ''
+        file_number = (file.file_number or '') if file is not None else ''
         if agent is None and file is not None:
             agent = file.agent
         return cls.objects.create(
@@ -501,6 +531,55 @@ class FileReviewComment(models.Model):
         if getattr(self.author, 'role', '') == 'agent':
             return 'Agent'
         return 'Brokerage office'
+
+
+class FileInternalComment(models.Model):
+    """File-specific internal office conversation message.
+
+    Author attribution is snapshotted on save so history stays readable if an
+    account is later disabled or removed. Existing legacy ``TransactionFile.comments``
+    text is preserved separately as a historical note and never duplicated here.
+    """
+
+    file = models.ForeignKey(
+        TransactionFile, on_delete=models.CASCADE, related_name='internal_comments',
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    author_name = models.CharField(max_length=150, blank=True)
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'pk']
+
+    def save(self, *args, **kwargs):
+        if not (self.author_name or '').strip() and self.author is not None:
+            self.author_name = (
+                self.author.get_full_name()
+                or self.author.username
+                or self.author.email
+                or 'Office user'
+            )[:150]
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.file.display_file_number} internal comment #{self.pk}'
+
+    @property
+    def author_label(self):
+        if (self.author_name or '').strip():
+            return self.author_name.strip()
+        if self.author is not None:
+            return (
+                self.author.get_full_name()
+                or self.author.username
+                or self.author.email
+                or 'Office user'
+            )
+        return 'Office user'
 
 
 class TrustDeposit(PostedFinancialRecordMixin, models.Model):
@@ -1359,7 +1438,7 @@ class TrustFileProfile(models.Model):
     ]
     DEAL_TYPE_CHOICES = [
         ('resale', 'Resale'),
-        ('new_home', 'New home'),
+        ('new_home', 'New Construction'),
         ('shay_homes', 'Shay Homes'),
     ]
     STATUS_CHOICES = [

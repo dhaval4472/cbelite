@@ -10,6 +10,19 @@ urlpatterns = [
     path('<int:pk>/edit/', views.file_edit, name='file_edit'),
     path('<int:pk>/void/', views.file_void, name='file_void'),
     path('<int:pk>/cancel/', views.file_cancel, name='file_cancel'),
+    path('<int:pk>/reactivate/', views.file_reactivate, name='file_reactivate'),
+    path(
+        '<int:pk>/assign-file-number/', views.file_assign_number,
+        name='file_assign_number',
+    ),
+    path(
+        '<int:pk>/internal-comments/', views.file_internal_comment_post,
+        name='file_internal_comment_post',
+    ),
+    path(
+        '<int:pk>/internal-comments/print/', views.file_internal_comments_print,
+        name='file_internal_comments_print',
+    ),
     path('<int:pk>/finalize/', views.file_finalize, name='file_finalize'),
     path('<int:pk>/approve/', views.file_approve, name='file_approve'),
     path(
@@ -37,6 +50,10 @@ urlpatterns = [
     path(
         '<int:pk>/conditions/<int:condition_pk>/delete/',
         views.file_condition_delete, name='file_condition_delete',
+    ),
+    path(
+        '<int:pk>/conditions/<int:condition_pk>/update/',
+        views.file_condition_update, name='file_condition_update',
     ),
     path(
         '<int:pk>/allocations/', views.file_allocation_save,

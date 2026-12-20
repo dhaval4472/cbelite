@@ -36,7 +36,8 @@
     <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5">
       <div>{% include 'components/form_field.html' with field=form.first_name %}</div>
       <div>{% include 'components/form_field.html' with field=form.last_name %}</div>
-      <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.email %}</div>
+      <div>{% include 'components/form_field.html' with field=form.email %}</div>
+      <div>{% include 'components/form_field.html' with field=form.designation %}</div>
     </div>
   </section>
 

@@ -87,3 +87,28 @@ def field_value(obj, name):
 @register.simple_tag
 def today():
     return timezone.localdate().strftime('%b %-d, %Y') if hasattr(timezone, 'localdate') else ''
+
+
+@register.filter
+def unique_messages(messages):
+    """Remove duplicate flash messages while preserving order."""
+    seen = set()
+    result = []
+    for message in messages:
+        key = str(message)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(message)
+    return result
+
+
+@register.filter
+def signed_percentage(value):
+    if value is None:
+        return '—'
+    from decimal import Decimal
+    amount = Decimal(str(value))
+    if amount > 0:
+        return f'+{format_percentage(amount)}%'
+    return f'{format_percentage(amount)}%'

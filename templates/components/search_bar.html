@@ -1,14 +1,14 @@
 {% load portal_tags %}
-<form method="get" action="{{ action }}" class="space-y-3"
+<form method="get" action="{{ action }}" class="space-y-2"
       hx-get="{{ action }}" hx-target="#results" hx-select="#results" hx-swap="outerHTML"
-      hx-trigger="input changed delay:250ms from:#search-input{% if status_choices %}, change from:#status-filter{% endif %}{% if date_fields %}, change from:#date-field, change from:#date-from, change from:#date-to{% endif %}{% if show_date_range %}, change from:#report-date-from, change from:#report-date-to{% endif %}"
+      hx-trigger="input changed delay:250ms from:#search-input{% if status_choices %}, change from:#status-filter{% endif %}{% if deal_type_choices %}, change from:#deal-type-filter{% endif %}{% if date_fields %}, change from:#date-field, change from:#date-from, change from:#date-to{% endif %}{% if show_date_range %}, change from:#report-date-from, change from:#report-date-to{% endif %}"
       hx-indicator="#search-indicator">
-  <div class="flex flex-wrap items-center gap-3">
-    <div class="relative flex-1 min-w-[220px]">
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="relative flex-1 min-w-[200px]">
       <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px] pointer-events-none">search</span>
       <input id="search-input" type="search" name="q" value="{{ q|default:'' }}"
              aria-label="{{ placeholder|default:'Search' }}"
-             placeholder="{{ placeholder|default:'Search by file number or address' }}"
+             placeholder="{{ placeholder|default:'Search files...' }}"
              class="w-full h-10 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
     </div>
     {% if show_date_range %}
@@ -21,6 +21,14 @@
         <input id="report-date-to" type="date" name="date_to" value="{{ date_to|date:'Y-m-d' }}" aria-label="To date" class="h-10 px-3 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
       </div>
     {% endif %}
+    {% if deal_type_choices %}
+      <select id="deal-type-filter" name="deal_type" aria-label="Filter by deal type" class="h-10 px-3 pr-8 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:outline-none">
+        <option value="">All deal types</option>
+        {% for value, label in deal_type_choices %}
+          <option value="{{ value }}" {% if deal_type == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    {% endif %}
     {% if status_choices %}
       <select id="status-filter" name="status" aria-label="Filter by status" class="h-10 px-3 pr-8 rounded-md border border-line-strong bg-white text-sm focus:border-accent focus:outline-none">
         <option value="">All statuses</option>
@@ -30,12 +38,11 @@
       </select>
     {% endif %}
     {% if date_fields %}
-      <details class="relative" data-close-on-outside {% if has_date_filter or date_error %}open{% endif %}>
+      <details class="relative filter-dropdown" data-close-on-outside {% if has_date_filter or date_error %}open{% endif %}>
         <summary class="btn btn-secondary cursor-pointer list-none select-none">
-          <span class="material-symbols-outlined text-[18px]">filter_list</span>
-          Filters{% if has_date_filter %} <span class="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white text-[10px] font-bold">1</span>{% endif %}
+          <span class="material-symbols-outlined text-[18px]">filter_list</span>Filters{% if has_date_filter %} <span class="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white text-[10px] font-bold">1</span>{% endif %}
         </summary>
-        <div class="absolute left-0 top-full mt-2 z-30 w-[min(34rem,calc(100vw-2rem))] card p-4 shadow-lg">
+        <div class="filter-popover card p-4 shadow-lg">
           <div class="grid sm:grid-cols-2 gap-x-4 gap-y-3">
             <div class="sm:col-span-2">
               <label class="field-label" for="date-field">Date field</label>
@@ -58,7 +65,7 @@
           </div>
           {% if date_error %}<p class="field-error mt-2" role="alert">{{ date_error }}</p>{% endif %}
           <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <a class="btn btn-ghost btn-sm" href="{{ action }}{% if date_clear_query %}?{{ date_clear_query }}{% endif %}">Clear dates</a>
+            <a class="btn btn-ghost btn-sm" href="{{ action }}{% if date_clear_query %}?{{ date_clear_query }}{% endif %}{% if show_voided %}{% if date_clear_query %}&{% else %}?{% endif %}show_voided=1{% endif %}">Clear dates</a>
             <button type="submit" class="btn btn-primary btn-sm">Apply</button>
           </div>
         </div>
@@ -70,8 +77,8 @@
     <span id="search-indicator" class="htmx-indicator items-center gap-1.5 text-xs text-accent" role="status">
       <span class="material-symbols-outlined text-[16px]">sync</span>Searching…
     </span>
-    {% if q or status or has_date_filter %}
-      <a class="btn btn-ghost" href="{{ action }}{% if due_month_value %}?due_month={{ due_month_value }}{% endif %}">Clear filters</a>
+    {% if q or status or deal_type or has_date_filter %}
+      <a class="btn btn-ghost" href="{{ action }}{% if due_month_value %}?due_month={{ due_month_value }}{% endif %}{% if show_voided %}{% if due_month_value %}&{% else %}?{% endif %}show_voided=1{% endif %}">Clear filters</a>
     {% endif %}
   </div>
   {% if date_error %}<p class="field-error" role="alert">{{ date_error }}</p>{% endif %}
@@ -80,7 +87,7 @@
       <span class="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-accent-soft text-accent">
         <span class="material-symbols-outlined text-[14px]">event</span>
         <span>{{ date_filter_summary }}</span>
-        <a href="{{ action }}{% if date_clear_query %}?{{ date_clear_query }}{% endif %}"
+        <a href="{{ action }}{% if date_clear_query %}?{{ date_clear_query }}{% endif %}{% if show_voided %}{% if date_clear_query %}&{% else %}?{% endif %}show_voided=1{% endif %}"
            class="inline-flex items-center justify-center w-5 h-5 rounded-full hover:bg-white/70"
            aria-label="Remove the date filter">×</a>
       </span>

@@ -9,6 +9,105 @@ from django.utils import timezone
 from core.models import FileNumberSequence
 
 
+def pending_agent_review_queryset():
+    """Single source of truth for agent submissions awaiting office review.
+
+    Drafts and already-reviewed/corrections files are excluded, as are Void
+    records. The admin dashboard list, sidebar badge and notification panel all
+    use this queryset so their counts can never disagree.
+    """
+    from transactions.models import TransactionFile
+
+    return (
+        TransactionFile.objects
+        .filter(created_by__role='agent', review_status='under_review')
+        .exclude(status='void')
+    )
+
+
+def pending_agent_review_count() -> int:
+    return pending_agent_review_queryset().count()
+
+
+def validate_file_number(raw, exclude_pk=None) -> str:
+    """Normalise an official number and enforce uniqueness (case-insensitive).
+
+    Preserves leading zeros and any existing format. Blank stays blank so the
+    caller can decide whether to allocate or leave an agent file unnumbered.
+    """
+    from django.core.exceptions import ValidationError
+    from transactions.models import TransactionFile
+
+    value = (raw or '').strip().upper()
+    if not value:
+        return ''
+    if not re.fullmatch(r'[A-Z0-9][A-Z0-9._/-]{0,19}', value):
+        raise ValidationError(
+            'Use up to 20 letters, numbers, hyphens, dots, underscores or '
+            'slashes, starting with a letter or number.'
+        )
+    existing = TransactionFile.objects.filter(file_number__iexact=value)
+    if exclude_pk is not None:
+        existing = existing.exclude(pk=exclude_pk)
+    if existing.exists():
+        raise ValidationError('That file number is already in use.')
+    return value
+
+
+def price_comparison(list_price_cents, sale_price_cents):
+    """Return the list-vs-sale comparison using exact Decimal cents.
+
+    Missing prices or a zero list price yield ``available=False`` so the UI
+    never shows a misleading 0% comparison. All displays are formatted here;
+    templates and JavaScript never calculate authoritative money.
+    """
+    from decimal import Decimal, ROUND_HALF_UP
+
+    if not list_price_cents or sale_price_cents is None:
+        return {
+            'available': False,
+            'reason': (
+                'Enter both list price and sale price to compare.'
+                if list_price_cents is None or sale_price_cents is None
+                else 'List price must be greater than zero to calculate a percentage.'
+            ),
+        }
+    difference_cents = int(sale_price_cents) - int(list_price_cents)
+    percentage = (
+        Decimal(difference_cents) / Decimal(int(list_price_cents)) * Decimal('100')
+    ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    from decimal import Decimal as _Decimal
+    magnitude = (abs(_Decimal(difference_cents)) / _Decimal('100')).quantize(
+        _Decimal('0.01'), rounding=ROUND_HALF_UP,
+    )
+    if difference_cents > 0:
+        difference_display = f'+${magnitude:,.2f} CAD'
+        percentage_display = f'+{percentage.normalize():f}%'
+        direction = 'above'
+        direction_label = 'above list price'
+    elif difference_cents < 0:
+        difference_display = f'-${magnitude:,.2f} CAD'
+        percentage_display = f'-{abs(percentage).normalize():f}%'
+        direction = 'below'
+        direction_label = 'below list price'
+    else:
+        difference_display = '$0.00 CAD'
+        percentage_display = '0%'
+        direction = 'equal'
+        direction_label = 'at list price'
+    return {
+        'available': True,
+        'list_price_cents': int(list_price_cents),
+        'sale_price_cents': int(sale_price_cents),
+        'difference_cents': difference_cents,
+        'difference_display': difference_display,
+        'percentage': percentage,
+        'percentage_display': percentage_display,
+        'direction': direction,
+        'direction_label': direction_label,
+    }
+
+
 def allocate_file_number() -> str:
     """Concurrency-safe immutable file number, e.g. CBE-000001.
 

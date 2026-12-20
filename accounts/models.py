@@ -82,6 +82,16 @@ class User(AbstractBaseUser, PermissionsMixin):
     first_name = models.CharField(max_length=100, blank=True)
     last_name = models.CharField(max_length=100, blank=True)
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='agent')
+    DESIGNATION_CHOICES = [
+        ('', 'Default role label'),
+        ('administrator', 'Administrator'),
+        ('broker', 'Broker'),
+        ('agent', 'Agent'),
+    ]
+    designation = models.CharField(
+        max_length=20, choices=DESIGNATION_CHOICES, blank=True, default='',
+        help_text='Business designation shown in the portal. Does not change permissions.',
+    )
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
@@ -123,6 +133,17 @@ class User(AbstractBaseUser, PermissionsMixin):
     def role_label(self):
         """Human label for the sidebar and messages."""
         return 'Administrator' if self.role == 'admin' else 'Agent'
+
+    @property
+    def designation_label(self):
+        """Configured designation without creating a second permission system."""
+        if self.designation == 'broker' and self.role == 'admin':
+            return 'Broker'
+        if self.role == 'agent':
+            return 'Agent'
+        if self.designation == 'administrator':
+            return 'Administrator'
+        return self.role_label
 
     def get_full_name(self):
         # The agent profile stays the source of truth for agents so editing it

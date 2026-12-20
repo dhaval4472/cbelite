@@ -223,6 +223,16 @@ class AdminAccountForm(forms.Form):
         label='Confirm password', strip=False,
         widget=forms.PasswordInput(attrs={'class': FORM_INPUT, 'autocomplete': 'new-password'}),
     )
+    designation = forms.ChoiceField(
+        label='Designation', required=False,
+        choices=[
+            ('administrator', 'Administrator'),
+            ('broker', 'Broker'),
+        ],
+        initial='administrator',
+        widget=forms.Select(attrs={'class': FORM_INPUT}),
+        help_text='Displayed designation only. Permissions stay governed by the administrator role.',
+    )
 
     def clean_email(self):
         email = self.cleaned_data['email'].strip().lower()
@@ -247,15 +257,28 @@ class AdminDetailsForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ['first_name', 'last_name', 'email']
+        fields = ['first_name', 'last_name', 'email', 'designation']
         widgets = {
             'first_name': forms.TextInput(attrs={'class': FORM_INPUT, 'autocomplete': 'off'}),
             'last_name': forms.TextInput(attrs={'class': FORM_INPUT, 'autocomplete': 'off'}),
             'email': forms.EmailInput(attrs={'class': FORM_INPUT, 'autocomplete': 'off'}),
+            'designation': forms.Select(attrs={'class': FORM_INPUT}),
         }
         labels = {
             'email': 'Email (used as username)',
+            'designation': 'Designation',
         }
+        help_texts = {
+            'designation': 'Displayed designation only; permissions stay governed by the administrator role.',
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['designation'].choices = [
+            ('administrator', 'Administrator'),
+            ('broker', 'Broker'),
+        ]
+        self.fields['designation'].required = False
 
     def clean_email(self):
         email = self.cleaned_data['email'].strip().lower()
@@ -265,6 +288,12 @@ class AdminDetailsForm(forms.ModelForm):
         if duplicates.exists():
             raise forms.ValidationError('An account already uses that email address.')
         return email
+
+    def clean(self):
+        cleaned = super().clean()
+        if 'designation' not in self.data and self.instance.pk:
+            cleaned['designation'] = self.instance.designation or 'administrator'
+        return cleaned
 
 
 class AdminPasswordForm(forms.Form):

@@ -140,7 +140,7 @@ class AgentCreationTests(TestCase):
         self.assertEqual(agent.split_percentage, Decimal('13.500'))
 
         form_page = self.client.get('/files/add/')
-        self.assertContains(form_page, 'New Agent — new.agent@cbelite.ca')
+        self.assertContains(form_page, f'New Agent — {agent.mls_id}')
         self.assertIn(agent, form_page.context['form'].fields['agent'].queryset)
 
     def test_add_agent_form_defaults_split_percentage_and_allows_editing(self):

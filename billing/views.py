@@ -95,6 +95,7 @@ def billing_edit(request, pk):
         'waiver_agents_by_side': {
             side: side_agent_lists(file).get(side, []) for side in ('buyer', 'seller')
         },
+        'assigned_agents_by_side': side_agent_lists(file),
         'deal_type_label': file.get_deal_type_display(),
     })
 

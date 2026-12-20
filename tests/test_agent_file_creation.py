@@ -43,7 +43,9 @@ class AgentFileCreationTests(TestCase):
         self.assertEqual(file.status, 'pending')
         self.assertEqual(file.agent, self.agent)
         self.assertEqual(file.buyer_agent, self.agent)
-        self.assertRegex(file.file_number, r'^CBE-\d{6}$')
+        # Video 1: agent-created files do not receive an official office number until review.
+        self.assertIsNone(file.file_number)
+        self.assertEqual(file.display_file_number, '—')
         self.assertTrue(
             AgentFileAction.objects.filter(
                 file=file, action='created', agent=self.agent, actor=self.agent.user,
@@ -96,20 +98,22 @@ class AgentFileCreationTests(TestCase):
 
     def test_agent_can_delete_draft_and_action_survives(self):
         file = self._create_draft()
-        file_number = file.file_number
         response = self.client.post(f'/my-files/{file.pk}/delete/')
         self.assertRedirects(response, '/my-files/')
         self.assertFalse(TransactionFile.objects.filter(pk=file.pk).exists())
 
-        action = AgentFileAction.objects.get(action='deleted', file_number=file_number)
+        action = AgentFileAction.objects.get(
+            action='deleted', agent=self.agent, file__isnull=True,
+        )
         self.assertIsNone(action.file)
+        self.assertEqual(action.file_number, '')
         self.assertEqual(action.agent, self.agent)
         self.assertEqual(action.agent_name, self.agent.full_name)
         self.assertEqual(
             self.client.get(f'/my-files/{file.pk}/').status_code, 404,
         )
         admin_page = self._admin_client().get('/files/agent-created/')
-        self.assertContains(admin_page, file_number)
+        self.assertContains(admin_page, '40 Draft Street')
         self.assertContains(admin_page, 'Draft deleted')
 
     def test_submission_moves_to_under_review_and_blocks_edit_and_delete(self):
@@ -144,18 +148,18 @@ class AgentFileCreationTests(TestCase):
         file = self._create_draft()
         admin = self._admin_client()
         main = admin.get('/files/')
-        self.assertNotContains(main, file.file_number)
+        self.assertNotContains(main, '40 Draft Street')
         overview = admin.get('/overview/')
-        self.assertNotContains(overview, file.file_number)
+        self.assertNotContains(overview, '40 Draft Street')
 
     def test_submitted_file_is_listed_for_admin_review(self):
         file = self._create_draft()
         self.client.post(f'/my-files/{file.pk}/submit/')
         admin = self._admin_client()
         review_page = admin.get('/files/agent-created/')
-        self.assertContains(review_page, file.file_number)
+        self.assertContains(review_page, '40 Draft Street')
         self.assertContains(review_page, 'Need Review')
-        self.assertNotContains(admin.get('/files/'), file.file_number)
+        self.assertNotContains(admin.get('/files/'), '40 Draft Street')
 
     def test_admin_approval_adds_file_to_main_list_without_changing_status(self):
         file = self._create_draft()
@@ -177,8 +181,8 @@ class AgentFileCreationTests(TestCase):
                 file=file, action='approved', actor=self.admin,
             ).exists()
         )
-        self.assertContains(admin.get('/files/'), file.file_number)
-        self.assertContains(admin.get('/files/agent-created/'), file.file_number)
+        self.assertContains(admin.get('/files/'), '40 Draft Street')
+        self.assertContains(admin.get('/files/agent-created/'), '40 Draft Street')
 
     def test_agent_cannot_open_the_admin_review_list(self):
         response = self.client.get('/files/agent-created/')
@@ -201,7 +205,7 @@ class AgentFileCreationTests(TestCase):
         file = TransactionFile.objects.get(address='44 Admin Created Street')
         self.assertEqual(file.review_status, 'approved')
         self.assertEqual(file.created_by, self.admin)
-        self.assertContains(admin.get('/files/'), file.file_number)
+        self.assertContains(admin.get('/files/'), file.address)
 
     def test_unapproved_file_cannot_be_finalized(self):
         file = self._create_draft()

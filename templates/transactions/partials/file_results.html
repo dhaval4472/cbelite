@@ -7,24 +7,32 @@
     </div>
   {% endif %}
   {% if page_obj.object_list %}
-    <div class="card overflow-hidden hidden md:block">
+    <div class="card overflow-visible hidden md:block">
       <div class="overflow-x-auto">
-      <table class="data-table min-w-[860px]">
+      <table class="data-table min-w-[920px]">
         <thead>
           <tr>
-            <th>File Number</th><th>Property Address</th>{% if has_date_filter %}<th>{{ date_field_label }}</th>{% endif %}<th>Assigned Agent</th>
+            <th>File #</th><th>Address</th>{% if has_date_filter %}<th>{{ date_field_label }}</th>{% endif %}<th>Agent</th>
             {% if show_voided and not is_admin_view %}<th>Linked Contact</th>{% endif %}
-            <th>Status</th>{% if show_review_status %}<th>Review</th>{% endif %}<th>Type</th><th>Representation</th>
+            <th>Status</th>{% if show_review_status %}<th>Review</th>{% endif %}<th>Type</th><th>Deal</th><th>Side</th><th class="text-right">Actions</th>
           </tr>
         </thead>
         <tbody>
           {% for file in page_obj.object_list %}
-            <tr data-row-href="{% if is_admin_view %}{% url 'file_detail' pk=file.pk %}{% else %}{% url 'agent_file_detail' pk=file.pk %}{% endif %}"
+            {% url 'file_detail' pk=file.pk as detail_url %}
+            {% if not is_admin_view %}{% url 'agent_file_detail' pk=file.pk as detail_url %}{% endif %}
+            <tr data-row-href="{{ detail_url }}"
                 tabindex="0" role="link"
-                aria-label="Open file {{ file.file_number }}, {{ file.address }}"
+                aria-label="Open file {{ file.display_file_number }}, {{ file.address }}"
                 class="cursor-pointer">
-              <td class="num font-semibold text-accent whitespace-nowrap">{{ file.file_number }}</td>
-              <td><span class="font-semibold">{{ file.address }}</span><span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span>{% if show_voided and file.status_reason %}<span class="block text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</span>{% endif %}</td>
+              <td class="num font-semibold whitespace-nowrap">
+                <a href="{{ detail_url }}" class="text-accent hover:underline">{{ file.file_number|default:"—" }}</a>
+              </td>
+              <td>
+                <a href="{{ detail_url }}" class="font-semibold hover:text-accent">{{ file.address }}</a>
+                <span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span>
+                {% if show_voided and file.status_reason %}<span class="block text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</span>{% endif %}
+              </td>
               {% if has_date_filter %}<td class="num whitespace-nowrap">{{ file|field_value:date_field|date:"M j, Y"|default:"—" }}</td>{% endif %}
               <td>{{ file.assigned_agents_label }}</td>
               {% if show_voided and not is_admin_view %}
@@ -33,7 +41,11 @@
               <td>{% include 'components/status_badge.html' with status=file.status %}</td>
               {% if show_review_status %}<td>{% include 'components/review_status_badge.html' with review_status=file.review_status %}</td>{% endif %}
               <td>{{ file.get_type_display }}</td>
+              <td>{{ file.get_deal_type_display }}</td>
               <td>{{ file.get_representation_display }}</td>
+              <td class="text-right">
+                {% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}
+              </td>
             </tr>
           {% endfor %}
         </tbody>
@@ -43,17 +55,22 @@
 
     <div class="md:hidden grid gap-3">
       {% for file in page_obj.object_list %}
+        {% url 'file_detail' pk=file.pk as detail_url %}
+        {% if not is_admin_view %}{% url 'agent_file_detail' pk=file.pk as detail_url %}{% endif %}
         <div class="card p-4 cursor-pointer hover:border-line-strong transition-colors"
-             data-row-href="{% if is_admin_view %}{% url 'file_detail' pk=file.pk %}{% else %}{% url 'agent_file_detail' pk=file.pk %}{% endif %}"
+             data-row-href="{{ detail_url }}"
              tabindex="0" role="link"
-             aria-label="Open file {{ file.file_number }}, {{ file.address }}">
+             aria-label="Open file {{ file.display_file_number }}, {{ file.address }}">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <p class="font-semibold text-[15px] leading-snug">{{ file.address }}</p>
-              <p class="num text-[11px] text-ink-3 mt-0.5">{{ file.file_number }}</p>
+              <a href="{{ detail_url }}" class="font-semibold text-[15px] leading-snug hover:text-accent">{{ file.address }}</a>
+              <p class="num text-[11px] text-ink-3 mt-0.5"><a href="{{ detail_url }}" class="hover:text-accent">{{ file.file_number|default:"—" }}</a></p>
               {% if show_voided and file.status_reason %}<p class="text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</p>{% endif %}
             </div>
-            {% include 'components/status_badge.html' with status=file.status %}
+            <div class="flex items-center gap-2">
+              {% include 'components/status_badge.html' with status=file.status %}
+              {% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}
+            </div>
           </div>
           <div class="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent</span><span class="font-medium">{{ file.assigned_agents_label }}</span></div>
@@ -61,7 +78,7 @@
               <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Linked Contact</span><span class="font-medium">{% if file.primary_crm_contact %}{{ file.primary_crm_contact.name }}{% if file.primary_crm_contact_role %} · {{ file.get_primary_crm_contact_role_display }}{% endif %}{% else %}—{% endif %}</span></div>
             {% endif %}
             <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Type</span><span class="font-medium">{{ file.get_type_display }}</span></div>
-            <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Representation</span><span class="font-medium">{{ file.get_representation_display }}</span></div>
+            <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Side</span><span class="font-medium">{{ file.get_representation_display }}</span></div>
             {% if show_review_status %}
               <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Review</span>{% include 'components/review_status_badge.html' with review_status=file.review_status %}</div>
             {% endif %}
@@ -76,8 +93,8 @@
   {% else %}
     {% if show_voided %}
       {% include 'components/empty_state.html' with title='No voided files' description='No voided files match the current search or filters.' %}
-    {% elif q or status or has_date_filter %}
-      {% include 'components/empty_state.html' with title='No matching files' description='No files match the current search or filters. Try a different file number, address, status or date range.' %}
+    {% elif q or status or deal_type or has_date_filter %}
+      {% include 'components/empty_state.html' with title='No matching files' description='No files match the current search or filters.' %}
     {% else %}
       {% include 'components/empty_state.html' with title='No files yet' description='Create your first transaction file to get started.' action_url=add_url action_label=add_label %}
     {% endif %}

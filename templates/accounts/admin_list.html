@@ -14,7 +14,7 @@
   <div class="card overflow-hidden hidden md:block">
     <div class="overflow-x-auto">
       <table class="data-table">
-        <thead><tr><th>Administrator</th><th>Email</th><th>Status</th><th>Last sign-in</th><th class="text-right">Action</th></tr></thead>
+        <thead><tr><th>Administrator</th><th>Designation</th><th>Email</th><th>Status</th><th>Last sign-in</th><th class="text-right">Action</th></tr></thead>
         <tbody>
           {% for admin in admins %}
             <tr data-row-href="{% url 'admin_edit' pk=admin.pk %}" class="cursor-pointer">
@@ -22,6 +22,7 @@
                 <a href="{% url 'admin_edit' pk=admin.pk %}" class="hover:text-accent hover:underline">{{ admin.get_full_name }}</a>
                 {% if admin.pk == request.user.pk %}<span class="ml-1 text-[10px] font-bold uppercase tracking-wide text-ink-3">You</span>{% endif %}
               </td>
+              <td>{{ admin.designation_label }}</td>
               <td class="break-all text-ink-2">{{ admin.email }}</td>
               <td>{% if admin.is_active %}<span class="badge badge-active">Active</span>{% else %}<span class="badge badge-neutral">Disabled</span>{% endif %}</td>
               <td class="text-ink-2">{% if admin.last_login %}{{ admin.last_login|date:'M j, Y' }}{% else %}Never{% endif %}</td>

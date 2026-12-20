@@ -10,7 +10,7 @@
     <a href="{% url 'file_list' %}">Files</a>
   {% endif %}
   <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
-  <span class="num font-semibold text-accent">{{ file.file_number }}</span>
+  <span class="num font-semibold text-accent">{{ file.display_file_number }}</span>
 {% endblock %}
 {% block content %}
 <a href="{% if read_only %}{% url 'agent_files' %}{% elif file.review_status != 'approved' %}{% url 'agent_created_files' %}{% else %}{% url 'file_list' %}{% endif %}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2 hover:text-accent mb-4">
@@ -23,9 +23,14 @@
   <div>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ file.address }}</h1>
     <div class="flex flex-wrap items-center gap-2.5 mt-2">
-      <button type="button" class="file-id-chip num group inline-flex items-center gap-1.5 rounded border border-line bg-inset px-2 py-1 text-xs text-ink-2 transition-colors hover:border-accent hover:text-accent" data-copy="{{ file.file_number }}" title="Copy file number" aria-label="Copy file number {{ file.file_number }}">
-        {{ file.file_number }}<span class="material-symbols-outlined text-[12px] opacity-60 group-hover:opacity-100">content_copy</span>
-      </button>
+      {% if file.file_number %}
+        <button type="button" class="file-id-chip num group inline-flex items-center gap-1.5 rounded border border-line bg-inset px-2 py-1 text-xs text-ink-2 transition-colors hover:border-accent hover:text-accent" data-copy="{{ file.file_number }}" title="Copy file number" aria-label="Copy file number {{ file.file_number }}">
+          {{ file.file_number }}<span class="material-symbols-outlined text-[12px] opacity-60 group-hover:opacity-100">content_copy</span>
+        </button>
+      {% else %}
+        <span class="num inline-flex items-center gap-1.5 rounded border border-line bg-inset px-2 py-1 text-xs text-ink-2" title="The office assigns the official file number during review">No file number yet</span>
+      {% endif %}
+      {% if file.mls_no %}<span class="text-xs text-ink-2">MLS #<span class="num font-semibold">{{ file.mls_no }}</span></span>{% endif %}
       {% include 'components/status_badge.html' with status=file.status %}
       {% if file.review_status != 'approved' %}
         {% include 'components/review_status_badge.html' with review_status=file.review_status %}
@@ -34,9 +39,21 @@
         <span class="badge badge-active">Completed / 100%</span>
       {% endif %}
       <span class="inline-flex items-center gap-1 text-xs text-ink-2">
+        <span class="font-semibold">Agent:</span>
+        <span class="font-medium text-ink">{{ file.assigned_agents_label }}</span>
+      </span>
+      {% if file.possession_date %}<span class="text-xs text-ink-2">Possession <span class="num font-medium text-ink">{{ file.possession_date|date:'M j, Y' }}</span></span>{% endif %}
+      <span class="inline-flex items-center gap-1 text-xs text-ink-2">
         <span class="font-semibold">Sale Price:</span>
         <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>
       </span>
+      {% if price_comparison.available %}
+        <span class="inline-flex items-center gap-1 text-xs {% if price_comparison.direction == 'below' %}text-rose-700{% elif price_comparison.direction == 'above' %}text-emerald-700{% else %}text-ink-2{% endif %}" data-price-comparison>
+          <span class="num font-semibold">{{ price_comparison.difference_display }}</span>
+          <span class="num">({{ price_comparison.percentage_display }})</span>
+          <span>{{ price_comparison.direction_label }}</span>
+        </span>
+      {% endif %}
       {% if read_only %}
         <span class="text-[11px] text-ink-3">
           {% if file.status == 'void' %}Void — read-only
@@ -51,6 +68,20 @@
   </div>
   {% if not read_only %}
     <div class="flex flex-wrap items-center gap-2">
+      {% if can_assign_file_number %}
+        <form method="post" action="{% url 'file_assign_number' pk=file.pk %}" class="flex items-center gap-1.5">
+          {% csrf_token %}
+          <label class="sr-only" for="assign-file-number">Official file number</label>
+          <input id="assign-file-number" name="file_number" required maxlength="20" placeholder="Assign file #" class="h-9 w-32 px-2 rounded-md border border-line-strong bg-white text-xs num">
+          <button type="submit" class="btn btn-secondary btn-sm">Assign #</button>
+        </form>
+      {% endif %}
+      {% if can_reactivate_file %}
+        <form method="post" action="{% url 'file_reactivate' pk=file.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-primary btn-sm" data-confirm="Reactivate this void file as Pending? The same record, number, agents, contacts, billing, trust, documents and comments are preserved." data-confirm-label="Reactivate"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">restart_alt</span>Reactivate</button>
+        </form>
+      {% endif %}
       {% if not billing_accessible and not billing_visible and not is_void and file.review_status == 'approved' %}
         <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-line bg-inset text-[11px] text-ink-2">
           <span class="material-symbols-outlined text-[14px]">lock</span>Billing locked
@@ -105,6 +136,12 @@
       {% if file.status_reason %}<p class="mt-1"><span class="font-semibold">Reason:</span> {{ file.status_reason }}</p>{% endif %}
       {% if file.status_changed_at %}<p class="mt-1 text-[11px]">Voided {{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} by {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</p>{% endif %}
       {% if agent_owned_voided_file %}<p class="mt-1 text-xs"><a href="{% url 'agent_voided_files' %}" class="font-semibold text-accent hover:underline">View Voided Files</a></p>{% endif %}
+      {% if can_reactivate_file %}
+        <form method="post" action="{% url 'file_reactivate' pk=file.pk %}" class="mt-2">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-primary btn-sm" data-confirm="Reactivate this void file as Pending? The same record and history are preserved." data-confirm-label="Reactivate"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">restart_alt</span>Reactivate</button>
+        </form>
+      {% endif %}
     </div>
   </div>
 {% elif file.status == 'cancelled' %}
@@ -297,7 +334,8 @@
 </nav>
 
 {% if tab == 'details' %}
-  <section class="card overflow-hidden">
+<div class="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
+  <section class="card overflow-visible min-w-0">
     <div class="card-head">
       <div><h2 class="section-title">File details</h2><p class="section-hint">Recorded information for this transaction.</p></div>
       {% if not read_only and not is_void and not is_cancelled and not details_editing %}
@@ -310,16 +348,23 @@
       {% endif %}
       <dl class="grid md:grid-cols-2 gap-x-8">
           <div class="detail-row"><dt>MLS No.</dt><dd class="detail-value">{{ file.mls_no|display_or_default }}</dd></div>
-          <div class="detail-row"><dt>Assigned Agent(s)</dt><dd class="detail-value">{{ file.assigned_agents_label }}{% if file.representation == 'dual' and file.dual_agent_mode == 'different' %}<span class="block text-[11px] text-ink-3">{{ file.get_dual_agent_mode_display }}</span>{% endif %}</dd></div>
+          <div class="detail-row"><dt>Agent</dt><dd class="detail-value">{{ file.assigned_agents_label }}{% if file.representation == 'dual' and file.dual_agent_mode == 'different' %}<span class="block text-[11px] text-ink-3">{{ file.get_dual_agent_mode_display }}</span>{% endif %}</dd></div>
           <div class="detail-row"><dt>Listing Type</dt><dd class="detail-value">{{ file.get_representation_display }} <span class="text-[10px] text-ink-3">(provisional mapping)</span></dd></div>
           <div class="detail-row"><dt>Property Type</dt><dd class="detail-value">{{ file.get_type_display }}</dd></div>
-          <div class="detail-row"><dt>Deal type (New / Resale)</dt><dd class="detail-value">{{ file.get_deal_type_display }}{% if file.deal_type_review_flagged %}<span class="badge badge-pending ml-2">Needs review</span>{% endif %}</dd></div>
+          <div class="detail-row"><dt>Deal Type</dt><dd class="detail-value">{{ file.get_deal_type_display }}{% if file.deal_type_review_flagged %}<span class="badge badge-pending ml-2">Needs review</span>{% endif %}</dd></div>
+          <div class="detail-row"><dt>Multiple Offers?</dt><dd class="detail-value">{{ file.get_multiple_offers_display|default:"Not entered" }}</dd></div>
           {% if not read_only %}
-            <div class="detail-row md:col-span-2"><dt>Internal Comments (office only)</dt><dd class="detail-value whitespace-pre-wrap">{{ file.comments|display_or_default }}</dd></div>
             <div class="detail-row md:col-span-2"><dt>Commission note (office only — never affects calculations)</dt><dd class="detail-value whitespace-pre-wrap">{{ file.commission_note|display_or_default }}</dd></div>
           {% endif %}
           <div class="detail-row"><dt>Sale Price</dt><dd class="detail-value num">{{ file.sale_price_cents|cad_cents }}</dd></div>
           <div class="detail-row"><dt>List Price</dt><dd class="detail-value num">{{ file.list_price_cents|cad_cents }}</dd></div>
+          <div class="detail-row"><dt>Price comparison</dt><dd class="detail-value">
+            {% if price_comparison.available %}
+              <span class="num font-semibold">{{ price_comparison.difference_display }}</span> <span class="num">({{ price_comparison.percentage_display }})</span> {{ price_comparison.direction_label }}
+            {% else %}
+              <span class="text-ink-3">— {{ price_comparison.reason }}</span>
+            {% endif %}
+          </dd></div>
           <div class="detail-row"><dt>Contract Status</dt><dd class="detail-value">{{ file.get_status_display }}</dd></div>
           {% if file.status_reason %}
             <div class="detail-row md:col-span-2"><dt>{% if file.status == 'void' %}Void reason{% else %}Cancellation reason{% endif %}</dt><dd class="detail-value whitespace-pre-wrap">{{ file.status_reason }}</dd></div>
@@ -354,32 +399,46 @@
           </dl>
         </div>
         <div class="mt-5 border-t border-line pt-4" aria-label="Additional file conditions">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Additional condition records</h3>
-              <p class="field-hint">Supports multiple conditions and multiple items of the same type. Existing general and category dates above remain preserved.</p>
-            </div>
-          </div>
+          <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Conditions</h3>
           {% if file_conditions %}
             <ul class="mt-3 divide-y divide-line">
               {% for condition in file_conditions %}
-                <li class="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2">
-                  <div><p class="text-sm font-semibold">{{ condition.display_name }}</p><p class="text-xs text-ink-2"><span class="num">{{ condition.deadline|date:'M j, Y' }}</span>{% if condition.notes %} · {{ condition.notes }}{% endif %}</p></div>
+                <li class="py-2 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2">
+                  <div class="min-w-[120px]"><p class="text-sm font-semibold">{{ condition.display_name }}</p>{% if condition.notes %}<p class="text-[11px] text-ink-3">{{ condition.notes }}</p>{% endif %}</div>
                   {% if can_edit_conditions %}
-                    <form method="post" action="{% url 'file_condition_delete' pk=file.pk condition_pk=condition.pk %}">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Remove this condition record?">Remove</button></form>
+                    <form method="post" action="{% url 'file_condition_update' pk=file.pk condition_pk=condition.pk %}" class="flex items-center gap-1.5" data-condition-autoform>
+                      {% csrf_token %}
+                      <input type="hidden" name="condition_type" value="{{ condition.condition_type }}">
+                      <input type="hidden" name="custom_label" value="{{ condition.custom_label }}">
+                      <input type="hidden" name="notes" value="{{ condition.notes }}">
+                      <label class="sr-only" for="condition-deadline-{{ condition.pk }}">Deadline for {{ condition.display_name }}</label>
+                      <input id="condition-deadline-{{ condition.pk }}" type="date" name="deadline" value="{{ condition.deadline|date:'Y-m-d' }}" class="h-8 px-2 rounded-md border border-line-strong bg-white text-xs num" data-autosubmit-change>
+                    </form>
+                    <form method="post" action="{% url 'file_condition_delete' pk=file.pk condition_pk=condition.pk %}">{% csrf_token %}<button type="submit" class="btn btn-ghost btn-sm text-rose-700 px-2" aria-label="Remove {{ condition.display_name }}" title="Remove condition" data-confirm="Remove this condition record?">×</button></form>
+                  {% else %}
+                    <span class="num text-xs text-ink-2">{{ condition.deadline|date:'M j, Y' }}</span>
                   {% endif %}
                 </li>
               {% endfor %}
             </ul>
-          {% else %}<p class="field-hint mt-2">No additional condition rows.</p>{% endif %}
+          {% else %}<p class="field-hint mt-2">No conditions selected.</p>{% endif %}
           {% if can_edit_conditions and condition_form %}
-            <form method="post" action="{% url 'file_condition_add' pk=file.pk %}" class="mt-4 grid md:grid-cols-4 gap-3 items-end border-t border-line pt-4">
+            <form method="post" action="{% url 'file_condition_add' pk=file.pk %}" class="mt-3 grid sm:grid-cols-[1fr_1fr_auto] gap-2 items-end border-t border-line pt-3" data-condition-add-form>
               {% csrf_token %}
-              <div>{% include 'components/form_field.html' with field=condition_form.condition_type %}</div>
-              <div>{% include 'components/form_field.html' with field=condition_form.custom_label %}</div>
-              <div>{% include 'components/form_field.html' with field=condition_form.deadline %}</div>
-              <div>{% include 'components/form_field.html' with field=condition_form.notes %}</div>
-              <div class="md:col-span-4 flex justify-end"><button type="submit" class="btn btn-secondary btn-sm">Add condition</button></div>
+              <div>
+                <label class="field-label" for="{{ condition_form.condition_type.id_for_label }}">Condition</label>
+                {{ condition_form.condition_type }}
+              </div>
+              <div data-condition-custom{% if condition_form.condition_type.value != 'other' %} hidden{% endif %}>
+                <label class="field-label" for="{{ condition_form.custom_label.id_for_label }}">Condition name</label>
+                {{ condition_form.custom_label }}
+              </div>
+              <div>
+                <label class="field-label" for="{{ condition_form.deadline.id_for_label }}">Date</label>
+                {{ condition_form.deadline }}
+              </div>
+              {{ condition_form.notes.as_hidden }}
+              <div class="sm:col-span-3 flex justify-end"><button type="submit" class="btn btn-secondary btn-sm">Add condition</button></div>
             </form>
           {% endif %}
         </div>
@@ -447,6 +506,12 @@
         {% endif %}
     </div>
   </section>
+  {% if not read_only %}
+    <aside class="min-w-0">
+      {% include 'transactions/partials/internal_notes_panel.html' with file=file internal_comments=internal_comments legacy_internal_note=legacy_internal_note sticky=True %}
+    </aside>
+  {% endif %}
+</div>
 
   {% if review_finalize_mode and review_finalize_form %}
     <section class="card overflow-hidden mt-5" aria-label="Review and finalize for billing">
@@ -490,7 +555,7 @@
             <div>{% include 'components/form_field.html' with field=details_form.close_date %}</div>
             <div>{% include 'components/form_field.html' with field=details_form.payout_date %}</div>
             <div>{% include 'components/form_field.html' with field=details_form.billing_pushed_on %}</div>
-            <div class="md:col-span-2">{% include 'components/form_field.html' with field=details_form.comments %}</div>
+            {{ details_form.comments.as_hidden }}
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=details_form.commission_note %}</div>
             <p class="md:col-span-2 field-hint">Expected Agent Payout is stored as a money amount and is separate from Payout Date. Commission note is office-only and never affects calculations.</p>
           </form>
@@ -587,7 +652,7 @@
   {% if file.deal_type == 'new_home' %}
     <div class="notice notice-warn mb-4" role="note">
       <span class="material-symbols-outlined text-[18px] mt-0.5">gavel</span>
-      <p class="text-xs">For New Home files, attach the builder's authorized lawyer using Contact Type <span class="font-semibold">Builder's Lawyer</span>. A seller's lawyer or buyer's lawyer is not automatically authorized to receive the builder's excess return.</p>
+      <p class="text-xs">For New Construction files, attach the builder's authorized lawyer using Contact Type <span class="font-semibold">Builder's Lawyer</span>. A seller's lawyer or buyer's lawyer is not automatically authorized to receive the builder's excess return.</p>
     </div>
   {% endif %}
   {% if file_contacts %}

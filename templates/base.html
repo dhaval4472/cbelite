@@ -1,4 +1,4 @@
-{% load static %}<!DOCTYPE html>
+{% load static portal_tags %}<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -37,9 +37,10 @@
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">folder_open</span>
         <span class="side-rail-label" role="tooltip">Files</span>
       </a>
-      <a href="{% url 'agent_created_files' %}" class="side-rail-link {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}side-rail-link-active{% endif %}" aria-label="Agent-Created Files" title="Agent-Created Files" {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}aria-current="page"{% endif %}>
+      <a href="{% url 'agent_created_files' %}" class="side-rail-link {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}side-rail-link-active{% endif %}" aria-label="Agent-Created Files{% if pending_agent_review_count %} ({{ pending_agent_review_count }} pending review){% endif %}" title="Agent-Created Files" {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}aria-current="page"{% endif %}>
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">pending_actions</span>
-        <span class="side-rail-label" role="tooltip">Agent-Created Files</span>
+        {% if pending_agent_review_count %}<span class="side-nav-badge" data-review-badge aria-label="{{ pending_agent_review_count }} pending review">{{ pending_agent_review_count }}</span>{% endif %}
+        <span class="side-rail-label" role="tooltip">Agent-Created Files{% if pending_agent_review_count %} ({{ pending_agent_review_count }}){% endif %}</span>
       </a>
       <a href="{% url 'reports_home' %}" class="side-rail-link {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}side-rail-link-active{% endif %}" aria-label="Reports" title="Reports" {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}aria-current="page"{% endif %}>
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">assessment</span>
@@ -120,7 +121,7 @@
       <span class="side-profile-avatar" aria-hidden="true">{{ request.user.get_short_name|slice:":2"|upper|default:"CB" }}</span>
       <span class="side-profile-copy">
         <span class="truncate text-sm font-semibold text-ink">{{ request.user.get_full_name|default:request.user.role_label }}</span>
-        <p class="truncate text-[11px] text-ink-3">{{ request.user.role_label }}</p>
+        <p class="truncate text-[11px] text-ink-3">{{ request.user.designation_label }}</p>
       </span>
       <span class="side-rail-label" role="tooltip">Account</span>
     </button>
@@ -142,7 +143,7 @@
       <div class="flex-1"></div>
       <span class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-inset border border-line text-[11px] font-medium text-ink-2">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-        {{ request.user.role|capfirst }} portal
+        {{ request.user.designation_label }} portal
       </span>
     </div>
   </header>
@@ -155,7 +156,7 @@
 <div id="profile-menu" class="profile-menu" role="menu" aria-labelledby="profile-menu-toggle" hidden>
   <div class="border-b border-line px-4 py-3">
     <p class="text-sm font-semibold text-ink">{{ request.user.get_full_name|default:request.user.role_label }}</p>
-    <p class="mt-0.5 text-xs text-ink-3">{{ request.user.role_label }}</p>
+    <p class="mt-0.5 text-xs text-ink-3">{{ request.user.designation_label }}</p>
   </div>
   <div class="py-1.5">
     {% if is_agent_user %}
@@ -224,7 +225,7 @@
 </aside>
 
 <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false">
-  {% for message in messages %}
+  {% for message in messages|unique_messages %}
     <div class="toast-item {% if 'error' in message.tags %}toast-error{% elif 'success' in message.tags %}toast-success{% else %}toast-info{% endif %}" data-toast role="{% if 'error' in message.tags %}alert{% else %}status{% endif %}">
       <span class="material-symbols-outlined text-[18px] mt-0.5" aria-hidden="true">{% if 'error' in message.tags %}error{% elif 'success' in message.tags %}check_circle{% else %}info{% endif %}</span>
       <span class="min-w-0 flex-1">{{ message }}</span>
@@ -275,5 +276,28 @@
     </div>
   </div>
 </dialog>
+
+<dialog id="unsaved-changes-dialog" class="app-dialog is-compact" aria-labelledby="unsaved-changes-title">
+  <div class="app-dialog-panel">
+    <div class="app-dialog-head">
+      <div>
+        <h2 id="unsaved-changes-title" class="section-title">Unsaved changes</h2>
+        <p class="section-hint">Save your changes before leaving this page.</p>
+      </div>
+      <button type="button" class="icon-btn" data-unsaved-cancel aria-label="Cancel">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+      </button>
+    </div>
+    <div class="app-dialog-body">
+      <p class="text-sm leading-6 text-ink-2">You have unsaved changes. Would you like to save before leaving?</p>
+    </div>
+    <div class="app-dialog-foot">
+      <button type="button" class="btn btn-secondary" data-unsaved-cancel>Cancel</button>
+      <button type="button" class="btn btn-danger" data-unsaved-discard>Discard</button>
+      <button type="button" class="btn btn-primary" data-unsaved-save>Save</button>
+    </div>
+  </div>
+</dialog>
 </body>
+
 </html>

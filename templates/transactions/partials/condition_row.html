@@ -1,0 +1,23 @@
+<div class="condition-row flex flex-wrap items-center gap-2" data-condition-row>
+  {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+  <div class="w-40">
+    {{ form.condition_type }}
+  </div>
+  <div class="w-44" data-condition-custom{% if form.condition_type.value != 'other' %} hidden{% endif %}>
+    <input type="text" name="{{ form.custom_label.html_name }}" id="{{ form.custom_label.id_for_label }}"
+           value="{{ form.custom_label.value|default:'' }}" placeholder="Condition name"
+           class="w-full h-9 px-2 rounded-md border border-line-strong bg-white text-xs" aria-label="Other condition name">
+  </div>
+  <div class="w-40">
+    {{ form.deadline }}
+  </div>
+  {{ form.notes.as_hidden }}
+  <label class="inline-flex items-center gap-1 text-[11px] text-rose-700" data-condition-delete-wrap>
+    <input type="checkbox" name="{{ form.DELETE.html_name }}" id="{{ form.DELETE.id_for_label }}" class="sr-only" data-condition-delete>
+    <button type="button" class="btn btn-ghost btn-sm text-rose-700 px-2" data-condition-remove aria-label="Remove condition" title="Remove condition">&times;</button>
+  </label>
+  {% for error in form.non_field_errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
+  {% for error in form.condition_type.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
+  {% for error in form.custom_label.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
+  {% for error in form.deadline.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
+</div>

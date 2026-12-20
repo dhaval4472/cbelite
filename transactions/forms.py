@@ -113,35 +113,35 @@ class TransactionFileForm(forms.ModelForm):
         ),
         widget=forms.TextInput(attrs={
             'class': INPUT, 'autocomplete': 'off',
-            'placeholder': 'Auto (e.g. CBE-000001)',
+            'placeholder': 'e.g. 001 or CBE-000001',
         }),
     )
     agent = AgentChoiceField(
         queryset=AgentProfile.objects.select_related('user').filter(
             status='active', user__is_active=True,
         ),
-        label='Assigned Agent',
+        label='Agent',
         empty_label='Select an agent',
         required=False,
-        widget=forms.Select(attrs={'class': SELECT, 'data-agent-select': 'true'}),
+        widget=forms.Select(attrs={'class': 'sr-only', 'data-agent-select': 'true', 'tabindex': '-1'}),
     )
     buyer_agent = AgentChoiceField(
         queryset=AgentProfile.objects.select_related('user').filter(
             status='active', user__is_active=True,
         ),
-        label='Buyer-side Agent',
+        label='Buyer Agent',
         empty_label='Select a buyer-side agent',
         required=False,
-        widget=forms.Select(attrs={'class': SELECT, 'data-agent-select': 'true'}),
+        widget=forms.Select(attrs={'class': 'sr-only', 'data-agent-select': 'true', 'tabindex': '-1'}),
     )
     seller_agent = AgentChoiceField(
         queryset=AgentProfile.objects.select_related('user').filter(
             status='active', user__is_active=True,
         ),
-        label='Seller-side Agent',
+        label='Seller Agent',
         empty_label='Select a seller-side agent',
         required=False,
-        widget=forms.Select(attrs={'class': SELECT, 'data-agent-select': 'true'}),
+        widget=forms.Select(attrs={'class': 'sr-only', 'data-agent-select': 'true', 'tabindex': '-1'}),
     )
     cheque_amount = forms.DecimalField(
         label='Trust cheque amount', max_digits=14, decimal_places=2, required=False,
@@ -157,16 +157,14 @@ class TransactionFileForm(forms.ModelForm):
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
     )
     buyer_co_agents = forms.ModelMultipleChoiceField(
-        label='Additional buyer-side agents',
+        label='Buyer Agents',
         queryset=AgentProfile.objects.none(), required=False,
-        widget=forms.SelectMultiple(attrs={'class': SELECT, 'size': '5'}),
-        help_text='Optional co-assigned buyer-side agents. Each can access this file only.',
+        widget=forms.SelectMultiple(attrs={'class': 'sr-only', 'tabindex': '-1'}),
     )
     seller_co_agents = forms.ModelMultipleChoiceField(
-        label='Additional seller-side agents',
+        label='Seller Agents',
         queryset=AgentProfile.objects.none(), required=False,
-        widget=forms.SelectMultiple(attrs={'class': SELECT, 'size': '5'}),
-        help_text='Optional co-assigned seller-side agents. Each can access this file only.',
+        widget=forms.SelectMultiple(attrs={'class': 'sr-only', 'tabindex': '-1'}),
     )
 
     class Meta:
@@ -174,7 +172,7 @@ class TransactionFileForm(forms.ModelForm):
         fields = [
             'agent', 'dual_agent_mode', 'buyer_agent', 'seller_agent',
             'status', 'type', 'deal_type', 'mls_no', 'address', 'city', 'postal_code',
-            'representation',
+            'representation', 'multiple_offers',
             'offer_date', 'condition_removal_date',
             'mortgage_condition_date', 'inspection_condition_date',
             'lawyer_condition_date', 'other_condition_date', 'other_condition_text',
@@ -189,6 +187,7 @@ class TransactionFileForm(forms.ModelForm):
             'status': forms.Select(attrs={'class': SELECT}),
             'type': forms.Select(attrs={'class': SELECT}),
             'deal_type': forms.Select(attrs={'class': SELECT}),
+            'multiple_offers': forms.RadioSelect(attrs={'class': 'accent-accent'}),
             'other_condition_text': forms.TextInput(attrs={'class': INPUT, 'placeholder': 'Required name when Other condition is used'}),
             'mls_no': forms.TextInput(attrs={'class': INPUT}),
             'address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
@@ -216,6 +215,8 @@ class TransactionFileForm(forms.ModelForm):
             # Backwards compatible with older form posts that omit deal type;
             # default new files to Resale and keep existing saved value on edit.
             self.fields['deal_type'].required = False
+            # Keep the deal-sheet form clean; no technical synchronization copy.
+            self.fields['deal_type'].help_text = ''
         if 'status' in self.fields:
             # Void and Cancel are dedicated, reason-required actions, never
             # silent choices in the general file form.
@@ -265,20 +266,14 @@ class TransactionFileForm(forms.ModelForm):
     def clean_file_number(self):
         """Normalise an admin-entered file number and keep it unique.
 
-        Any short, readable format is allowed. Blank stays blank so the view
-        can allocate the next CBE sequence number.
+        Any short, readable format is allowed, preserving leading zeros. Blank
+        stays blank so the view can allocate the next sequence number.
         """
-        value = (self.cleaned_data.get('file_number') or '').strip().upper()
-        if not value:
-            return ''
-        if not re.fullmatch(r'[A-Z0-9][A-Z0-9._/-]{0,19}', value):
-            raise forms.ValidationError(
-                'Use up to 20 letters, numbers, hyphens, dots, underscores or '
-                'slashes, starting with a letter or number.'
-            )
-        if TransactionFile.objects.filter(file_number__iexact=value).exists():
-            raise forms.ValidationError('That file number is already in use.')
-        return value
+        from transactions.services import validate_file_number
+        return validate_file_number(
+            self.cleaned_data.get('file_number'),
+            exclude_pk=self.instance.pk if self.instance and self.instance.pk else None,
+        )
 
     def _restrict_agent_choices(self):
         """Only active agents for new assignments; keep already-saved ones.
@@ -316,6 +311,24 @@ class TransactionFileForm(forms.ModelForm):
             cleaned['deal_type'] = (
                 self.instance.deal_type if self.instance.pk else 'resale'
             )
+        if 'multiple_offers' in self.fields:
+            if 'multiple_offers' not in self.data and self.instance.pk:
+                cleaned['multiple_offers'] = self.instance.multiple_offers or ''
+            elif cleaned.get('multiple_offers') not in {'', 'yes', 'no'}:
+                cleaned['multiple_offers'] = ''
+        # Changing transaction side hides the other side's controls. Preserve
+        # already-saved values when an omitted field was only hidden by the UI,
+        # while still allowing an explicit posted blank value to clear a field.
+        if self.instance.pk:
+            for field_name in (
+                'list_date', 'offer_date', 'condition_removal_date',
+                'mortgage_condition_date', 'inspection_condition_date',
+                'lawyer_condition_date', 'other_condition_date',
+                'other_condition_text', 'possession_date',
+                'date_cheque_received', 'date_cheque_deposited',
+            ):
+                if field_name in self.fields and field_name not in self.data:
+                    cleaned[field_name] = getattr(self.instance, field_name)
         if cleaned.get('deal_type') == 'shay_homes' and representation == 'buyer':
             self.add_error(
                 'deal_type',
@@ -562,7 +575,7 @@ class AgentDraftFileForm(TransactionFileForm):
     class Meta(TransactionFileForm.Meta):
         fields = [
             'agent', 'type', 'deal_type', 'mls_no', 'address', 'city', 'postal_code',
-            'representation', 'primary_crm_contact', 'primary_crm_contact_role',
+            'representation', 'multiple_offers', 'primary_crm_contact', 'primary_crm_contact_role',
             'offer_date', 'condition_removal_date',
             'mortgage_condition_date', 'inspection_condition_date',
             'lawyer_condition_date', 'other_condition_date', 'other_condition_text',
@@ -576,6 +589,22 @@ class AgentDraftFileForm(TransactionFileForm):
         self.fields['agent'].initial = agent
         self.fields['agent'].required = True
         self.fields['agent'].widget = forms.HiddenInput()
+        # New Construction and Resale are available to agents; Shay Homes is
+        # office-only. An existing file later assigned Shay Homes remains
+        # viewable/editable without letting the agent switch to it.
+        existing_deal_type = (
+            self.instance.deal_type if self.instance and self.instance.pk else ''
+        )
+        allowed_deal_types = {'resale', 'new_home'}
+        if existing_deal_type == 'shay_homes':
+            allowed_deal_types.add('shay_homes')
+        self.fields['deal_type'].choices = [
+            choice for choice in TransactionFile.DEAL_TYPE_CHOICES
+            if choice[0] in allowed_deal_types
+        ]
+        self.fields['deal_type'].required = False
+        self.fields['multiple_offers'].required = False
+        self._allowed_deal_types = allowed_deal_types
         from crm.models import CrmContact
 
         self.fields['primary_crm_contact'].label = 'Primary CRM contact'
@@ -621,8 +650,8 @@ class AgentDraftFileForm(TransactionFileForm):
         # Keep the existing Select widget so its Buyer/Seller choices remain
         # attached; only add styling classes here.
         self.fields['primary_crm_contact_role'].widget.attrs.update({'class': SELECT})
-        self.fields['deal_type'].label = 'Deal type (New / Resale)'
-        self.fields['other_condition_text'].label = 'Other condition name / details'
+        self.fields['deal_type'].label = 'Deal Type'
+        self.fields['other_condition_text'].label = 'Other condition name'
         for name in (
             'file_number', 'status', 'dual_agent_mode', 'buyer_agent',
             'seller_agent', 'cheque_amount', 'date_cheque_received',
@@ -636,6 +665,16 @@ class AgentDraftFileForm(TransactionFileForm):
         # The hidden agent field is restricted to this agent by its queryset.
         # Force the same-agent Dual mode regardless of any posted value.
         cleaned['dual_agent_mode'] = 'same'
+        posted_deal_type = cleaned.get('deal_type')
+        raw_deal_type = self.data.get('deal_type') if self.is_bound else ''
+        if raw_deal_type and raw_deal_type not in self._allowed_deal_types:
+            self.add_error('deal_type', 'That deal type is not available to agents.')
+        elif posted_deal_type and posted_deal_type not in self._allowed_deal_types:
+            self.add_error('deal_type', 'That deal type is not available to agents.')
+        elif not posted_deal_type:
+            cleaned['deal_type'] = (
+                self.instance.deal_type if self.instance.pk else 'resale'
+            )
         contact = cleaned.get('primary_crm_contact')
         role = cleaned.get('primary_crm_contact_role')
         if contact and role not in {'buyer', 'seller'}:
@@ -695,7 +734,7 @@ class FileDetailsForm(forms.ModelForm):
         fields = [
             'sale_price', 'list_price', 'expected_agent_payout',
             'pending_date', 'close_date', 'payout_date', 'billing_pushed_on',
-            'comments', 'commission_note',
+            'comments', 'commission_note', 'multiple_offers',
         ]
         labels = {
             'pending_date': 'Pending Date',
@@ -709,6 +748,7 @@ class FileDetailsForm(forms.ModelForm):
             'close_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'payout_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'billing_pushed_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'multiple_offers': forms.RadioSelect(attrs={'class': 'accent-accent'}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -749,6 +789,10 @@ class FileDetailsForm(forms.ModelForm):
             to_cents(cleaned['expected_agent_payout'])
             if cleaned.get('expected_agent_payout') is not None else None
         )
+        if 'multiple_offers' not in self.data and self.instance.pk:
+            self.instance.multiple_offers = self.instance.multiple_offers or ''
+        elif cleaned.get('multiple_offers') not in {'', 'yes', 'no'}:
+            self.instance.multiple_offers = ''
         return cleaned
 
 
@@ -1629,6 +1673,10 @@ class FileConditionForm(forms.ModelForm):
 class ReviewFinalizeForm(forms.ModelForm):
     """Office review + Finalize for Billing in one atomic action."""
 
+    file_number = forms.CharField(
+        label='File Number', required=False, max_length=20,
+        widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'e.g. 001'}),
+    )
     sale_price = forms.DecimalField(
         label='Sale Price', max_digits=14, decimal_places=2, required=True,
         min_value=Decimal('0.01'),
@@ -1645,6 +1693,7 @@ class ReviewFinalizeForm(forms.ModelForm):
         fields = [
             'sale_price', 'expected_agent_payout', 'pending_date', 'close_date',
             'payout_date', 'comments', 'commission_note', 'deal_type',
+            'multiple_offers',
         ]
         widgets = {
             'pending_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
@@ -1653,22 +1702,26 @@ class ReviewFinalizeForm(forms.ModelForm):
             'deal_type': forms.Select(attrs={'class': SELECT}),
             'comments': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
             'commission_note': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
+            'multiple_offers': forms.RadioSelect(attrs={'class': 'accent-accent'}),
         }
         labels = {
-            'comments': 'Internal Comments (office only)',
+            'comments': 'Legacy internal note (office only)',
             'commission_note': 'Commission note (office only, not used in calculations)',
-            'deal_type': 'Deal type (New / Resale)',
+            'deal_type': 'Deal Type',
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
+            if self.instance.file_number:
+                self.fields.pop('file_number', None)
             if self.instance.sale_price_cents is not None:
                 self.fields['sale_price'].initial = from_cents(self.instance.sale_price_cents)
             if self.instance.expected_agent_payout_cents is not None:
                 self.fields['expected_agent_payout'].initial = from_cents(
                     self.instance.expected_agent_payout_cents
                 )
+            self.fields['multiple_offers'].required = False
 
     def clean(self):
         cleaned = super().clean()
@@ -1684,6 +1737,18 @@ class ReviewFinalizeForm(forms.ModelForm):
         self.instance.expected_agent_payout_cents = (
             to_cents(payout) if payout is not None else None
         )
+        if 'file_number' in self.fields:
+            raw_number = cleaned.get('file_number')
+            if raw_number:
+                from transactions.services import validate_file_number
+                try:
+                    self.instance.file_number = validate_file_number(
+                        raw_number, exclude_pk=self.instance.pk,
+                    )
+                except ValidationError as exc:
+                    self.add_error('file_number', exc)
+        if 'multiple_offers' not in self.data and self.instance.pk:
+            self.instance.multiple_offers = self.instance.multiple_offers or ''
         return cleaned
 
 
@@ -1781,3 +1846,34 @@ class OutsideBrokerageAgreementForm(forms.Form):
             raise ValidationError('Agreement date cannot be in the future.')
         return value
 
+
+
+class BaseFileConditionFormSet(forms.BaseModelFormSet):
+    """Validate dynamic condition rows without duplicate standard conditions."""
+
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        seen = set()
+        for form in self.forms:
+            data = getattr(form, 'cleaned_data', None)
+            if not data or data.get('DELETE'):
+                continue
+            condition_type = data.get('condition_type')
+            if condition_type and condition_type != 'other':
+                if condition_type in seen:
+                    raise ValidationError(
+                        'Only one of each standard condition can be added. '
+                        'Change its date instead of adding a duplicate.'
+                    )
+                seen.add(condition_type)
+
+
+FileConditionFormSet = forms.modelformset_factory(
+    FileCondition,
+    form=FileConditionForm,
+    formset=BaseFileConditionFormSet,
+    extra=0,
+    can_delete=True,
+)

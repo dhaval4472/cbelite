@@ -20,6 +20,7 @@ from core.mixins import AdminRequiredMixin
 from core.models import AuditLog, BusinessConfig
 from core.money import from_cents
 from transactions.models import TransactionFile
+from transactions.services import pending_agent_review_queryset
 from transactions.trust_exports import (
     build_csv_bytes, build_pdf_bytes, build_xlsx_bytes, csv_response,
     pdf_response, xlsx_response,
@@ -87,18 +88,36 @@ def file_suggestions(request):
 
 
 def address_suggestions(request):
-    """Admin-only address suggestions sourced from saved files and contacts."""
-    if not _is_admin(request):
+    """Address suggestions from the portal's local saved records.
+
+    No external address provider/API is configured in this project, so newly
+    built addresses that are not yet in the portal cannot be suggested. Both
+    admins and signed-in agents can use the local suggestions, but agents are
+    scoped to their own assigned files and contacts attached to those files so
+    unrelated office/contact addresses are never exposed.
+    """
+    if not request.user.is_authenticated or request.user.role not in {'admin', 'agent'}:
         return JsonResponse({'results': []}, status=403)
     q = (request.GET.get('q') or '').strip()
     if len(q) < 3:
         return JsonResponse({'results': []})
+    if _is_admin(request):
+        files_qs = TransactionFile.objects.all()
+        contacts_qs = Contact.objects.all()
+    else:
+        from contacts.models import FileContact
+        from transactions.services import files_for_user
+        files_qs = files_for_user(request.user).filter(review_status='approved')
+        contact_ids = FileContact.objects.filter(
+            file__in=files_for_user(request.user),
+        ).values_list('contact_id', flat=True)
+        contacts_qs = Contact.objects.filter(pk__in=contact_ids)
 
-    file_rows = TransactionFile.objects.filter(
-        Q(address__icontains=q) | Q(postal_code__icontains=q)
+    file_rows = files_qs.filter(
+        Q(address__icontains=q) | Q(city__icontains=q) | Q(postal_code__icontains=q)
     ).exclude(status='void').exclude(address='').values('address', 'city', 'postal_code')[:10]
-    contact_rows = Contact.objects.filter(
-        Q(address__icontains=q) | Q(postal_code__icontains=q)
+    contact_rows = contacts_qs.filter(
+        Q(address__icontains=q) | Q(city__icontains=q) | Q(postal_code__icontains=q)
     ).exclude(address='').values(
         'address', 'city', 'province', 'postal_code', 'country'
     )[:10]
@@ -135,7 +154,9 @@ class OverviewView(AdminRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         files = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user'
-        ).filter(review_status='approved').exclude(status='void')
+        ).prefetch_related('agent_assignments__agent__user').filter(
+            review_status='approved',
+        ).exclude(status='void')
         status_labels = [
             choice for choice in TransactionFile.STATUS_CHOICES
             if choice[0] != 'void'
@@ -147,6 +168,24 @@ class OverviewView(AdminRequiredMixin, TemplateView):
         context['total_files'] = files.count()
         context['today'] = timezone.localdate()
         context['recent_files'] = files.order_by('-created_at', '-pk')[:8]
+        context['pending_agent_submissions'] = list(
+            pending_agent_review_queryset()
+            .select_related('created_by', 'agent__user', 'created_by__agent_profile')
+            .order_by('-submitted_at', '-updated_at', '-pk')[:20]
+        )
+        context['pending_agent_count'] = pending_agent_review_queryset().count()
+        today = timezone.localdate()
+        active_office_files = files.exclude(status__in=['void', 'cancelled'])
+        context['upcoming_possessions'] = list(
+            active_office_files.filter(possession_date__gte=today)
+            .select_related('agent__user')
+            .order_by('possession_date', 'pk')[:8]
+        )
+        context['upcoming_payouts'] = list(
+            active_office_files.filter(payout_date__gte=today)
+            .select_related('agent__user')
+            .order_by('payout_date', 'pk')[:8]
+        )
         events = month_events(self.request.user)
         context['this_month_events'] = events
         context['this_month_counts'] = month_event_counts(events)

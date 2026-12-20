@@ -425,7 +425,7 @@ class CreateFileFromCrmContactTests(TestCase):
         self.assertEqual(draft.primary_crm_contact, self.contact)
         self.assertEqual(draft.primary_crm_contact_role, 'buyer')
         self.assertEqual(draft.sale_price_cents, 45000000)
-        self.assertTrue(draft.file_number)
+        self.assertIsNone(draft.file_number)
         self.assertFalse(draft.deal_type_review_flagged)
 
         # The draft does not copy private CRM notes into any shared contact or
@@ -545,7 +545,7 @@ class CreateFileFromCrmContactTests(TestCase):
         self.assertEqual(response.status_code, 302)
         draft = TransactionFile.objects.get(address='73 Duplicate Name Road')
         self.assertEqual(draft.primary_crm_contact, duplicate)
-        self.assertEqual(draft.file_number, draft.file_number.upper())
+        self.assertIsNone(draft.file_number)
 
 
 class ContactStatusServiceTests(TestCase):

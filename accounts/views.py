@@ -797,7 +797,14 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
                 'url': '#followups',
                 'label': 'View follow-ups',
             }]
-        context['dashboard'] = agent_dashboard_metrics(profile, today=today)
+        selected_range = (
+            self.request.GET.get('range')
+            or self.request.GET.get('period')
+            or 'year'
+        )
+        context['dashboard'] = agent_dashboard_metrics(
+            profile, today=today, period=selected_range,
+        )
         context['goal_form'] = AgentIncomeGoalForm(profile=profile)
         context['reminder_box'] = contact_reminder_box(profile, today=today)
         context['contact_lifecycle_counts'] = {
@@ -948,6 +955,7 @@ def admin_create(request):
                 role='admin',
                 first_name=form.cleaned_data['first_name'].strip(),
                 last_name=form.cleaned_data['last_name'].strip(),
+                designation=form.cleaned_data.get('designation') or 'administrator',
             )
             AuditLog.record(
                 request.user, 'Admin account created', 'User', admin.pk,

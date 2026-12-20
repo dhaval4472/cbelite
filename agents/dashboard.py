@@ -3,25 +3,178 @@
 Business-rule note: the client has not yet confirmed whether income means
 gross commission, agent commission or confirmed payout, or which date drives
 the reporting year. These metrics are intentionally explicit and provisional:
-closed sales use Sold + approved + Close Date in the year (consistent with the
-existing Agent Volume Report), and income progress uses the agent's recorded
-commission records on those closed files, never draft files. The template
-labels this as provisional and not confirmed paid income.
+closed sales use Sold + approved + Close Date in the selected period (year by
+default, consistent with the Agent Volume Report), and earned commission uses
+the agent's recorded commission records on those closed files, never draft
+files. Upcoming commission comes from saved represented BillingSide values on
+approved Pending/Finalized files and is clearly labelled as forecast, not paid.
 """
-from datetime import date
+from calendar import monthrange
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.utils import timezone
 
+from agents.models import AgentCommissionRecord
+from agents.services import cap_snapshot
 from crm.models import CrmContact
-from transactions.models import TransactionFile
-from transactions.services import files_for_user
+from transactions.services import side_agent_lists
 
 
-def agent_dashboard_metrics(agent, today=None):
+def _period_bounds(period, today):
+    if period == 'day':
+        return today, today, 'Today'
+    if period == 'week':
+        start = today - timedelta(days=today.weekday())
+        return start, start + timedelta(days=6), 'This week'
+    if period == 'month':
+        end_day = monthrange(today.year, today.month)[1]
+        return date(today.year, today.month, 1), date(today.year, today.month, end_day), 'This month'
+    return date(today.year, 1, 1), date(today.year, 12, 31), str(today.year)
+
+
+def _agent_upcoming_commission(agent, base_files):
+    """Forecast from saved represented BillingSide values, never new money."""
+    rows = []
+    commission_total = gst_total = incl_total = 0
+    incomplete_count = 0
+    files = list(
+        base_files.exclude(status__in=['void', 'cancelled', 'sold'])
+        .prefetch_related(
+            'agent_assignments__agent', 'billing_sides', 'agent_allocations__agent',
+        )
+    )
+    from billing.services import represented_sides
+    for transaction_file in files:
+        represented = represented_sides(transaction_file)
+        side_lists = side_agent_lists(transaction_file)
+        own_sides = [
+            side for side in ('buyer', 'seller')
+            if side in represented and agent in side_lists.get(side, [])
+        ]
+        if not own_sides:
+            continue
+        sides_by_name = {side.side: side for side in transaction_file.billing_sides.all()}
+        allocations = {item.agent_id: item for item in transaction_file.agent_allocations.all()}
+        file_commission = file_gst = file_total = 0
+        file_complete = True
+        for side_name in own_sides:
+            side = sides_by_name.get(side_name)
+            if (
+                side is None or side.calculation_state != 'draft'
+                or side.commission_amount_cents is None
+            ):
+                file_complete = False
+                break
+            side_gross = side.commission_amount_cents or 0
+            side_gst = side.gst_cents or 0
+            side_total = side.total_cents or 0
+            agents_on_side = side_lists.get(side_name, [])
+            if len(agents_on_side) > 1:
+                if any(member.pk not in allocations for member in agents_on_side):
+                    file_complete = False
+                    break
+                allocation = allocations[agent.pk]
+                if allocation.allocation_type == 'fixed':
+                    gross_share = allocation.fixed_amount_cents or 0
+                else:
+                    gross_share = int((
+                        Decimal(side_gross) * Decimal(allocation.percentage or 0) / Decimal('100')
+                    ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+                total_allocated = sum(
+                    (allocations[m.pk].fixed_amount_cents or 0)
+                    if allocations[m.pk].allocation_type == 'fixed'
+                    else int((
+                        Decimal(side_gross)
+                        * Decimal(allocations[m.pk].percentage or 0)
+                        / Decimal('100')
+                    ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+                    for m in agents_on_side
+                ) or 1
+                gst_share = int(
+                    (Decimal(side_gst) * Decimal(gross_share) / Decimal(total_allocated))
+                    .quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+                )
+                file_commission += gross_share
+                file_gst += gst_share
+                file_total += gross_share + gst_share
+            else:
+                file_commission += side_gross
+                file_gst += side_gst
+                file_total += side_total
+        if not file_complete:
+            incomplete_count += 1
+            continue
+        commission_total += file_commission
+        gst_total += file_gst
+        incl_total += file_total
+        rows.append({
+            'file_pk': transaction_file.pk,
+            'file_number': transaction_file.display_file_number,
+            'address': transaction_file.address,
+            'status': transaction_file.get_status_display(),
+            'possession_date': transaction_file.possession_date,
+            'commission_cents': file_commission,
+            'gst_cents': file_gst,
+            'total_cents': file_total,
+        })
+    rows.sort(key=lambda row: (row['possession_date'] is None, row['possession_date'] or date.max, row['address']))
+    return {
+        'rows': rows,
+        'count': len(rows),
+        'commission_cents': commission_total,
+        'gst_cents': gst_total,
+        'total_cents': incl_total,
+        'incomplete_count': incomplete_count,
+    }
+
+
+def _volume_trend(base_files, today):
+    """Simple six-month closed-sale volume trend for the dashboard bars."""
+    buckets = []
+    year, month = today.year, today.month
+    month_keys = []
+    for _ in range(6):
+        month_keys.append((year, month))
+        month -= 1
+        if month == 0:
+            month = 12
+            year -= 1
+    month_keys.reverse()
+    sold_files = list(
+        base_files.filter(
+            status='sold',
+            close_date__gte=date(month_keys[0][0], month_keys[0][1], 1),
+            close_date__lte=today,
+        )
+    )
+    totals = {key: 0 for key in month_keys}
+    for transaction_file in sold_files:
+        if transaction_file.close_date is None or transaction_file.sale_price_cents is None:
+            continue
+        key = (transaction_file.close_date.year, transaction_file.close_date.month)
+        if key in totals:
+            totals[key] += transaction_file.sale_price_cents
+    max_total = max(totals.values()) if totals else 0
+    for key in month_keys:
+        total = totals[key]
+        buckets.append({
+            'year': key[0],
+            'month': key[1],
+            'label': date(key[0], key[1], 1).strftime('%b'),
+            'volume_cents': total,
+            'share': round(total * 100 / max_total, 1) if max_total else 0,
+        })
+    return buckets
+
+
+def agent_dashboard_metrics(agent, today=None, period='year'):
     today = today or timezone.localdate()
+    period = period if period in {'day', 'week', 'month', 'year'} else 'year'
     year = today.year
     start, end = date(year, 1, 1), date(year, 12, 31)
-    base_files = files_for_user(agent.user).filter(review_status='approved')
+    base_files = files_user_approved(agent)
+    period_start, period_end, period_label = _period_bounds(period, today)
 
     active_count = base_files.filter(status='active').distinct().count()
     pending_count = base_files.filter(status='pending').distinct().count()
@@ -33,12 +186,14 @@ def agent_dashboard_metrics(agent, today=None):
 
     closed_files = list(
         base_files.filter(
-            status='sold', close_date__range=(start, end),
+            status='sold', close_date__range=(period_start, period_end),
         ).distinct().order_by('close_date', 'pk')
     )
     commission_map = {
         record.transaction_id: record.commission_cents
-        for record in agent.commission_records.filter(transaction__in=closed_files)
+        for record in AgentCommissionRecord.objects.filter(
+            agent=agent, transaction__in=closed_files,
+        )
     }
     volume_rows = []
     total_volume = 0
@@ -58,7 +213,7 @@ def agent_dashboard_metrics(agent, today=None):
             total_income += commission
         volume_rows.append({
             'file_pk': transaction_file.pk,
-            'file_number': transaction_file.file_number,
+            'file_number': transaction_file.display_file_number,
             'address': transaction_file.address,
             'close_date': transaction_file.close_date,
             'volume_cents': volume,
@@ -73,26 +228,61 @@ def agent_dashboard_metrics(agent, today=None):
             if total_volume else 0
         )
 
+    # Earned commission remains year-to-date so it is clearly distinct from the
+    # period-selected sales volume and from upcoming forecast commission.
+    year_closed_files = (
+        closed_files if (period_start, period_end) == (start, end)
+        else list(base_files.filter(status='sold', close_date__range=(start, end)).distinct())
+    )
+    year_commission_map = {
+        record.transaction_id: record.commission_cents
+        for record in AgentCommissionRecord.objects.filter(
+            agent=agent, transaction__in=year_closed_files,
+        )
+    }
+    earned_commission = sum(
+        value for value in year_commission_map.values() if value is not None
+    )
+
+    upcoming = _agent_upcoming_commission(agent, base_files)
+    trend = _volume_trend(base_files, today)
+    cap_progress = None
+    if agent.plan == 'split' and agent.annual_cap_cents:
+        cap_progress = cap_snapshot(agent, today=today)
+
     goal_cents = agent.yearly_income_goal_cents or 0
-    remaining_cents = max(goal_cents - total_income, 0)
+    remaining_cents = max(goal_cents - earned_commission, 0)
     progress_percent = (
-        min(100, round(total_income * 100 / goal_cents, 1))
+        min(100, round(earned_commission * 100 / goal_cents, 1))
         if goal_cents > 0 else 0
     )
     return {
         'year': year,
+        'range': period,
+        'range_label': period_label,
+        'range_start': period_start,
+        'range_end': period_end,
+        'range_options': [
+            ('day', 'Day'), ('week', 'Week'), ('month', 'Month'), ('year', 'Year'),
+        ],
         'active_count': active_count,
         'pending_count': pending_count,
         'open_files': open_files,
         'homes_sold_count': len(closed_files),
         'total_sales_volume_cents': total_volume,
         'volume_rows': volume_rows,
-        'income_cents': total_income,
+        'volume_trend': trend,
+        'income_cents': earned_commission,
+        'earned_commission_cents': earned_commission,
+        'upcoming_commission': upcoming,
+        'upcoming_commission_cents': upcoming['total_cents'],
         'income_goal_cents': goal_cents,
         'income_remaining_cents': remaining_cents,
         'income_progress_percent': progress_percent,
         'missing_volume_count': missing_volume,
         'missing_commission_count': missing_commission,
+        'cap_progress': cap_progress,
+        'cap_plan': agent.plan,
         'contact_count': CrmContact.objects.filter(agent=agent).count(),
         'income_basis_note': (
             'Provisional: recorded agent commission on approved Sold files with a '
@@ -101,7 +291,13 @@ def agent_dashboard_metrics(agent, today=None):
             'client confirmation.'
         ),
         'sales_basis_note': (
-            'Closed sales use Sold + approved + Close Date this year, matching the '
-            'Agent Volume Report. Multi-agent files are counted for each assigned agent.'
+            'Closed sales use Sold + approved + Close Date in the selected period, '
+            'matching the Agent Volume Report. Multi-agent files are counted for each assigned agent.'
         ),
     }
+
+
+def files_user_approved(agent):
+    """Approved files assigned to this agent only (never another agent's data)."""
+    from transactions.services import files_for_user
+    return files_for_user(agent.user).filter(review_status='approved')

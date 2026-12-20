@@ -62,7 +62,13 @@
                 <p class="text-sm font-semibold text-ink">{{ data.brokerage_name }}</p>
                 <p class="field-label mt-3">Represented Agent</p>
                 <p class="text-sm font-semibold text-ink">{{ data.agent_name }}</p>
-                <p class="field-hint">Filled automatically from this side's assigned agent.</p>
+                {% with side_agents=assigned_agents_by_side|get_item:side_name %}
+                  {% if side_agents|length > 1 %}
+                    <p class="field-hint mt-1">Assigned to this side: {% for agent in side_agents %}{{ agent.full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}. Multiple agents are not split automatically; record the allocation on the file Details tab.</p>
+                  {% else %}
+                    <p class="field-hint">Filled automatically from this side's assigned agent.</p>
+                  {% endif %}
+                {% endwith %}
               </div>
             {% else %}
               <div>{% include 'components/form_field.html' with field=side_form.brokerage_contact %}</div>

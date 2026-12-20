@@ -2,11 +2,12 @@ from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.http import FileResponse, Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -30,6 +31,7 @@ from core.models import AuditLog
 from core.money import format_cad_cents, from_cents, to_cents
 from transactions.forms import (
     AgentDraftFileForm, AgentFileVoidForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
+    FileConditionFormSet,
     FileConditionForm, FileDetailsForm, FileStatusReasonForm,
     NonTrustReceiptForm, OutsideBrokerageAgreementForm, OutsideBrokerageForm,
     PayoutCorrectionForm, PayoutPushForm,
@@ -41,7 +43,7 @@ from transactions.forms import (
 )
 from transactions.models import (
     AgentFileAction, AgentPayout, FileAgentAllocation, FileAgentAssignment,
-    FileCondition, FileReviewComment, NonTrustReceipt, OutsideBrokerageAgreement,
+    FileCondition, FileInternalComment, FileReviewComment, NonTrustReceipt, OutsideBrokerageAgreement,
     OutsideBrokeragePayment,
     SplitWaiver, TaskTemplate, TaskTemplateItem, TransactionFile,
     TrustBalancePayment, TrustDeposit, TrustFileProfile, TrustPayout,
@@ -81,6 +83,7 @@ from transactions.services import (
     allocate_file_number, apply_task_template,
     buyer_commission_collection_summary, commission_payout_summary,
     duplicate_address_matches, file_calendar_date_events, files_for_user,
+    pending_agent_review_queryset, price_comparison, validate_file_number,
     listing_brokerage_transfer_applies, record_trust_payout,
     recalculate_commission_payout, record_workspace_event, side_agent_lists,
     start_commission_payout, sync_opening_trust_deposit,
@@ -160,10 +163,19 @@ def _filtered_files(request, queryset, allow_dates=False):
     """Apply the shared search/status filters plus the admin-only date range."""
     q = request.GET.get('q', '').strip()
     status = request.GET.get('status', '')
+    deal_type = request.GET.get('deal_type', '')
     if q:
-        queryset = queryset.filter(Q(file_number__icontains=q) | Q(address__icontains=q))
+        queryset = queryset.filter(
+            Q(file_number__icontains=q) | Q(address__icontains=q)
+            | Q(city__icontains=q) | Q(mls_no__icontains=q)
+            | Q(agent__first_name__icontains=q) | Q(agent__last_name__icontains=q)
+            | Q(agent_assignments__agent__first_name__icontains=q)
+            | Q(agent_assignments__agent__last_name__icontains=q)
+        ).distinct()
     if status in dict(TransactionFile.STATUS_CHOICES):
         queryset = queryset.filter(status=status)
+    if deal_type in dict(TransactionFile.DEAL_TYPE_CHOICES):
+        queryset = queryset.filter(deal_type=deal_type)
 
     dates = _file_date_filters(request, allow_dates)
     if dates['date_from']:
@@ -172,11 +184,15 @@ def _filtered_files(request, queryset, allow_dates=False):
         queryset = queryset.filter(**{f"{dates['date_field']}__lte": dates['date_to']})
 
     clear_params = {
-        key: value for key, value in (('q', q), ('status', status)) if value
+        key: value for key, value in (
+            ('q', q), ('status', status), ('deal_type', deal_type),
+        ) if value
     }
     return queryset, {
         'q': q,
         'status': status,
+        'deal_type': deal_type,
+        'deal_type_choices': list(TransactionFile.DEAL_TYPE_CHOICES),
         **dates,
         'date_clear_query': urlencode(clear_params),
     }
@@ -193,7 +209,7 @@ class FileListView(AdminRequiredMixin, ListView):
         qs = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by',
-        ).filter(review_status='approved')
+        ).prefetch_related('agent_assignments__agent__user').filter(review_status='approved')
         if self.show_voided:
             qs = qs.filter(status='void')
         else:
@@ -210,6 +226,7 @@ class FileListView(AdminRequiredMixin, ListView):
             choice for choice in TransactionFile.STATUS_CHOICES
             if choice[0] != 'void'
         ]
+        context['deal_type_choices'] = list(TransactionFile.DEAL_TYPE_CHOICES)
         context['date_fields'] = FILE_DATE_FIELDS
         context['is_admin_view'] = True
         context['add_url'] = reverse('file_add')
@@ -243,6 +260,10 @@ class AgentFileListView(AgentRequiredMixin, ListView):
         context['status_choices'] = [
             choice for choice in TransactionFile.STATUS_CHOICES
             if choice[0] != 'void'
+        ]
+        context['deal_type_choices'] = [
+            choice for choice in TransactionFile.DEAL_TYPE_CHOICES
+            if choice[0] != 'shay_homes'
         ]
         context['show_review_status'] = True
         context['add_url'] = reverse('agent_file_create')
@@ -299,7 +320,7 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
         qs = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by',
-        ).filter(created_by__role='agent')
+        ).prefetch_related('agent_assignments__agent__user').filter(created_by__role='agent')
         if self.show_voided:
             qs = qs.filter(status='void')
         else:
@@ -349,15 +370,88 @@ def _address_warning_matches(request, form, exclude_pk=None):
     )
 
 
+def _make_condition_formset(request, transaction_file=None):
+    """Return (formset, has_management_data) for the dynamic conditions grid.
+
+    Older clients/tests that post the legacy date fields without the formset
+    management fields still work; existing condition rows are left untouched.
+    """
+    from transactions.models import FileCondition
+    queryset = (
+        transaction_file.conditions.all()
+        if transaction_file is not None and transaction_file.pk
+        else FileCondition.objects.none()
+    )
+    if request.method == 'POST' and 'conditions-TOTAL_FORMS' in request.POST:
+        return FileConditionFormSet(request.POST, queryset=queryset, prefix='conditions'), True
+    return FileConditionFormSet(queryset=queryset, prefix='conditions'), False
+
+
+def _sync_condition_formset(formset, transaction_file, actor):
+    """Persist added/edited/removed condition rows and audit each change."""
+    if formset is None:
+        return
+    for condition_form in formset.forms:
+        data = getattr(condition_form, 'cleaned_data', None)
+        if not data:
+            continue
+        if data.get('DELETE'):
+            existing = condition_form.instance
+            if existing.pk:
+                label = existing.display_name
+                deadline = existing.deadline
+                existing.delete()
+                AuditLog.record(
+                    actor, 'File condition removed', 'TransactionFile',
+                    transaction_file.pk,
+                    f'{transaction_file.file_label}: removed condition {label} due {deadline}.',
+                )
+            continue
+        was_new = condition_form.instance.pk is None
+        condition = condition_form.save(commit=False)
+        condition.file = transaction_file
+        if not condition.created_by_id:
+            condition.created_by = actor
+        condition.save()
+        if was_new:
+            AuditLog.record(
+                actor, 'File condition added', 'FileCondition', condition.pk,
+                f'{transaction_file.file_label}: {condition.display_name} due {condition.deadline}.',
+            )
+        else:
+            AuditLog.record(
+                actor, 'File condition updated', 'FileCondition', condition.pk,
+                f'{transaction_file.file_label}: {condition.display_name} due {condition.deadline}.',
+            )
+
+
+def _file_message_label(transaction_file):
+    return transaction_file.file_number or 'unnumbered draft'
+
+
+def _safe_next_url(request):
+    """Return a safe internal redirect target posted by the unsaved-changes Save action."""
+    from django.utils.http import url_has_allowed_host_and_scheme
+    raw = (request.POST.get('next') or '').strip()
+    if raw and raw.startswith('/') and url_has_allowed_host_and_scheme(
+        raw, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    ):
+        return raw
+    return ''
+
+
 def file_create(request):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     form = TransactionFileForm(request.POST or None)
+    condition_formset, has_conditions_data = _make_condition_formset(request)
     matches = []
     if request.method == 'POST':
         matches = _address_warning_matches(request, form)
     confirmed = request.POST.get('confirm_duplicate_address') == '1'
-    if request.method == 'POST' and form.is_valid():
+    conditions_valid = condition_formset.is_valid() if has_conditions_data else True
+    next_url = _safe_next_url(request)
+    if request.method == 'POST' and form.is_valid() and conditions_valid:
         if matches and not confirmed:
             form.add_error(
                 None,
@@ -368,7 +462,7 @@ def file_create(request):
             try:
                 with transaction.atomic():
                     file = form.save(commit=False)
-                    # Blank means the admin let the database sequence choose.
+                    # Blank means the admin let the sequence choose a new number.
                     file.file_number = (
                         form.cleaned_data.get('file_number') or allocate_file_number()
                     )
@@ -376,6 +470,8 @@ def file_create(request):
                     file.review_status = 'approved'
                     file.deal_type_review_flagged = False
                     file.save()
+                    if has_conditions_data:
+                        _sync_condition_formset(condition_formset, file, request.user)
                     _sync_trust_profile_deal_type(file)
                     buyer_agents, seller_agents = form.side_assignment_agents()
                     sync_file_assignments(
@@ -393,11 +489,16 @@ def file_create(request):
                 form.add_error('file_number', 'That file number was just used. Choose another.')
             else:
                 messages.success(request, f'File {file.file_number} has been created.')
+                if next_url:
+                    return redirect(next_url)
                 return redirect('file_detail', pk=file.pk)
+    if request.method != 'GET' and not has_conditions_data:
+        condition_formset, _ = _make_condition_formset(request)
     return render(request, 'transactions/file_form.html', {
         'form': form, 'title': 'Add File', 'submit_label': 'Save File',
         'duplicate_address_warning': bool(matches),
         'duplicate_address_matches': matches,
+        'condition_formset': condition_formset,
     })
 
 
@@ -420,9 +521,14 @@ def file_edit(request, pk):
         )
         return redirect(f'{file.get_absolute_url()}?tab=details')
     form = TransactionFileForm(request.POST or None, instance=file)
-    if request.method == 'POST' and form.is_valid():
+    condition_formset, has_conditions_data = _make_condition_formset(request, file)
+    next_url = _safe_next_url(request)
+    conditions_valid = condition_formset.is_valid() if has_conditions_data else True
+    if request.method == 'POST' and form.is_valid() and conditions_valid:
         with transaction.atomic():
             file = form.save()
+            if has_conditions_data:
+                _sync_condition_formset(condition_formset, file, request.user)
             file.deal_type_review_flagged = False
             file.save(update_fields=['deal_type_review_flagged', 'updated_at'])
             _sync_trust_profile_deal_type(file)
@@ -437,14 +543,23 @@ def file_edit(request, pk):
             if changed_sides and billing_accessible(file):
                 refresh_file_commission(file, actor=request.user)
             AuditLog.record(request.user, 'File updated', 'TransactionFile', file.pk,
-                            f'{file.file_number} file information updated')
+                            f'{file.file_label} file information updated')
             if changed_sides:
                 AuditLog.record(request.user, 'Billing side assignment updated', 'TransactionFile', file.pk,
-                                f'{file.file_number} — refreshed {", ".join(changed_sides)} side assignment')
+                                f'{file.file_label} — refreshed {", ".join(changed_sides)} side assignment')
         messages.success(request, 'File information has been saved.')
+        if next_url:
+            return redirect(next_url)
         return redirect('file_detail', pk=file.pk)
+    if request.method != 'GET' and not has_conditions_data:
+        condition_formset, _ = _make_condition_formset(request, file)
     return render(request, 'transactions/file_form.html', {
         'form': form, 'file': file, 'title': 'Edit File', 'submit_label': 'Save Changes',
+        'condition_formset': condition_formset,
+        'internal_comments': list(
+            file.internal_comments.select_related('author').order_by('created_at', 'pk')
+        ),
+        'legacy_internal_note': (file.comments or '').strip(),
     })
 
 
@@ -626,11 +741,13 @@ def agent_file_create(request):
                     'seller' if request.GET.get('representation') == 'seller' else 'buyer'
                 )
     form = AgentDraftFileForm(request.POST or None, agent=agent, initial=initial)
+    condition_formset, has_conditions_data = _make_condition_formset(request)
     matches = []
     if request.method == 'POST':
         matches = _address_warning_matches(request, form)
     confirmed = request.POST.get('confirm_duplicate_address') == '1'
-    if request.method == 'POST' and form.is_valid():
+    conditions_valid = condition_formset.is_valid() if has_conditions_data else True
+    if request.method == 'POST' and form.is_valid() and conditions_valid:
         if matches and not confirmed:
             form.add_error(
                 None,
@@ -640,7 +757,9 @@ def agent_file_create(request):
         else:
             with transaction.atomic():
                 file = form.save(commit=False)
-                file.file_number = allocate_file_number()
+                # Agent-created files never receive an official number until
+                # the office assigns one during review.
+                file.file_number = None
                 file.created_by = request.user
                 file.review_status = 'draft'
                 file.status = 'pending'
@@ -649,6 +768,8 @@ def agent_file_create(request):
                 file.reviewed_by = None
                 file.reviewed_at = None
                 file.save()
+                if has_conditions_data:
+                    _sync_condition_formset(condition_formset, file, request.user)
                 _sync_trust_profile_deal_type(file)
                 _sync_agent_draft_assignments(file, agent, request.user)
                 ensure_billing_sides(file)
@@ -659,20 +780,23 @@ def agent_file_create(request):
                 )
                 AuditLog.record(
                     request.user, 'Agent draft created', 'TransactionFile', file.pk,
-                    f'{file.file_number} — {file.address}',
+                    f'Unnumbered draft — {file.address}',
                 )
             messages.success(
                 request,
-                f'Draft {file.file_number} created. You can edit it until you submit it for review.',
+                'Draft saved. You can edit it until you submit it for office review.',
             )
             return redirect('agent_file_detail', pk=file.pk)
+    if request.method != 'GET' and not has_conditions_data:
+        condition_formset, _ = _make_condition_formset(request)
     return render(request, 'transactions/agent_file_form.html', {
         'form': form,
-        'title': 'New draft' if not form.instance.pk else f'Edit draft {form.instance.file_number}',
+        'title': 'New draft' if not form.instance.pk else 'Edit draft',
         'duplicate_address_warning': bool(matches),
         # Do not reveal another client's file details to an agent.
         'duplicate_address_matches': [],
         'prefilled_contact': prefilled_contact,
+        'condition_formset': condition_formset,
     })
 
 
@@ -694,9 +818,19 @@ def agent_file_edit(request, pk):
     form = AgentDraftFileForm(
         request.POST or None, instance=transaction_file, agent=agent,
     )
-    if request.method == 'POST' and form.is_valid():
+    condition_formset, has_conditions_data = _make_condition_formset(request, transaction_file)
+    conditions_valid = condition_formset.is_valid() if has_conditions_data else True
+    if request.method == 'POST' and form.is_valid() and conditions_valid:
         with transaction.atomic():
             file = form.save()
+            # The agent can never set or alter an official file number.
+            if transaction_file.file_number:
+                file.file_number = transaction_file.file_number
+            else:
+                file.file_number = None
+            file.save(update_fields=['file_number', 'updated_at'])
+            if has_conditions_data:
+                _sync_condition_formset(condition_formset, file, request.user)
             _sync_trust_profile_deal_type(file)
             _sync_agent_draft_assignments(file, agent, request.user)
             ensure_billing_sides(file)
@@ -711,14 +845,17 @@ def agent_file_edit(request, pk):
             )
             AuditLog.record(
                 request.user, 'Agent draft edited', 'TransactionFile', file.pk,
-                f'{file.file_number} — {file.address}',
+                f'{file.file_label} — {file.address}',
             )
-        messages.success(request, f'Draft {file.file_number} saved.')
+        messages.success(request, 'Draft saved.')
         return redirect('agent_file_detail', pk=file.pk)
+    if request.method != 'GET' and not has_conditions_data:
+        condition_formset, _ = _make_condition_formset(request, transaction_file)
     return render(request, 'transactions/agent_file_form.html', {
         'form': form,
         'file': transaction_file,
-        'title': f'Edit draft {transaction_file.file_number}',
+        'title': 'Edit draft',
+        'condition_formset': condition_formset,
     })
 
 
@@ -763,6 +900,7 @@ def agent_file_submit(request, pk):
                 'mls_no': transaction_file.mls_no,
                 'representation': transaction_file.representation,
                 'deal_type': transaction_file.deal_type,
+                'multiple_offers': transaction_file.multiple_offers,
                 'offer_date': transaction_file.offer_date.isoformat() if transaction_file.offer_date else '',
                 'condition_removal_date': transaction_file.condition_removal_date.isoformat() if transaction_file.condition_removal_date else '',
                 'possession_date': transaction_file.possession_date.isoformat() if transaction_file.possession_date else '',
@@ -776,12 +914,12 @@ def agent_file_submit(request, pk):
             'Agent file resubmitted for review' if resubmission
             else 'Agent draft submitted for review',
             'TransactionFile', transaction_file.pk,
-            f'{transaction_file.file_number} — {transaction_file.address}',
+            f'{transaction_file.file_label} — {transaction_file.address}',
         )
     messages.success(
         request,
-        f'File {transaction_file.file_number} submitted for review. '
-        'It is now read-only while an administrator reviews it.',
+        'File submitted for review. It is now read-only while an office administrator '
+        'reviews it and assigns an official file number.',
     )
     return redirect('agent_file_detail', pk=transaction_file.pk)
 
@@ -804,14 +942,14 @@ def agent_file_delete(request, pk):
         AuditLog.record(
             request.user, 'Agent draft deletion blocked', 'TransactionFile',
             transaction_file.pk,
-            f'{transaction_file.file_number} — submitted files cannot be deleted by an agent',
+            f'{transaction_file.file_label} — submitted files cannot be deleted by an agent',
         )
         messages.error(
             request,
             'Submitted files cannot be deleted. Ask an administrator to review the file.',
         )
         return redirect('agent_file_detail', pk=transaction_file.pk)
-    file_number = transaction_file.file_number
+    file_number = transaction_file.file_label
     with transaction.atomic():
         AgentFileAction.record(
             transaction_file, 'deleted', actor=request.user, agent=agent,
@@ -823,7 +961,7 @@ def agent_file_delete(request, pk):
             f'{file_number} — {transaction_file.address}',
         )
         transaction_file.delete()
-    messages.success(request, f'Draft {file_number} deleted.')
+    messages.success(request, 'Draft deleted.')
     return redirect('agent_files')
 
 
@@ -882,7 +1020,7 @@ def agent_file_void(request, pk):
             AuditLog.record(
                 request.user, 'Agent draft void blocked', 'TransactionFile',
                 transaction_file.pk,
-                f'{transaction_file.file_number} — only draft files can be voided by an agent',
+                f'{transaction_file.file_label} — only draft files can be voided by an agent',
             )
         messages.error(
             request,
@@ -917,7 +1055,7 @@ def agent_file_void(request, pk):
                     )
                     return redirect('agent_file_detail', pk=transaction_file.pk)
                 message = (
-                    f'File {transaction_file.file_number} is now Void. Its data and '
+                    f'File {transaction_file.file_label} is now Void. Its data and '
                     'history remain available in Voided Files.'
                 )
                 if result['resulting_stage_label']:
@@ -1008,29 +1146,199 @@ def file_approve(request, pk):
         messages.error(request, 'Only files submitted for review can be approved.')
         return redirect(detail_url)
     agent = getattr(file.created_by, 'agent_profile', None) or file.agent
+    new_number = None
+    if not file.file_number:
+        raw_number = (request.POST.get('file_number') or '').strip()
+        if raw_number:
+            try:
+                new_number = validate_file_number(raw_number, exclude_pk=file.pk)
+            except ValidationError as exc:
+                messages.error(request, exc.messages[0])
+                return redirect(detail_url)
     with transaction.atomic():
+        if new_number:
+            file.file_number = new_number
         file.review_status = 'approved'
         file.reviewed_by = request.user
         file.reviewed_at = timezone.now()
         file.corrections_requested_at = None
-        file.save(update_fields=[
+        update_fields = [
             'review_status', 'reviewed_by', 'reviewed_at',
             'corrections_requested_at', 'updated_at',
-        ])
+        ]
+        if new_number:
+            update_fields.append('file_number')
+        file.save(update_fields=update_fields)
         AgentFileAction.record(
             file, 'approved', actor=request.user, agent=agent,
-            detail=f'Approved; transaction status left as {file.get_status_display()}',
+            detail=(
+                f'Approved; file number assigned {file.file_number}; transaction status left as {file.get_status_display()}'
+                if new_number else
+                f'Approved; transaction status left as {file.get_status_display()}'
+            ),
         )
         AuditLog.record(
             request.user, 'Agent-created file approved', 'TransactionFile', file.pk,
-            f'{file.file_number} — {file.address}; transaction status unchanged',
+            f'{file.file_label} — {file.address}; transaction status unchanged',
         )
     messages.success(
         request,
-        f'File {file.file_number} approved and added to the main Files list. '
+        f'File {file.file_label} approved and added to the main Files list. '
         'Its transaction status was not changed.',
     )
     return redirect(detail_url)
+
+
+@require_POST
+def file_assign_number(request, pk):
+    """Admin-only assignment of an official file number to an unnumbered file."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    detail_url = f'{file.get_absolute_url()}?tab=details'
+    if file.file_number:
+        messages.info(
+            request,
+            f'File number {file.file_number} is already assigned and cannot be changed.',
+        )
+        return redirect(detail_url)
+    raw_number = (request.POST.get('file_number') or '').strip()
+    if not raw_number:
+        messages.error(request, 'Enter an official file number to assign.')
+        return redirect(detail_url)
+    try:
+        number = validate_file_number(raw_number, exclude_pk=file.pk)
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect(detail_url)
+    try:
+        with transaction.atomic():
+            file.file_number = number
+            file.save(update_fields=['file_number', 'updated_at'])
+            AuditLog.record(
+                request.user, 'File number assigned', 'TransactionFile', file.pk,
+                f'{number} assigned to {file.address}',
+            )
+    except IntegrityError:
+        messages.error(request, 'That file number is already in use.')
+        return redirect(detail_url)
+    messages.success(request, f'Official file number {number} assigned.')
+    return redirect(detail_url)
+
+
+@require_POST
+def file_reactivate(request, pk):
+    """Admin-only: restore a Void file to Pending without duplicating history."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    detail_url = f'{file.get_absolute_url()}?tab=details'
+    if file.status != 'void':
+        messages.info(
+            request,
+            f'File {file.file_label} is not Void; no reactivation action was recorded.',
+        )
+        return redirect(detail_url)
+    previous_reason = file.status_reason
+    with transaction.atomic():
+        # Conditional update keeps repeated requests idempotent on SQLite.
+        updated = TransactionFile.objects.filter(
+            pk=file.pk, status='void',
+        ).update(
+            status='pending',
+            status_reason='',
+            status_changed_at=timezone.now(),
+            status_changed_by=request.user,
+            updated_at=timezone.now(),
+        )
+        if updated:
+            AuditLog.record(
+                request.user, 'File reactivated', 'TransactionFile', file.pk,
+                f'{file.file_label} — {file.address}. Restored to Pending. '
+                f'Previous void reason: {previous_reason or "none"}. Existing file number, '
+                'agents, contacts, billing, trust, documents, comments and financial '
+                'history were preserved; no financial postings were recreated.',
+            )
+    if updated:
+        messages.success(
+            request,
+            f'File {file.file_label} has been reactivated with status Pending. '
+            'The same record and its history were preserved.',
+        )
+    else:
+        messages.info(request, 'This file was already reactivated. No duplicate action was recorded.')
+    return redirect(detail_url)
+
+
+@require_POST
+def file_internal_comment_post(request, pk):
+    """Admin-only internal office conversation message for one transaction."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    body = (
+        request.POST.get('body')
+        or request.POST.get('comment')
+        or request.POST.get('message')
+        or ''
+    ).strip()
+    wants_json = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in (request.headers.get('Accept') or '')
+    )
+    if not body:
+        if wants_json:
+            return JsonResponse({'error': 'Write a comment before posting.'}, status=400)
+        messages.error(request, 'Write a comment before posting.')
+        return redirect(f'{file.get_absolute_url()}?tab=details#internal-notes')
+    comment = FileInternalComment.objects.create(
+        file=file,
+        author=request.user,
+        author_name=(
+            request.user.get_full_name()
+            or request.user.username
+            or request.user.email
+            or 'Office user'
+        )[:150],
+        body=body,
+    )
+    AuditLog.record(
+        request.user, 'Internal file comment added', 'TransactionFile', file.pk,
+        f'{file.file_label}: internal office conversation comment added.',
+    )
+    if wants_json:
+        html = render_to_string(
+            'transactions/partials/internal_comment.html',
+            {'comment': comment, 'file': file},
+            request=request,
+        )
+        return JsonResponse({
+            'ok': True,
+            'html': html,
+            'comment': {
+                'id': comment.pk,
+                'author': comment.author_label,
+                'body': comment.body,
+                'created_at': timezone.localtime(comment.created_at).isoformat(),
+            },
+        })
+    messages.success(request, 'Comment posted to internal notes.')
+    return redirect(f'{file.get_absolute_url()}?tab=details#internal-notes')
+
+
+def file_internal_comments_print(request, pk):
+    """Admin-only printable full internal conversation history."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(
+        TransactionFile.objects.select_related('agent__user'), pk=pk,
+    )
+    comments = list(file.internal_comments.select_related('author').all())
+    return render(request, 'transactions/internal_comments_print.html', {
+        'file': file,
+        'comments': comments,
+        'printed_at': timezone.localtime(),
+    })
 
 
 def _admin_agent_file(request, pk):
@@ -1229,6 +1537,7 @@ def file_review_finalize(request, pk):
             result = approve_and_finalize_file(
                 candidate, actor=request.user,
                 office_data={
+                    'file_number': candidate.file_number,
                     'sale_price_cents': candidate.sale_price_cents,
                     'expected_agent_payout_cents': candidate.expected_agent_payout_cents,
                     'pending_date': candidate.pending_date,
@@ -1355,6 +1664,33 @@ def file_condition_delete(request, pk, condition_pk):
         f'{file.file_number}: removed condition {label} due {deadline}.',
     )
     messages.success(request, f'Condition “{label}” removed.')
+    return _condition_redirect(request, file)
+
+
+@require_POST
+def file_condition_update(request, pk, condition_pk):
+    """Update a saved condition (including deadline) without duplicating it."""
+    file, denied = _condition_file_access(request, pk)
+    if denied:
+        return denied
+    condition = get_object_or_404(FileCondition, pk=condition_pk, file=file)
+    data = request.POST.copy()
+    for field_name in ('condition_type', 'custom_label', 'deadline', 'notes'):
+        if field_name not in data:
+            current = getattr(condition, field_name)
+            data[field_name] = current.isoformat() if hasattr(current, 'isoformat') else (current or '')
+    form = FileConditionForm(data, instance=condition)
+    if form.is_valid():
+        updated = form.save(commit=False)
+        updated.file = file
+        updated.save()
+        AuditLog.record(
+            request.user, 'File condition updated', 'FileCondition', updated.pk,
+            f'{file.file_label}: {updated.display_name} due {updated.deadline}.',
+        )
+        messages.success(request, f'Condition “{updated.display_name}” updated.')
+    else:
+        messages.error(request, 'Enter a valid condition name and deadline.')
     return _condition_redirect(request, file)
 
 
@@ -3215,6 +3551,12 @@ def _detail_context(request, file, read_only):
     review_comments = list(
         file.review_comments.select_related('author', 'resolved_by').all()
     )
+    internal_comments = (
+        [] if read_only else list(
+            file.internal_comments.select_related('author').order_by('created_at', 'pk')
+        )
+    )
+    legacy_internal_note = '' if read_only else (file.comments or '').strip()
     submission_actions = list(
         file.agent_actions.filter(action__in=['submitted', 'resubmitted'])
         .select_related('actor').order_by('created_at', 'pk')
@@ -3630,7 +3972,7 @@ def _detail_context(request, file, read_only):
                     and not getattr(row['entry'], 'reverses_payout_id', None)
                 )
             ]
-    return {
+    context = {
         'file': file,
         'read_only': read_only,
         'is_void': is_void,
@@ -3779,6 +4121,15 @@ def _detail_context(request, file, read_only):
         'file_conditions': file_conditions,
         'condition_form': condition_form,
         'can_edit_conditions': can_edit_conditions,
+        'price_comparison': price_comparison(
+            file.list_price_cents, file.sale_price_cents,
+        ),
+        'internal_comments': internal_comments,
+        'legacy_internal_note': legacy_internal_note,
+        'can_assign_file_number': (
+            not read_only and not file.file_number and not is_void
+        ),
+        'can_reactivate_file': not read_only and is_void,
         'allocation_plan': allocation_plan,
         'allocation_agents_by_side': {
             side: side_agent_lists(file).get(side, [])
@@ -3802,6 +4153,11 @@ def _detail_context(request, file, read_only):
             read_only and is_void and file.created_by_id == request.user.id
         ),
     }
+    if read_only:
+        # Never serialize office-only conversation data into an agent view.
+        context.pop('internal_comments', None)
+        context.pop('legacy_internal_note', None)
+    return context
 
 
 def file_detail(request, pk):

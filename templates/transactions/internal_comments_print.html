@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Internal conversation — {{ file.address }}</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; color: #111827; margin: 32px; line-height: 1.5; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .meta { color: #4b5563; font-size: 12px; margin-bottom: 20px; }
+    .message { border-top: 1px solid #e5e7eb; padding: 10px 0; page-break-inside: avoid; }
+    .author { font-weight: 700; font-size: 13px; }
+    .time { color: #6b7280; font-size: 11px; margin-left: 8px; }
+    .body { white-space: pre-wrap; font-size: 13px; margin-top: 4px; }
+    .legacy { border: 1px solid #e5e7eb; background: #f9fafb; padding: 10px; margin-bottom: 16px; font-size: 12px; white-space: pre-wrap; }
+    .toolbar { margin-bottom: 18px; }
+    @media print { .toolbar { display: none; } body { margin: 12mm; } }
+  </style>
+</head>
+<body>
+  <div class="toolbar"><button type="button" onclick="window.print()">Print conversation</button></div>
+  <h1>{{ file.address }}</h1>
+  <p class="meta">
+    {% if file.file_number %}File #{{ file.file_number }}{% else %}File number not yet assigned{% endif %}
+    · Internal conversation · Printed {{ printed_at|date:'M j, Y g:i a' }}
+  </p>
+  {% if file.comments %}
+    <div class="legacy">
+      <strong>Historical Internal Comments (imported; author and time not recorded)</strong>
+      <div class="body">{{ file.comments }}</div>
+    </div>
+  {% endif %}
+  {% for comment in comments %}
+    <article class="message">
+      <span class="author">{{ comment.author_label }}</span>
+      <time class="time" datetime="{{ comment.created_at|date:'c' }}">{{ comment.created_at|date:'M j, Y g:i a' }}</time>
+      <div class="body">{{ comment.body }}</div>
+    </article>
+  {% empty %}
+    {% if not file.comments %}<p>No internal notes recorded.</p>{% endif %}
+  {% endfor %}
+</body>
+</html>

@@ -139,7 +139,7 @@ class DealTypeTests(TestCase):
         # Agent draft form supports New / Resale and preserves Buyer/Seller/Dual.
         draft_page = self.agent_client.get('/my-files/add/')
         self.assertContains(draft_page, 'name="deal_type"')
-        self.assertContains(draft_page, 'New home')
+        self.assertContains(draft_page, 'New Construction')
         self.assertContains(draft_page, 'Resale')
         response = self.agent_client.post('/my-files/add/', {
             'type': 'residential', 'mls_no': 'ML-NEW', 'agent': self.agent.pk,

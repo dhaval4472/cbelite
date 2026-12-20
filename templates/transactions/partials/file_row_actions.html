@@ -1,0 +1,44 @@
+{% load portal_tags %}
+<details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
+  <summary class="icon-btn list-none cursor-pointer" aria-label="Actions for {{ file.address }}" title="Actions">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">more_horiz</span>
+  </summary>
+  <div class="row-actions-menu" role="menu">
+    <a role="menuitem" href="{{ detail_url }}"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">open_in_new</span>Open file</a>
+    {% if is_admin_view %}
+      {% if file.status != 'void' and file.status != 'cancelled' and not file.is_completed %}
+        <a role="menuitem" href="{% url 'file_edit' pk=file.pk %}"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>Edit file</a>
+        <a role="menuitem" href="{% url 'file_edit' pk=file.pk %}#file-status"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">swap_horiz</span>Change status</a>
+        <a role="menuitem" href="{% url 'file_edit' pk=file.pk %}#agents"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">person_add</span>Assign / change agent</a>
+      {% endif %}
+      {% if file.status != 'void' %}
+        <a role="menuitem" href="{{ detail_url }}?tab=contacts"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">group</span>Contacts</a>
+        {% if file.review_status == 'approved' %}
+          <a role="menuitem" href="{{ detail_url }}?tab=trust"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">account_balance</span>Trust</a>
+        {% endif %}
+      {% endif %}
+      {% if file.status == 'pending' and file.review_status == 'approved' and not file.is_completed %}
+        <form method="post" action="{% url 'file_finalize' pk=file.pk %}" role="none">
+          {% csrf_token %}
+          <button type="submit" role="menuitem" data-confirm="Finalize this file for billing? Billing will open for this file." data-confirm-label="Finalize"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">task_alt</span>Finalize for billing</button>
+        </form>
+      {% endif %}
+      {% if file.review_status == 'approved' and file.status != 'void' and file.status != 'cancelled' and not file.is_completed %}
+        <a role="menuitem" class="text-rose-700" href="{{ detail_url }}?tab=details&amp;void=1"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">block</span>Void</a>
+      {% endif %}
+      {% if file.status == 'void' %}
+        <form method="post" action="{% url 'file_reactivate' pk=file.pk %}" role="none">
+          {% csrf_token %}
+          <button type="submit" role="menuitem" data-confirm="Reactivate this void file as Pending? The same record, number, agents, contacts, billing, trust, documents and comments are preserved." data-confirm-label="Reactivate"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">restart_alt</span>Reactivate</button>
+        </form>
+      {% endif %}
+    {% else %}
+      {% if file.status != 'void' %}
+        <a role="menuitem" href="{{ detail_url }}?tab=contacts"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">group</span>Contacts</a>
+      {% endif %}
+      {% if file.created_by_id == request.user.id and file.review_status == 'draft' and file.status != 'void' %}
+        <a role="menuitem" href="{% url 'agent_file_edit' pk=file.pk %}"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>Edit draft</a>
+      {% endif %}
+    {% endif %}
+  </div>
+</details>

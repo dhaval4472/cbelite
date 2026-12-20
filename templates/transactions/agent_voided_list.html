@@ -6,12 +6,9 @@
   <span class="font-semibold text-accent">Voided Files</span>
 {% endblock %}
 {% block content %}
-<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
-  <div>
-    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Voided Files</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Draft files you voided, newest first. They remain stored with Void status, original data, linked contact and history; deleting a draft is a separate action and is not the same as voiding it.</p>
-  </div>
-  <a href="{% url 'agent_files' %}" class="btn btn-secondary">Back to My Files</a>
+<header class="flex flex-wrap items-center justify-between gap-3 mb-4">
+  <h1 class="text-2xl font-semibold tracking-tight">Voided Files</h1>
+  <a href="{% url 'agent_files' %}" class="btn btn-secondary btn-sm">Back to My Files</a>
 </header>
 <section>{% include 'transactions/partials/file_results.html' %}</section>
 {% endblock %}

@@ -30,6 +30,7 @@ def portal(request):
 
     notifications = []
     notification_count = 0
+    pending_agent_review_count = 0
     if user and user.is_authenticated:
         if role == 'agent' and profile is not None:
             # Reuse the real Today's Actions/reminder engine for the sidebar
@@ -49,14 +50,12 @@ def portal(request):
                 'overdue': item['overdue'],
             } for item in due[:12]]
         elif role == 'admin':
-            # The only admin notification is the real agent-created review
-            # queue; no private CRM details are exposed here.
-            from transactions.models import TransactionFile
+            # Badge, dashboard list and notification panel all use the same
+            # central submission-review queryset.
+            from transactions.services import pending_agent_review_count
 
-            review_count = TransactionFile.objects.filter(
-                created_by__role='agent',
-                review_status='under_review',
-            ).exclude(status='void').count()
+            review_count = pending_agent_review_count()
+            pending_agent_review_count = review_count
             notification_count = review_count
             if review_count:
                 notifications = [{
@@ -83,4 +82,5 @@ def portal(request):
         'portal_greeting_name': greeting_name,
         'sidebar_notifications': notifications,
         'sidebar_notification_count': notification_count,
+        'pending_agent_review_count': pending_agent_review_count,
     }

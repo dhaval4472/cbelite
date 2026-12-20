@@ -494,7 +494,15 @@ class LiveSuggestionTests(TestCase):
         self.assertEqual(self.client.get('/address-suggestions/?q=Sa').json()['results'], [])
 
         self.client.force_login(self.agent.user)
-        self.assertEqual(self.client.get('/address-suggestions/?q=Same').status_code, 403)
+        agent_response = self.client.get('/address-suggestions/?q=Same')
+        self.assertEqual(agent_response.status_code, 200)
+        self.assertEqual(
+            agent_response.json()['results'][0]['address'], '10 Same Street',
+        )
+        other = create_agent('addr.other@cbelite.ca')
+        create_file(other, '11 Unrelated Street', city='Winnipeg', postal_code='R3C 9Z9')
+        hidden = self.client.get('/address-suggestions/?q=Unrelated')
+        self.assertEqual(hidden.json()['results'], [])
 
     def _assert_suggestions_are_not_clipped(self, page, hook):
         html = page.content.decode()

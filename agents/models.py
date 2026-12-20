@@ -104,10 +104,10 @@ class AgentProfile(models.Model):
 
     @property
     def display_label(self):
-        return (
-            f'{self.full_name} — '
-            f'{self.user.email or self.user.username or "no email"}'
-        )
+        """Picker label: name and MLS ID only (never email addresses)."""
+        if (self.mls_id or '').strip():
+            return f'{self.full_name} — {self.mls_id.strip()}'
+        return self.full_name
 
     @property
     def can_access_account(self):
