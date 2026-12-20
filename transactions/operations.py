@@ -2521,7 +2521,8 @@ def approve_and_finalize_file(transaction_file, *, actor, office_data=None):
             actor, 'Agent file approved and finalized for billing',
             'TransactionFile', transaction_file.pk,
             f'{transaction_file.file_number} — {transaction_file.address}; review approved, '
-            'billing opened. No cap/trust/payment posting was created automatically.',
+            'billing opened. Previous status: Pending → Finalized. '
+            'No cap/trust/payment posting was created automatically.',
         )
     return {'already_finalized': False, 'file': transaction_file}
 

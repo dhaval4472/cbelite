@@ -208,41 +208,4 @@
     </div>
   </section>
 
-{% elif tab == 'history' %}
-  <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-    <div><h2 class="section-title text-base">History</h2><p class="section-hint">Workspace activity with the actor and time. Entries are appended, never rewritten.</p></div>
-  </div>
-  <section class="card overflow-hidden">
-    <div class="hidden overflow-x-auto md:block">
-      <table class="data-table min-w-[640px]">
-        <thead><tr><th>When</th><th>Actor</th><th>Event</th><th>Detail</th></tr></thead>
-        <tbody>
-          {% for event in workspace_events %}
-            <tr>
-              <td>{{ event.occurred_at|date:'M j, Y, g:i a' }}</td>
-              <td>{{ event.actor.email|default:'System' }}</td>
-              <td class="font-semibold">{{ event.kind }}</td>
-              <td class="text-ink-2">{{ event.detail|default:'—' }}</td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="4" class="text-center text-ink-3 py-6">No workspace activity recorded yet.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    <div class="divide-y divide-line md:hidden">
-      {% for event in workspace_events %}
-        <article class="p-4">
-          <div class="flex items-start justify-between gap-3">
-            <p class="text-sm font-semibold">{{ event.kind }}</p>
-            <span class="text-[11px] text-ink-3">{{ event.occurred_at|date:'M j, Y, g:i a' }}</span>
-          </div>
-          <p class="mt-1 text-[11px] text-ink-3">{{ event.actor.email|default:'System' }}</p>
-          {% if event.detail %}<p class="mt-1 text-xs text-ink-2">{{ event.detail }}</p>{% endif %}
-        </article>
-      {% empty %}
-        <p class="p-4 text-sm text-ink-3">No workspace activity recorded yet.</p>
-      {% endfor %}
-    </div>
-  </section>
 {% endif %}

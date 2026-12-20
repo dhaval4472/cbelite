@@ -33,6 +33,14 @@ def portal(request):
                 or 'there'
             )
 
+    from company.permissions import (
+        can_manage_administrators, can_manage_deal_types, is_broker, is_office_user,
+    )
+    can_manage_admins = bool(user and user.is_authenticated and can_manage_administrators(user))
+    can_manage_deal_type_options = bool(user and user.is_authenticated and can_manage_deal_types(user))
+    is_broker_account = bool(user and user.is_authenticated and is_broker(user))
+    is_office_account = bool(user and user.is_authenticated and is_office_user(user))
+
     notifications = []
     notification_count = 0
     pending_agent_review_count = 0
@@ -89,4 +97,8 @@ def portal(request):
         'sidebar_notification_count': notification_count,
         'pending_agent_review_count': pending_agent_review_count,
         'can_add_agents': role == 'admin',
+        'can_manage_administrators': can_manage_admins,
+        'can_manage_deal_types': can_manage_deal_type_options,
+        'is_broker_user': is_broker_account,
+        'is_office_user': is_office_account,
     }

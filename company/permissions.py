@@ -7,6 +7,36 @@ office and company scopes can narrow that set but never widen it.
 from company.models import MemberProfile
 
 
+def is_office_user(user) -> bool:
+    """An authenticated, active office account (existing role='admin')."""
+    return bool(
+        user is not None
+        and getattr(user, 'is_authenticated', False)
+        and getattr(user, 'is_active', False)
+        and getattr(user, 'role', None) == 'admin'
+    )
+
+
+def is_broker(user) -> bool:
+    """The head of the brokerage: an active office account designated Broker."""
+    return is_office_user(user) and getattr(user, 'designation', '') == 'broker'
+
+
+def can_manage_administrators(user) -> bool:
+    """Only a Broker may create, edit, disable or re-designate administrators."""
+    return is_broker(user)
+
+
+def can_manage_deal_types(user) -> bool:
+    """Brokers and Administrators manage Deal Types; agents never can."""
+    return is_office_user(user)
+
+
+def can_reactivate_file(user) -> bool:
+    """Brokers and Administrators may reactivate eligible Void/Cancelled files."""
+    return is_office_user(user)
+
+
 def has_permission(user, codename: str) -> bool:
     """True when the user may perform ``codename``.
 

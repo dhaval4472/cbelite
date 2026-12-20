@@ -5,7 +5,7 @@ from django.conf import settings
 from django.shortcuts import redirect
 
 HIDDEN_WORKSPACE_TABS = {
-    'tasks', 'documents', 'people', 'signing', 'history',
+    'tasks', 'documents', 'people', 'signing',
 }
 _FILE_DETAIL_PATH = re.compile(r'^/(?:my-)?files/\d+/$')
 

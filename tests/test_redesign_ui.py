@@ -10,7 +10,10 @@ from tests.helpers import create_admin, create_agent, create_file
 
 class RedesignedShellTests(TestCase):
     def setUp(self):
-        self.admin = create_admin('design.admin@cbelite.ca', first='Dana', last='Director')
+        self.admin = create_admin(
+            'design.admin@cbelite.ca', first='Dana', last='Director',
+            designation='broker',
+        )
         self.agent = create_agent('design.agent@cbelite.ca', first='Jordan', last='Lee')
         self.today = timezone.localdate()
 

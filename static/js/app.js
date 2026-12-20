@@ -1410,8 +1410,12 @@
         menu.style.top = (rect.bottom + 6) + 'px';
       }
       details.addEventListener('toggle', function () {
-        if (details.open) positionMenu();
-        else {
+        if (details.open) {
+          document.querySelectorAll('[data-row-actions][open]').forEach(function (other) {
+            if (other !== details) other.open = false;
+          });
+          positionMenu();
+        } else {
           menu.classList.remove('is-fixed');
           menu.style.left = '';
           menu.style.top = '';
@@ -1668,55 +1672,208 @@
       });
     });
 
-    // Performance graph point tooltips: hover, keyboard focus and tap.
-    var chartTooltips = document.querySelectorAll('[data-performance-chart] [data-chart-tooltip]');
-    function hideChartTooltips(except) {
-      chartTooltips.forEach(function (tip) {
-        if (tip !== except) tip.hidden = true;
+    // Performance graph point tooltips: delegated so asynchronous swaps keep working.
+    function hideChartTooltips() {
+      document.querySelectorAll('[data-chart-tooltip]').forEach(function (tip) {
+        tip.hidden = true;
       });
     }
-    document.querySelectorAll('[data-performance-chart]').forEach(function (chart) {
-      var tooltip = chart.querySelector('[data-chart-tooltip]');
+    function showChartPoint(point, clientX, clientY) {
+      if (!point) return;
+      var chart = point.closest('[data-performance-chart]');
+      var tooltip = chart ? chart.querySelector('[data-chart-tooltip]') : null;
       if (!tooltip) return;
-      function showPoint(point, clientX, clientY) {
-        if (!point) return;
-        hideChartTooltips(tooltip);
-        tooltip.textContent = (point.getAttribute('data-chart-label') || '')
-          + ': ' + (point.getAttribute('data-chart-value') || '');
-        tooltip.hidden = false;
-        var rect = chart.getBoundingClientRect();
-        var tipRect = tooltip.getBoundingClientRect();
-        var left = clientX - rect.left - tipRect.width / 2;
-        left = Math.max(4, Math.min(left, rect.width - tipRect.width - 4));
-        var top = clientY - rect.top - tipRect.height - 12;
-        if (top < 0) top = clientY - rect.top + 16;
-        tooltip.style.left = left + 'px';
-        tooltip.style.top = top + 'px';
+      document.querySelectorAll('[data-chart-tooltip]').forEach(function (tip) {
+        if (tip !== tooltip) tip.hidden = true;
+      });
+      tooltip.textContent = (point.getAttribute('data-chart-label') || '')
+        + ': ' + (point.getAttribute('data-chart-value') || '');
+      tooltip.hidden = false;
+      var rect = chart.getBoundingClientRect();
+      var tipRect = tooltip.getBoundingClientRect();
+      var left = clientX - rect.left - tipRect.width / 2;
+      left = Math.max(4, Math.min(left, rect.width - tipRect.width - 4));
+      var top = clientY - rect.top - tipRect.height - 12;
+      if (top < 0) top = clientY - rect.top + 16;
+      tooltip.style.left = left + 'px';
+      tooltip.style.top = top + 'px';
+    }
+    document.addEventListener('pointermove', function (event) {
+      var point = event.target.closest && event.target.closest('[data-chart-point]');
+      if (point) {
+        showChartPoint(point, event.clientX, event.clientY);
+        return;
       }
-      chart.addEventListener('pointermove', function (event) {
-        var point = event.target.closest && event.target.closest('[data-chart-point]');
-        if (point) showPoint(point, event.clientX, event.clientY);
-        else tooltip.hidden = true;
-      });
-      chart.addEventListener('pointerleave', function () { tooltip.hidden = true; });
-      chart.addEventListener('click', function (event) {
-        var point = event.target.closest && event.target.closest('[data-chart-point]');
-        if (point) showPoint(point, event.clientX, event.clientY);
-      });
-      chart.addEventListener('focusin', function (event) {
-        var point = event.target.closest && event.target.closest('[data-chart-point]');
-        if (!point) return;
-        var box = point.getBoundingClientRect();
-        showPoint(point, box.left + box.width / 2, box.top);
-      });
-      chart.addEventListener('focusout', function () { tooltip.hidden = true; });
+      var chart = event.target.closest && event.target.closest('[data-performance-chart]');
+      if (!chart) hideChartTooltips();
+    });
+    document.addEventListener('click', function (event) {
+      var point = event.target.closest && event.target.closest('[data-chart-point]');
+      if (point) showChartPoint(point, event.clientX, event.clientY);
+    });
+    document.addEventListener('focusin', function (event) {
+      var point = event.target.closest && event.target.closest('[data-chart-point]');
+      if (!point) return;
+      var box = point.getBoundingClientRect();
+      showChartPoint(point, box.left + box.width / 2, box.top);
+    });
+    document.addEventListener('focusout', function (event) {
+      if (event.target.closest && event.target.closest('[data-chart-point]')) hideChartTooltips();
     });
     document.addEventListener('pointerdown', function (event) {
-      if (!event.target.closest || !event.target.closest('[data-chart-point]')) hideChartTooltips(null);
+      if (!event.target.closest || !event.target.closest('[data-chart-point]')) hideChartTooltips();
     });
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape') hideChartTooltips(null);
+      if (event.key === 'Escape') hideChartTooltips();
     });
+
+    // Asynchronous agent performance graph. Only the performance component is
+    // replaced; the rest of the dashboard and scroll position stay untouched.
+    var performanceRoot = document.getElementById('agent-performance');
+    if (performanceRoot) {
+      var performanceAbort = null;
+      var performanceSequence = 0;
+      function performanceSection() {
+        return performanceRoot.querySelector('#sales-volume');
+      }
+      function performanceState() {
+        var section = performanceSection();
+        if (!section) return { metric: 'sales_volume', range: 'month', compare: false };
+        return {
+          metric: section.getAttribute('data-metric') || 'sales_volume',
+          range: section.getAttribute('data-range') || 'month',
+          compare: section.getAttribute('data-compare') === '1'
+        };
+      }
+      function performanceUrl(metric, range, compare) {
+        var base = performanceRoot.getAttribute('data-performance-url') || '/my-home/performance/';
+        var params = new URLSearchParams();
+        params.set('metric', metric || 'sales_volume');
+        params.set('range', range || 'month');
+        if (compare) params.set('compare', '1');
+        return base + '?' + params.toString();
+      }
+      function setPerformanceLoading(loading) {
+        performanceRoot.classList.toggle('is-loading', loading);
+        performanceRoot.setAttribute('aria-busy', loading ? 'true' : 'false');
+        var indicator = performanceRoot.querySelector('[data-performance-loading]');
+        if (indicator) indicator.hidden = !loading;
+      }
+      function setPerformanceError(message) {
+        var box = performanceRoot.querySelector('[data-performance-error]');
+        if (!box) return;
+        box.textContent = message || '';
+        box.hidden = !message;
+      }
+      function loadPerformance(metric, range, compare) {
+        var sequence = ++performanceSequence;
+        if (performanceAbort) performanceAbort.abort();
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        performanceAbort = controller;
+        var insights = performanceRoot.querySelector('[data-performance-insights]');
+        var insightsOpen = !!(insights && insights.open);
+        setPerformanceError('');
+        setPerformanceLoading(true);
+        hideChartTooltips();
+        var options = {
+          credentials: 'same-origin',
+          headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'text/html' }
+        };
+        if (controller) options.signal = controller.signal;
+        fetch(performanceUrl(metric, range, compare), options)
+          .then(function (response) {
+            if (response.redirected && /(?:admin|agent)-login/.test(response.url)) {
+              window.location.href = response.url;
+              return null;
+            }
+            if (!response.ok) throw new Error('Request failed');
+            var contentType = response.headers.get('content-type') || '';
+            if (contentType.indexOf('text/html') === -1) throw new Error('Unexpected response');
+            return response.text();
+          })
+          .then(function (html) {
+            if (html === null || sequence !== performanceSequence) return;
+            if (html.indexOf('id="sales-volume"') === -1) throw new Error('Unexpected response');
+            var scrollX = window.scrollX;
+            var scrollY = window.scrollY;
+            performanceRoot.innerHTML = html;
+            if (insightsOpen) {
+              var newInsights = performanceRoot.querySelector('[data-performance-insights]');
+              if (newInsights) newInsights.open = true;
+            }
+            hideChartTooltips();
+            setPerformanceLoading(false);
+            var newSection = performanceSection();
+            if (newSection) {
+              var state = {
+                metric: newSection.getAttribute('data-metric') || metric,
+                range: newSection.getAttribute('data-range') || range,
+                compare: newSection.getAttribute('data-compare') === '1'
+              };
+              try {
+                var params = new URLSearchParams();
+                params.set('metric', state.metric);
+                params.set('range', state.range);
+                if (state.compare) params.set('compare', '1');
+                window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
+              } catch (error) { /* ignore */ }
+            }
+            window.scrollTo(scrollX, scrollY);
+          })
+          .catch(function (error) {
+            if (error && error.name === 'AbortError') return;
+            if (sequence !== performanceSequence) return;
+            setPerformanceLoading(false);
+            setPerformanceError('Could not update the graph. Please try again.');
+          });
+      }
+      document.addEventListener('click', function (event) {
+        if (event.defaultPrevented || event.button !== 0) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        var link = event.target.closest && event.target.closest('a[data-performance-link]');
+        if (!link) return;
+        event.preventDefault();
+        var state = performanceState();
+        var href = link.getAttribute('href') || '';
+        var parsed;
+        try { parsed = new URL(href, window.location.origin); } catch (error) { return; }
+        var metric = link.getAttribute('data-performance-metric')
+          || parsed.searchParams.get('metric') || state.metric;
+        var range;
+        var compare;
+        if (link.hasAttribute('data-performance-metric')) {
+          range = state.range;
+          compare = state.compare;
+        } else {
+          range = parsed.searchParams.get('range') || state.range;
+          compare = parsed.searchParams.get('compare') === '1';
+        }
+        loadPerformance(metric, range, compare);
+      });
+      document.addEventListener('submit', function (event) {
+        var form = event.target.closest && event.target.closest('form[data-performance-form]');
+        if (!form || !performanceRoot.contains(form)) return;
+        event.preventDefault();
+        var data = new FormData(form);
+        loadPerformance(
+          data.get('metric') || 'sales_volume',
+          data.get('range') || performanceState().range,
+          data.get('compare') === '1'
+        );
+      });
+      document.addEventListener('change', function (event) {
+        var select = event.target.closest && event.target.closest('select[data-performance-control]');
+        if (!select || !performanceRoot.contains(select)) return;
+        var form = select.closest('form');
+        var state = performanceState();
+        var data = form ? new FormData(form) : null;
+        loadPerformance(
+          select.value || 'sales_volume',
+          (data && data.get('range')) || state.range,
+          data ? data.get('compare') === '1' : state.compare
+        );
+      });
+    }
 
     window.AppUI = {
       toast: showToast,

@@ -54,10 +54,12 @@
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">badge</span>
         <span class="side-rail-label" role="tooltip">Manage Agents</span>
       </a>
-      <a href="{% url 'admin_list' %}" class="side-rail-link {% if request.resolver_match.url_name in 'admin_list,admin_add,admin_edit' %}side-rail-link-active{% endif %}" aria-label="Manage Admins" title="Manage Admins" {% if request.resolver_match.url_name in 'admin_list,admin_add,admin_edit' %}aria-current="page"{% endif %}>
-        <span class="material-symbols-outlined text-[21px]" aria-hidden="true">admin_panel_settings</span>
-        <span class="side-rail-label" role="tooltip">Manage Admins</span>
-      </a>
+      {% if can_manage_administrators %}
+        <a href="{% url 'admin_list' %}" class="side-rail-link {% if request.resolver_match.url_name in 'admin_list,admin_add,admin_edit' %}side-rail-link-active{% endif %}" aria-label="Manage Admins" title="Manage Admins" {% if request.resolver_match.url_name in 'admin_list,admin_add,admin_edit' %}aria-current="page"{% endif %}>
+          <span class="material-symbols-outlined text-[21px]" aria-hidden="true">admin_panel_settings</span>
+          <span class="side-rail-label" role="tooltip">Manage Admins</span>
+        </a>
+      {% endif %}
       {% if show_company_settings %}
         <a href="{% url 'company_home' %}" class="side-rail-link {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list' %}side-rail-link-active{% endif %}" aria-label="Company Settings" title="Company Settings" {% if request.resolver_match.url_name in 'company_home,region_list,office_list,role_list' %}aria-current="page"{% endif %}>
           <span class="material-symbols-outlined text-[21px]" aria-hidden="true">corporate_fare</span>
@@ -145,7 +147,12 @@
       <a href="{% url 'my_profile_account' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">manage_accounts</span>Account setup</a>
       <a href="{% url 'notification_preferences' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">notifications</span>Reminder preferences</a>
     {% else %}
-      <a href="{% url 'admin_list' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">admin_panel_settings</span>Manage Administrators</a>
+      {% if can_manage_administrators %}
+        <a href="{% url 'admin_list' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">admin_panel_settings</span>Manage Administrators</a>
+      {% endif %}
+      {% if can_manage_deal_types %}
+        <a href="{% url 'settings_home' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">settings</span>{% if is_broker_user %}Settings{% else %}Settings / Deal Types{% endif %}</a>
+      {% endif %}
     {% endif %}
   </div>
   <div class="border-t border-line p-1.5">

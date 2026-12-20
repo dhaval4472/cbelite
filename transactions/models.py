@@ -11,6 +11,34 @@ from agents.models import AgentProfile
 from core.storage import private_document_storage
 
 
+LEGACY_DEAL_TYPE_LABELS = {
+    'resale': 'Resale',
+    'new_home': 'New Construction',
+    'shay_homes': 'Shay Homes',
+}
+
+
+class DealType(models.Model):
+    """Administrator/Broker managed Deal Type option with a stable internal key.
+
+    Existing transaction records keep their stable string key; editing the
+    visible name never changes historical financial/trust workflow behaviour.
+    """
+
+    key = models.CharField(max_length=15, unique=True, editable=False)
+    name = models.CharField(max_length=80)
+    is_active = models.BooleanField(default=True)
+    office_only = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['pk']
+
+    def __str__(self):
+        return self.name
+
+
 class PostedFinancialRecordMixin:
     """Protect posted financial history from edits or deletion.
 
@@ -154,15 +182,10 @@ class TransactionFile(models.Model):
         max_length=10, choices=PRIMARY_CRM_ROLE_CHOICES, blank=True,
         verbose_name='Primary CRM contact is the',
     )
-    DEAL_TYPE_CHOICES = [
-        ('resale', 'Resale'),
-        ('new_home', 'New Construction'),
-        ('shay_homes', 'Shay Homes'),
-    ]
     deal_type = models.CharField(
-        max_length=15, choices=DEAL_TYPE_CHOICES, default='resale',
+        max_length=15, default='resale',
         verbose_name='Deal Type',
-        help_text='Resale, New Construction or Shay Homes.',
+        help_text='Stable Deal Type key managed through Settings.',
     )
     deal_type_review_flagged = models.BooleanField(
         default=False,
@@ -258,6 +281,13 @@ class TransactionFile(models.Model):
 
     def __str__(self):
         return f'{self.display_file_number} — {self.address}'
+
+    def get_deal_type_display(self):
+        key = self.deal_type or ''
+        if not key:
+            return ''
+        label = DealType.objects.filter(key=key).values_list('name', flat=True).first()
+        return label or LEGACY_DEAL_TYPE_LABELS.get(key, key)
 
     def get_absolute_url(self):
         from django.urls import reverse
@@ -1436,11 +1466,6 @@ class TrustFileProfile(models.Model):
         ('buyer', 'Buyer'),
         ('dual', 'Dual'),
     ]
-    DEAL_TYPE_CHOICES = [
-        ('resale', 'Resale'),
-        ('new_home', 'New Construction'),
-        ('shay_homes', 'Shay Homes'),
-    ]
     STATUS_CHOICES = [
         ('open', 'Open'),
         ('on_hold', 'On hold'),
@@ -1456,7 +1481,7 @@ class TrustFileProfile(models.Model):
         TransactionFile, on_delete=models.CASCADE, related_name='trust_profile',
     )
     side = models.CharField(max_length=10, choices=SIDE_CHOICES, blank=True)
-    deal_type = models.CharField(max_length=15, choices=DEAL_TYPE_CHOICES, default='resale')
+    deal_type = models.CharField(max_length=15, default='resale')
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='open')
     condition_status = models.CharField(
         max_length=12, choices=CONDITION_CHOICES, default='subject',
@@ -1534,6 +1559,13 @@ class TrustFileProfile(models.Model):
             if update_fields is not None:
                 kwargs['update_fields'] = list(set(update_fields) | set(deadline_fields))
         return super().save(*args, **kwargs)
+
+    def get_deal_type_display(self):
+        key = self.deal_type or ''
+        if not key:
+            return ''
+        label = DealType.objects.filter(key=key).values_list('name', flat=True).first()
+        return label or LEGACY_DEAL_TYPE_LABELS.get(key, key)
 
     def __str__(self):
         return f'{self.file.file_number} trust profile'

@@ -288,6 +288,8 @@
   .dashboard-status-label { @apply inline-flex items-center gap-2 text-sm font-semibold text-ink-2; }
   .dashboard-status-badge { @apply inline-grid h-5 min-w-[20px] place-items-center rounded-full px-1.5 text-[11px] font-bold leading-none text-white; background: #c73348; }
   .dashboard-status-value { @apply mt-2 text-3xl font-semibold tracking-tight text-ink; }
+  .performance-region.is-loading #sales-volume [data-sales-graph] { opacity: .5; transition: opacity .15s ease; }
+  .performance-loading { @apply ml-1; }
   .performance-metric-select { @apply h-10 cursor-pointer rounded-full border border-line-strong bg-white pl-4 pr-9 text-[16px] font-bold text-ink focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23122740' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 0.75rem center; }
   .performance-timeframe-link { @apply rounded-full px-4 py-2 text-[15px] font-medium transition-colors; }
   .performance-timeframe-active { @apply bg-accent-soft font-bold text-accent; }
@@ -405,6 +407,14 @@
     @apply absolute right-0 top-full z-[65] mt-2 w-[min(30rem,calc(100vw-2rem))];
   }
   .filter-popover.is-fixed { position: fixed; right: auto; margin-top: 0; z-index: 75; }
+  .file-address-cell { @apply flex items-start gap-1.5; }
+  .file-address-actions { @apply inline-flex shrink-0; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+  .file-address-cell:hover .file-address-actions,
+  .file-address-cell:focus-within .file-address-actions,
+  .file-address-actions:has(details[open]) { opacity: 1; pointer-events: auto; }
+  @media (max-width: 767px) {
+    .file-address-actions { opacity: 1; pointer-events: auto; }
+  }
   .row-actions { @apply inline-block; }
   .row-actions > summary { list-style: none; }
   .row-actions > summary::-webkit-details-marker { display: none; }

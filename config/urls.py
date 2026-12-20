@@ -3,7 +3,7 @@ from django.contrib import admin
 from django.urls import include, path
 
 from accounts.views import (
-    AgentHomeView, agent_email_change_confirm, agent_email_verify,
+    AgentHomeView, AgentPerformanceView, agent_email_change_confirm, agent_email_verify,
     agent_income_goal, agent_invite_accept, agent_reminder_action,
 )
 from core import views as core_views
@@ -31,12 +31,14 @@ urlpatterns = [
     path('file-suggestions/', core_views.file_suggestions, name='file_suggestions'),
     path('address-suggestions/', core_views.address_suggestions, name='address_suggestions'),
     path('agents/', include('agents.urls')),
+    path('settings/', include('company.urls_settings')),
     path('company/', include('company.urls')),
     path('task-templates/', include('transactions.urls_templates')),
     path('manage-admins/', include('accounts.urls_admins')),
     path('files/<int:pk>/contacts/', include('contacts.urls')),
     path('files/<int:pk>/billing/', include('billing.urls')),
     path('files/', include('transactions.urls')),
+    path('my-home/performance/', AgentPerformanceView.as_view(), name='agent_performance'),
     path('my-home/', AgentHomeView.as_view(), name='agent_home'),
     path(
         'my-home/actions/', agent_reminder_action, name='agent_reminder_action',

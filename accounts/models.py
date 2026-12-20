@@ -90,7 +90,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     ]
     designation = models.CharField(
         max_length=20, choices=DESIGNATION_CHOICES, blank=True, default='',
-        help_text='Business designation shown in the portal. Does not change permissions.',
+        help_text='Business designation: Broker can manage administrators and settings; Administrator has ordinary office access.',
     )
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)

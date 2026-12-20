@@ -22,13 +22,18 @@ from billing.services import (
     office_breakdown_summary, office_breakdowns, refresh_file_commission,
     side_completion_reason,
 )
-from company.permissions import can_access_workspace, has_permission
+from company.permissions import (
+    can_access_workspace, can_reactivate_file as user_can_reactivate_file,
+    has_permission,
+)
 from contacts.services import sync_agent_contacts
 from crm.models import CrmContact
 from core.middleware import HIDDEN_WORKSPACE_TABS
 from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
 from core.money import format_cad_cents, from_cents, to_cents
+from transactions.deal_types import deal_type_filter_choices
+from transactions.models import DealType
 from transactions.forms import (
     AgentDraftFileForm, AgentFileVoidForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
     FileConditionFormSet,
@@ -52,6 +57,7 @@ from transactions.models import (
 from integrations.calendar_actions import (
     CalendarActionError, build_ics, google_write_available, prepare_calendar_actions,
 )
+from transactions.history import file_history_events
 from transactions.trust_workflow import (
     allocate_receipt_number, authorized_builder_lawyer_name,
     authorized_listing_brokerage_name, builder_lawyer_authorized_names,
@@ -159,7 +165,7 @@ def _file_date_filters(request, allow_dates):
     }
 
 
-def _filtered_files(request, queryset, allow_dates=False):
+def _filtered_files(request, queryset, allow_dates=False, agent_mode=False):
     """Apply the shared search/status filters plus the admin-only date range."""
     q = request.GET.get('q', '').strip()
     status = request.GET.get('status', '')
@@ -174,7 +180,7 @@ def _filtered_files(request, queryset, allow_dates=False):
         ).distinct()
     if status in dict(TransactionFile.STATUS_CHOICES):
         queryset = queryset.filter(status=status)
-    if deal_type in dict(TransactionFile.DEAL_TYPE_CHOICES):
+    if deal_type and DealType.objects.filter(key=deal_type).exists():
         queryset = queryset.filter(deal_type=deal_type)
 
     dates = _file_date_filters(request, allow_dates)
@@ -192,7 +198,7 @@ def _filtered_files(request, queryset, allow_dates=False):
         'q': q,
         'status': status,
         'deal_type': deal_type,
-        'deal_type_choices': list(TransactionFile.DEAL_TYPE_CHOICES),
+        'deal_type_choices': deal_type_filter_choices(agent_mode=agent_mode),
         **dates,
         'date_clear_query': urlencode(clear_params),
     }
@@ -226,7 +232,7 @@ class FileListView(AdminRequiredMixin, ListView):
             choice for choice in TransactionFile.STATUS_CHOICES
             if choice[0] != 'void'
         ]
-        context['deal_type_choices'] = list(TransactionFile.DEAL_TYPE_CHOICES)
+        context['deal_type_choices'] = deal_type_filter_choices(agent_mode=False)
         context['date_fields'] = FILE_DATE_FIELDS
         context['is_admin_view'] = True
         context['add_url'] = reverse('file_add')
@@ -251,7 +257,7 @@ class AgentFileListView(AgentRequiredMixin, ListView):
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by',
         ).prefetch_related('agent_assignments__agent')
-        qs, self.filters = _filtered_files(self.request, qs)
+        qs, self.filters = _filtered_files(self.request, qs, agent_mode=True)
         return qs
 
     def get_context_data(self, **kwargs):
@@ -261,10 +267,7 @@ class AgentFileListView(AgentRequiredMixin, ListView):
             choice for choice in TransactionFile.STATUS_CHOICES
             if choice[0] != 'void'
         ]
-        context['deal_type_choices'] = [
-            choice for choice in TransactionFile.DEAL_TYPE_CHOICES
-            if choice[0] != 'shay_homes'
-        ]
+        context['deal_type_choices'] = deal_type_filter_choices(agent_mode=True)
         context['show_review_status'] = True
         context['add_url'] = reverse('agent_file_create')
         context['add_label'] = 'New File'
@@ -533,7 +536,15 @@ def file_edit(request, pk):
                 (form.cleaned_data.get('file_number') or '').strip()
                 if 'file_number' in form.fields else ''
             )
+            previous_status = file.status
+            previous_status_label = file.get_status_display()
             file = form.save()
+            if file.status != previous_status:
+                AuditLog.record(
+                    request.user, 'File status changed', 'TransactionFile', file.pk,
+                    f'{file.file_label} — {file.address}. Previous status: '
+                    f'{previous_status_label} → {file.get_status_display()}.',
+                )
             if assigned_number and not file.file_number:
                 file.file_number = assigned_number
                 file.save(update_fields=['file_number', 'updated_at'])
@@ -609,6 +620,7 @@ def file_void(request, pk):
         form.add_error(None, blocker)
     if form.is_valid():
         reason = form.cleaned_data['reason']
+        previous_status_label = file.get_status_display()
         with transaction.atomic():
             file.status = 'void'
             file.status_reason = reason
@@ -620,7 +632,8 @@ def file_void(request, pk):
             ])
             AuditLog.record(
                 request.user, 'File voided', 'TransactionFile', file.pk,
-                f'{file.file_number} — {file.address}. Reason: {reason}',
+                f'{file.file_number} — {file.address}. Previous status: '
+                f'{previous_status_label} → Void. Reason: {reason}',
             )
         messages.success(
             request,
@@ -646,6 +659,7 @@ def file_cancel(request, pk):
     form = FileStatusReasonForm(request.POST)
     if form.is_valid():
         reason = form.cleaned_data['reason']
+        previous_status_label = file.get_status_display()
         with transaction.atomic():
             file.status = 'cancelled'
             file.status_reason = reason
@@ -663,7 +677,8 @@ def file_cancel(request, pk):
                 )
             AuditLog.record(
                 request.user, 'File cancelled', 'TransactionFile', file.pk,
-                f'{file.file_number} — {file.address}. Reason: {reason}',
+                f'{file.file_number} — {file.address}. Previous status: '
+                f'{previous_status_label} → Cancelled. Reason: {reason}',
             )
         messages.success(
             request,
@@ -1147,7 +1162,8 @@ def file_finalize(request, pk):
         file.save(update_fields=update_fields)
         AuditLog.record(
             request.user, 'File finalized for billing', 'TransactionFile', file.pk,
-            f'{file.file_number} finalized; billing is now open',
+            f'{file.file_number} finalized; billing is now open. '
+            'Previous status: Pending → Finalized.',
         )
         # Calculate each represented agent's commission as part of
         # finalization. When the represented billing figures already exist this
@@ -1271,22 +1287,34 @@ def file_assign_number(request, pk):
 
 @require_POST
 def file_reactivate(request, pk):
-    """Admin-only: restore a Void file to Pending without duplicating history."""
+    """Broker/Admin: restore a Void or Cancelled file to Pending safely."""
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
+    if not user_can_reactivate_file(request.user):
+        messages.error(request, 'Only an active Broker or Administrator can reactivate files.')
+        return redirect('overview')
     file = get_object_or_404(TransactionFile, pk=pk)
     detail_url = f'{file.get_absolute_url()}?tab=details'
-    if file.status != 'void':
+    if file.status not in {'void', 'cancelled'}:
         messages.info(
             request,
-            f'File {file.file_label} is not Void; no reactivation action was recorded.',
+            f'File {file.file_label} is not Void or Cancelled; no reactivation action was recorded.',
         )
         return redirect(detail_url)
+    if file.is_completed:
+        messages.error(
+            request,
+            'Completed / 100% files are locked. Reopen completion with a reason before reactivating.',
+        )
+        return redirect(detail_url)
+    previous_status = file.status
+    previous_label = file.get_status_display()
+    previous_kind = 'void' if previous_status == 'void' else 'cancellation'
     previous_reason = file.status_reason
     with transaction.atomic():
-        # Conditional update keeps repeated requests idempotent on SQLite.
+        # Conditional update keeps repeated/concurrent requests idempotent on SQLite.
         updated = TransactionFile.objects.filter(
-            pk=file.pk, status='void',
+            pk=file.pk, status=previous_status,
         ).update(
             status='pending',
             status_reason='',
@@ -1297,10 +1325,11 @@ def file_reactivate(request, pk):
         if updated:
             AuditLog.record(
                 request.user, 'File reactivated', 'TransactionFile', file.pk,
-                f'{file.file_label} — {file.address}. Restored to Pending. '
-                f'Previous void reason: {previous_reason or "none"}. Existing file number, '
-                'agents, contacts, billing, trust, documents, comments and financial '
-                'history were preserved; no financial postings were recreated.',
+                f'{file.file_label} — {file.address}. Previous status: '
+                f'{previous_label} → Pending. Previous {previous_kind} reason: '
+                f'{previous_reason or "none"}. Existing file number, agents, contacts, '
+                'billing, trust, documents, comments and financial history were preserved; '
+                'no financial postings were recreated.',
             )
     if updated:
         messages.success(
@@ -3580,7 +3609,9 @@ def _detail_context(request, file, read_only):
     tab = request.GET.get('tab', 'details')
     # New client instruction: Trust tab and trust data are admin-only.
     trust_visible = (not read_only) and not is_void
-    if is_void:
+    if is_void and tab != 'history':
+        tab = 'details'
+    if tab == 'history' and read_only:
         tab = 'details'
     if tab in HIDDEN_WORKSPACE_TABS and (
         not settings.PORTAL_SHOW_WORKSPACE_TABS or tab == 'signing'
@@ -4172,7 +4203,15 @@ def _detail_context(request, file, read_only):
         'can_assign_file_number': (
             not read_only and not file.file_number and not is_void
         ),
-        'can_reactivate_file': not read_only and is_void,
+        'can_reactivate_file': (
+            not read_only and file.status in {'void', 'cancelled'}
+            and user_can_reactivate_file(request.user)
+        ),
+        'can_view_file_history': not read_only,
+        'file_history_editing': (
+            not read_only and request.GET.get('file_history') == '1'
+        ),
+        'file_history_events': [] if read_only else file_history_events(file),
         'allocation_plan': allocation_plan,
         'allocation_agents_by_side': {
             side: side_agent_lists(file).get(side, [])

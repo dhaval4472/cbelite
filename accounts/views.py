@@ -41,7 +41,7 @@ from agents.reminders import (
 from core.money import to_cents
 from agents.services import ensure_cap_period, monthly_due_ledger
 from billing.services import cap_summary
-from core.mixins import AdminRequiredMixin
+from core.mixins import AdminRequiredMixin, BrokerRequiredMixin
 from core.models import AuditLog
 from crm.models import CrmActivity, CrmContact, Lead
 from transactions.services import files_for_user
@@ -748,6 +748,21 @@ def agent_income_goal(request):
     return redirect('agent_home')
 
 
+def _agent_dashboard_request_params(request):
+    selected_range = (
+        request.GET.get('range')
+        or request.GET.get('period')
+        or 'month'
+    )
+    if selected_range not in {'week', 'month', 'year'}:
+        selected_range = 'month'
+    selected_metric = (request.GET.get('metric') or 'sales_volume').strip()
+    compare_requested = (request.GET.get('compare') or '').lower() in {
+        '1', 'true', 'on', 'yes',
+    }
+    return selected_range, selected_metric, compare_requested
+
+
 class AgentHomeView(AgentRequiredMixin, TemplateView):
     template_name = 'accounts/agent_home.html'
 
@@ -797,17 +812,9 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
                 'url': '#followups',
                 'label': 'View follow-ups',
             }]
-        selected_range = (
-            self.request.GET.get('range')
-            or self.request.GET.get('period')
-            or 'month'
+        selected_range, selected_metric, compare_requested = (
+            _agent_dashboard_request_params(self.request)
         )
-        if selected_range not in {'week', 'month', 'year'}:
-            selected_range = 'month'
-        selected_metric = (self.request.GET.get('metric') or 'sales_volume').strip()
-        compare_requested = (self.request.GET.get('compare') or '').lower() in {
-            '1', 'true', 'on', 'yes',
-        }
         context['dashboard'] = agent_dashboard_metrics(
             profile, today=today, period=selected_range,
             metric=selected_metric, compare=compare_requested,
@@ -818,6 +825,24 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
             'lead': CrmContact.objects.filter(agent=profile, classification='lead').count(),
             'database': CrmContact.objects.filter(agent=profile, classification='database').count(),
         }
+        return context
+
+
+class AgentPerformanceView(AgentRequiredMixin, TemplateView):
+    """Authenticated partial response for asynchronous performance graph updates."""
+
+    template_name = 'accounts/partials/performance_graph.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        profile = self.request.user.agent_profile
+        selected_range, selected_metric, compare_requested = (
+            _agent_dashboard_request_params(self.request)
+        )
+        context['dashboard'] = agent_dashboard_metrics(
+            profile, today=timezone.localdate(), period=selected_range,
+            metric=selected_metric, compare=compare_requested,
+        )
         return context
 
 
@@ -920,13 +945,26 @@ def notification_preferences(request):
 
 
 def _admin_login_redirect(request):
-    """Return a redirect for anyone who is not an administrator, else None."""
+    """Return a redirect unless the user is an active authorized Broker."""
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
+    from company.permissions import can_manage_administrators
+    if not can_manage_administrators(request.user):
+        messages.error(
+            request,
+            'Broker access is required to manage administrator accounts.',
+        )
+        return redirect('overview')
     return None
 
 
-class AdminAccountListView(AdminRequiredMixin, ListView):
+def _other_active_broker_exists(user):
+    return User.objects.filter(
+        role='admin', is_active=True, designation='broker',
+    ).exclude(pk=user.pk).exists()
+
+
+class AdminAccountListView(BrokerRequiredMixin, ListView):
     """Administrator accounts. Agent accounts stay on the Manage Agents page."""
 
     model = User
@@ -985,15 +1023,33 @@ def admin_edit(request, pk):
         return response
     admin = get_object_or_404(User, pk=pk, role='admin')
 
+    original_designation = admin.designation
     form = AdminDetailsForm(request.POST or None, instance=admin)
     if request.method == 'POST' and form.is_valid():
-        saved = form.save()
-        AuditLog.record(
-            request.user, 'Admin account updated', 'User', saved.pk,
-            f'{saved.get_full_name()} ({saved.email})',
+        requested_designation = (
+            form.cleaned_data.get('designation')
+            or original_designation or 'administrator'
         )
-        messages.success(request, 'Administrator details saved.')
-        return redirect('admin_edit', pk=saved.pk)
+        if (
+            admin.is_active and original_designation == 'broker'
+            and requested_designation != 'broker'
+            and not _other_active_broker_exists(admin)
+        ):
+            form.add_error(
+                'designation',
+                'The last active Broker cannot be demoted. Assign another active Broker first.',
+            )
+            admin.designation = original_designation
+        else:
+            saved = form.save(commit=False)
+            saved.designation = requested_designation
+            saved.save()
+            AuditLog.record(
+                request.user, 'Admin account updated', 'User', saved.pk,
+                f'{saved.get_full_name()} ({saved.email}) — {saved.designation_label}',
+            )
+            messages.success(request, 'Administrator details saved.')
+            return redirect('admin_edit', pk=saved.pk)
 
     active_others = User.objects.filter(
         role='admin', is_active=True,
@@ -1053,6 +1109,9 @@ def admin_toggle(request, pk):
         with transaction.atomic():
             # IMMEDIATE transactions serialise writers on SQLite, so this
             # count-and-update cannot leave the portal with no active admin.
+            if target.is_active and target.designation == 'broker' and not _other_active_broker_exists(target):
+                messages.error(request, 'The last active Broker cannot be disabled.')
+                return redirect('admin_edit', pk=target.pk)
             other_active = User.objects.filter(
                 role='admin', is_active=True,
             ).exclude(pk=target.pk).exists()

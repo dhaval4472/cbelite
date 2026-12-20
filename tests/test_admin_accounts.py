@@ -19,6 +19,7 @@ class AdminAccountTests(TestCase):
     def setUp(self):
         self.admin = create_admin(
             'owner@cbelite.ca', first='Owner', last='Admin',
+            designation='broker',
         )
         self.client.force_login(self.admin)
 
@@ -26,7 +27,7 @@ class AdminAccountTests(TestCase):
     def test_sidebar_shows_admin_name_and_role(self):
         page = self.client.get('/overview/')
         self.assertContains(page, 'Owner Admin')
-        self.assertContains(page, 'Administrator')
+        self.assertContains(page, 'Broker')
         self.assertNotContains(page, 'owner@cbelite.ca')
 
     def test_sidebar_shows_agent_name_and_role(self):

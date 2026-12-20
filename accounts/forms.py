@@ -231,7 +231,7 @@ class AdminAccountForm(forms.Form):
         ],
         initial='administrator',
         widget=forms.Select(attrs={'class': FORM_INPUT}),
-        help_text='Displayed designation only. Permissions stay governed by the administrator role.',
+        help_text='Broker can manage administrators and settings; Administrator has ordinary office access.',
     )
 
     def clean_email(self):
@@ -269,7 +269,7 @@ class AdminDetailsForm(forms.ModelForm):
             'designation': 'Designation',
         }
         help_texts = {
-            'designation': 'Displayed designation only; permissions stay governed by the administrator role.',
+            'designation': 'Broker can manage administrators and settings; Administrator has ordinary office access.',
         }
 
     def __init__(self, *args, **kwargs):
@@ -291,7 +291,9 @@ class AdminDetailsForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        if 'designation' not in self.data and self.instance.pk:
+        if not cleaned.get('designation') and self.instance.pk:
+            cleaned['designation'] = self.instance.designation or 'administrator'
+        if cleaned.get('designation') not in {'administrator', 'broker'}:
             cleaned['designation'] = self.instance.designation or 'administrator'
         return cleaned
 

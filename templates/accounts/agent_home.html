@@ -12,111 +12,18 @@
   </div>
 </header>
 
-<section class="card overflow-hidden mb-5" id="sales-volume" aria-label="Business performance">
-  <div class="px-6 pb-6 pt-6 md:px-8 md:pt-7">
-    <span class="sr-only">Sales volume</span>
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <form method="get" action="{% url 'agent_home' %}#sales-volume" class="flex flex-wrap items-center gap-2">
-        <input type="hidden" name="range" value="{{ dashboard.range }}">
-        {% if dashboard.compare_enabled %}<input type="hidden" name="compare" value="1">{% endif %}
-        <label for="performance-metric" class="sr-only">Performance metric</label>
-        <select id="performance-metric" name="metric" class="performance-metric-select" data-autosubmit-change aria-label="Performance metric">
-          {% for value, label in dashboard.metric_options %}
-            <option value="{{ value }}"{% if dashboard.metric == value %} selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-        <noscript><button type="submit" class="btn btn-secondary btn-sm">Apply</button></noscript>
-      </form>
-    </div>
-
-    <div class="mt-3">
-      {% if dashboard.graph_unavailable_reason %}
-        <p class="text-2xl font-bold tracking-tight text-ink-2">Unavailable</p>
-      {% else %}
-        <p class="num mt-1 text-[32px] font-bold leading-none tracking-tight text-ink" data-performance-value>{{ dashboard.graph_total_cents|cad_amount }}</p>
-      {% endif %}
-      <details class="performance-insights mt-3" data-performance-insights>
-        <summary><span>View insights</span><span data-insights-arrow aria-hidden="true">→</span></summary>
-        <dl class="performance-insights-grid">
-          {% for item in dashboard.graph_insights %}
-            <div><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>
-          {% endfor %}
-        </dl>
-      </details>
-    </div>
-
-    <div class="mt-4" data-sales-graph data-performance-chart>
-      {% if dashboard.graph_unavailable_reason %}
-        <div class="rounded-xl border border-line bg-inset px-4 py-6 text-sm text-ink-2" data-graph-empty>{{ dashboard.graph_unavailable_reason }}</div>
-      {% elif not dashboard.graph_has_data %}
-        <div class="rounded-xl border border-line bg-inset px-4 py-6 text-sm text-ink-2" data-graph-empty>{{ dashboard.graph_empty_message }}</div>
-      {% else %}
-        <div class="relative">
-          <svg viewBox="0 0 1000 220" class="block h-auto w-full" role="img" aria-label="{{ dashboard.metric_label }} for {{ dashboard.range_label|lower }}: {{ dashboard.graph_total_cents|cad_amount }}{% if dashboard.compare_enabled %}. Compared with {{ dashboard.comparison.previous_period_label }}: {{ dashboard.comparison.previous_total_cents|cad_amount }}{% endif %}">
-            <line x1="20" y1="45" x2="980" y2="45" stroke="#edf3ff" stroke-width="1" />
-            <line x1="20" y1="95" x2="980" y2="95" stroke="#edf3ff" stroke-width="1" />
-            <line x1="20" y1="145" x2="980" y2="145" stroke="#edf3ff" stroke-width="1" />
-            <line x1="20" y1="195" x2="980" y2="195" stroke="#edf3ff" stroke-width="1" />
-            {% if dashboard.performance.area_path %}<path d="{{ dashboard.performance.area_path }}" fill="#edf4ff" />{% endif %}
-            {% if dashboard.compare_enabled and dashboard.performance.compare_line_path %}
-              <path d="{{ dashboard.performance.compare_line_path }}" fill="none" stroke="#94a3b8" stroke-width="3" stroke-dasharray="7 7" stroke-linecap="round" stroke-linejoin="round" />
-            {% endif %}
-            <path d="{{ dashboard.performance.line_path }}" fill="none" stroke="#235aee" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-            {% for point in dashboard.performance.points %}
-              <circle cx="{{ point.x }}" cy="{{ point.y }}" r="4" fill="#235aee" {% if not point.show_label %}opacity="0"{% endif %} pointer-events="none" />
-              <circle cx="{{ point.x }}" cy="{{ point.y }}" r="12" fill="transparent" pointer-events="all" class="chart-point" tabindex="0" role="button" data-chart-point data-chart-label="{{ point.label }}" data-chart-value="{{ point.value_cents|cad_amount }}" aria-label="{{ point.label }}: {{ point.value_cents|cad_amount }}"><title>{{ point.label }}: {{ point.value_cents|cad_amount }}</title></circle>
-            {% endfor %}
-          </svg>
-          <div class="chart-tooltip" data-chart-tooltip hidden></div>
-        </div>
-        <div class="mt-2 grid text-[12px] text-ink-2" style="grid-template-columns: repeat({{ dashboard.performance.points|length }}, minmax(0, 1fr));" aria-hidden="true">
-          {% for point in dashboard.performance.points %}
-            <span class="text-center whitespace-nowrap">{% if point.show_label %}{{ point.axis_label }}{% endif %}</span>
-          {% endfor %}
-        </div>
-      {% endif %}
-    </div>
-
-    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
-      <nav class="flex items-center gap-1 sm:gap-2" aria-label="Performance timeframe">
-        {% for value, label in dashboard.range_options %}
-          <a href="?metric={{ dashboard.metric }}&range={{ value }}{% if dashboard.compare_enabled %}&compare=1{% endif %}#sales-volume" class="performance-timeframe-link {% if dashboard.range == value %}performance-timeframe-active{% endif %}" {% if dashboard.range == value %}aria-current="page"{% endif %}>{{ label }}</a>
-        {% endfor %}
-      </nav>
-      <div class="flex items-center gap-2">
-        {% if dashboard.compare_available %}
-          {% if dashboard.compare_enabled %}
-            <a href="?metric={{ dashboard.metric }}&range={{ dashboard.range }}#sales-volume" class="rounded-full border border-accent bg-accent-soft px-4 py-2 text-sm font-bold text-accent" aria-pressed="true">Compare</a>
-          {% else %}
-            <a href="?metric={{ dashboard.metric }}&range={{ dashboard.range }}&compare=1#sales-volume" class="rounded-full border border-line-strong bg-white px-4 py-2 text-sm font-semibold text-ink-2 hover:bg-inset" aria-pressed="false">Compare</a>
-          {% endif %}
-        {% else %}
-          <span class="cursor-not-allowed rounded-full border border-line bg-inset px-4 py-2 text-sm font-semibold text-ink-3 opacity-70" aria-disabled="true" title="Comparison is not available for this metric">Compare</span>
-        {% endif %}
-      </div>
-    </div>
-    {% if dashboard.compare_enabled and dashboard.graph_has_data %}
-      <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-ink-2" data-comparison-summary>
-        <span class="inline-flex items-center gap-1.5"><span class="inline-block h-0.5 w-5 rounded bg-accent" aria-hidden="true"></span>{{ dashboard.performance.series_label }}: <strong class="text-ink num">{{ dashboard.graph_total_cents|cad_amount }}</strong></span>
-        <span class="inline-flex items-center gap-1.5"><span class="inline-block w-5 border-t-2 border-dashed border-slate-400" aria-hidden="true"></span>{{ dashboard.comparison.previous_period_label }} ({{ dashboard.comparison.previous_period_display }}): <strong class="text-ink num">{{ dashboard.comparison.previous_total_cents|cad_amount }}</strong></span>
-        <span class="font-semibold text-ink">{{ dashboard.comparison.difference_display }}{% if dashboard.comparison.percentage_display %} ({{ dashboard.comparison.percentage_display }}){% else %} · {{ dashboard.comparison.reason }}{% endif %}</span>
-      </div>
-    {% endif %}
-    {% if dashboard.metric == 'upcoming_commission' and dashboard.upcoming_undated_count %}
-      <p class="field-hint mt-2">{{ dashboard.upcoming_undated_count }} undated forecast file{{ dashboard.upcoming_undated_count|pluralize }} not shown in the graph.</p>
-    {% endif %}
-    {% if dashboard.missing_volume_count and dashboard.metric == 'sales_volume' %}<p class="field-hint text-amber-700 mt-2">{{ dashboard.missing_volume_count }} closed file(s) have no sale price and are excluded from volume.</p>{% endif %}
-  </div>
-</section>
+<div id="agent-performance" class="performance-region" data-performance-root-shell data-performance-url="{% url 'agent_performance' %}">
+  {% include 'accounts/partials/performance_graph.html' %}
+</div>
 
 <section class="grid md:grid-cols-3 gap-4 mb-5" aria-label="Commission and cap summary">
-  <a href="?metric=upcoming_commission&range={{ dashboard.range }}#sales-volume" id="upcoming-commission" class="card block p-5 transition-colors hover:border-accent/40">
+  <a href="?metric=upcoming_commission&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="upcoming_commission" id="upcoming-commission" class="card block p-5 transition-colors hover:border-accent/40">
     <p class="text-sm font-semibold text-ink">Upcoming Commission</p>
     <span class="sr-only">Upcoming commission</span>
     <p class="num mt-2 text-[22px] font-bold text-ink" title="{{ dashboard.upcoming_commission.count }} forecast file{{ dashboard.upcoming_commission.count|pluralize }} from saved billing">{{ dashboard.upcoming_commission.total_cents|cad_amount }}</p>
     <p class="sr-only">Expected from saved billing on approved Pending/Finalized files. Forecast only — not received or paid.</p>
   </a>
-  <a href="?metric=commission_earned&range={{ dashboard.range }}#sales-volume" id="commission-earned" class="card block p-5 transition-colors hover:border-accent/40">
+  <a href="?metric=commission_earned&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="commission_earned" id="commission-earned" class="card block p-5 transition-colors hover:border-accent/40">
     <p class="text-sm font-semibold text-ink">Commission Earned</p>
     <span class="sr-only">Commission earned</span>
     <p class="num mt-2 text-[22px] font-bold text-ink" title="Provisional: recorded agent commission on approved Sold files closed in {{ dashboard.year }} — provisional, not paid">{{ dashboard.earned_commission_cents|cad_amount }}</p>
@@ -130,7 +37,7 @@
       <p class="sr-only">Fixed commission plan — annual cap progress does not apply.</p>
     </div>
   {% elif dashboard.cap_progress %}
-    <a href="?metric=cap_contributions&range={{ dashboard.range }}#sales-volume" id="commission-cap" class="card block p-5 transition-colors hover:border-accent/40">
+    <a href="?metric=cap_contributions&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="cap_contributions" id="commission-cap" class="card block p-5 transition-colors hover:border-accent/40">
       <p class="text-sm font-semibold text-ink">Annual Cap Progress</p>
       <span class="sr-only">Commission cap progress</span>
       {% with cap=dashboard.cap_progress %}

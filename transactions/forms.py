@@ -11,6 +11,9 @@ from accounts.models import User
 from company.models import Office, Role
 from contacts.models import Contact, FileContact
 from core.money import format_cad_cents, from_cents, to_cents
+from transactions.deal_types import (
+    allowed_deal_type_keys, deal_type_form_choices, default_deal_type_key,
+)
 from transactions.models import (
     FileAgentAllocation, FileCondition, NonTrustReceipt, OutsideBrokeragePayment,
     TaskTemplate, TaskTemplateItem, TransactionFile, TrustBalancePayment,
@@ -105,6 +108,10 @@ class AgentChoiceField(forms.ModelChoiceField):
 
 
 class TransactionFileForm(forms.ModelForm):
+    deal_type = forms.ChoiceField(
+        label='Deal Type', required=False,
+        choices=[], widget=forms.Select(attrs={'class': SELECT}),
+    )
     file_number = forms.CharField(
         label='File Number', required=False, max_length=20,
         help_text=(
@@ -224,11 +231,20 @@ class TransactionFileForm(forms.ModelForm):
                 ('dual', 'Dual side'),
             ]
         if 'deal_type' in self.fields:
-            # Backwards compatible with older form posts that omit deal type;
-            # default new files to Resale and keep existing saved value on edit.
+            # Dynamic Deal Types come from Settings. Existing records keep their
+            # current key selectable even if it was later archived.
+            existing_deal_type = (
+                self.instance.deal_type if self.instance and self.instance.pk else ''
+            )
+            self.fields['deal_type'].choices = deal_type_form_choices(
+                include_office_only=True, existing_key=existing_deal_type,
+            )
             self.fields['deal_type'].required = False
-            # Keep the deal-sheet form clean; no technical synchronization copy.
             self.fields['deal_type'].help_text = ''
+            if not existing_deal_type:
+                default_key = default_deal_type_key()
+                available_keys = {key for key, _ in self.fields['deal_type'].choices}
+                self.fields['deal_type'].initial = default_key if default_key in available_keys else ''
         if 'status' in self.fields:
             # Void and Cancel are dedicated, reason-required actions, never
             # silent choices in the general file form.
@@ -327,9 +343,14 @@ class TransactionFileForm(forms.ModelForm):
         seller_agent = cleaned.get('seller_agent')
 
         if not cleaned.get('deal_type'):
-            cleaned['deal_type'] = (
-                self.instance.deal_type if self.instance.pk else 'resale'
-            )
+            if self.instance.pk:
+                cleaned['deal_type'] = self.instance.deal_type
+            else:
+                default_key = default_deal_type_key()
+                if default_key:
+                    cleaned['deal_type'] = default_key
+                else:
+                    self.add_error('deal_type', 'Select a deal type.')
         if 'multiple_offers' in self.fields:
             if 'multiple_offers' not in self.data and self.instance.pk:
                 cleaned['multiple_offers'] = self.instance.multiple_offers or ''
@@ -608,20 +629,23 @@ class AgentDraftFileForm(TransactionFileForm):
         self.fields['agent'].initial = agent
         self.fields['agent'].required = True
         self.fields['agent'].widget = forms.HiddenInput()
-        # New Construction and Resale are available to agents; Shay Homes is
-        # office-only. An existing file later assigned Shay Homes remains
-        # viewable/editable without letting the agent switch to it.
+        # Active non-office Deal Types are available to agents. Office-only
+        # and archived categories stay blocked for new selections, while an
+        # existing file's current key remains editable without being changed.
         existing_deal_type = (
             self.instance.deal_type if self.instance and self.instance.pk else ''
         )
-        allowed_deal_types = {'resale', 'new_home'}
-        if existing_deal_type == 'shay_homes':
-            allowed_deal_types.add('shay_homes')
-        self.fields['deal_type'].choices = [
-            choice for choice in TransactionFile.DEAL_TYPE_CHOICES
-            if choice[0] in allowed_deal_types
-        ]
+        self.fields['deal_type'].choices = deal_type_form_choices(
+            include_office_only=False, existing_key=existing_deal_type,
+        )
         self.fields['deal_type'].required = False
+        if not existing_deal_type:
+            default_key = default_deal_type_key()
+            available_keys = {key for key, _ in self.fields['deal_type'].choices}
+            self.fields['deal_type'].initial = default_key if default_key in available_keys else ''
+        allowed_deal_types = allowed_deal_type_keys(
+            include_office_only=False, existing_key=existing_deal_type,
+        )
         self.fields['multiple_offers'].required = False
         self._allowed_deal_types = allowed_deal_types
         from crm.models import CrmContact
@@ -691,9 +715,14 @@ class AgentDraftFileForm(TransactionFileForm):
         elif posted_deal_type and posted_deal_type not in self._allowed_deal_types:
             self.add_error('deal_type', 'That deal type is not available to agents.')
         elif not posted_deal_type:
-            cleaned['deal_type'] = (
-                self.instance.deal_type if self.instance.pk else 'resale'
-            )
+            if self.instance.pk:
+                cleaned['deal_type'] = self.instance.deal_type
+            else:
+                default_key = default_deal_type_key()
+                if default_key and default_key in self._allowed_deal_types:
+                    cleaned['deal_type'] = default_key
+                else:
+                    self.add_error('deal_type', 'Select a deal type.')
         contact = cleaned.get('primary_crm_contact')
         role = cleaned.get('primary_crm_contact_role')
         if contact and role not in {'buyer', 'seller'}:
@@ -1485,6 +1514,10 @@ class WorkspaceParticipantForm(forms.Form):
 class TrustFileProfileForm(forms.ModelForm):
     """Admin-only trust file header/status fields (draft module extension)."""
 
+    deal_type = forms.ChoiceField(
+        required=False, choices=[], widget=forms.Select(attrs={'class': SELECT}),
+    )
+
     class Meta:
         model = TrustFileProfile
         fields = [
@@ -1521,6 +1554,19 @@ class TrustFileProfileForm(forms.ModelForm):
             'collapse_document': 'Condition-not-satisfied form or confirmation email',
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        existing_deal_type = (
+            self.instance.deal_type if self.instance and self.instance.pk else ''
+        )
+        self.fields['deal_type'].choices = deal_type_form_choices(
+            include_office_only=True, existing_key=existing_deal_type,
+        )
+        if not existing_deal_type:
+            default_key = default_deal_type_key()
+            available_keys = {key for key, _ in self.fields['deal_type'].choices}
+            self.fields['deal_type'].initial = default_key if default_key in available_keys else ''
+
     def clean_collapse_document(self):
         return clean_trust_scan(self.cleaned_data.get('collapse_document'))
 
@@ -1528,6 +1574,12 @@ class TrustFileProfileForm(forms.ModelForm):
         cleaned = super().clean()
         side = cleaned.get('side')
         deal_type = cleaned.get('deal_type')
+        if not deal_type:
+            deal_type = (
+                self.instance.deal_type if self.instance and self.instance.pk
+                else default_deal_type_key()
+            )
+            cleaned['deal_type'] = deal_type
         status = cleaned.get('status')
         hold_reason = (cleaned.get('hold_reason') or '').strip()
         if deal_type == 'shay_homes' and side == 'buyer':
@@ -1692,6 +1744,9 @@ class FileConditionForm(forms.ModelForm):
 class ReviewFinalizeForm(forms.ModelForm):
     """Office review + Finalize for Billing in one atomic action."""
 
+    deal_type = forms.ChoiceField(
+        required=False, choices=[], widget=forms.Select(attrs={'class': SELECT}),
+    )
     file_number = forms.CharField(
         label='File Number', required=False, max_length=20,
         widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'e.g. 001'}),
@@ -1731,6 +1786,18 @@ class ReviewFinalizeForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if 'deal_type' in self.fields:
+            existing_deal_type = (
+                self.instance.deal_type if self.instance and self.instance.pk else ''
+            )
+            self.fields['deal_type'].choices = deal_type_form_choices(
+                include_office_only=True, existing_key=existing_deal_type,
+            )
+            self.fields['deal_type'].required = False
+            if not existing_deal_type:
+                default_key = default_deal_type_key()
+                available_keys = {key for key, _ in self.fields['deal_type'].choices}
+                self.fields['deal_type'].initial = default_key if default_key in available_keys else ''
         if self.instance.pk:
             if self.instance.file_number:
                 self.fields.pop('file_number', None)
@@ -1768,6 +1835,13 @@ class ReviewFinalizeForm(forms.ModelForm):
                     self.add_error('file_number', exc)
         if 'multiple_offers' not in self.data and self.instance.pk:
             self.instance.multiple_offers = self.instance.multiple_offers or ''
+        if not cleaned.get('deal_type'):
+            cleaned['deal_type'] = (
+                self.instance.deal_type if self.instance.pk
+                else default_deal_type_key()
+            )
+            if not cleaned['deal_type']:
+                self.add_error('deal_type', 'Select a deal type.')
         return cleaned
 
 

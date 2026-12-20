@@ -34,12 +34,15 @@ class HiddenSectionsTests(TestCase):
 
     def test_hidden_workspace_tab_urls_redirect_to_details(self):
         self.client.force_login(self.admin)
-        for tab in ('tasks', 'documents', 'people', 'history'):
+        for tab in ('tasks', 'documents', 'people'):
             response = self.client.get(f'/files/{self.file.pk}/?tab={tab}')
             self.assertRedirects(
                 response, f'/files/{self.file.pk}/?tab=details',
                 fetch_redirect_response=False,
             )
+        history = self.client.get(f'/files/{self.file.pk}/?tab=history')
+        self.assertEqual(history.status_code, 200)
+        self.assertContains(history, 'File History')
 
         client = self.client_class()
         client.force_login(self.agent.user)

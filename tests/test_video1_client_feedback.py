@@ -724,10 +724,14 @@ class DashboardsAndDesignationTests(TestCase):
         self.assertContains(page, 'Fixed commission plan')
         self.assertNotContains(page, 'Progress 0.0%')
 
-    def test_designation_is_displayed_and_managed_by_admin_only(self):
-        admin_client = Client()
-        admin_client.force_login(self.admin)
-        response = admin_client.post(f'/manage-admins/{self.admin.pk}/edit/', {
+    def test_designation_is_displayed_and_managed_by_broker_only(self):
+        broker = create_admin(
+            'head.broker@cbelite.ca', first='Head', last='Broker',
+            designation='broker',
+        )
+        broker_client = Client()
+        broker_client.force_login(broker)
+        response = broker_client.post(f'/manage-admins/{self.admin.pk}/edit/', {
             'first_name': 'Jay', 'last_name': 'Broker',
             'email': 'jay@cbelite.ca', 'designation': 'broker',
         })
@@ -735,9 +739,9 @@ class DashboardsAndDesignationTests(TestCase):
         self.admin.refresh_from_db()
         self.assertEqual(self.admin.role, 'admin')
         self.assertEqual(self.admin.designation_label, 'Broker')
-        sidebar_page = admin_client.get('/overview/')
+        sidebar_page = broker_client.get('/overview/')
         self.assertContains(sidebar_page, 'Broker')
-        self.assertContains(admin_client.get('/manage-admins/'), 'Broker')
+        self.assertContains(broker_client.get('/manage-admins/'), 'Broker')
 
         agent_client = Client()
         agent_client.force_login(self.agent.user)

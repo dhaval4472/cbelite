@@ -194,7 +194,7 @@ def _period_context(period, today):
         prev_end = date(
             prev_year, today.month, monthrange(prev_year, today.month)[1],
         )
-        previous_label = str(prev_year)
+        previous_label = 'Previous year'
         period_label = str(today.year)
     return {
         'period': period,

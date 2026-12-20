@@ -1,0 +1,32 @@
+{% load portal_tags %}
+<div class="file-history" data-file-history>
+  <div class="mb-4 border-b border-line pb-3">
+    <p class="text-base font-semibold text-ink">{{ file.address }}</p>
+    <p class="mt-0.5 text-xs text-ink-2">File # <span class="num font-semibold text-ink">{{ file.display_file_number }}</span></p>
+  </div>
+  {% if events %}
+    <ol class="space-y-4">
+      {% for event in events %}
+        <li class="flex gap-3">
+          <span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-accent" aria-hidden="true"></span>
+          <div class="min-w-0 flex-1">
+            <p class="num text-[11px] text-ink-3">{{ event.timestamp|date:'M j, Y — g:i A' }}</p>
+            <p class="text-sm font-semibold text-ink">{{ event.title }}</p>
+            {% if event.description %}<p class="text-xs text-ink-2">{{ event.description }}</p>{% endif %}
+            {% if event.previous_status or event.new_status %}
+              <p class="mt-1 text-xs text-ink-2">
+                {% if event.previous_status %}Previous status: <span class="font-semibold text-ink">{{ event.previous_status }}</span>{% endif %}
+                {% if event.previous_status and event.new_status %} <span aria-hidden="true">·</span> {% endif %}
+                {% if event.new_status %}New status: <span class="font-semibold text-ink">{{ event.new_status }}</span>{% endif %}
+              </p>
+            {% endif %}
+            {% if event.reason %}<p class="mt-1 text-xs text-ink-2">Reason: {{ event.reason }}</p>{% endif %}
+            <p class="mt-1 text-xs text-ink-3">By: {{ event.actor }}</p>
+          </div>
+        </li>
+      {% endfor %}
+    </ol>
+  {% else %}
+    <p class="text-sm text-ink-2">No history recorded yet.</p>
+  {% endif %}
+</div>

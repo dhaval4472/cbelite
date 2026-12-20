@@ -12,7 +12,7 @@
       <table class="data-table file-table min-w-[760px]">
         <thead>
           <tr>
-            <th>File #</th><th>Property address</th>{% if has_date_filter %}<th>{{ date_field_label }}</th>{% endif %}<th>Agent</th><th>Status</th><th class="text-right">Actions</th>
+            <th>File #</th><th>Property address</th>{% if has_date_filter %}<th>{{ date_field_label }}</th>{% endif %}<th>Agent</th><th>Status</th>{% if is_admin_view %}<th class="text-right">Actions</th>{% endif %}
           </tr>
         </thead>
         <tbody>
@@ -27,10 +27,21 @@
                 <a href="{{ detail_url }}" class="text-accent hover:underline">{{ file.file_number|default:"—" }}</a>
               </td>
               <td>
-                <a href="{{ detail_url }}" class="font-semibold text-ink hover:text-accent">{{ file.address }}</a>
-                <span class="sr-only">{{ file.city }}{% if file.postal_code %} {{ file.postal_code }}{% endif %} · {{ file.get_type_display }} · {{ file.get_deal_type_display }} · {{ file.get_representation_display }}</span>
-                {% if show_voided and file.status_reason %}<span class="block text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</span>{% endif %}
-                {% if show_voided and not is_admin_view and file.primary_crm_contact %}<span class="block text-xs text-ink-3 mt-1">{{ file.primary_crm_contact.name }}{% if file.primary_crm_contact_role %} · {{ file.get_primary_crm_contact_role_display }}{% endif %}</span>{% endif %}
+                {% if is_admin_view %}
+                  <a href="{{ detail_url }}" class="font-semibold text-ink hover:text-accent">{{ file.address }}</a>
+                  <span class="sr-only">{{ file.city }}{% if file.postal_code %} {{ file.postal_code }}{% endif %} · {{ file.get_type_display }} · {{ file.get_deal_type_display }} · {{ file.get_representation_display }}</span>
+                  {% if show_voided and file.status_reason %}<span class="block text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</span>{% endif %}
+                {% else %}
+                  <div class="file-address-cell">
+                    <div class="min-w-0">
+                      <a href="{{ detail_url }}" class="font-semibold text-ink hover:text-accent">{{ file.address }}</a>
+                      <span class="sr-only">{{ file.city }}{% if file.postal_code %} {{ file.postal_code }}{% endif %} · {{ file.get_type_display }} · {{ file.get_deal_type_display }} · {{ file.get_representation_display }}</span>
+                      {% if show_voided and file.status_reason %}<span class="block text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</span>{% endif %}
+                      {% if show_voided and file.primary_crm_contact %}<span class="block text-xs text-ink-3 mt-1">{{ file.primary_crm_contact.name }}{% if file.primary_crm_contact_role %} · {{ file.get_primary_crm_contact_role_display }}{% endif %}</span>{% endif %}
+                    </div>
+                    <span class="file-address-actions">{% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}</span>
+                  </div>
+                {% endif %}
               </td>
               {% if has_date_filter %}<td class="num whitespace-nowrap">{{ file|field_value:date_field|date:"M j, Y"|default:"—" }}</td>{% endif %}
               <td>{{ file.assigned_agents_label }}</td>
@@ -38,9 +49,11 @@
                 {% include 'components/status_badge.html' with status=file.status %}
                 {% if show_review_status %}<span class="block mt-1.5">{% include 'components/review_status_badge.html' with review_status=file.review_status %}</span>{% endif %}
               </td>
-              <td class="text-right">
-                {% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}
-              </td>
+              {% if is_admin_view %}
+                <td class="text-right">
+                  {% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}
+                </td>
+              {% endif %}
             </tr>
           {% endfor %}
         </tbody>
@@ -57,14 +70,19 @@
              tabindex="0" role="link"
              aria-label="Open file {{ file.display_file_number }}, {{ file.address }}">
           <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0">
-              <a href="{{ detail_url }}" class="font-semibold text-[15px] leading-snug hover:text-accent">{{ file.address }}</a>
-              <p class="num text-[11px] text-ink-3 mt-0.5"><a href="{{ detail_url }}" class="hover:text-accent">{{ file.file_number|default:"—" }}</a></p>
-              {% if show_voided and file.status_reason %}<p class="text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</p>{% endif %}
+            <div class="min-w-0 flex-1">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <a href="{{ detail_url }}" class="font-semibold text-[15px] leading-snug hover:text-accent">{{ file.address }}</a>
+                  <p class="num text-[11px] text-ink-3 mt-0.5"><a href="{{ detail_url }}" class="hover:text-accent">{{ file.file_number|default:"—" }}</a></p>
+                  {% if show_voided and file.status_reason %}<p class="text-xs text-rose-700 mt-1">Void reason: {{ file.status_reason }}</p>{% endif %}
+                </div>
+                {% if not is_admin_view %}<div class="flex shrink-0 items-center">{% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}</div>{% endif %}
+              </div>
             </div>
             <div class="flex items-center gap-2">
               {% include 'components/status_badge.html' with status=file.status %}
-              {% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}
+              {% if is_admin_view %}{% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}{% endif %}
             </div>
           </div>
           <div class="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">

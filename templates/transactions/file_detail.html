@@ -68,6 +68,9 @@
   </div>
   {% if not read_only %}
     <div class="flex flex-wrap items-center gap-2">
+      {% if can_view_file_history %}
+        <a href="?tab=details&amp;file_history=1" data-modal-link class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">history</span>File History</a>
+      {% endif %}
       {% if can_assign_file_number %}
         <form method="post" action="{% url 'file_assign_number' pk=file.pk %}" class="flex items-center gap-1.5">
           {% csrf_token %}
@@ -79,7 +82,7 @@
       {% if can_reactivate_file %}
         <form method="post" action="{% url 'file_reactivate' pk=file.pk %}">
           {% csrf_token %}
-          <button type="submit" class="btn btn-primary btn-sm" data-confirm="Reactivate this void file as Pending? The same record, number, agents, contacts, billing, trust, documents and comments are preserved." data-confirm-label="Reactivate"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">restart_alt</span>Reactivate</button>
+          <button type="submit" class="btn btn-primary btn-sm" data-confirm="Reactivate this {% if file.status == 'void' %}void{% else %}cancelled{% endif %} file as Pending? The same record, file number, agents, contacts, billing, trust, documents and comments are preserved." data-confirm-label="Reactivate File"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">restart_alt</span>Reactivate File</button>
         </form>
       {% endif %}
       {% if not billing_accessible and not billing_visible and not is_void and file.review_status == 'approved' %}
@@ -136,12 +139,6 @@
       {% if file.status_reason %}<p class="mt-1"><span class="font-semibold">Reason:</span> {{ file.status_reason }}</p>{% endif %}
       {% if file.status_changed_at %}<p class="mt-1 text-[11px]">Voided {{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} by {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</p>{% endif %}
       {% if agent_owned_voided_file %}<p class="mt-1 text-xs"><a href="{% url 'agent_voided_files' %}" class="font-semibold text-accent hover:underline">View Voided Files</a></p>{% endif %}
-      {% if can_reactivate_file %}
-        <form method="post" action="{% url 'file_reactivate' pk=file.pk %}" class="mt-2">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-primary btn-sm" data-confirm="Reactivate this void file as Pending? The same record and history are preserved." data-confirm-label="Reactivate"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">restart_alt</span>Reactivate</button>
-        </form>
-      {% endif %}
     </div>
   </div>
 {% elif file.status == 'cancelled' %}
@@ -316,6 +313,9 @@
 
 <nav class="tabs" aria-label="File sections">
   <a class="tab {% if tab == 'details' %}tab-active{% endif %}" href="?tab=details" {% if tab == 'details' %}aria-current="page"{% endif %}>Details</a>
+  {% if not read_only %}
+    <a class="tab {% if tab == 'history' %}tab-active{% endif %}" href="?tab=history" {% if tab == 'history' %}aria-current="page"{% endif %}>History</a>
+  {% endif %}
   {% if not is_void %}
     {% if trust_visible %}
       <a class="tab {% if tab == 'trust' %}tab-active{% endif %}" href="?tab=trust" {% if tab == 'trust' %}aria-current="page"{% endif %}>Trust</a>
@@ -324,7 +324,6 @@
       <a class="tab {% if tab == 'tasks' %}tab-active{% endif %}" href="?tab=tasks" {% if tab == 'tasks' %}aria-current="page"{% endif %}>Tasks</a>
       <a class="tab {% if tab == 'documents' %}tab-active{% endif %}" href="?tab=documents" {% if tab == 'documents' %}aria-current="page"{% endif %}>Documents</a>
       <a class="tab {% if tab == 'people' %}tab-active{% endif %}" href="?tab=people" {% if tab == 'people' %}aria-current="page"{% endif %}>People</a>
-      <a class="tab {% if tab == 'history' %}tab-active{% endif %}" href="?tab=history" {% if tab == 'history' %}aria-current="page"{% endif %}>History</a>
     {% endif %}
     <a class="tab {% if tab == 'contacts' %}tab-active{% endif %}" href="?tab=contacts" {% if tab == 'contacts' %}aria-current="page"{% endif %}>Contacts</a>
     {% if billing_visible %}
@@ -666,6 +665,33 @@
 
 {% if tab == 'trust' and trust_visible %}
   {% include 'transactions/partials/trust_tab.html' %}
+{% endif %}
+
+{% if tab == 'history' and not read_only %}
+  <section class="card p-6" id="file-history" aria-label="File history">
+    {% include 'transactions/partials/file_history.html' with file=file events=file_history_events %}
+  </section>
+{% endif %}
+
+{% if file_history_editing and not read_only %}
+  <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=details" aria-labelledby="file-history-dialog-title">
+    <div class="app-dialog-panel">
+      <div class="app-dialog-head">
+        <div>
+          <h2 id="file-history-dialog-title" class="section-title">File History</h2>
+        </div>
+        <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <div class="app-dialog-body">
+        {% include 'transactions/partials/file_history.html' with file=file events=file_history_events %}
+      </div>
+      <div class="app-dialog-foot">
+        <button type="button" class="btn btn-secondary" data-dialog-close>Close</button>
+      </div>
+    </div>
+  </dialog>
 {% endif %}
 
 {% include 'transactions/partials/workspace_tab.html' %}

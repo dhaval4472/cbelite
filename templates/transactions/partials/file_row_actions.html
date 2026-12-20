@@ -1,7 +1,7 @@
 {% load portal_tags %}
 <details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
   <summary class="inline-grid h-9 w-9 cursor-pointer list-none place-items-center rounded-full text-ink hover:bg-inset" aria-label="Actions for {{ file.address }}" title="Actions">
-    <span class="material-symbols-outlined text-[24px]" aria-hidden="true">more_horiz</span>
+    <span class="material-symbols-outlined text-[22px]" aria-hidden="true">{% if is_admin_view %}more_horiz{% else %}expand_more{% endif %}</span>
   </summary>
   <div class="row-actions-menu" role="menu">
     <a role="menuitem" href="{{ detail_url }}">Open file</a>
@@ -26,10 +26,10 @@
       {% if file.review_status == 'approved' and file.status != 'void' and file.status != 'cancelled' and not file.is_completed %}
         <a role="menuitem" href="{{ detail_url }}?tab=details&amp;void=1">Void file</a>
       {% endif %}
-      {% if file.status == 'void' %}
+      {% if file.status == 'void' or file.status == 'cancelled' %}
         <form method="post" action="{% url 'file_reactivate' pk=file.pk %}" role="none">
           {% csrf_token %}
-          <button type="submit" role="menuitem" data-confirm="Reactivate this void file as Pending? The same record, number, agents, contacts, billing, trust, documents and comments are preserved." data-confirm-label="Reactivate">Reactivate</button>
+          <button type="submit" role="menuitem" data-confirm="Reactivate this file as Pending? The same record, number, agents, contacts, billing, trust, documents and comments are preserved." data-confirm-label="Reactivate">Reactivate</button>
         </form>
       {% endif %}
     {% else %}

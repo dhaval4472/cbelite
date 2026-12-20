@@ -316,6 +316,34 @@ Example configs are in `deploy/`: `nginx.conf.example`, `gunicorn.service.exampl
 4. Configure Gunicorn + systemd + Nginx, then obtain a certificate with Certbot.
 5. Keep SQLite local and schedule `backup_db` to a protected local path.
 
+### Initial Broker designation and Batch 2 deployment order
+
+Batch 2 introduces the Broker designation (Broker-only administrator management),
+dynamic Deal Types under **Settings → Deal Types**, Void/Cancelled reactivation
+with **File History**, and filename-hover actions for agents. Existing
+Administrators remain ordinary office users until explicitly promoted.
+
+Deploy in this order so the brokerage cannot lose access to administrator management:
+
+1. Back up the SQLite database and `private_media/` (`manage.py backup_db`).
+2. Pull the release and run `sudo /srv/cbelite/deploy/deploy.sh` so the new
+   migrations (`transactions.0036`, `transactions.0037`, `accounts.0006`) are
+   applied and static files are republished. No production user permissions are
+   changed automatically by the migrations.
+3. Explicitly assign the initial Broker to an **existing active Administrator**:
+
+   ```bash
+   cd /srv/cbelite
+   sudo -u cbelite .venv/bin/python manage.py assign_initial_broker --email <existing-admin-email>
+   ```
+
+   The command validates the account, never creates a user, never changes a
+   password and never grants Django superuser. It records an audit event and is
+   idempotent; it refuses if another active Broker already exists. Then sign in
+   as that Broker and verify **Manage Administrators** and **Settings**.
+4. Brokers can promote or demote other office accounts through Manage
+   Administrators. The last active Broker cannot be disabled or demoted.
+
 ### Releasing changes
 
 The built Tailwind CSS is committed, so the server no longer needs a manual
