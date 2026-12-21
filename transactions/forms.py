@@ -14,6 +14,7 @@ from core.money import format_cad_cents, from_cents, to_cents
 from transactions.deal_types import (
     allowed_deal_type_keys, deal_type_form_choices, default_deal_type_key,
 )
+from transactions.services import editable_file_status_choices
 from transactions.models import (
     FileAgentAllocation, FileCondition, NonTrustReceipt, OutsideBrokeragePayment,
     TaskTemplate, TaskTemplateItem, TransactionFile, TrustBalancePayment,
@@ -56,6 +57,29 @@ class FileStatusReasonForm(forms.Form):
         if not reason:
             raise forms.ValidationError('Enter a reason before continuing.')
         return reason
+
+
+class QuickStatusForm(forms.Form):
+    """Compact status change from the shared transaction listing."""
+
+    status = forms.ChoiceField(
+        label='Status',
+        choices=[],
+        widget=forms.Select(attrs={
+            'class': SELECT,
+            'id': 'quick-file-status-select',
+            'data-quick-status-select': 'true',
+            'autocomplete': 'off',
+        }),
+        error_messages={
+            'required': 'Select a status.',
+            'invalid_choice': 'Select an authorized status: Finalized, Pending or Sold.',
+        },
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['status'].choices = editable_file_status_choices()
 
 
 class AgentFileVoidForm(forms.Form):
@@ -248,10 +272,7 @@ class TransactionFileForm(forms.ModelForm):
         if 'status' in self.fields:
             # Void and Cancel are dedicated, reason-required actions, never
             # silent choices in the general file form.
-            self.fields['status'].choices = [
-                choice for choice in TransactionFile.STATUS_CHOICES
-                if choice[0] not in {'void', 'cancelled'}
-            ]
+            self.fields['status'].choices = editable_file_status_choices()
         # The number is chosen once on creation and is immutable afterwards.
         # An unnumbered agent-created file may be assigned its official number
         # by the office from the edit/review form.

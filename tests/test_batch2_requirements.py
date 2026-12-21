@@ -435,15 +435,19 @@ class FileActionsHoverTests(TestCase):
         )
         self.client.force_login(self.agent.user)
 
-    def test_agent_listing_moves_actions_beside_filename_without_actions_column(self):
+    def test_listings_use_circular_three_dot_actions_beside_filename(self):
         page = self.client.get('/my-files/')
         html = page.content.decode()
-        self.assertNotIn('<th class="text-right">Actions</th>', html)
+        self.assertNotIn('>Actions</th>', html)
         self.assertContains(page, 'file-address-cell')
         self.assertContains(page, 'file-address-actions')
         self.assertContains(page, 'data-row-actions')
+        self.assertContains(page, 'row-actions-trigger')
         self.assertContains(page, 'aria-label="Actions for 920 Hover Road"')
-        self.assertContains(page, 'expand_more')
+        self.assertContains(page, 'more_horiz')
+        self.assertNotContains(page, 'expand_more')
+        self.assertNotContains(page, 'data-quick-status-trigger')
+        self.assertNotContains(page, 'quick-status-dialog')
         self.assertContains(page, '>Contacts</a>')
         self.assertContains(page, 'Open file')
         self.assertContains(page, 'Edit draft')
@@ -455,12 +459,19 @@ class FileActionsHoverTests(TestCase):
         admin = create_admin(designation='broker')
         admin_client = Client(); admin_client.force_login(admin)
         admin_page = admin_client.get('/files/')
-        self.assertContains(admin_page, '<th class="text-right">Actions</th>')
-        self.assertNotContains(admin_page, '<div class="file-address-cell">')
+        self.assertNotContains(admin_page, '>Actions</th>')
+        self.assertContains(admin_page, 'file-address-cell')
+        self.assertContains(admin_page, 'file-address-actions')
+        self.assertContains(admin_page, 'row-actions-trigger')
+        self.assertContains(admin_page, 'more_horiz')
+        self.assertNotContains(admin_page, 'expand_more')
+        self.assertContains(admin_page, 'data-quick-status-trigger')
+        self.assertContains(admin_page, 'quick-status-dialog')
 
         source_css = open('static/src/app.css').read()
         self.assertIn('.file-address-cell:hover .file-address-actions', source_css)
         self.assertIn('.file-address-cell:focus-within .file-address-actions', source_css)
+        self.assertIn('.row-actions-trigger', source_css)
 
 
 class AsyncGraphPartialTests(TestCase):

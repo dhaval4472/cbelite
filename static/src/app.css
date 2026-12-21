@@ -407,28 +407,38 @@
     @apply absolute right-0 top-full z-[65] mt-2 w-[min(30rem,calc(100vw-2rem))];
   }
   .filter-popover.is-fixed { position: fixed; right: auto; margin-top: 0; z-index: 75; }
-  .file-address-cell { @apply flex items-start gap-1.5; }
-  .file-address-actions { @apply inline-flex shrink-0; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+  .file-address-cell { @apply inline-flex max-w-full items-center gap-[7px]; }
+  .file-address-actions { @apply inline-flex shrink-0 items-center; opacity: 0; pointer-events: none; }
   .file-address-cell:hover .file-address-actions,
   .file-address-cell:focus-within .file-address-actions,
-  .file-address-actions:has(details[open]) { opacity: 1; pointer-events: auto; }
+  .file-address-cell:has(details[open]) .file-address-actions { opacity: 1; pointer-events: auto; }
   @media (max-width: 767px) {
     .file-address-actions { opacity: 1; pointer-events: auto; }
   }
-  .row-actions { @apply inline-block; }
+  html.touch-ui .file-address-actions { opacity: 1; pointer-events: auto; }
+  .row-actions { @apply inline-flex items-center; }
   .row-actions > summary { list-style: none; }
   .row-actions > summary::-webkit-details-marker { display: none; }
-  .row-actions-menu {
-    @apply absolute right-0 top-full z-[65] mt-2 w-56 rounded-2xl border border-navy-900 bg-navy-900 p-2 text-white shadow-panel;
+  .row-actions-trigger {
+    @apply inline-grid h-[30px] w-[30px] cursor-pointer list-none place-items-center rounded-full border border-slate-200/80 bg-white text-slate-600;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.16);
+    transition: background-color .12s ease, color .12s ease;
   }
-  .row-actions-menu.is-fixed { position: fixed; right: auto; top: auto; }
+  .row-actions-trigger:hover,
+  .row-actions[open] > .row-actions-trigger {
+    @apply bg-slate-100 text-ink;
+  }
+  .row-actions-menu {
+    @apply absolute left-0 top-full z-[65] mt-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 text-ink;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.08);
+  }
+  .row-actions-menu.is-fixed { position: fixed; right: auto; top: auto; margin-top: 0; z-index: 75; }
   .row-actions-menu a,
   .row-actions-menu button {
-    @apply flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-[15px] font-medium text-white transition-colors hover:bg-white/10;
+    @apply flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium leading-5 text-ink transition-colors hover:bg-slate-100;
     background: transparent;
     border: 0;
   }
-  .row-actions-menu a.text-rose-700 { color: #fff; }
   .row-actions-menu form { margin: 0; }
   .agent-tag {
     @apply inline-flex h-9 items-center gap-1.5 rounded-full border border-transparent px-4 text-[15px] font-semibold;

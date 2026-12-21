@@ -24,7 +24,7 @@ from billing.services import (
 )
 from company.permissions import (
     can_access_workspace, can_reactivate_file as user_can_reactivate_file,
-    has_permission,
+    has_permission, is_office_user,
 )
 from contacts.services import sync_agent_contacts
 from crm.models import CrmContact
@@ -39,6 +39,7 @@ from transactions.forms import (
     FileConditionFormSet,
     FileConditionForm, FileDetailsForm, FileStatusReasonForm,
     NonTrustReceiptForm, OutsideBrokerageAgreementForm, OutsideBrokerageForm,
+    QuickStatusForm,
     PayoutCorrectionForm, PayoutPushForm,
     ReviewFinalizeForm, TaskTemplateForm, TaskTemplateItemForm,
     TransactionFileForm, TrustBalancePaymentForm, TrustBalanceRecordForm,
@@ -95,6 +96,7 @@ from transactions.services import (
     start_commission_payout, sync_opening_trust_deposit,
     transaction_workflow, trust_debit_balance_error, trust_history_rows,
     trust_opening_breakdown, trust_payment_balance_error, trust_transactions,
+    change_file_status, file_status_change_summary,
     void_file_blocker, workspace_participants, workspace_task_progress,
 )
 
@@ -228,6 +230,7 @@ class FileListView(AdminRequiredMixin, ListView):
         context.update(self.filters)
         show_voided = getattr(self, 'show_voided', False)
         context['show_voided'] = show_voided
+        context['quick_status_form'] = None if show_voided else QuickStatusForm()
         context['status_choices'] = [] if show_voided else [
             choice for choice in TransactionFile.STATUS_CHOICES
             if choice[0] != 'void'
@@ -542,8 +545,7 @@ def file_edit(request, pk):
             if file.status != previous_status:
                 AuditLog.record(
                     request.user, 'File status changed', 'TransactionFile', file.pk,
-                    f'{file.file_label} — {file.address}. Previous status: '
-                    f'{previous_status_label} → {file.get_status_display()}.',
+                    file_status_change_summary(file, previous_status_label),
                 )
             if assigned_number and not file.file_number:
                 file.file_number = assigned_number
@@ -1341,6 +1343,82 @@ def file_reactivate(request, pk):
         messages.info(request, 'This file was already reactivated. No duplicate action was recorded.')
     return redirect(detail_url)
 
+
+@require_POST
+def file_status_change(request, pk):
+    """Broker/Admin quick status change from a shared transaction listing."""
+    wants_json = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in (request.headers.get('Accept') or '')
+    )
+
+    if not request.user.is_authenticated:
+        if wants_json:
+            return JsonResponse(
+                {'ok': False, 'error': 'Your session has expired. Sign in again.'},
+                status=401,
+            )
+        return redirect('admin_login')
+    if not is_office_user(request.user):
+        message = 'Only an active Broker or Administrator can change file status.'
+        if wants_json:
+            return JsonResponse({'ok': False, 'error': message}, status=403)
+        messages.error(request, message)
+        return redirect('admin_login')
+
+    file = TransactionFile.objects.filter(pk=pk).first()
+    if file is None:
+        if wants_json:
+            return JsonResponse(
+                {'ok': False, 'error': 'That file could not be found.'}, status=404,
+            )
+        raise Http404
+    form = QuickStatusForm(request.POST)
+    if not form.is_valid():
+        message = 'Select an authorized status: Finalized, Pending or Sold.'
+        errors = form.errors.get('status')
+        if errors:
+            message = errors[0]
+        if wants_json:
+            return JsonResponse({'ok': False, 'error': message}, status=400)
+        messages.error(request, message)
+        return redirect(f'{file.get_absolute_url()}?tab=details')
+    try:
+        result = change_file_status(
+            file, form.cleaned_data['status'], actor=request.user,
+        )
+    except ValueError as exc:
+        message = str(exc)
+        if wants_json:
+            return JsonResponse({'ok': False, 'error': message}, status=400)
+        messages.error(request, message)
+        return redirect(f'{file.get_absolute_url()}?tab=details')
+
+    label = file.get_status_display()
+    message = (
+        f'Status for {file.address} changed to {label}.'
+        if result['changed'] else f'{file.address} is already {label}.'
+    )
+    if wants_json:
+        badge_html = render_to_string(
+            'components/status_badge.html', {'status': file.status}, request=request,
+        )
+        return JsonResponse({
+            'ok': True,
+            'changed': result['changed'],
+            'file_id': file.pk,
+            'status': file.status,
+            'status_label': label,
+            'status_badge_html': badge_html,
+            'message': message,
+            'can_finalize': (
+                file.status == 'pending'
+                and file.review_status == 'approved'
+                and not file.is_completed
+            ),
+        })
+    messages.success(request, message)
+    return redirect(f'{file.get_absolute_url()}?tab=details')
 
 @require_POST
 def file_internal_comment_post(request, pk):

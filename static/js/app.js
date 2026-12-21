@@ -17,6 +17,15 @@
   }
 
   ready(function () {
+    // Touch devices cannot hover reliably, so keep filename actions visible.
+    if ((navigator.maxTouchPoints || 0) > 0
+        && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+      document.documentElement.classList.add('touch-ui');
+    }
+    document.addEventListener('touchstart', function () {
+      document.documentElement.classList.add('touch-ui');
+    }, { once: true, passive: true });
+
     // Mobile navigation drawer: hidden drawers must not keep focusable links.
     var toggle = document.getElementById('nav-toggle');
     var sidebar = document.getElementById('portal-sidebar');
@@ -367,15 +376,21 @@
     }
 
     // Menus built from <details> close when the next click lands elsewhere.
-    var menuDetails = document.querySelectorAll('details[data-close-on-outside]');
+    // Query the open menus each time so HTMX-replaced results keep working.
     document.addEventListener('click', function (event) {
-      menuDetails.forEach(function (details) {
-        if (details.open && !details.contains(event.target)) details.open = false;
+      document.querySelectorAll('details[data-close-on-outside][open]').forEach(function (details) {
+        if (details.contains(event.target)) return;
+        if (details.matches('[data-row-actions]')) closeRowActionMenu(details, false);
+        else details.open = false;
       });
     });
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
-      menuDetails.forEach(function (details) { details.open = false; });
+      document.querySelectorAll('details[data-close-on-outside][open]').forEach(function (details) {
+        var focusInside = details.contains(document.activeElement);
+        if (details.matches('[data-row-actions]')) closeRowActionMenu(details, focusInside);
+        else details.open = false;
+      });
     });
 
     // Keep the selected file-detail tab visible in the horizontally scrolling tab bar.
@@ -1395,36 +1410,74 @@
     });
 
     // Row actions menus use fixed positioning when opened so table overflow
-    // containers never clip the dropdown.
-    document.querySelectorAll('[data-row-actions]').forEach(function (details) {
+    // containers never clip the dropdown. Document-level hooks also cover
+    // results replaced by the HTMX search/filter partial.
+    function resetRowActionMenu(details) {
+      if (!details) return;
+      var menu = details.querySelector('.row-actions-menu');
+      if (!menu) return;
+      menu.classList.remove('is-fixed');
+      menu.style.left = '';
+      menu.style.top = '';
+    }
+    function closeRowActionMenu(details, restoreFocus) {
+      if (!details) return;
+      var summary = details.querySelector('summary');
+      var wasOpen = details.open;
+      if (wasOpen) details.open = false;
+      resetRowActionMenu(details);
+      if (restoreFocus && wasOpen && summary) summary.focus();
+    }
+    function positionRowActionMenu(details) {
+      if (!details || !details.open) return;
       var summary = details.querySelector('summary');
       var menu = details.querySelector('.row-actions-menu');
       if (!summary || !menu) return;
-      function positionMenu() {
-        if (!details.open) return;
-        var rect = summary.getBoundingClientRect();
-        var width = menu.offsetWidth || 224;
-        var left = Math.min(window.innerWidth - width - 12, Math.max(12, rect.right - width));
-        menu.classList.add('is-fixed');
-        menu.style.left = left + 'px';
-        menu.style.top = (rect.bottom + 6) + 'px';
+      menu.classList.add('is-fixed');
+      var rect = summary.getBoundingClientRect();
+      var gap = 6;
+      var margin = 12;
+      var width = menu.offsetWidth || 208;
+      var height = menu.offsetHeight || 0;
+      var left = rect.left;
+      if (left + width > window.innerWidth - margin) left = window.innerWidth - margin - width;
+      if (left < margin) left = margin;
+      var top = rect.bottom + gap;
+      if (top + height > window.innerHeight - margin) {
+        var above = rect.top - gap - height;
+        if (above >= margin) top = above;
+        else top = Math.max(margin, window.innerHeight - margin - height);
       }
-      details.addEventListener('toggle', function () {
-        if (details.open) {
-          document.querySelectorAll('[data-row-actions][open]').forEach(function (other) {
-            if (other !== details) other.open = false;
-          });
-          positionMenu();
-        } else {
-          menu.classList.remove('is-fixed');
-          menu.style.left = '';
-          menu.style.top = '';
-        }
-      });
-      window.addEventListener('scroll', positionMenu, true);
-      window.addEventListener('resize', function () {
-        if (details.open) positionMenu();
-      });
+      menu.style.left = Math.round(left) + 'px';
+      menu.style.top = Math.round(top) + 'px';
+    }
+    function syncRowActionMenu(details) {
+      if (!details) return;
+      if (details.open) {
+        document.querySelectorAll('details[data-row-actions][open]').forEach(function (other) {
+          if (other !== details) closeRowActionMenu(other, false);
+        });
+        positionRowActionMenu(details);
+      } else {
+        resetRowActionMenu(details);
+      }
+    }
+    document.addEventListener('toggle', function (event) {
+      var target = event.target;
+      if (!target || !target.matches || !target.matches('details[data-row-actions]')) return;
+      syncRowActionMenu(target);
+    }, true);
+    document.addEventListener('click', function (event) {
+      var summary = event.target.closest && event.target.closest('details[data-row-actions] > summary');
+      if (!summary) return;
+      var details = summary.parentElement;
+      window.setTimeout(function () { syncRowActionMenu(details); }, 0);
+    });
+    window.addEventListener('scroll', function () {
+      document.querySelectorAll('details[data-row-actions][open]').forEach(positionRowActionMenu);
+    }, true);
+    window.addEventListener('resize', function () {
+      document.querySelectorAll('details[data-row-actions][open]').forEach(positionRowActionMenu);
     });
 
     // Multi-agent tags picker: hidden real select remains the submitted value.
@@ -1872,6 +1925,192 @@
           (data && data.get('range')) || state.range,
           data ? data.get('compare') === '1' : state.compare
         );
+      });
+    }
+
+    // Quick Change Status dialog: updates the current listing row in place
+    // without a full page refresh or navigation.
+    var quickStatusDialog = document.getElementById('quick-status-dialog');
+    var quickStatusForm = quickStatusDialog
+      ? quickStatusDialog.querySelector('[data-quick-status-form]') : null;
+    var quickStatusSelect = quickStatusDialog
+      ? quickStatusDialog.querySelector('select[name="status"]') : null;
+    var quickStatusError = quickStatusDialog
+      ? quickStatusDialog.querySelector('[data-quick-status-error]') : null;
+    var quickStatusSave = quickStatusDialog
+      ? quickStatusDialog.querySelector('[data-quick-status-save]') : null;
+    var quickStatusSaveLabel = quickStatusSave
+      ? quickStatusSave.querySelector('[data-quick-status-save-label]') : null;
+    var quickStatusSubmitting = false;
+    var quickStatusController = null;
+
+    function setQuickStatusError(message) {
+      if (!quickStatusError) return;
+      quickStatusError.textContent = message || '';
+      quickStatusError.hidden = !message;
+    }
+    function resetQuickStatusSave() {
+      quickStatusSubmitting = false;
+      if (quickStatusSave) {
+        quickStatusSave.disabled = false;
+        quickStatusSave.removeAttribute('aria-busy');
+      }
+      if (quickStatusSaveLabel) quickStatusSaveLabel.textContent = 'Save';
+    }
+    function updateListingAfterRowRemoval(removedFiles) {
+      var results = document.getElementById('results');
+      if (!results) return;
+      var remaining = results.querySelectorAll('tr[data-file-row]').length;
+      var pagination = results.querySelector('nav[aria-label="Pagination"]');
+      if (pagination) {
+        var summary = pagination.querySelector('p');
+        if (summary) {
+          var match = (summary.textContent || '').match(/Showing\s+(\d+)[–-](\d+)\s+of\s+(\d+)/);
+          if (match) {
+            var start = parseInt(match[1], 10);
+            var newTotal = Math.max(0, parseInt(match[3], 10) - removedFiles);
+            var newEnd = Math.min(newTotal, start + Math.max(0, remaining - 1));
+            if (remaining > 0 && newTotal > 0) {
+              summary.textContent = 'Showing ' + start + '–' + newEnd + ' of ' + newTotal;
+            }
+          }
+        }
+        if (remaining === 0) pagination.hidden = true;
+      }
+      if (remaining === 0) {
+        var desktopListing = results.querySelector('[data-file-listing]');
+        if (desktopListing) desktopListing.hidden = true;
+        var mobileListing = results.querySelector('[data-mobile-listing]');
+        if (mobileListing) mobileListing.hidden = true;
+        var emptyState = results.querySelector('[data-listing-empty]');
+        if (emptyState) emptyState.hidden = false;
+      }
+    }
+    function updateRowsAfterStatusChange(data) {
+      if (!data || !data.file_id) return;
+      var results = document.getElementById('results') || document;
+      var fileId = String(data.file_id);
+      var rows = Array.prototype.slice.call(
+        results.querySelectorAll('[data-file-row]')
+      ).filter(function (row) {
+        return row.getAttribute('data-file-pk') === fileId;
+      });
+      var statusFilter = document.getElementById('status-filter');
+      var activeStatusFilter = statusFilter ? statusFilter.value : '';
+      var removeRow = !!(activeStatusFilter && activeStatusFilter !== data.status);
+      rows.forEach(function (row) {
+        row.setAttribute('data-file-status', data.status || '');
+        if (data.status_badge_html) {
+          row.querySelectorAll('[data-file-status-badge]').forEach(function (badge) {
+            badge.innerHTML = data.status_badge_html;
+          });
+        }
+        row.querySelectorAll('[data-quick-status-trigger]').forEach(function (trigger) {
+          trigger.setAttribute('data-current-status', data.status || '');
+          trigger.setAttribute('data-current-status-label', data.status_label || '');
+        });
+        if (typeof data.can_finalize !== 'undefined') {
+          row.querySelectorAll('[data-row-action="finalize"]').forEach(function (form) {
+            form.hidden = !data.can_finalize;
+          });
+        }
+      });
+      if (removeRow && rows.length) {
+        rows.forEach(function (row) {
+          if (row.parentElement) row.parentElement.removeChild(row);
+        });
+        updateListingAfterRowRemoval(1);
+      }
+    }
+    if (quickStatusDialog) {
+      quickStatusDialog.addEventListener('close', function () {
+        if (quickStatusController) {
+          quickStatusController.abort();
+          quickStatusController = null;
+        }
+        resetQuickStatusSave();
+        setQuickStatusError('');
+      });
+    }
+    document.addEventListener('click', function (event) {
+      var trigger = event.target.closest && event.target.closest('[data-quick-status-trigger]');
+      if (!trigger) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!quickStatusDialog || !quickStatusForm || !quickStatusSelect) return;
+      event.preventDefault();
+      event.stopPropagation();
+      var details = trigger.closest('details[data-row-actions]');
+      if (details) closeRowActionMenu(details, false);
+      var address = trigger.getAttribute('data-file-address') || '';
+      var fileNumber = trigger.getAttribute('data-file-number') || '';
+      var addressNode = quickStatusDialog.querySelector('[data-quick-status-address]');
+      if (addressNode) addressNode.textContent = address;
+      var numberNode = quickStatusDialog.querySelector('[data-quick-status-file-number]');
+      if (numberNode) {
+        numberNode.textContent = fileNumber ? 'File #' + fileNumber : '';
+        numberNode.hidden = !fileNumber;
+      }
+      quickStatusSelect.value = trigger.getAttribute('data-current-status') || '';
+      quickStatusForm.setAttribute('action', trigger.getAttribute('data-status-url') || '');
+      quickStatusForm.setAttribute('data-status-url', trigger.getAttribute('data-status-url') || '');
+      setQuickStatusError('');
+      resetQuickStatusSave();
+      openDialog(quickStatusDialog);
+    });
+    if (quickStatusForm) {
+      quickStatusForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (quickStatusSubmitting) return;
+        var statusUrl = quickStatusForm.getAttribute('data-status-url')
+          || quickStatusForm.getAttribute('action');
+        if (!statusUrl) return;
+        setQuickStatusError('');
+        quickStatusSubmitting = true;
+        if (quickStatusSave) {
+          quickStatusSave.disabled = true;
+          quickStatusSave.setAttribute('aria-busy', 'true');
+        }
+        if (quickStatusSaveLabel) quickStatusSaveLabel.textContent = 'Saving…';
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        quickStatusController = controller;
+        var options = {
+          method: 'POST',
+          body: new FormData(quickStatusForm),
+          credentials: 'same-origin',
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json'
+          }
+        };
+        if (controller) options.signal = controller.signal;
+        fetch(statusUrl, options)
+          .then(function (response) {
+            return response.json().catch(function () {
+              return { ok: false, error: 'The status could not be updated. Please refresh and try again.' };
+            }).then(function (data) {
+              return { response: response, data: data };
+            });
+          })
+          .then(function (result) {
+            var response = result.response;
+            var data = result.data;
+            if (!response.ok || !data.ok) {
+              resetQuickStatusSave();
+              setQuickStatusError(data.error || 'The status could not be updated. Please try again.');
+              if (quickStatusSelect) quickStatusSelect.focus();
+              return;
+            }
+            resetQuickStatusSave();
+            quickStatusController = null;
+            updateRowsAfterStatusChange(data);
+            closeDialog(quickStatusDialog);
+            showToast(data.message || 'Status updated.', 'success');
+          })
+          .catch(function (error) {
+            if (error && error.name === 'AbortError') return;
+            resetQuickStatusSave();
+            setQuickStatusError('The status could not be updated. Check your connection and try again.');
+          });
       });
     }
 

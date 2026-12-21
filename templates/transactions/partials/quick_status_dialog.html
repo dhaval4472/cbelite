@@ -1,0 +1,28 @@
+{% if quick_status_form %}
+<dialog id="quick-status-dialog" class="app-dialog is-compact" aria-labelledby="quick-status-title">
+  <div class="app-dialog-panel">
+    <div class="app-dialog-head">
+      <div class="min-w-0">
+        <h2 id="quick-status-title" class="section-title">Change Status</h2>
+        <p class="mt-1 truncate text-sm font-semibold text-ink" data-quick-status-address></p>
+        <p class="mt-0.5 text-xs text-ink-3" data-quick-status-file-number></p>
+      </div>
+      <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+      </button>
+    </div>
+    <form method="post" action="" data-quick-status-form class="flex min-h-0 flex-col">
+      {% csrf_token %}
+      <div class="app-dialog-body">
+        <p class="field-error mb-3" data-quick-status-error role="alert" hidden></p>
+        <label class="field-label" for="quick-file-status-select">Status</label>
+        {{ quick_status_form.status }}
+      </div>
+      <div class="app-dialog-foot">
+        <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" data-quick-status-save><span data-quick-status-save-label>Save</span></button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}

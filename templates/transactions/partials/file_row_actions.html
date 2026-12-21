@@ -1,14 +1,21 @@
 {% load portal_tags %}
 <details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
-  <summary class="inline-grid h-9 w-9 cursor-pointer list-none place-items-center rounded-full text-ink hover:bg-inset" aria-label="Actions for {{ file.address }}" title="Actions">
-    <span class="material-symbols-outlined text-[22px]" aria-hidden="true">{% if is_admin_view %}more_horiz{% else %}expand_more{% endif %}</span>
+  <summary class="row-actions-trigger" aria-label="Actions for {{ file.address }}" title="Actions" aria-haspopup="menu">
+    <span class="material-symbols-outlined text-[20px] leading-none" aria-hidden="true">more_horiz</span>
   </summary>
   <div class="row-actions-menu" role="menu">
     <a role="menuitem" href="{{ detail_url }}">Open file</a>
     {% if is_admin_view %}
       {% if file.status != 'void' and file.status != 'cancelled' and not file.is_completed %}
         <a role="menuitem" href="{% url 'file_edit' pk=file.pk %}">Edit file</a>
-        <a role="menuitem" href="{% url 'file_edit' pk=file.pk %}#file-status">Change status</a>
+        <a role="menuitem" href="{% url 'file_edit' pk=file.pk %}#file-status"
+           data-quick-status-trigger
+           data-status-url="{% url 'file_status_change' pk=file.pk %}"
+           data-file-id="{{ file.pk }}"
+           data-file-address="{{ file.address }}"
+           data-file-number="{{ file.file_number|default:'' }}"
+           data-current-status="{{ file.status }}"
+           data-current-status-label="{{ file.get_status_display }}">Change status</a>
         <a role="menuitem" href="{% url 'file_edit' pk=file.pk %}#agents">Assign agent</a>
       {% endif %}
       {% if file.status != 'void' %}
@@ -18,7 +25,7 @@
         {% endif %}
       {% endif %}
       {% if file.status == 'pending' and file.review_status == 'approved' and not file.is_completed %}
-        <form method="post" action="{% url 'file_finalize' pk=file.pk %}" role="none">
+        <form method="post" action="{% url 'file_finalize' pk=file.pk %}" role="none" data-row-action="finalize">
           {% csrf_token %}
           <button type="submit" role="menuitem" data-confirm="Finalize this file for billing? Billing will open for this file." data-confirm-label="Finalize">Finalize for billing</button>
         </form>

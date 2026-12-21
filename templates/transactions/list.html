@@ -25,4 +25,5 @@
   {% include 'components/search_bar.html' with action=file_list_url placeholder='Search by address, file number or agent' compact=True %}
 </section>
 <section>{% include 'transactions/partials/file_results.html' %}</section>
+{% if quick_status_form %}{% include 'transactions/partials/quick_status_dialog.html' %}{% endif %}
 {% endblock %}

@@ -434,7 +434,7 @@ class FileSearchAndDetailsTests(TestCase):
             r'<a class="tab[^"]*"[^>]*href="\?tab=[^"]+"[^>]*>([^<]+)</a>',
             page.content.decode(),
         )
-        self.assertEqual(tabs, ['Details', 'Trust', 'Contacts', 'Billing'])
+        self.assertEqual(tabs, ['Details', 'History', 'Trust', 'Contacts', 'Billing'])
 
     def test_active_tab_is_marked_for_assistive_tech(self):
         page = self.client.get(f'/files/{self.file_a.pk}/?tab=contacts')
@@ -563,7 +563,7 @@ class FinalizationGateTests(TestCase):
             r'<a class="tab[^"]*"[^>]*href="\?tab=[^"]+"[^>]*>([^<]+)</a>',
             page.content.decode(),
         )
-        self.assertEqual(tabs, ['Details', 'Trust', 'Contacts'])
+        self.assertEqual(tabs, ['Details', 'History', 'Trust', 'Contacts'])
 
         response = self.client.get(f'/files/{file.pk}/billing/edit/')
         self.assertRedirects(response, f'/files/{file.pk}/?tab=details')

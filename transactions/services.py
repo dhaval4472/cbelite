@@ -6,7 +6,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from core.models import FileNumberSequence
+from core.models import AuditLog, FileNumberSequence
 
 
 def pending_agent_review_queryset():
@@ -27,6 +27,106 @@ def pending_agent_review_queryset():
 
 def pending_agent_review_count() -> int:
     return pending_agent_review_queryset().count()
+
+
+EDITABLE_FILE_STATUS_KEYS = {'active', 'pending', 'sold'}
+
+
+def editable_file_status_choices():
+    """Statuses an office user may choose through the existing manual editor."""
+    from transactions.models import TransactionFile
+
+    return [
+        choice for choice in TransactionFile.STATUS_CHOICES
+        if choice[0] in EDITABLE_FILE_STATUS_KEYS
+    ]
+
+
+def file_status_change_summary(transaction_file, previous_label):
+    return (
+        f'{transaction_file.file_label} — {transaction_file.address}. '
+        f'Previous status: {previous_label} → {transaction_file.get_status_display()}.'
+    )
+
+
+def file_status_change_blocker(transaction_file, actor):
+    """Existing safeguards shared by manual status changes and the quick popup."""
+    if (
+        actor is None or getattr(actor, 'role', None) != 'admin'
+        or not getattr(actor, 'is_active', False)
+    ):
+        return 'Only an active Broker or Administrator can change a file status.'
+    if transaction_file.review_status != 'approved':
+        return 'Only approved files can have their status changed here.'
+    if transaction_file.status in {'void', 'cancelled'}:
+        return (
+            'Voided or cancelled files must use the Reactivate File workflow '
+            'and cannot be changed here.'
+        )
+    if transaction_file.is_completed:
+        return (
+            'Completed / 100% files are locked. Reopen completion with a reason '
+            'before changing status.'
+        )
+    return ''
+
+
+def change_file_status(transaction_file, new_status, *, actor):
+    """Apply one authorized manual status transition and record it once.
+
+    This changes only the transaction workflow status and its audit metadata.
+    It never creates, reverses or recalculates billing, commission, GST, cap,
+    trust, payment or other posted financial records.
+    """
+    from transactions.models import TransactionFile
+
+    blocker = file_status_change_blocker(transaction_file, actor)
+    if blocker:
+        raise ValueError(blocker)
+    allowed = dict(editable_file_status_choices())
+    if new_status not in allowed:
+        raise ValueError('Select an authorized status: Finalized, Pending or Sold.')
+    previous_status = transaction_file.status
+    previous_label = transaction_file.get_status_display()
+    if new_status == previous_status:
+        return {
+            'changed': False,
+            'file': transaction_file,
+            'previous_status': previous_status,
+            'previous_label': previous_label,
+            'status': transaction_file.status,
+            'status_label': previous_label,
+        }
+    now = timezone.now()
+    with transaction.atomic():
+        updated = TransactionFile.objects.filter(
+            pk=transaction_file.pk, status=previous_status,
+        ).update(
+            status=new_status,
+            status_changed_at=now,
+            status_changed_by=actor,
+            updated_at=now,
+        )
+        if updated != 1:
+            raise ValueError(
+                'This file changed before it could be updated. Refresh and try again.'
+            )
+        transaction_file.status = new_status
+        transaction_file.status_changed_at = now
+        transaction_file.status_changed_by = actor
+        transaction_file.updated_at = now
+        AuditLog.record(
+            actor, 'File status changed', 'TransactionFile', transaction_file.pk,
+            file_status_change_summary(transaction_file, previous_label),
+        )
+    return {
+        'changed': True,
+        'file': transaction_file,
+        'previous_status': previous_status,
+        'previous_label': previous_label,
+        'status': transaction_file.status,
+        'status_label': transaction_file.get_status_display(),
+    }
 
 
 def validate_file_number(raw, exclude_pk=None) -> str:
