@@ -1,11 +1,11 @@
 {% comment %}Read-only billing summary used on the file detail Billing tab.{% endcomment %}
 {% load portal_tags %}
-{% if file.representation == 'buyer' and file.deal_type == 'resale' %}
+{% if not read_only and file.representation == 'buyer' and file.deal_type == 'resale' %}
   <section class="card overflow-hidden mb-5" aria-label="Buyer commission receivable and collection" data-buyer-commission-summary>
     <div class="card-head">
       <div>
         <h2 class="section-title">Buyer commission receivable</h2>
-        <p class="section-hint">Resale buyer commission is received directly into chequing, never as a trust balance. The represented side and combined bill are shown separately; the collectible target rule is still pending confirmation (B01).</p>
+        <p class="section-hint">Received directly into chequing, never as a trust balance.</p>
       </div>
       <span class="badge badge-neutral">{{ buyer_trust_summary.commission_collection_status|default:'No receipts yet' }}</span>
     </div>
@@ -18,7 +18,6 @@
         <div class="border border-line rounded-md p-3">
           <p class="text-ink-3">Combined bill incl. GST</p>
           <p class="num font-semibold mt-1">{{ billing_totals.total|cad_amount }}</p>
-          <p class="text-[11px] text-ink-3 mt-1">Label kept separate from the represented side.</p>
         </div>
         <div class="border border-line rounded-md p-3">
           <p class="text-ink-3">Buyer commission received into chequing (eligible)</p>
@@ -29,7 +28,10 @@
           <p class="num font-semibold mt-1 {% if buyer_trust_summary.commission_outstanding_cents %}text-amber-800{% else %}text-emerald-700{% endif %}">{{ buyer_trust_summary.commission_outstanding_cents|money }}</p>
         </div>
       </div>
-      <p class="text-[11px] text-ink-3">Current collection check uses the saved combined bill ({{ billing_totals.total|cad_amount }}); whether the represented side or combined bill is collectible, and whether an unused opposite side may stay blank/zero, needs client/accountant confirmation. No balancing charge is generated automatically. Only “Commission received into chequing” receipts satisfy collection; other receipts stay separate.</p>
+      <details class="text-[11px] text-ink-3">
+        <summary class="cursor-pointer font-semibold text-accent">How collection is checked</summary>
+        <p class="mt-2">The check uses the saved combined bill ({{ billing_totals.total|cad_amount }}). Only “Commission received into chequing” receipts count toward collection; other receipts stay separate. No balancing charge is created automatically.</p>
+      </details>
       {% if buyer_trust_summary.commission_collection_date %}
         <p class="text-xs text-ink-2">Collection completed on <span class="num font-semibold">{{ buyer_trust_summary.commission_collection_date|date:'M j, Y' }}</span>. Next step: Broker Review Done, then record the agent payout.</p>
       {% elif buyer_trust_summary.commission_received_cents %}

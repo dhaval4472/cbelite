@@ -91,7 +91,6 @@
     {% if office_breakdown.deduction_cents %}<div class="calculation-row px-0"><span class="text-ink-2">Monthly due deduction (separate)</span><span class="num text-rose-700">-{{ office_breakdown.deduction_cents|money }}</span></div>{% endif %}
     <div class="settlement-row">
       <div><p class="text-xs text-white/70">Forecast net pay before open invoices/credits</p><p class="num text-xl font-semibold mt-0.5">{{ office_breakdown.net_pay_cents|money_signed }}</p></div>
-      <span class="rounded-full border border-white/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/70">CAD</span>
     </div>
     <p class="field-hint">Changing commission, qualifying date, allocation or bringing a previously settled file into the period recalculates chronological targets. Posted ledger entries are never edited; differences appear as separate signed adjustments on the next payout or standalone correction.</p>
   </div>
@@ -191,8 +190,7 @@
           <p class="text-xs text-white/70">Final pay{% if office_breakdown.deduction_cents %} (after deduction){% endif %}</p>
           <p class="num text-xl font-semibold mt-0.5">{{ office_breakdown.net_pay|cad_signed }}</p>
         </div>
-        <span class="rounded-full border border-white/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/70">CAD</span>
-      </div>
+        </div>
     </div>
 
     {% if office_breakdown.deduction_cents or request.user.role == 'admin' %}

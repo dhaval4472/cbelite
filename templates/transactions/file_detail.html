@@ -151,12 +151,12 @@
   {% endif %}
 </header>
 
-{% if not read_only and not billing_accessible and not billing_visible and not is_void and not is_cancelled and file.review_status == 'approved' %}
+{% if not read_only and file.status == 'pending' and not billing_accessible and not is_void and file.review_status == 'approved' %}
   <div class="notice notice-info mb-4" role="status" data-billing-locked-next-step>
     <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
     <div>
       <p class="font-semibold">Billing locked until this file is Finalized.</p>
-      <p class="text-xs mt-1">While Pending, an Administrator can prepare the deal sheet, contacts, conditions, dates and trust deposit/forwarding. <span class="font-semibold">Next step:</span> {% if has_unresolved_conditions %}record the actual removal date for every condition, then {% endif %}Finalize for Billing to open the Billing tab.</p>
+      <p class="text-xs mt-1"><span class="font-semibold">Next step:</span> {% if has_unresolved_conditions %}record the actual removal date for every condition, then {% endif %}Finalize for Billing to open the Billing tab.</p>
     </div>
   </div>
 {% endif %}
@@ -624,13 +624,10 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="section-title text-base">Billing</h2>
-      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>. Draft figures only. Unresolved policies are shown explicitly.</p>
+      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.{% if file.status == 'sold' %} Read-only financial history for this Sold file.{% else %} Draft figures only.{% endif %}</p>
     </div>
     {% if not read_only and billing_accessible %}
       <div class="flex flex-wrap items-center gap-2">
-        {% if file.representation == 'buyer' and file.deal_type == 'resale' and not file.is_completed %}
-          <a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">receipt_long</span>Record buyer commission</a>
-        {% endif %}
         <a href="{% url 'billing_edit' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px] edit" aria-hidden="true">edit</span>Edit Billing</a>
       </div>
     {% endif %}
@@ -679,9 +676,8 @@
       <div class="card-head">
         <div>
           <h2 class="section-title">Office earnings &amp; remaining balance</h2>
-          <p class="section-hint">Reconciles gross, GST, office split/fees, other deductions, net, money already recorded and the remaining balance. GST is handled separately in QuickBooks; no accounting integration is added.</p>
+          <p class="section-hint">Gross, GST, office split/fees, other deductions, net, money already recorded and the remaining balance.</p>
         </div>
-        <span class="badge badge-neutral">CAD</span>
       </div>
       <div class="card-body space-y-4">
         {% for row in office_earnings_rows %}
@@ -760,7 +756,7 @@
               <p class="field-hint mt-1">{% if expected_payout_calc_cents %}Calculated from the current saved Billing figures and deductions.{% else %}No saved payout calculation yet; showing the saved file estimate if any.{% endif %} Separate from Payout Date and actual payout records.</p>
             </div>
             <div class="rounded-xl border border-line p-4" data-agent-payout-net>
-              <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Approved agent net</p>
+              <p class="text-xs font-bold uppercase tracking-wide text-ink-3">{% if approval.approved %}Approved agent net{% else %}Estimated net{% endif %}</p>
               {% for row in payout_preview.rows %}
                 <p class="mt-1 text-sm"><span class="font-semibold">{{ row.agent.full_name }}</span> <span class="num font-semibold">{{ row.net_payout_cents|cad_signed }}</span></p>
               {% empty %}<p class="mt-1 text-sm text-ink-3">Complete Billing to calculate agent net.</p>{% endfor %}
@@ -775,7 +771,6 @@
                   <span class="btn btn-secondary btn-sm opacity-60 pointer-events-none" aria-disabled="true" title="Set Broker Review Done: Yes for the current figures first">Record payout</span>
                 {% endif %}
                 <a href="{% url 'file_cheque_preview' pk=file.pk %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">print</span>Sample cheque preview</a>
-                <button type="button" class="btn btn-secondary btn-sm opacity-60" disabled title="Payload remains paused (future option)">Push to Payload — future / paused</button>
               </div>
               {% if payout_preview.blockers %}
                 <ul class="mt-3 text-xs text-amber-800 list-disc ml-4 space-y-1">{% for blocker in payout_preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
@@ -837,7 +832,7 @@
 
     {% if allocation_plan and allocation_plan.multi_agent_side %}
       <section class="card overflow-hidden" aria-label="Multiple agent commission allocation">
-        <div class="card-head"><div><h2 class="section-title">Co-assigned agent allocation (proposed — confirmation pending)</h2><p class="section-hint">Shown only when a side has actual co-assignment. Multiple agents on one side never duplicate the full side commission. Final posting rule still needs Jay/accountant confirmation.</p></div></div>
+        <div class="card-head"><div><h2 class="section-title">Co-assigned agent allocation</h2><p class="section-hint">Shown only when a side has actual co-assignment. Multiple agents on one side never duplicate the full side commission.</p></div></div>
         <div class="card-body space-y-4">
           {% for side_name, side_plan in allocation_plan.sides.items %}
             {% if side_plan.agents|length > 1 %}

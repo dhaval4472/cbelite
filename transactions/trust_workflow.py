@@ -24,7 +24,8 @@ from transactions.models import (
 )
 from transactions.services import (
     balance_type, outside_brokerage_required_cents, trust_account_report,
-    trust_current_balance_cents, trust_ledger_trial_balance, trust_transactions,
+    trust_current_balance_cents, trust_entry_payer_display,
+    trust_ledger_trial_balance, trust_transactions,
 )
 
 LEDGER_FINGERPRINT_VERSION = 2
@@ -3167,12 +3168,11 @@ def receipts_journal(date_from=None, date_to=None, as_of=None):
         is_reversal = bool(entry.reverses_payout_id)
         if kind == 'deposit':
             returned = bool(not is_reversal and deposit_reversed_as_of(entry, status_date))
-            payer = entry.payer or ''
         else:
             returned = bool(
                 not is_reversal and balance_payment_reversed_as_of(entry, status_date)
             )
-            payer = entry.payer or entry.received_from or ''
+        payer = trust_entry_payer_display(entry)
         cleared_effective = bool(
             entry.date_cleared
             and (status_date is None or entry.date_cleared <= status_date)
@@ -3637,7 +3637,7 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
                 'date_deposited': entry.date_deposited,
                 'days_late': (entry.date_deposited - deadline).days,
                 'note': entry.notes,
-                'payer': (getattr(entry, 'payer', '') or getattr(entry, 'received_from', '') or ''),
+                'payer': trust_entry_payer_display(entry),
                 'administrator': (
                     entry.created_by.get_full_name() or entry.created_by.username
                     if entry.created_by else ''
@@ -3667,7 +3667,7 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
                 'date_deposited': None,
                 'days_late': (as_of - deadline).days,
                 'note': entry.notes,
-                'payer': entry.payer or '',
+                'payer': trust_entry_payer_display(entry),
                 'administrator': (
                     entry.created_by.get_full_name() or entry.created_by.username
                     if entry.created_by else ''

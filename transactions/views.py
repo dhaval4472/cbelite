@@ -26,6 +26,7 @@ from company.permissions import (
     can_access_workspace, can_reactivate_file as user_can_reactivate_file,
     has_permission, is_office_user,
 )
+from contacts.models import OFFICE_ROLE_CODES
 from contacts.services import sync_agent_contacts
 from crm.models import CrmContact
 from core.middleware import HIDDEN_WORKSPACE_TABS
@@ -98,7 +99,8 @@ from transactions.services import (
     listing_brokerage_transfer_applies, record_trust_payout,
     recalculate_commission_payout, record_workspace_event, side_agent_lists,
     start_commission_payout, sync_opening_trust_deposit,
-    transaction_workflow, trust_debit_balance_error, trust_history_rows,
+    RECEIVING_BROKERAGE_NAME, transaction_workflow, trust_debit_balance_error,
+    trust_entry_payer_display, trust_history_rows,
     trust_opening_breakdown, trust_payment_balance_error, trust_transactions,
     change_file_status, editable_file_status_choices, file_finalization_blockers,
     file_status_change_summary, unresolved_file_conditions,
@@ -514,6 +516,14 @@ def file_create(request):
             form.add_error('conditions_status', 'Add at least one condition or choose No.')
         elif form.cleaned_data.get('conditions_status') == 'no' and condition_rows:
             form.add_error('conditions_status', 'Remove the condition rows or choose Yes.')
+        elif form.cleaned_data.get('status') in {'active', 'sold'} and any(
+            not data.get('actual_removal_date') for _, data in condition_rows
+        ):
+            form.add_error(
+                'status',
+                'Record the actual removal date for every condition before creating this file '
+                'as Finalized or Sold. A scheduled deadline alone is not actual removal.',
+            )
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         if matches and not confirmed:
             form.add_error(
@@ -532,6 +542,8 @@ def file_create(request):
                     file.created_by = request.user
                     file.review_status = 'approved'
                     file.deal_type_review_flagged = False
+                    if file.status == 'pending' and file.pending_date is None:
+                        file.pending_date = timezone.localdate()
                     file.save()
                     if has_conditions_data:
                         _sync_condition_formset(condition_formset, file, request.user)
@@ -598,8 +610,15 @@ def file_edit(request, pk):
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         condition_rows = _condition_formset_rows(condition_formset) if has_conditions_data else []
-        if form.cleaned_data.get('conditions_status') == 'yes' and not condition_rows and not file.conditions.exists():
+        remaining_count = (
+            len(condition_rows) if has_conditions_data else file.conditions.count()
+        )
+        if form.cleaned_data.get('conditions_status') not in {'yes', 'no'}:
+            form.add_error('conditions_status', 'Choose Yes or No for conditions.')
+        elif form.cleaned_data.get('conditions_status') == 'yes' and remaining_count == 0:
             form.add_error('conditions_status', 'Add at least one condition or choose No.')
+        elif form.cleaned_data.get('conditions_status') == 'no' and remaining_count:
+            form.add_error('conditions_status', 'Remove the condition rows or choose Yes.')
         if form.cleaned_data.get('status') in {'active', 'sold'} and form.cleaned_data.get('status') != file.status:
             prospective_unresolved = _posted_unresolved_condition_count(condition_formset, file)
             if prospective_unresolved:
@@ -617,6 +636,9 @@ def file_edit(request, pk):
             previous_status_label = file.get_status_display()
             file = form.save()
             if file.status != previous_status:
+                if file.status == 'pending' and file.pending_date is None:
+                    file.pending_date = timezone.localdate()
+                    file.save(update_fields=['pending_date', 'updated_at'])
                 AuditLog.record(
                     request.user, 'File status changed', 'TransactionFile', file.pk,
                     file_status_change_summary(file, previous_status_label),
@@ -886,6 +908,8 @@ def agent_file_create(request):
                 file.created_by = request.user
                 file.review_status = 'draft'
                 file.status = 'pending'
+                if file.pending_date is None:
+                    file.pending_date = timezone.localdate()
                 file.deal_type_review_flagged = False
                 file.submitted_at = None
                 file.reviewed_by = None
@@ -3251,13 +3275,14 @@ def _receipt_entry(file, kind, pk):
 
 def _receipt_display_rows(file, kind, entry):
     return {
-        'brokerage_name': 'Coldwell Banker Elite Realty',
+        'brokerage_name': RECEIVING_BROKERAGE_NAME,
         'kind': kind,
         'entry': entry,
         'receipt_no': entry.receipt_no,
         'file': file,
         'amount_cents': entry.amount_cents,
-        'payer': (getattr(entry, 'payer', '') or getattr(entry, 'received_from', '') or ''),
+        'payer': trust_entry_payer_display(entry),
+        'purpose': (entry.notes or '').strip(),
         'method': entry.get_method_display(),
         'reference': entry.reference,
         'date_received': entry.date_received,
@@ -3309,6 +3334,7 @@ def trust_receipt_pdf(request, pk, kind, entry_pk):
         ['File number', file.file_number],
         ['Property address', file.address],
         ['Payer', data['payer']],
+        ['Purpose', data['purpose']],
         ['Amount', f"${from_cents(data['amount_cents']):,.2f}"],
         ['Payment method', data['method']],
         ['Reference number', data['reference']],
@@ -3671,7 +3697,12 @@ def _plain_money(cents):
 
 
 def _file_payer_options(transaction_file):
-    """Payer suggestions come only from people/companies attached to this file."""
+    """Payer suggestions come only from people/companies attached to this file.
+
+    Office agent roles are never payer suggestions. A single linked buyer is the
+    default; with several buyers the payer is chosen explicitly. Real
+    third-party payers stay available as alternatives.
+    """
     links = list(transaction_file.file_contacts.select_related('contact').all())
     buyers = []
     others = []
@@ -3680,9 +3711,9 @@ def _file_payer_options(transaction_file):
             f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
             or link.snapshot_company or ''
         )
-        if not name:
+        if not name or link.role in OFFICE_ROLE_CODES:
             continue
-        if link.role in {'buyer', 'office_buyer'}:
+        if link.role == 'buyer':
             if name not in buyers:
                 buyers.append(name)
         elif name not in others:
@@ -4003,7 +4034,7 @@ def _detail_context(request, file, read_only):
     is_void = file.status == 'void'
     is_cancelled = file.status == 'cancelled'
     billing_visible = billing_open or (
-        is_cancelled and file.review_status == 'approved'
+        (is_cancelled or file.status == 'sold') and file.review_status == 'approved'
     )
     tab = request.GET.get('tab', 'details')
     # New client instruction: Trust tab and trust data are admin-only.
@@ -4430,7 +4461,9 @@ def _detail_context(request, file, read_only):
         not read_only and not is_void and not is_cancelled and not file.is_completed
         and request.GET.get('file_edit') == '1'
     ):
-        file_edit_form = TransactionFileForm(instance=file)
+        file_edit_form = TransactionFileForm(
+            instance=file, allow_file_number_assignment=not file.file_number,
+        )
         file_edit_condition_formset = FileConditionFormSet(
             queryset=file.conditions.all(), prefix='conditions',
         )
@@ -4456,7 +4489,7 @@ def _detail_context(request, file, read_only):
             }
     clear_trust_account = None
     clear_trust_form = None
-    if not read_only and tab == 'billing':
+    if not read_only and tab == 'billing' and file.status != 'sold':
         from billing.forms import ClearTrustAccountForm
         from billing.services import clear_trust_account_state
         clear_trust_account = clear_trust_account_state(file)
@@ -4499,12 +4532,23 @@ def _detail_context(request, file, read_only):
             })
     agent_payment_update = None
     if read_only:
-        payout_recorded = file.agent_payouts.filter(kind='payout').exists()
+        viewer_agent = getattr(request.user, 'agent_profile', None)
+        # Only this agent's own payout rows count; reversals/adjustments net out.
+        my_payout_cents = (
+            sum(
+                row.net_payout_cents or 0
+                for row in file.agent_payouts.filter(agent=viewer_agent)
+            ) if viewer_agent is not None else 0
+        )
+        payout_recorded = my_payout_cents > 0
         if transaction_workflow(file) == WORKFLOW_BUYER_RESALE:
-            commission_received = file.non_trust_receipts.filter(
-                source='buyer_commission', amount_cents__gt=0,
-                received_on__isnull=False,
-            ).exists()
+            collection = buyer_commission_collection_summary(file)
+            commission_received = bool(
+                collection['has_eligible_receipt'] and collection['collection_complete']
+            )
+            commission_partial = bool(
+                collection['eligible_received_cents'] > 0 and not commission_received
+            )
         else:
             commission_received = any(
                 payout.date_paid and (payout.amount_cents or 0) != 0
@@ -4513,17 +4557,24 @@ def _detail_context(request, file, read_only):
                     payment_type='brokerage_account',
                 )
             )
+            commission_partial = False
         if payout_recorded:
             agent_payment_update = {
                 'stage': 'paid',
                 'headline': 'Payout recorded',
-                'detail': 'The office has recorded the agent payout for this file.',
+                'detail': 'The office has recorded your payout for this file.',
             }
         elif commission_received:
             agent_payment_update = {
                 'stage': 'received',
                 'headline': 'Brokerage has received your commission',
                 'detail': 'Expected to be paid soon.',
+            }
+        elif commission_partial and file.status in {'active', 'sold'} and not file.is_completed:
+            agent_payment_update = {
+                'stage': 'awaiting',
+                'headline': 'Part of your commission has been received',
+                'detail': 'The remaining commission has not been received yet. Your payout follows once it is fully received.',
             }
         elif file.status in {'active', 'sold'} and not file.is_completed:
             agent_payment_update = {
@@ -4722,7 +4773,10 @@ def _detail_context(request, file, read_only):
         'billing_totals': billing_totals,
         'billing_incomplete_reason': side_completion_reason(),
         'office_breakdown': office_breakdown_summary(file),
-        'office_breakdowns': office_breakdowns(file),
+        'office_breakdowns': [
+            row for row in office_breakdowns(file)
+            if not read_only or getattr(row['agent'], 'user_id', None) == request.user.id
+        ],
         'file_conditions': file_conditions,
         'condition_form': condition_form,
         'can_edit_conditions': can_edit_conditions,

@@ -960,7 +960,7 @@
             <div class="sm:col-span-2">{% include 'components/form_field.html' with field=outside_agreement_form.reason %}</div>
             <div class="sm:col-span-2"><button type="submit" class="btn btn-secondary btn-sm">Record agreement for review</button></div>
           </form>
-          <p class="field-hint mt-2">Recording an agreement never rewrites the saved commission calculation or posted payments. Additional releases while total commission is underfunded remain blocked until brokerage/accountant approval defines that authority.</p>
+          <p class="field-hint mt-2">Recording an agreement never rewrites the saved commission calculation or posted payments. Additional releases stay blocked while the commission is underfunded.</p>
           {% endif %}
         </details>
       </div>
@@ -1177,7 +1177,7 @@
           </form>
         {% endif %}
       </div>
-      <p class="field-hint mt-3">The draft expanded trust workflow requires brokerage/accountant/lawyer review before real-money use. The portal records entries; it never transfers funds or issues cheques.</p>
+      <p class="field-hint mt-3">The portal records entries; it never transfers funds or issues cheques.</p>
     </div>
   </details>
   {% endif %}
@@ -1234,7 +1234,7 @@
                 </td>
                 <td class="text-ink-2">
                   {{ row.description|default:'—' }}
-                  {% if row.kind != 'payout' %}<span class="block text-[11px] text-ink-3">{{ row.entry.get_method_display }}{% if row.entry.payer %} · {{ row.entry.payer }}{% elif row.entry.received_from %} · {{ row.entry.received_from }}{% endif %}</span>{% endif %}
+                  {% if row.kind != 'payout' %}<span class="block text-[11px] text-ink-3">{{ row.entry.get_method_display }}{% if row.payer_display %} · {{ row.payer_display }}{% endif %}</span>{% endif %}
                   {% if row.reference %}<span class="block text-[11px] text-ink-3">{{ row.reference }}</span>{% endif %}
                   {% if row.entry.is_adjustment %}
                     <span class="block text-[11px] text-ink-3">Recorded{% if row.recorded_by %} by {{ row.recorded_by }}{% endif %}{% if row.created_at %} · {{ row.created_at|date:'M j, Y g:i a' }}{% endif %}</span>

@@ -2695,11 +2695,17 @@ def complete_file(transaction_file, *, actor):
     if blockers:
         raise ValueError(' '.join(blockers))
     now = timezone.now()
+    close_day = timezone.localdate(now)
     from transactions.models import TrustFileProfile
     with transaction.atomic():
+        previous_close_date = transaction_file.close_date
         transaction_file.completed_at = now
         transaction_file.completed_by = actor
-        transaction_file.save(update_fields=['completed_at', 'completed_by', 'updated_at'])
+        # The report close date always follows the Close Today action.
+        transaction_file.close_date = close_day
+        transaction_file.save(update_fields=[
+            'completed_at', 'completed_by', 'close_date', 'updated_at',
+        ])
         profile = TrustFileProfile.objects.filter(file=transaction_file).first()
         if profile is not None and profile.status != 'closed':
             previous = profile.status
@@ -2712,9 +2718,16 @@ def complete_file(transaction_file, *, actor):
                 f'{transaction_file.file_number}: trust ledger closed at zero '
                 f'balance on file completion ({previous} -> closed).',
             )
+        close_note = ''
+        if previous_close_date != close_day:
+            close_note = (
+                f' Close date {close_day.isoformat()}'
+                + (f' (was {previous_close_date.isoformat()}).' if previous_close_date else '.')
+            )
         AuditLog.record(
             actor, 'File completed', 'TransactionFile', transaction_file.pk,
-            f'{transaction_file.file_number} marked Completed / 100%. Financial editing locked.',
+            f'{transaction_file.file_number} marked Completed / 100%. Financial editing locked.'
+            + close_note,
         )
     return transaction_file
 
@@ -2735,10 +2748,12 @@ def reopen_file_completion(transaction_file, *, actor, reason, target_status=Non
             transaction_file.status = target_status
             transaction_file.status_changed_at = timezone.now()
             transaction_file.status_changed_by = actor
+        if transaction_file.status == 'pending' and transaction_file.pending_date is None:
+            transaction_file.pending_date = timezone.localdate()
         transaction_file.completed_at = None
         transaction_file.completed_by = None
         transaction_file.save(update_fields=[
-            'status', 'status_changed_at', 'status_changed_by',
+            'status', 'status_changed_at', 'status_changed_by', 'pending_date',
             'completed_at', 'completed_by', 'updated_at',
         ])
         profile = TrustFileProfile.objects.filter(file=transaction_file).first()

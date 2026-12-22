@@ -316,9 +316,8 @@ class TransactionFileForm(forms.ModelForm):
         else:
             self.fields['acceptance_date'].initial = None
             if self.enforce_creation_requirements:
-                for name in ('buyer_name', 'buyer_address', 'buyer_contact',
-                             'seller_name', 'seller_address', 'seller_contact'):
-                    self.fields[name].required = True
+                # Party requirements depend on the selected side and are checked
+                # in clean(); hidden opposite-side fields are never submitted.
                 self.fields['buyer_commission_value'].required = False
                 self.fields['seller_commission_value'].required = False
                 self.fields['conditions_status'].required = False
@@ -1958,25 +1957,18 @@ class ReviewFinalizeForm(forms.ModelForm):
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
     )
 
+    # Dates and notes are entered once in the Details tab (their authoritative
+    # source); this review step only confirms the figures and the review decision.
     class Meta:
         model = TransactionFile
         fields = [
-            'sale_price', 'expected_agent_payout', 'pending_date', 'close_date',
-            'payout_date', 'comments', 'commission_note', 'deal_type',
-            'multiple_offers',
+            'sale_price', 'expected_agent_payout', 'deal_type', 'multiple_offers',
         ]
         widgets = {
-            'pending_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'close_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'payout_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'deal_type': forms.Select(attrs={'class': SELECT}),
-            'comments': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
-            'commission_note': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3}),
             'multiple_offers': forms.RadioSelect(attrs={'class': 'accent-accent'}),
         }
         labels = {
-            'comments': 'Legacy internal note (office only)',
-            'commission_note': 'Commission note (office only, not used in calculations)',
             'deal_type': 'Deal Type',
         }
 
@@ -2007,10 +1999,6 @@ class ReviewFinalizeForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        pending = cleaned.get('pending_date')
-        close = cleaned.get('close_date')
-        if pending and close and close < pending:
-            self.add_error('close_date', 'Close Date cannot be earlier than the Pending Date.')
         sale = cleaned.get('sale_price')
         if sale is not None and sale <= 0:
             self.add_error('sale_price', 'Enter a sale price greater than zero.')

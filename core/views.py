@@ -27,7 +27,7 @@ from transactions.trust_exports import (
 )
 from transactions.services import (
     agent_volume_report, parse_as_of, shift_month, trust_account_report,
-    trust_ledger_trial_balance,
+    trust_entry_payer_display, trust_ledger_trial_balance,
 )
 from transactions.volume_pdf import build_volume_report_pdf
 from transactions.trust_workflow import (
@@ -130,26 +130,33 @@ def address_suggestions(request):
     rows = [dict(row) for row in list(file_rows) + list(contact_rows)]
     rows.sort(key=lambda row: bool(row.get('postal_code')), reverse=True)
 
-    seen = set()
-    results = []
+    # One suggestion per address. File rows carry no province/country, so a
+    # later saved contact for the same address fills in whatever is missing.
+    by_key = {}
     for row in rows:
         address = (row.get('address') or '').strip()
         city = (row.get('city') or '').strip()
         postal_code = (row.get('postal_code') or '').strip()
         key = (' '.join(address.split()).casefold(), city.casefold(), postal_code.casefold())
-        if not address or key in seen:
+        if not address:
             continue
-        seen.add(key)
-        results.append({
+        province = (row.get('province') or '').strip()
+        country = (row.get('country') or '').strip()
+        if key in by_key:
+            existing = by_key[key]
+            existing['province'] = existing['province'] or province
+            existing['country'] = existing['country'] or country
+            continue
+        if len(by_key) >= 10:
+            continue
+        by_key[key] = {
             'address': address,
             'city': city,
-            'province': (row.get('province') or '').strip(),
+            'province': province,
             'postal_code': postal_code,
-            'country': (row.get('country') or '').strip(),
-        })
-        if len(results) >= 10:
-            break
-    return JsonResponse({'results': results})
+            'country': country,
+        }
+    return JsonResponse({'results': list(by_key.values())})
 
 
 class OverviewView(AdminRequiredMixin, TemplateView):
@@ -272,10 +279,7 @@ def _account_ledger_export_rows(context):
             reference = getattr(source, 'reference', '') if source is not None else ''
             payer_payee = ''
             if source is not None:
-                payer_payee = (
-                    getattr(source, 'payer', '') or getattr(source, 'received_from', '')
-                    or getattr(source, 'paid_to', '') or ''
-                )
+                payer_payee = trust_entry_payer_display(source)
             rows.append([
                 entry['date'].isoformat() if entry.get('date') else '',
                 group.get('trade_number', ''),
@@ -1075,12 +1079,7 @@ def _year_end_zip_response(context):
     def _party_name(entry):
         if entry is None:
             return ''
-        return (
-            getattr(entry, 'paid_to', '')
-            or getattr(entry, 'payer', '')
-            or getattr(entry, 'received_from', '')
-            or ''
-        )
+        return trust_entry_payer_display(entry)
 
     ledger_rows = []
     for ledger in package.get('file_ledgers', []):

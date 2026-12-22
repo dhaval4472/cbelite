@@ -28,7 +28,7 @@
   <div>
     <p class="dashboard-eyebrow">Office-only sample preview · Payout tools</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Sample Cheque Voucher</h1>
-    <p class="text-sm text-ink-2 mt-1.5 max-w-3xl">{{ file.display_file_number }} — {{ file.address }}. Choose a single posted payout or several across dates, then preview the aligned cheque-and-two-stubs voucher. Every output is clearly marked SAMPLE; this never issues a cheque, sends money, records a payment or activates Payload.</p>
+    <p class="text-sm text-ink-2 mt-1.5 max-w-3xl">{{ file.display_file_number }} — {{ file.address }}. Preview the cheque and two-stub voucher. Every output is marked SAMPLE; nothing is issued, sent or recorded.</p>
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'file_detail' pk=file.pk %}?tab=billing" class="btn btn-secondary">Back to Billing</a>
@@ -38,8 +38,8 @@
 <div class="notice notice-warn mb-5 no-print" role="note">
   <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
   <div>
-    <p class="text-xs font-semibold">Sample only — physical cheque stock is pending client confirmation.</p>
-    <p class="text-xs mt-1">Print at actual size (100%) on plain paper with dummy data. Stock dimensions, stub fields, printer offsets and reprint handling still need client approval. Reprinting this preview creates no payment record. Payload remains paused (P07 future).</p>
+    <p class="text-xs font-semibold">Sample only.</p>
+    <p class="text-xs mt-1">Print at actual size on plain paper with dummy data. Reprinting this preview creates no payment record.</p>
   </div>
 </div>
 
@@ -181,7 +181,7 @@
   {% endfor %}
 {% elif not filter_error %}
   <div class="card p-5 no-print">
-    <p class="text-sm text-ink-2">Select one or more posted payouts above{% if forecast_rows %} or preview the current forecast as a clearly marked sample{% endif %} to see the cheque-and-two-stubs voucher preview. No cheque is issued and Payload remains paused.</p>
+    <p class="text-sm text-ink-2">Select one or more posted payouts above{% if forecast_rows %} or preview the current forecast as a clearly marked sample{% endif %} to see the cheque and two-stub voucher preview. No cheque is issued.</p>
   </div>
 {% endif %}
 {% endblock %}

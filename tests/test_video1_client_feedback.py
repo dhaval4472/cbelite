@@ -372,6 +372,7 @@ class ConditionsAndRemindersTests(TestCase):
     def test_add_edit_remove_conditions_updates_same_reminder_without_duplicates(self):
         deadline = timezone.localdate() + timedelta(days=5)
         payload = self._edit_payload(**{
+            'conditions_status': 'yes',
             'conditions-TOTAL_FORMS': '4',
             'conditions-INITIAL_FORMS': '0',
             'conditions-MIN_NUM_FORMS': '0',
@@ -436,6 +437,7 @@ class ConditionsAndRemindersTests(TestCase):
         # Saving the same rows again does not duplicate them.
         existing = list(self.file.conditions.order_by('pk'))
         repeat = {
+            'conditions_status': 'yes',
             'conditions-TOTAL_FORMS': str(len(existing)),
             'conditions-INITIAL_FORMS': str(len(existing)),
             'conditions-MIN_NUM_FORMS': '0',
@@ -467,6 +469,7 @@ class ConditionsAndRemindersTests(TestCase):
 
     def test_multiple_same_type_conditions_are_allowed(self):
         payload = self._edit_payload(**{
+            'conditions_status': 'yes',
             'conditions-TOTAL_FORMS': '2',
             'conditions-INITIAL_FORMS': '0',
             'conditions-MIN_NUM_FORMS': '0',

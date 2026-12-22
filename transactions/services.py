@@ -137,6 +137,8 @@ def change_file_status(transaction_file, new_status, *, actor):
         }
         if new_status == 'active' and transaction_file.billing_pushed_on is None:
             update_values['billing_pushed_on'] = timezone.localdate()
+        if new_status == 'pending' and transaction_file.pending_date is None:
+            update_values['pending_date'] = timezone.localdate()
         updated = TransactionFile.objects.filter(
             pk=transaction_file.pk, status=previous_status,
         ).update(**update_values)
@@ -147,6 +149,8 @@ def change_file_status(transaction_file, new_status, *, actor):
         transaction_file.status = new_status
         if 'billing_pushed_on' in update_values:
             transaction_file.billing_pushed_on = update_values['billing_pushed_on']
+        if 'pending_date' in update_values:
+            transaction_file.pending_date = update_values['pending_date']
         transaction_file.status_changed_at = now
         transaction_file.status_changed_by = actor
         transaction_file.updated_at = now
@@ -498,6 +502,29 @@ def _payout_particulars(payout) -> str:
     return particulars
 
 
+RECEIVING_BROKERAGE_NAME = 'Coldwell Banker Elite Realty'
+
+
+def trust_entry_payer_display(entry) -> str:
+    """The payer shown for a trust entry on the ledger, receipts and exports.
+
+    A balance payment's "Received from" is the primary value. Payouts show their
+    payee. When the two payer fields disagree, or the receiving brokerage is
+    recorded as the payer, both values are shown with an office-review flag
+    instead of guessing which one is right. Refund matching does not use this.
+    """
+    if not hasattr(entry, 'payer') and not hasattr(entry, 'received_from'):
+        return (getattr(entry, 'paid_to', '') or '').strip()
+    received = (getattr(entry, 'received_from', '') or '').strip()
+    payer = (getattr(entry, 'payer', '') or '').strip()
+    if received and payer and received.casefold() != payer.casefold():
+        return f'{received} (payer field: {payer}) — office review required'
+    value = received or payer
+    if value.casefold() == RECEIVING_BROKERAGE_NAME.casefold():
+        return f'{value} — office review required'
+    return value
+
+
 def _trust_particulars(entry, label, source=None) -> str:
     """Ledger wording for one trust entry.
 
@@ -541,7 +568,9 @@ def trust_transactions(transaction_file, as_of=None) -> list:
         amount = deposit.amount_cents
         entries.append({
             'date': deposit.date_deposited,
-            'particulars': _trust_particulars(deposit, 'Trust deposit'),
+            'particulars': _trust_particulars(
+                deposit, 'Trust deposit', trust_entry_payer_display(deposit) or None,
+            ),
             'debit_cents': abs(amount) if amount < 0 else None,
             'credit_cents': amount if amount > 0 else None,
             'entry': deposit,
@@ -559,7 +588,8 @@ def trust_transactions(transaction_file, as_of=None) -> list:
         entries.append({
             'date': payment.date_deposited,
             'particulars': _trust_particulars(
-                payment, 'Balance payment received', payment.received_from,
+                payment, 'Balance payment received',
+                trust_entry_payer_display(payment) or None,
             ),
             'debit_cents': abs(amount) if amount < 0 else None,
             'credit_cents': amount if amount > 0 else None,
@@ -623,6 +653,7 @@ def trust_history_rows(transaction_file) -> list:
             'cheque_date': deposit.cheque_date,
             'date_paid': None,
             'description': (deposit.notes or '').strip(),
+            'payer_display': trust_entry_payer_display(deposit),
             'reference': deposit.reference,
             'amount_cents': deposit.amount_cents,
             'signed_cents': deposit.amount_cents,
@@ -647,6 +678,7 @@ def trust_history_rows(transaction_file) -> list:
             'cheque_date': payment.cheque_date,
             'date_paid': None,
             'description': (payment.notes or '').strip(),
+            'payer_display': trust_entry_payer_display(payment),
             'reference': payment.reference,
             'amount_cents': payment.amount_cents,
             'signed_cents': payment.amount_cents,

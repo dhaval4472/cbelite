@@ -731,6 +731,7 @@ def _legacy_agent_period_report(agent, start, end):
         'actual_totals': totals_for(actual_rows),
         'forecast_totals': totals_for(forecast_rows),
         'legacy_cap': legacy_cap,
+        'cap_plan': agent.plan,
         'cap_year': cap_year,
         'upcoming_cap': upcoming_cap,
         'spec_ledger': spec_ledger,

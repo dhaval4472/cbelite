@@ -87,7 +87,7 @@ class DealSheetCreationTests(Video2Base):
         payload = file_form_payload(
             self.agent, address='510 Required Deal Road', representation='buyer',
             buyer_commission_mode='$', buyer_commission_value='12000',
-            conditions_status='yes', multiple_offers='yes',
+            conditions_status='yes', multiple_offers='yes', status='pending',
             **{
                 'conditions-TOTAL_FORMS': '1', 'conditions-INITIAL_FORMS': '0',
                 'conditions-MIN_NUM_FORMS': '0', 'conditions-MAX_NUM_FORMS': '1000',
@@ -755,7 +755,7 @@ class BrokerApprovalPayoutChequeTests(Video2Base):
         self.assertContains(page, 'Broker Review Done')
         self.assertContains(page, 'data-broker-review-state="yes"')
         self.assertContains(page, 'Print a cheque — sample preview')
-        self.assertContains(page, 'Push to Payload — future / paused')
+        self.assertNotContains(page, 'Push to Payload')
         result = push_file_payout_with_preview(
             file, actor=self.admin, payout_date=self.today,
             payment_method='e_transfer', reference='PAY-561',
@@ -836,6 +836,15 @@ class AgentViewAndDashboardVideo2Tests(Video2Base):
             file, source='buyer_commission', amount_cents=to_cents('4000'),
             received_on=self.today, payer='Listing Brokerage', method='e_transfer',
             reference='AG-1', actor=self.admin,
+        )
+        page = agent_client.get(f'/my-files/{file.pk}/')
+        self.assertContains(page, 'Part of your commission has been received')
+        self.assertNotContains(page, 'Brokerage has received your commission')
+        self.assertNotContains(page, 'SECRET OFFICE NOTE')
+        record_non_trust_receipt(
+            file, source='buyer_commission', amount_cents=to_cents('6500'),
+            received_on=self.today, payer='Listing Brokerage', method='e_transfer',
+            reference='AG-2', actor=self.admin,
         )
         page = agent_client.get(f'/my-files/{file.pk}/')
         self.assertContains(page, 'Brokerage has received your commission')

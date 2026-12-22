@@ -899,10 +899,12 @@
           + (item.city ? ', ' + item.city : '');
       }, function (item) {
         input.value = item.address;
+        // Selecting a saved address replaces the address parts so no value from
+        // a previous selection is left behind. Typing afterwards stays manual.
         [['city', item.city], ['postal_code', item.postal_code],
          ['province', item.province], ['country', item.country]].forEach(function (pair) {
           var field = document.getElementById('id_' + pair[0]);
-          if (field && pair[1]) field.value = pair[1];
+          if (field) field.value = pair[1] || '';
         });
         var form = input.closest('form');
         if (form) form.dispatchEvent(new Event('input', { bubbles: true }));

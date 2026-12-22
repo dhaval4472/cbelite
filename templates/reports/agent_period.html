@@ -168,6 +168,9 @@
   <section class="card overflow-hidden" aria-label="Cap progress">
     <div class="card-head"><div><h2 class="section-title">Cap progress — {{ cap_year }}</h2><p class="section-hint">Legacy live postings and pre-GST spec preview/ledger are shown separately. A cap is not the same concept as the yearly income goal.</p></div></div>
     <div class="card-body space-y-4 text-sm">
+      {% if cap_plan == 'fixed' %}
+        <p class="field-hint">Fixed plan: the annual cap does not apply, so no cap table is shown.</p>
+      {% else %}
       {% if legacy_cap %}
         <div>
           <p class="font-semibold">Legacy live cap calculator</p>
@@ -185,6 +188,7 @@
       {% if spec_ledger %}
         <div class="border-t border-line pt-3"><p class="font-semibold">Posted spec-ledger entries</p><p class="text-xs num">Total {{ spec_ledger_total_cents|money_signed }}</p></div>
       {% else %}<p class="field-hint">No spec-engine ledger entries posted for {{ cap_year }}. Existing posted history is unchanged.</p>{% endif %}
+      {% endif %}
     </div>
   </section>
 

@@ -46,6 +46,7 @@
         <div class="detail-row"><dt>File number</dt><dd class="detail-value num">{{ file.file_number }}</dd></div>
         <div class="detail-row"><dt>Property address</dt><dd class="detail-value">{{ file.address }}</dd></div>
         <div class="detail-row"><dt>Payer</dt><dd class="detail-value">{{ payer|default:'—' }}</dd></div>
+        <div class="detail-row"><dt>Purpose</dt><dd class="detail-value">{{ purpose|default:'—' }}</dd></div>
         <div class="detail-row"><dt>Amount</dt><dd class="detail-value num font-semibold">{{ amount_cents|money }}</dd></div>
         <div class="detail-row"><dt>Payment method</dt><dd class="detail-value">{{ method }}</dd></div>
         <div class="detail-row"><dt>Reference number</dt><dd class="detail-value">{{ reference|default:'—' }}</dd></div>

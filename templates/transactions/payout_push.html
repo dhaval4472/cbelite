@@ -69,7 +69,7 @@
 
   <section id="payout-preview" class="card overflow-hidden" aria-label="Payout preview sections A to D">
     <div class="card-head">
-      <div><h2 class="section-title">Per-agent cap reconciliation preview</h2><p class="section-hint">Forecast only until confirmed. Section A — transaction information; Section B — collection verification; Section C — commission breakdown; Section D — confirmation. Posted history is never edited.</p></div>
+      <div><h2 class="section-title">Per-agent cap reconciliation preview</h2><p class="section-hint">Forecast until confirmed. Posted history is never edited.</p></div>
       <span class="badge badge-neutral">Forecast — not posted</span>
     </div>
     <div class="card-body space-y-5">
@@ -190,7 +190,7 @@
       <section id="payout-confirmation" aria-labelledby="section-d-heading" class="border-t border-line pt-4">
         <h3 id="section-d-heading" class="text-xs font-bold uppercase tracking-wide text-ink-3">Section D — Confirmation</h3>
         <div class="mt-3 rounded-xl border border-line p-4">
-          <p class="section-hint">Review the complete breakdown above. The server re-reads all authoritative inputs, revalidates collection and verifies this signed, unexpired preview confirmation inside the posting transaction. A repeated identical Push returns the original receipt; a different date, method or reference requires the approved correction workflow.</p>
+          <p class="section-hint">Review the breakdown above. A repeated identical push returns the original receipt; a different date, method or reference needs a correction.</p>
           {% include 'components/error_summary.html' with form=form %}
           <form method="post" class="mt-4 grid md:grid-cols-2 gap-x-6 gap-y-5" data-submit-once>
             {% csrf_token %}
@@ -350,7 +350,6 @@
         <div class="md:col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <div class="flex flex-wrap gap-2">
             <a href="{% url 'file_cheque_preview' pk=file.pk %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">print</span>Print a cheque — sample preview</a>
-            <button type="button" class="btn btn-secondary btn-sm" disabled title="Payload remains paused (future option — P07)">Push to Payload — future / paused</button>
           </div>
           <div class="flex flex-wrap gap-2">
             <a href="{% url 'file_detail' pk=file.pk %}?tab=billing" class="btn btn-secondary">Cancel</a>

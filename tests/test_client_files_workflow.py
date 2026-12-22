@@ -374,8 +374,8 @@ class FileReviewConversationAndFinalizeTests(TestCase):
         self.assertEqual(file.sale_price_cents, 50_000_000)
         self.assertEqual(file.expected_agent_payout_cents, 900_000)
         self.assertEqual(file.deal_type, 'new_home')
-        self.assertEqual(file.comments, 'Reviewed internally')
-        self.assertEqual(file.commission_note, 'Human note')
+        self.assertEqual(file.comments, 'OFFICE INTERNAL SECRET')
+        self.assertEqual(file.commission_note, 'OFFICE COMMISSION NOTE SECRET')
         self.assertTrue(file.review_comments.filter(is_resolved=False).count() == 0)
         self.assertEqual(AgentFileAction.objects.filter(
             file=file, action='approved',
@@ -413,7 +413,7 @@ class FileReviewConversationAndFinalizeTests(TestCase):
         file.refresh_from_db()
         self.assertEqual(file.address, '90 Review Flow Road')
         self.assertEqual(file.sale_price_cents, 50_000_000)
-        self.assertEqual(file.comments, 'Reviewed internally')
+        self.assertEqual(file.comments, 'OFFICE INTERNAL SECRET')
         self.assertEqual(file.deal_type, 'new_home')
         self.assertTrue(TransactionFile.objects.filter(pk=file.pk).exists())
         # Agent cannot delete after submission/finalization.

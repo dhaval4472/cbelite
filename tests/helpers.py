@@ -165,6 +165,23 @@ def file_form_payload(agent, address='200 Form Street', representation='buyer', 
     return payload
 
 
+def file_form_payload_for_side(agent, address='200 Form Street', representation='buyer', **extra):
+    """A creation POST shaped like the browser: hidden opposite-side keys are omitted."""
+    payload = file_form_payload(agent, address=address, representation=representation)
+    if representation in {'buyer', 'seller'}:
+        unused_prefix = 'seller_' if representation == 'buyer' else 'buyer_'
+        for key in list(payload):
+            if key.startswith(unused_prefix):
+                payload.pop(key)
+        for key in (
+            'buyer_agent', 'seller_agent', 'dual_agent_mode', 'list_date',
+            'date_cheque_received', 'date_cheque_deposited', 'cheque_amount',
+        ):
+            payload.pop(key, None)
+    payload.update(extra)
+    return payload
+
+
 def contact_form_payload(**extra):
     payload = {
         'first_name': '',
