@@ -75,6 +75,14 @@ def money(value):
 
 
 @register.filter
+def money_abs(value):
+    """Absolute amount formatted as currency (used for debit columns)."""
+    if value is None:
+        return '—'
+    return f'${abs(from_cents(value)):,.2f}'
+
+
+@register.filter
 def money_signed(value):
     """Amount with the sign outside the dollar sign, e.g. -$1,000.00."""
     if value is None:

@@ -1,0 +1,70 @@
+<div class="text-xs">
+  <p class="px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wide text-ink-3">Details</p>
+  <dl class="px-2 space-y-1 text-[11px]">
+    <div class="flex justify-between gap-3"><dt class="text-ink-3">Type</dt><dd class="font-medium text-right">{{ row.type_label }}</dd></div>
+    {% if row.kind == 'payout' %}
+      <div class="flex justify-between gap-3"><dt class="text-ink-3">Recipient</dt><dd class="text-right break-words">{{ row.entry.paid_to|default:'—' }}</dd></div>
+    {% else %}
+      <div class="flex justify-between gap-3"><dt class="text-ink-3">Payer</dt><dd class="text-right break-words">{{ row.payer_display|default:'—' }}</dd></div>
+      {% if row.entry.receipt_no %}<div class="flex justify-between gap-3"><dt class="text-ink-3">Receipt #</dt><dd class="num">{{ row.entry.receipt_no }}</dd></div>{% endif %}
+    {% endif %}
+    <div class="flex justify-between gap-3"><dt class="text-ink-3">Method</dt><dd class="text-right">{{ row.entry.get_method_display|default:'—' }}</dd></div>
+    {% if row.reference %}<div class="flex justify-between gap-3"><dt class="text-ink-3">Reference</dt><dd class="text-right break-all">{{ row.reference }}</dd></div>{% endif %}
+    {% if row.date_received %}<div class="flex justify-between gap-3"><dt class="text-ink-3">Received</dt><dd>{{ row.date_received|date:'M j, Y' }}</dd></div>{% endif %}
+    {% if row.date_deposited %}<div class="flex justify-between gap-3"><dt class="text-ink-3">Deposited</dt><dd>{{ row.date_deposited|date:'M j, Y' }}</dd></div>{% endif %}
+    {% if row.date_paid %}<div class="flex justify-between gap-3"><dt class="text-ink-3">Paid</dt><dd>{{ row.date_paid|date:'M j, Y' }}</dd></div>{% endif %}
+    {% if row.cheque_date %}<div class="flex justify-between gap-3"><dt class="text-ink-3">Cheque date</dt><dd>{{ row.cheque_date|date:'M j, Y' }}</dd></div>{% endif %}
+    <div class="flex justify-between gap-3"><dt class="text-ink-3">Cleared</dt><dd>{% if row.entry.is_cleared %}{{ row.entry.date_cleared|date:'M j, Y' }}{% else %}Not cleared{% endif %}</dd></div>
+    {% if row.description %}<div><dt class="text-ink-3">Description</dt><dd class="mt-0.5 break-words">{{ row.description }}</dd></div>{% endif %}
+    {% if row.is_void %}<div><dt class="text-ink-3">Void reason</dt><dd class="mt-0.5 break-words text-rose-700">{{ row.void_reason|default:'—' }}{% if row.voided_at %} · {{ row.voided_at|date:'M j, Y' }}{% endif %}</dd></div>{% endif %}
+    <div><dt class="text-ink-3">Recorded</dt><dd class="mt-0.5 break-words">{% if row.recorded_by %}{{ row.recorded_by }}{% else %}—{% endif %}{% if row.created_at %} · {{ row.created_at|date:'M j, Y g:i a' }}{% endif %}</dd></div>
+  </dl>
+</div>
+<div class="mt-2 border-t border-line pt-1">
+  {% if not read_only %}
+    {% if row.posted %}
+      {% if row.kind == 'deposit' or row.kind == 'balance' %}
+        <a role="menuitem" href="{% url 'trust_receipt' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}">View receipt</a>
+        <a role="menuitem" href="{% url 'trust_receipt_pdf' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}">Download PDF</a>
+      {% endif %}
+      {% if row.entry.scan %}
+        <a role="menuitem" href="{% url 'trust_attachment_download' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener">View proof</a>
+      {% endif %}
+      {% if row.kind == 'deposit' and row.signed_cents > 0 and not row.entry.has_reversal and not row.entry.is_void %}
+        <form method="post" action="{% url 'trust_deposit_reverse' pk=file.pk deposit_pk=row.entry.pk %}" class="mt-2 space-y-1.5 border-t border-line px-2 pt-2">
+          {% csrf_token %}
+          <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reverse / NSF</p>
+          <select name="reversal_type" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal type"><option value="nsf">NSF / returned cheque</option><option value="correction">Documented correction</option></select>
+          <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal date">
+          <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs">
+          <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
+        </form>
+      {% elif row.kind == 'balance' and row.posted and not row.entry.has_reversal %}
+        <form method="post" action="{% url 'trust_balance_reverse' pk=file.pk payment_pk=row.entry.pk %}" class="mt-2 space-y-1.5 border-t border-line px-2 pt-2">
+          {% csrf_token %}
+          <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reverse balance payment</p>
+          <select name="reversal_type" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal type"><option value="nsf">NSF / returned cheque</option><option value="correction">Documented correction</option></select>
+          <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal date">
+          <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs">
+          <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
+        </form>
+      {% elif row.kind == 'payout' and row.posted and not row.entry.has_reversal and not row.entry.is_credit_reversal %}
+        <form method="post" action="{% url 'trust_payout_reverse' pk=file.pk payout_pk=row.entry.pk %}" class="mt-2 space-y-1.5 border-t border-line px-2 pt-2">
+          {% csrf_token %}
+          <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reverse</p>
+          <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal date">
+          <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs">
+          <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
+        </form>
+      {% endif %}
+    {% elif not row.is_void %}
+      <a role="menuitem" href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% elif row.kind == 'balance' %}balance{% else %}payout{% endif %}={{ row.entry.pk }}" data-modal-link>Edit</a>
+      <form method="post" action="{% url 'trust_entry_void' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="mt-1 space-y-1.5 border-t border-line px-2 pt-2">
+        {% csrf_token %}
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Void entry</p>
+        <input type="text" name="reason" placeholder="Void reason (required)" required class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs">
+        <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Void this pending financial entry? The original record will be preserved.">Void Entry</button>
+      </form>
+    {% endif %}
+  {% endif %}
+</div>

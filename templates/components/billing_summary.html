@@ -48,7 +48,7 @@
                 <tr>
                   <td>{{ receipt.received_on|date:'M j, Y'|default:'—' }}</td>
                   <td>{% if receipt.source == 'buyer_commission' %}<span class="font-semibold">Buyer commission</span>{% else %}Other non-trust receipt{% endif %}</td>
-                  <td class="text-xs">{{ receipt.payer|default:'—' }}{% if receipt.reference %} · {{ receipt.reference }}{% endif %}</td>
+                  <td class="text-xs">{{ receipt.payer|default:'—' }}{% if receipt.reference %} · {{ receipt.reference }}{% endif %}{% if receipt.scan %} · <a href="{% url 'trust_attachment_download' pk=file.pk kind='non_trust' entry_pk=receipt.pk %}?inline=1" target="_blank" rel="noopener" class="font-semibold text-accent underline">View proof</a>{% endif %}</td>
                   <td class="cell-amount num font-semibold">{{ receipt.amount_cents|money }}</td>
                 </tr>
               {% endfor %}
