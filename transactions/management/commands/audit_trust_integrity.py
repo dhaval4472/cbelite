@@ -654,7 +654,7 @@ class Command(BaseCommand):
                         continue
                     if payout_reversed_as_of(payout, as_of):
                         continue
-                    if payout.payment_type == 'listing_brokerage':
+                    if payout.payment_type in {'listing_brokerage', 'seller_lawyer'}:
                         active_transfers += abs(payout.amount_cents or 0)
                     elif payout.payment_type in {'deposit_refund', 'trust_return'}:
                         active_refunds += abs(payout.amount_cents or 0)

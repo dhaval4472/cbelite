@@ -1,5 +1,6 @@
 from django import template
 from django.utils import timezone
+from django.utils.html import format_html
 
 from core.money import (
     format_cad, format_cad_cents, format_cad_signed, format_percentage, from_cents,
@@ -14,6 +15,34 @@ def get_item(mapping, key):
         return mapping[key]
     except (KeyError, TypeError, IndexError):
         return 0
+
+
+@register.filter
+def trust_particulars_display(row):
+    """Render ledger wording with literal labels and escaped user values."""
+    if not isinstance(row, dict):
+        return ''
+    fallback = (
+        row.get('particulars')
+        if row.get('particulars') is not None
+        else row.get('ledger_description', '')
+    )
+    kind = row.get('particulars_kind')
+    if kind not in {'listing_brokerage', 'seller_lawyer'}:
+        return fallback or ''
+    entry = row.get('entry')
+    payee = getattr(entry, 'paid_to', '') or 'payee'
+    reference = getattr(entry, 'reference', '') or ''
+    reference_text = f' ({reference})' if reference else ''
+    if kind == 'listing_brokerage':
+        return format_html(
+            'Deposit transferred to Listing Brokerage — {}{}',
+            payee, reference_text,
+        )
+    return format_html(
+        "Deposit transferred to Seller's Lawyer — {}{}",
+        payee, reference_text,
+    )
 
 
 @register.filter

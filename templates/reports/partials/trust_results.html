@@ -72,7 +72,7 @@
                   <tr class="cursor-pointer" data-row-href="{{ receipt_url }}" tabindex="0" role="link" aria-label="Open receipt or trust entry for {{ row.particulars }}">
                     <td class="num whitespace-nowrap">{{ row.date|date:"F j, Y" }}</td>
                     <td class="font-medium">
-                      <a href="{{ receipt_url }}" class="hover:text-accent hover:underline">{{ row.particulars }}</a>
+                      <a href="{{ receipt_url }}" class="hover:text-accent hover:underline">{{ row|trust_particulars_display }}</a>
                       {% if row.entry %}<span class="block text-[11px] text-ink-3">{{ row.entry.get_method_display }}{% if row.kind == 'deposit' %} · {{ row.entry.payer }}{% elif row.kind == 'balance' %} · {{ row.entry.received_from|default:row.entry.payer }}{% else %} · {{ row.entry.paid_to }}{% endif %}</span>{% endif %}
                     </td>
                     <td class="text-xs">{{ row.entry.get_method_display|default:'—' }}</td>
@@ -108,7 +108,7 @@
               {% endif %}
               <li class="p-4">
                 <a href="{{ receipt_url }}" class="block">
-                  <p class="text-sm font-medium">{{ row.particulars }}</p>
+                  <p class="text-sm font-medium">{{ row|trust_particulars_display }}</p>
                   <p class="text-xs text-ink-3 mt-0.5">{{ row.entry.get_method_display|default:'' }}{% if row.entry.reference %} · {{ row.entry.reference }}{% endif %} · {{ row.date|date:"F j, Y" }}</p>
                   {% if row.entry.date_cleared %}<p class="text-[11px] text-emerald-700 mt-0.5">Cleared {{ row.entry.date_cleared|date:'M j, Y' }}</p>{% else %}<p class="text-[11px] text-amber-800 mt-0.5">Not cleared</p>{% endif %}
                 </a>

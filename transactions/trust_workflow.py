@@ -45,7 +45,7 @@ PURPOSE_LABELS = {
     'seller_lawyer': 'Excess to the appropriate lawyer',
     'deposit_refund': 'Deposit refund',
     'trust_return': 'Deposit refund',
-    'listing_brokerage': 'Deposit to listing brokerage',
+    'listing_brokerage': 'Listing Brokerage',
 }
 
 
@@ -583,41 +583,66 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
         listing_brokerage_transfer_applies, payout_applies, transaction_workflow,
     )
     workflow_kind = transaction_workflow(transaction_file)
+    deposit_transfer = bool(
+        workflow_kind == WORKFLOW_BUYER_RESALE
+        and payment_type in {'listing_brokerage', 'seller_lawyer'}
+    )
     if workflow_kind == WORKFLOW_BUYER_RESALE \
-            and payment_type not in {'deposit_refund', 'trust_return', 'listing_brokerage'}:
+            and payment_type not in {
+                'deposit_refund', 'trust_return',
+                'listing_brokerage', 'seller_lawyer',
+            }:
         raise ValueError(
             'Buyer Resale files only allow an authorized buyer deposit refund, '
-            'listing brokerage transfer or cancellation trust return. Buyer-side '
+            'deposit transfer or cancellation trust return. Buyer-side '
             'commission is received directly into chequing.'
         )
-    if transaction_file.representation == 'buyer' \
-            and workflow_kind != WORKFLOW_BUYER_RESALE \
-            and payment_type == 'listing_brokerage':
+    if payment_type == 'listing_brokerage' and not deposit_transfer:
         raise ValueError(
             'Deposit transfer to listing brokerage is only available for eligible '
             'Buyer Resale files.'
         )
     if payment_type in {'outside_brokerage', 'brokerage_account', 'seller_lawyer'} \
-            and not payout_applies(transaction_file):
+            and not payout_applies(transaction_file) \
+            and not deposit_transfer:
         raise ValueError(
             'The commission settlement workflow does not apply to this transaction.'
         )
     if workflow_kind == 'buyer_shay_restricted':
         raise ValueError('Buyer-only Shay Homes files do not support trust payouts.')
 
+    if deposit_transfer:
+        authorized_names = buyer_deposit_transfer_authorized_names(
+            transaction_file, payment_type, profile=profile,
+        )
+        authorized = authorized_buyer_deposit_transfer_name(
+            transaction_file, payment_type, profile=profile,
+        )
+        if not authorized_names or not authorized:
+            if payment_type == 'listing_brokerage':
+                raise ValueError('Please add the Listing Brokerage in Contacts.')
+            raise ValueError("Please add the Seller's Lawyer in Contacts.")
+        if not (paid_to or '').strip():
+            raise ValueError('Enter the recipient.')
+        if (paid_to or '').strip().casefold() not in authorized_names:
+            if payment_type == 'listing_brokerage':
+                raise ValueError(
+                    'The transfer recipient must be an authorized Listing Brokerage '
+                    f'contact ({authorized}).'
+                )
+            raise ValueError(
+                "The transfer recipient must be an authorized Seller's Lawyer "
+                f'contact ({authorized}).'
+            )
+
     if date_paid is not None:
         # Payee, reference and issued-date checks apply to posted outgoing money.
-        if not (paid_to or '').strip():
-            raise ValueError('Enter the payee.')
-        if not migrated and not (reference or '').strip():
-            raise ValueError('Enter the cheque or electronic transfer reference.')
         available = cleared_available_cents(transaction_file, as_of=date_paid)
 
-        if payment_type == 'listing_brokerage':
+        if deposit_transfer:
             if not listing_brokerage_transfer_applies(transaction_file):
                 raise ValueError(
-                    'Deposit transfer to listing brokerage is only available for '
-                    'eligible Buyer Resale files.'
+                    'Deposit transfer is only available for eligible Buyer Resale files.'
                 )
             acceptance = profile.acceptance_date
             if acceptance is None:
@@ -637,24 +662,17 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
             )
             if transfer_figures['cleared_buyer_deposit_cents'] <= 0:
                 raise ValueError('Buyer deposit has not cleared.')
-            authorized = authorized_listing_brokerage_name(
-                transaction_file, profile=profile,
-            )
-            if not authorized:
-                raise ValueError(
-                    'Please add the listing brokerage before recording this transfer.'
-                )
-            if (paid_to or '').strip().casefold() != authorized.casefold():
-                raise ValueError(
-                    'The payment recipient must be the authorized listing brokerage '
-                    f'({authorized}).'
-                )
             available_to_transfer = transfer_figures['remaining_transferable_cents']
             if amount_cents > available_to_transfer:
                 raise ValueError(
                     'The transfer exceeds the remaining transferable buyer deposit. '
                     f'Available buyer deposit for transfer: {_plain_money(available_to_transfer)}.'
                 )
+
+        if not (paid_to or '').strip():
+            raise ValueError('Enter the payee.')
+        if not migrated and not (reference or '').strip():
+            raise ValueError('Enter the cheque or electronic transfer reference.')
 
         # Deposit-specific refund eligibility, recipient authority and caps.
         if payment_type in {'deposit_refund', 'trust_return'}:
@@ -711,7 +729,8 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
 
         # Commission payout sequencing and excess/shortfall restrictions.
         summary = None
-        if payment_type in {'outside_brokerage', 'brokerage_account', 'seller_lawyer'}:
+        if payment_type in {'outside_brokerage', 'brokerage_account', 'seller_lawyer'} \
+                and not deposit_transfer:
             from transactions.services import commission_payout_summary
             summary = commission_payout_summary(transaction_file)
             if payment_type == 'outside_brokerage':
@@ -1821,45 +1840,138 @@ def deposit_deadline(received_date):
     return candidate
 
 
-def authorized_listing_brokerage_name(transaction_file, profile=None):
-    """Resolve the listing brokerage already linked to a file.
+def _brokerage_contact_display(link):
+    """Display a linked brokerage by its brokerage/company name when available."""
+    contact = getattr(link, 'contact', None)
+    person = (
+        f'{getattr(contact, "first_name", "")} '
+        f'{getattr(contact, "last_name", "")}'.strip()
+    )
+    snapshot_person = (
+        f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
+    )
+    for value in (
+        (getattr(contact, 'company', '') or '').strip(),
+        (link.snapshot_company or '').strip(),
+        person,
+        snapshot_person,
+        (link.snapshot_display_name or '').strip(),
+    ):
+        if value:
+            return value
+    return f'Contact #{link.contact_id}' if getattr(link, 'contact_id', None) else ''
 
-    Prefers the linked Opposite Brokerage contact, then its saved Billing-side
-    brokerage contact, then the trust profile's other-brokerage text.
-    """
-    link = transaction_file.file_contacts.select_related('contact').filter(
-        role='opposite_brokerage',
-    ).order_by('-pk').first()
-    if link is not None:
-        contact = link.contact
-        name = (
-            getattr(contact, 'company', '') or link.snapshot_company
-            or f'{getattr(contact, "first_name", "")} {getattr(contact, "last_name", "")}'.strip()
-            or link.snapshot_display_name
-            or ''
-        ).strip()
-        if name:
-            return name
-    from billing.models import BillingSide
-    side = BillingSide.objects.filter(
-        file=transaction_file, side='seller',
-    ).select_related('brokerage_contact').first()
-    if side is not None and side.brokerage_contact_id:
-        contact = side.brokerage_contact
-        name = (
-            getattr(contact, 'company', '')
-            or f'{getattr(contact, "first_name", "")} {getattr(contact, "last_name", "")}'.strip()
-        ).strip()
-        if name:
-            return name
-    if profile is None:
-        try:
-            profile = transaction_file.trust_profile
-        except TrustFileProfile.DoesNotExist:
-            profile = None
-    if profile is not None and (profile.other_brokerage or '').strip():
-        return profile.other_brokerage.strip()
-    return ''
+
+def _lawyer_contact_display(link):
+    """Display a lawyer with their law firm when both are known."""
+    contact = getattr(link, 'contact', None)
+    person = (
+        f'{getattr(contact, "first_name", "")} '
+        f'{getattr(contact, "last_name", "")}'.strip()
+        or f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
+    )
+    company = (
+        (getattr(contact, 'company', '') or '').strip()
+        or (link.snapshot_company or '').strip()
+    )
+    if person and company:
+        return f'{person} ({company})'
+    if person:
+        return person
+    if company:
+        return company
+    return (link.snapshot_display_name or '').strip() or (
+        f'Contact #{link.contact_id}' if getattr(link, 'contact_id', None) else ''
+    )
+
+
+def _unique_names(values):
+    names = []
+    seen = set()
+    for value in values:
+        cleaned = (value or '').strip()
+        key = cleaned.casefold()
+        if cleaned and key not in seen:
+            seen.add(key)
+            names.append(cleaned)
+    return names
+
+
+def listing_brokerage_transfer_recipients(transaction_file, profile=None):
+    """Eligible Listing Brokerage recipients already linked in file Contacts."""
+    from contacts.models import FileContact
+
+    links = (
+        FileContact.objects.filter(
+            file=transaction_file, role='opposite_brokerage',
+        ).select_related('contact').order_by('-pk')
+    )
+    return _unique_names(_brokerage_contact_display(link) for link in links)
+
+
+def seller_lawyer_transfer_recipients(transaction_file):
+    """Eligible Seller's Lawyer recipients already linked to the file."""
+    from contacts.models import FileContact
+
+    links = FileContact.objects.filter(
+        file=transaction_file, role__in=['lawyer_seller', 'lawyer_dual'],
+    ).select_related('contact').order_by('-pk')
+    return _unique_names(_lawyer_contact_display(link) for link in links)
+
+
+def buyer_deposit_transfer_recipient_map(transaction_file, profile=None):
+    return {
+        'listing_brokerage': listing_brokerage_transfer_recipients(
+            transaction_file, profile=profile,
+        ),
+        'seller_lawyer': seller_lawyer_transfer_recipients(transaction_file),
+    }
+
+
+def buyer_deposit_transfer_authorized_names(transaction_file, payment_type,
+                                            profile=None):
+    """All accepted name forms for the chosen Buyer Resale transfer recipient."""
+    from contacts.models import FileContact
+
+    names = set()
+    if payment_type == 'listing_brokerage':
+        links = FileContact.objects.filter(
+            file=transaction_file, role='opposite_brokerage',
+        ).select_related('contact')
+        for link in links:
+            names.update(_file_contact_variants(link))
+            names.add(_brokerage_contact_display(link).casefold())
+        for name in listing_brokerage_transfer_recipients(
+            transaction_file, profile=profile,
+        ):
+            names.add(name.casefold())
+    elif payment_type == 'seller_lawyer':
+        links = FileContact.objects.filter(
+            file=transaction_file, role__in=['lawyer_seller', 'lawyer_dual'],
+        ).select_related('contact')
+        for link in links:
+            names.update(_file_contact_variants(link))
+            names.add(_lawyer_contact_display(link).casefold())
+        for name in seller_lawyer_transfer_recipients(transaction_file):
+            names.add(name.casefold())
+    names.discard('')
+    return names
+
+
+def authorized_buyer_deposit_transfer_name(transaction_file, payment_type,
+                                           profile=None):
+    recipients = buyer_deposit_transfer_recipient_map(
+        transaction_file, profile=profile,
+    ).get(payment_type) or []
+    return recipients[0] if recipients else ''
+
+
+def authorized_listing_brokerage_name(transaction_file, profile=None):
+    """Resolve the first Listing Brokerage already linked in file Contacts."""
+    names = listing_brokerage_transfer_recipients(
+        transaction_file, profile=profile,
+    )
+    return names[0] if names else ''
 
 
 def buyer_deposit_transfer_figures(transaction_file, as_of=None):
@@ -1875,6 +1987,8 @@ def buyer_deposit_transfer_figures(transaction_file, as_of=None):
     ``as_of`` calculations use the actual reversal effective date, never only
     current reversal state.
     """
+    from transactions.services import WORKFLOW_BUYER_RESALE, transaction_workflow
+    is_buyer_resale = transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE
     total_held = 0
     cleared = 0
     negative_adjustments = 0
@@ -1920,7 +2034,11 @@ def buyer_deposit_transfer_figures(transaction_file, as_of=None):
         if payout_reversed_as_of(payout, as_of):
             continue
         amount = abs(payout.amount_cents or 0)
-        if payout.payment_type == 'listing_brokerage':
+        is_buyer_resale_transfer = (
+            is_buyer_resale
+            and payout.payment_type in {'listing_brokerage', 'seller_lawyer'}
+        )
+        if is_buyer_resale_transfer:
             transferred += amount
         elif payout.payment_type in {'deposit_refund', 'trust_return'}:
             refunded += amount
@@ -3308,6 +3426,20 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
             payout.date_cleared
             and (status_date is None or payout.date_cleared <= status_date)
         )
+        is_buyer_resale_transfer = (
+            payout.payment_type in {'listing_brokerage', 'seller_lawyer'}
+            and payout.file.representation == 'buyer'
+            and (payout.file.deal_type or 'resale') == 'resale'
+            and not payout.is_credit_reversal
+        )
+        if is_buyer_resale_transfer:
+            purpose_label = (
+                'Deposit transferred to Listing Brokerage'
+                if payout.payment_type == 'listing_brokerage'
+                else "Deposit transferred to Seller's Lawyer"
+            )
+        else:
+            purpose_label = payout.entry_type
         rows.append({
             'date': payout.date_paid,
             'date_cleared': payout.date_cleared if cleared_effective else None,
@@ -3316,7 +3448,7 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
             'file_number': payout.file.file_number,
             'property_address': payout.file.address,
             'payee': payout.paid_to,
-            'purpose': payout.entry_type,
+            'purpose': purpose_label,
             'method': payout.get_method_display(),
             'reference': ref,
             'numeric_ref': numeric,

@@ -474,13 +474,25 @@ def _legacy_trust_entry(transaction_file, as_of=None):
     }
 
 
-def _payout_particulars(payout) -> str:
+def _payout_particulars(payout, transaction_file=None) -> str:
     """Ledger wording for one outgoing trust payment, by workflow stage."""
     payee = payout.paid_to or 'payee'
+    source_file = (
+        transaction_file if transaction_file is not None
+        else getattr(payout, 'file', None)
+    )
+    is_buyer_resale_deposit_transfer = bool(
+        source_file is not None
+        and transaction_workflow(source_file) == WORKFLOW_BUYER_RESALE
+        and payout.payment_type in {'listing_brokerage', 'seller_lawyer'}
+    )
     if payout.payment_type == 'outside_brokerage':
         particulars = f'Outside brokerage payment to {payee}'
     elif payout.payment_type == 'seller_lawyer':
-        particulars = f"Seller's lawyer payment to {payee}"
+        if is_buyer_resale_deposit_transfer:
+            particulars = f"Deposit transferred to Seller's Lawyer — {payee}"
+        else:
+            particulars = f"Seller's lawyer payment to {payee}"
     elif payout.payment_type == 'brokerage_account':
         particulars = f'Transfer to brokerage account — {payee}'
     elif payout.payment_type == 'agent_payout':
@@ -490,7 +502,10 @@ def _payout_particulars(payout) -> str:
     elif payout.payment_type == 'deposit_refund':
         particulars = f'Deposit refund to {payee}'
     elif payout.payment_type == 'listing_brokerage':
-        particulars = f'Deposit to listing brokerage — {payee}'
+        if is_buyer_resale_deposit_transfer:
+            particulars = f'Deposit transferred to Listing Brokerage — {payee}'
+        else:
+            particulars = f'Deposit to listing brokerage — {payee}'
     elif payout.payment_type == 'nsf_reversal':
         particulars = f'NSF / returned cheque reversal — {payee}'
     elif payout.payment_type == 'correction_reversal':
@@ -604,10 +619,17 @@ def trust_transactions(transaction_file, as_of=None) -> list:
             continue
         if as_of is not None and payout.date_paid > as_of:
             continue
-        particulars = _payout_particulars(payout)
+        particulars = _payout_particulars(payout, transaction_file)
+        particulars_kind = ''
+        if (
+            transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE
+            and payout.payment_type in {'listing_brokerage', 'seller_lawyer'}
+        ):
+            particulars_kind = payout.payment_type
         entries.append({
             'date': payout.date_paid,
             'particulars': particulars,
+            'particulars_kind': particulars_kind,
             'debit_cents': abs(payout.amount_cents),
             'credit_cents': None,
             'entry': payout,
@@ -693,9 +715,16 @@ def trust_history_rows(transaction_file) -> list:
             'created_at': payment.created_at,
             'sort_date': payment.date_deposited or payment.date_received,
         })
+    is_buyer_resale = transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE
     for payout in transaction_file.trust_payouts.all():
         rows.append({
             'kind': 'payout',
+            'particulars_kind': (
+                payout.payment_type
+                if is_buyer_resale
+                and payout.payment_type in {'listing_brokerage', 'seller_lawyer'}
+                else ''
+            ),
             'entry': payout,
             'type_label': payout.entry_type,
             'date_received': None,
@@ -703,6 +732,7 @@ def trust_history_rows(transaction_file) -> list:
             'date_paid': payout.date_paid,
             'cheque_date': payout.cheque_date,
             'description': (payout.notes or '').strip(),
+            'ledger_description': _payout_particulars(payout, transaction_file),
             'reference': payout.reference,
             'amount_cents': payout.amount_cents,
             'signed_cents': -abs(payout.amount_cents) if payout.amount_cents else None,
@@ -1443,8 +1473,14 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
         cheque_date=cheque_date,
         migrated=migrated,
     )
+    is_buyer_resale_deposit_transfer = bool(
+        payment_type in {'listing_brokerage', 'seller_lawyer'}
+        and transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE
+    )
     summary = commission_payout_summary(transaction_file)
-    if payment_type == 'outside_brokerage':
+    if is_buyer_resale_deposit_transfer:
+        pass
+    elif payment_type == 'outside_brokerage':
         if not summary['started']:
             raise ValueError(
                 'Start the commission payout before recording the outside '

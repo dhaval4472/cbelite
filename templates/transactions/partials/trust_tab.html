@@ -24,7 +24,7 @@
         <div class="app-dialog-head">
           <div>
             <h2 id="trust-acceptance-dialog-title" class="section-title">Offer acceptance date</h2>
-            <p class="section-hint">One actual acceptance date is shared by Details, the Trust summary and the listing-brokerage transfer deadline.</p>
+            <p class="section-hint">One actual acceptance date is shared by Details, the Trust summary and the deposit transfer deadline.</p>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span></button>
         </div>
@@ -164,7 +164,7 @@
         {% endif %}
         {% if buyer_trust_summary.listing_transfer_eligible %}
           <div class="flex items-baseline justify-between gap-3">
-            <dt class="text-[11px] text-ink-3">Still to forward to listing brokerage</dt>
+            <dt class="text-[11px] text-ink-3">Remaining deposit to transfer</dt>
             <dd class="text-xs font-semibold num">{{ buyer_trust_summary.listing_transfer_outstanding_cents|money }}</dd>
           </div>
         {% endif %}
@@ -232,8 +232,17 @@
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Cleared buyer deposit</dt><dd class="num font-semibold">{{ buyer_trust_summary.cleared_buyer_deposit_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Pending clearance</dt><dd class="num font-semibold">{{ buyer_trust_summary.pending_clearance_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Amount already transferred</dt><dd class="num font-semibold">{{ buyer_trust_summary.transferred_cents|money }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-ink-3">Remaining transferable</dt><dd class="num font-semibold">{{ buyer_trust_summary.remaining_transferable_cents|money }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-ink-3">Authorized listing brokerage</dt><dd class="num font-semibold">{{ buyer_trust_summary.authorized_listing_brokerage|default:'Not added' }}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-ink-3">Remaining deposit to transfer</dt><dd class="num font-semibold">{{ buyer_trust_summary.remaining_transferable_cents|money }}</dd></div>
+          {% if buyer_trust_summary.deposit_transfer_available and not buyer_trust_summary.deposit_transferred %}
+            <div class="flex justify-between gap-3"><dt class="text-ink-3">Listing Brokerage</dt><dd class="num font-semibold">{{ buyer_trust_summary.authorized_listing_brokerage|default:'Not added' }}</dd></div>
+            {% if buyer_trust_summary.listing_brokerage_missing_message %}
+              <p class="text-[11px] font-semibold text-amber-800">Please add the Listing Brokerage in Contacts. <a href="?tab=contacts" class="underline">Open Contacts</a></p>
+            {% endif %}
+            <div class="flex justify-between gap-3"><dt class="text-ink-3">Seller's Lawyer</dt><dd class="num font-semibold">{{ buyer_trust_summary.authorized_seller_lawyer|default:'Not added' }}</dd></div>
+            {% if buyer_trust_summary.seller_lawyer_missing_message %}
+              <p class="text-[11px] font-semibold text-amber-800">Please add the Seller's Lawyer in Contacts. <a href="?tab=contacts" class="underline">Open Contacts</a></p>
+            {% endif %}
+          {% endif %}
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Transfer status</dt><dd class="num font-semibold">{{ buyer_trust_summary.listing_transfer_status }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Refund outstanding</dt><dd class="num font-semibold">{{ buyer_trust_summary.refund_outstanding_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission received into chequing (eligible buyer commission)</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_received_cents|money }}</dd></div>
@@ -771,12 +780,132 @@
   {% endif %}
 
   {% if not read_only and trust_payout_form %}
+    {% if trust_payout_transfer_mode %}
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=trust" aria-labelledby="transfer-deposit-dialog-title">
+      <div class="app-dialog-panel">
+        <div class="app-dialog-head">
+          <div>
+            <h2 id="transfer-deposit-dialog-title" class="section-title">{% if trust_payout_editing == 'add' %}Transfer Deposit{% else %}Edit Deposit Transfer{% endif %}</h2>
+            <p class="section-hint">Record the transfer of the buyer deposit to the Listing Brokerage or Seller's Lawyer. It posts a normal outgoing trust debit; it never sends money.</p>
+          </div>
+          <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+        <div class="app-dialog-body">
+          {% for error in trust_payout_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}
+          <form id="other-payment-form" method="post" action="{% url 'trust_payout_save' pk=file.pk %}" enctype="multipart/form-data" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+            {% csrf_token %}
+            {% if trust_payout_editing and trust_payout_editing != 'add' %}<input type="hidden" name="payout" value="{{ trust_payout_editing }}">{% endif %}
+            <div class="md:col-span-2 space-y-2" data-transfer-recipient-choice>
+              <span class="field-label">Transfer To</span>
+              <div class="grid sm:grid-cols-2 gap-3">
+                <label class="flex items-start gap-2 rounded-md border border-line bg-white p-3 text-sm">
+                  <input type="radio" name="payment_type" value="listing_brokerage" class="mt-0.5 accent-accent" data-transfer-purpose="listing_brokerage" {% if trust_payout_transfer_purpose == 'listing_brokerage' %}checked{% endif %} required>
+                  <span class="min-w-0">
+                    <span class="font-semibold block">Listing Brokerage</span>
+                    {% if buyer_trust_summary.authorized_listing_brokerage %}<span class="block text-[11px] text-ink-3">{{ buyer_trust_summary.authorized_listing_brokerage }}</span>{% endif %}
+                    {% if buyer_trust_summary.listing_brokerage_missing_message %}
+                      <span class="block text-[11px] font-semibold text-amber-800">Please add the Listing Brokerage in Contacts. <a href="?tab=contacts" class="underline">Open Contacts</a></span>
+                    {% endif %}
+                  </span>
+                </label>
+                <label class="flex items-start gap-2 rounded-md border border-line bg-white p-3 text-sm">
+                  <input type="radio" name="payment_type" value="seller_lawyer" class="mt-0.5 accent-accent" data-transfer-purpose="seller_lawyer" {% if trust_payout_transfer_purpose == 'seller_lawyer' %}checked{% endif %} required>
+                  <span class="min-w-0">
+                    <span class="font-semibold block">Seller's Lawyer</span>
+                    {% if buyer_trust_summary.authorized_seller_lawyer %}<span class="block text-[11px] text-ink-3">{{ buyer_trust_summary.authorized_seller_lawyer }}</span>{% endif %}
+                    {% if buyer_trust_summary.seller_lawyer_missing_message %}
+                      <span class="block text-[11px] font-semibold text-amber-800">Please add the Seller's Lawyer in Contacts. <a href="?tab=contacts" class="underline">Open Contacts</a></span>
+                    {% endif %}
+                  </span>
+                </label>
+              </div>
+            </div>
+            <div class="md:col-span-2">
+              <label class="field-label" for="transfer-recipient">Recipient name</label>
+              <select name="paid_to" id="transfer-recipient" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" required>
+                <option value="">Choose recipient</option>
+                {% if trust_payout_transfer_purpose == 'seller_lawyer' %}
+                  {% for recipient in buyer_trust_summary.seller_lawyer_recipients %}
+                    <option value="{{ recipient }}" {% if trust_payout_form.paid_to.value == recipient %}selected{% endif %}>{{ recipient }}</option>
+                  {% endfor %}
+                {% else %}
+                  {% for recipient in buyer_trust_summary.listing_brokerage_recipients %}
+                    <option value="{{ recipient }}" {% if trust_payout_form.paid_to.value == recipient %}selected{% endif %}>{{ recipient }}</option>
+                  {% endfor %}
+                {% endif %}
+              </select>
+              {% for error in trust_payout_form.paid_to.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+              <p class="field-hint mt-1">Recipient comes from the file Contacts.{% if trust_payout_transfer_purpose == 'seller_lawyer' and buyer_trust_summary.seller_lawyer_recipients|length > 1 %} Choose one of the linked Seller's Lawyers.{% elif trust_payout_transfer_purpose != 'seller_lawyer' and buyer_trust_summary.listing_brokerage_recipients|length > 1 %} Choose one of the linked Listing Brokerages.{% endif %}</p>
+            </div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.amount label_override='Amount' %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.method label_override='Payment method' %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid label_override='Transfer date' %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.reference label_override='Cheque number / reference' %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date label_override='Cheque date' %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared label_override='Date cleared' %}</div>
+            <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds: <span class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</span>{% if trust_awaiting_clearance_cents %} · {{ trust_awaiting_clearance_cents|money }} awaiting bank clearance{% endif %}. Remaining deposit to transfer: <span class="num font-semibold">{{ buyer_trust_summary.remaining_transferable_cents|money }}</span>.{% if buyer_trust_summary.listing_transfer_deadline %} Transfer deadline: {{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y' }}.{% endif %}</p>
+            {% if buyer_trust_summary.listing_transfer_block_reason %}
+              <p class="md:col-span-2 text-[11px] font-semibold text-amber-800" role="status">{{ buyer_trust_summary.listing_transfer_block_reason }}</p>
+            {% endif %}
+            {% if trust_awaiting_clearance_cents %}
+              <p class="md:col-span-2 text-[11px] font-semibold text-amber-800" role="status">
+                {% if trust_cleared_available_cents < 0 %}Available cleared funds are {{ trust_cleared_available_cents|money_signed }} (financial shortfall). {% else %}Only {{ trust_cleared_available_cents|money_signed }} is currently available for payment. {% endif %}{{ trust_awaiting_clearance_cents|money }} is awaiting bank clearance.
+              </p>
+            {% endif %}
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.scan label_override='Supporting document' %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.notes label_override='Description (optional)' %}</div>
+          </form>
+          {{ buyer_transfer_recipients|json_script:"buyer-transfer-recipients-data" }}
+        </div>
+        <div class="app-dialog-foot">
+          <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+          <button type="submit" form="other-payment-form" class="btn btn-primary" data-submit-button><span data-submit-label>Confirm Transfer</span></button>
+        </div>
+      </div>
+    </dialog>
+    <script>
+    (function () {
+      var dataElement = document.getElementById('buyer-transfer-recipients-data');
+      var recipientSelect = document.getElementById('transfer-recipient');
+      if (!dataElement || !recipientSelect) return;
+      var recipientsByPurpose = {};
+      try { recipientsByPurpose = JSON.parse(dataElement.textContent) || {}; } catch (error) { recipientsByPurpose = {}; }
+      var radios = document.querySelectorAll('input[name="payment_type"][data-transfer-purpose]');
+      function populateRecipients(previous) {
+        var checked = document.querySelector('input[name="payment_type"][data-transfer-purpose]:checked');
+        var purpose = checked ? checked.value : 'listing_brokerage';
+        var recipients = recipientsByPurpose[purpose] || [];
+        recipientSelect.innerHTML = '';
+        var placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = recipients.length ? 'Choose recipient' : 'No recipient in Contacts';
+        recipientSelect.appendChild(placeholder);
+        recipients.forEach(function (name) {
+          var option = document.createElement('option');
+          option.value = name;
+          option.textContent = name;
+          if (name === previous) option.selected = true;
+          recipientSelect.appendChild(option);
+        });
+        if (recipients.indexOf(previous) !== -1) recipientSelect.value = previous;
+        else if (recipients.length) recipientSelect.value = recipients[0];
+      }
+      radios.forEach(function (radio) {
+        radio.addEventListener('change', function () {
+          if (radio.checked) populateRecipients(recipientSelect.value);
+        });
+      });
+    })();
+    </script>
+    {% else %}
     <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=trust" aria-labelledby="other-payment-dialog-title">
       <div class="app-dialog-panel">
         <div class="app-dialog-head">
           <div>
-            <h2 id="other-payment-dialog-title" class="section-title">{% if trust_payout_editing == 'add' %}Record approved refund / payment{% else %}Edit approved payment{% endif %}</h2>
-            <p class="section-hint">Only authorized trust purposes are allowed: deposit refund, listing-brokerage transfer, or cancellation trust return. It posts a single DR trust entry; it never sends money.</p>
+            <h2 id="other-payment-dialog-title" class="section-title">{% if trust_payout_editing == 'add' %}Record approved refund{% else %}Edit approved refund{% endif %}</h2>
+            <p class="section-hint">Only authorized refund purposes are allowed: deposit refund or cancellation trust return. It posts a single DR trust entry; it never sends money.</p>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
             <span class="material-symbols-outlined text-[18px]">close</span>
@@ -788,18 +917,11 @@
             {% csrf_token %}
             {% if trust_payout_editing and trust_payout_editing != 'add' %}<input type="hidden" name="payout" value="{{ trust_payout_editing }}">{% endif %}
             <div class="md:col-span-2">
-              <label class="field-label" for="payout-purpose">Approved payment purpose</label>
-              <select name="payment_type" id="payout-purpose" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" required data-authorized-listing-brokerage="{{ buyer_trust_summary.authorized_listing_brokerage }}" data-condition-status="{{ trust_profile.condition_status }}">
-                <option value="">Choose approved purpose</option>
-                <option value="deposit_refund">Authorized deposit refund</option>
-                {% if listing_brokerage_transfer_eligible %}
-                  <option value="listing_brokerage" {% if not buyer_trust_summary.listing_transfer_ready %}disabled{% endif %} {% if request.GET.purpose == 'listing_brokerage' %}selected{% endif %}>Transfer to listing brokerage{% if not buyer_trust_summary.listing_transfer_ready %} — {{ buyer_trust_summary.listing_transfer_block_reason }}{% endif %}</option>
-                {% endif %}
-                {% if is_cancelled %}<option value="trust_return">Cancellation trust return</option>{% endif %}
+              <label class="field-label" for="payout-purpose">Approved refund purpose</label>
+              <select name="payment_type" id="payout-purpose" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" required data-condition-status="{{ trust_profile.condition_status }}">
+                <option value="deposit_refund" {% if trust_payout_form_purpose != 'trust_return' %}selected{% endif %}>Authorized deposit refund</option>
+                {% if is_cancelled %}<option value="trust_return" {% if trust_payout_form_purpose == 'trust_return' %}selected{% endif %}>Cancellation trust return</option>{% endif %}
               </select>
-              {% if listing_brokerage_transfer_eligible %}
-                <p class="field-hint mt-1" data-listing-transfer-hint>{{ buyer_trust_summary.listing_transfer_block_reason }}{% if buyer_trust_summary.listing_transfer_deadline %} Transfer deadline: {{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y' }}.{% endif %}</p>
-              {% endif %}
             </div>
             <div class="md:col-span-2 grid sm:grid-cols-2 gap-3">
               <div>
@@ -830,7 +952,7 @@
             <div>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
-            <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds for payment: <span class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</span>{% if trust_awaiting_clearance_cents %} · {{ trust_awaiting_clearance_cents|money }} awaiting bank clearance{% endif %}. Maximum permitted is the lower of available cleared funds and the authorized purpose amount.</p>
+            <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds for payment: <span class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</span>{% if trust_awaiting_clearance_cents %} · {{ trust_awaiting_clearance_cents|money }} awaiting bank clearance{% endif %}. Maximum permitted is the lower of available cleared funds and the authorized refund amount.</p>
             {% if trust_awaiting_clearance_cents %}
               <p class="md:col-span-2 text-[11px] font-semibold text-amber-800" role="status">
                 {% if trust_cleared_available_cents < 0 %}Available cleared funds are {{ trust_cleared_available_cents|money_signed }} (financial shortfall). {% else %}Only {{ trust_cleared_available_cents|money_signed }} is currently available for payment. {% endif %}{{ trust_awaiting_clearance_cents|money }} is awaiting bank clearance.
@@ -846,6 +968,7 @@
         </div>
       </div>
     </dialog>
+    {% endif %}
   {% endif %}
 
   {% if not is_buyer_resale %}
@@ -1177,19 +1300,24 @@
       </div>
       {% if not read_only %}
         <div class="flex flex-wrap items-center gap-2">
-          {% if buyer_trust_summary.listing_transfer_eligible and buyer_trust_summary.listing_transfer_ready and not file.is_completed %}
-            <a href="?tab=trust&amp;payout=add&amp;purpose=listing_brokerage" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">north_east</span>Transfer to listing brokerage</a>
+          {% if buyer_trust_summary.deposit_transfer_available and not file.is_completed %}
+            {% if buyer_trust_summary.deposit_transferred %}
+              <span class="badge badge-active">Deposit transferred</span>
+            {% else %}
+              <a href="?tab=trust&amp;payout=add&amp;purpose=transfer" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">north_east</span>Transfer Deposit</a>
+            {% endif %}
           {% endif %}
-          {% if not file.is_completed %}<a href="?tab=trust&amp;payout=add{% if buyer_trust_summary.listing_transfer_eligible %}&amp;purpose=listing_brokerage{% endif %}" data-modal-link class="btn btn-secondary btn-sm">Record Refund / Transfer</a>{% endif %}
+          {% if not file.is_completed %}<a href="?tab=trust&amp;payout=add" data-modal-link class="btn btn-secondary btn-sm">Record Refund</a>{% endif %}
           <a href="{% url 'file_financial_summary' pk=file.pk %}" class="btn btn-ghost btn-sm">File Financial Summary</a>
         </div>
       {% endif %}
     </div>
-    {% if not read_only and buyer_trust_summary.listing_transfer_eligible and not buyer_trust_summary.listing_transfer_ready %}
+    {% if not read_only and buyer_trust_summary.deposit_transfer_available and not buyer_trust_summary.deposit_transferred and not buyer_trust_summary.listing_transfer_ready %}
       <div class="px-5 py-3 border-b border-line bg-amber-50 text-xs text-amber-900" role="status" data-listing-transfer-blocked>
-        <span class="font-semibold">Transfer to listing brokerage:</span> {{ buyer_trust_summary.listing_transfer_block_reason }}
-        {% if buyer_trust_summary.acceptance_date %} · Acceptance date {{ buyer_trust_summary.acceptance_date|date:'M j, Y' }}{% endif %}
-        {% if buyer_trust_summary.listing_transfer_deadline %} · Deadline {{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y' }}{% endif %}
+        <span class="font-semibold">Deposit transfer:</span>{% if buyer_trust_summary.listing_transfer_block_reason %} {{ buyer_trust_summary.listing_transfer_block_reason }}{% endif %}
+        {% if buyer_trust_summary.listing_brokerage_missing_message %}<span class="block mt-1">Please add the Listing Brokerage in Contacts. <a href="?tab=contacts" class="font-semibold underline">Open Contacts</a></span>{% endif %}
+        {% if buyer_trust_summary.seller_lawyer_missing_message %}<span class="block mt-1">Please add the Seller's Lawyer in Contacts. <a href="?tab=contacts" class="font-semibold underline">Open Contacts</a></span>{% endif %}
+        {% if buyer_trust_summary.acceptance_date %}<span class="text-ink-3"> · Acceptance date {{ buyer_trust_summary.acceptance_date|date:'M j, Y' }}{% if buyer_trust_summary.listing_transfer_deadline %} · Deadline {{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y' }}{% endif %}</span>{% endif %}
       </div>
     {% endif %}
     {% if trust_history_rows %}
@@ -1214,9 +1342,14 @@
                   {% else %}{{ row.date_deposited|date:'M j, Y'|default:'—' }}{% endif %}
                 </td>
                 <td class="text-ink-2">
-                  {{ row.description|default:'—' }}
+                  {% if row.kind == 'payout' %}
+                    <span class="font-medium text-ink">{{ row|trust_particulars_display }}</span>
+                    {% if row.description %}<span class="block text-[11px] text-ink-3">{{ row.description }}</span>{% endif %}
+                  {% else %}
+                    {{ row.description|default:'—' }}
+                  {% endif %}
                   {% if row.kind != 'payout' %}<span class="block text-[11px] text-ink-3">{{ row.entry.get_method_display }}{% if row.payer_display %} · {{ row.payer_display }}{% endif %}</span>{% endif %}
-                  {% if row.reference %}<span class="block text-[11px] text-ink-3">{{ row.reference }}</span>{% endif %}
+                  {% if row.kind != 'payout' and row.reference %}<span class="block text-[11px] text-ink-3">{{ row.reference }}</span>{% endif %}
                   {% if row.entry.is_adjustment %}
                     <span class="block text-[11px] text-ink-3">Recorded{% if row.recorded_by %} by {{ row.recorded_by }}{% endif %}{% if row.created_at %} · {{ row.created_at|date:'M j, Y g:i a' }}{% endif %}</span>
                   {% endif %}
@@ -1348,8 +1481,16 @@
               </div>
               <p class="num shrink-0 text-sm font-semibold {% if row.signed_cents < 0 %}text-rose-700{% endif %}">{{ row.signed_cents|money_signed }}</p>
             </div>
-            {% if row.description or row.reference %}
-              <p class="mt-2 text-xs text-ink-2">{{ row.description|default:'—' }}{% if row.reference %}<span class="block text-[11px] text-ink-3">{{ row.reference }}</span>{% endif %}</p>
+            {% if row.kind == 'payout' or row.description or row.reference %}
+              <p class="mt-2 text-xs text-ink-2">
+                {% if row.kind == 'payout' %}
+                  <span class="font-medium text-ink">{{ row|trust_particulars_display }}</span>
+                  {% if row.description %}<span class="block text-[11px] text-ink-3">{{ row.description }}</span>{% endif %}
+                {% else %}
+                  {{ row.description|default:'—' }}
+                  {% if row.reference %}<span class="block text-[11px] text-ink-3">{{ row.reference }}</span>{% endif %}
+                {% endif %}
+              </p>
             {% endif %}
             <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span class="text-[11px] text-ink-3">Balance <span class="num font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{% if row.balance_cents is not None %}{{ row.balance_cents|money_signed }}{% else %}—{% endif %}</span></span>
@@ -1407,16 +1548,11 @@
     var purpose = document.getElementById('payout-purpose');
     var paidTo = document.getElementById('id_paid_to');
     if (!purpose || !paidTo) return;
-    var authorized = purpose.getAttribute('data-authorized-listing-brokerage') || '';
     var conditionStatus = purpose.getAttribute('data-condition-status') || '';
     var depositSource = document.getElementById('refund-source-deposit');
     function syncRecipient() {
-      if (purpose.value === 'listing_brokerage') {
-        if (authorized && !paidTo.value) paidTo.value = authorized;
-        paidTo.readOnly = true;
-        paidTo.setAttribute('aria-readonly', 'true');
-      } else if (purpose.value === 'deposit_refund' && depositSource
-                 && depositSource.value && conditionStatus !== 'satisfied') {
+      if (purpose.value === 'deposit_refund' && depositSource
+          && depositSource.value && conditionStatus !== 'satisfied') {
         var option = depositSource.options[depositSource.selectedIndex];
         var payer = option ? option.getAttribute('data-payer') : '';
         if (payer) paidTo.value = payer;
