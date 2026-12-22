@@ -627,12 +627,12 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
         if (paid_to or '').strip().casefold() not in authorized_names:
             if payment_type == 'listing_brokerage':
                 raise ValueError(
-                    'The transfer recipient must be an authorized Listing Brokerage '
-                    f'contact ({authorized}).'
+                    'The recipient details are no longer current. Choose the '
+                    f'authorized Listing Brokerage recipient: {authorized}.'
                 )
             raise ValueError(
-                "The transfer recipient must be an authorized Seller's Lawyer "
-                f'contact ({authorized}).'
+                'The recipient details are no longer current. Choose the '
+                f"authorized Seller's Lawyer recipient: {authorized}."
             )
 
     if date_paid is not None:
@@ -839,21 +839,44 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
     return True
 
 
+def _link_has_snapshot_identity(link):
+    """Whether this file-contact link carries its own effective identity.
+
+    A file-specific edit updates the FileContact snapshot while leaving the
+    reusable address-book Contact unchanged. The snapshot is therefore the
+    single source of truth for the current file once any identity is captured.
+    """
+    return any(
+        (getattr(link, field_name, '') or '').strip()
+        for field_name in (
+            'snapshot_first_name', 'snapshot_last_name', 'snapshot_company',
+        )
+    )
+
+
 def _file_contact_variants(link):
+    """Accepted name forms for the current effective contact on this file."""
     names = set()
-    contact = getattr(link, 'contact', None)
-    if contact is not None:
-        for value in (
-            contact.company, contact.display_name,
-            f'{contact.first_name} {contact.last_name}'.strip(),
-            contact.first_name, contact.last_name,
-        ):
-            if value and value.strip():
-                names.add(value.strip().casefold())
-    for value in (
-        link.snapshot_company, link.snapshot_display_name,
-        f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip(),
-    ):
+    if _link_has_snapshot_identity(link):
+        first = (link.snapshot_first_name or '').strip()
+        last = (link.snapshot_last_name or '').strip()
+        person = f'{first} {last}'.strip()
+        company = (link.snapshot_company or '').strip()
+        display = (
+            f'{person} ({company})' if person and company
+            else (person or company or (link.snapshot_display_name or '').strip())
+        )
+        values = (company, display, person, first, last)
+    else:
+        contact = getattr(link, 'contact', None)
+        values = ()
+        if contact is not None:
+            values = (
+                contact.company, contact.display_name,
+                f'{contact.first_name} {contact.last_name}'.strip(),
+                contact.first_name, contact.last_name,
+            )
+    for value in values:
         if value and value.strip():
             names.add(value.strip().casefold())
     names.discard('')
@@ -893,19 +916,7 @@ def authorized_builder_lawyer_links(transaction_file):
 def builder_lawyer_authorized_names(transaction_file):
     names = set()
     for link in authorized_builder_lawyer_links(transaction_file):
-        contact = getattr(link, 'contact', None)
-        variants = [
-            link.snapshot_company,
-            f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip(),
-            getattr(contact, 'company', ''),
-            f'{getattr(contact, "first_name", "")} '
-            f'{getattr(contact, "last_name", "")}'.strip(),
-            getattr(contact, 'display_name', ''),
-        ]
-        for value in variants:
-            if value and value.strip():
-                names.add(value.strip().casefold())
-    names.discard('')
+        names.update(_file_contact_variants(link))
     return names
 
 
@@ -1841,20 +1852,21 @@ def deposit_deadline(received_date):
 
 
 def _brokerage_contact_display(link):
-    """Display a linked brokerage by its brokerage/company name when available."""
+    """Display the current file brokerage company name from the file snapshot."""
+    snapshot_company = (link.snapshot_company or '').strip()
+    snapshot_person = (
+        f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
+    )
+    if _link_has_snapshot_identity(link):
+        return snapshot_company or snapshot_person
     contact = getattr(link, 'contact', None)
     person = (
         f'{getattr(contact, "first_name", "")} '
         f'{getattr(contact, "last_name", "")}'.strip()
     )
-    snapshot_person = (
-        f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
-    )
     for value in (
         (getattr(contact, 'company', '') or '').strip(),
-        (link.snapshot_company or '').strip(),
         person,
-        snapshot_person,
         (link.snapshot_display_name or '').strip(),
     ):
         if value:
@@ -1863,17 +1875,19 @@ def _brokerage_contact_display(link):
 
 
 def _lawyer_contact_display(link):
-    """Display a lawyer with their law firm when both are known."""
-    contact = getattr(link, 'contact', None)
-    person = (
-        f'{getattr(contact, "first_name", "")} '
-        f'{getattr(contact, "last_name", "")}'.strip()
-        or f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
-    )
-    company = (
-        (getattr(contact, 'company', '') or '').strip()
-        or (link.snapshot_company or '').strip()
-    )
+    """Display the current file lawyer name and law firm from the snapshot."""
+    if _link_has_snapshot_identity(link):
+        person = (
+            f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
+        )
+        company = (link.snapshot_company or '').strip()
+    else:
+        contact = getattr(link, 'contact', None)
+        person = (
+            f'{getattr(contact, "first_name", "")} '
+            f'{getattr(contact, "last_name", "")}'.strip()
+        )
+        company = (getattr(contact, 'company', '') or '').strip()
     if person and company:
         return f'{person} ({company})'
     if person:

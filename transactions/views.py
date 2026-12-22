@@ -3849,8 +3849,12 @@ def _buyer_trust_summary(file, billing_totals):
                 if refund_outstanding > 0 else 'No buyer deposit remains to refund.'
             )
         elif listing_outstanding <= 0 and listing_paid > 0:
-            transfer_status = 'Deposit transferred'
-            block_reason = ''
+            if pending_clearance > 0:
+                transfer_status = 'Awaiting deposit clearance'
+                block_reason = ''
+            else:
+                transfer_status = 'Deposit transferred'
+                block_reason = ''
         elif acceptance_date is None:
             transfer_status = 'Awaiting offer acceptance date'
             block_reason = (
@@ -3881,6 +3885,7 @@ def _buyer_trust_summary(file, billing_totals):
         deposit_transfer_available
         and listing_paid > 0
         and listing_outstanding <= 0
+        and pending_clearance <= 0
     )
     base_transfer_conditions = bool(
         deposit_transfer_available
@@ -3951,9 +3956,137 @@ def _buyer_trust_summary(file, billing_totals):
     }
 
 
+def _guided_trust_action(
+    tone, title, detail, *, action_label='', action_url='',
+    action_modal=False, show_acceptance_link=True,
+):
+    return {
+        'tone': tone,
+        'title': title,
+        'detail': detail,
+        'action_label': action_label,
+        'action_url': action_url,
+        'action_modal': action_modal,
+        'show_acceptance_link': show_acceptance_link,
+    }
+
+
+def _payout_ready_guidance(file, payout_preview, broker_payout_approval,
+                           completion_blockers, posted_agent_payouts):
+    """Next action from the existing authoritative payout and closing gates."""
+    payout_recorded = bool(
+        any(payout.kind == 'payout' for payout in (posted_agent_payouts or []))
+        if posted_agent_payouts is not None
+        else file.agent_payouts.filter(kind='payout').exists()
+    )
+    if not payout_recorded:
+        from transactions.deal_sheet import payout_approval_state
+        from transactions.operations import payout_push_preview
+        preview = payout_preview
+        if preview is None:
+            preview = payout_push_preview(file)
+        approval = broker_payout_approval
+        if approval is None:
+            approval = payout_approval_state(file)
+        blockers = list(preview.get('blockers') or [])
+        if blockers:
+            joined = ' '.join(blockers).lower()
+            if ('review must be approved' in joined
+                    or 'finalize the file' in joined):
+                title = 'Finalize file for billing'
+                detail = 'Finalize the file for billing before agent payout.'
+            elif 'billing' in joined or 'allocation' in joined:
+                title = 'Complete saved Billing calculation'
+                detail = 'Complete the saved Billing figures before agent payout.'
+            elif 'commission' in joined and (
+                'collect' in joined or 'received into brokerage' in joined
+            ):
+                title = 'Awaiting commission'
+                detail = blockers[0]
+            elif 'outside brokerage' in joined:
+                title = 'Pay outside brokerage'
+                detail = blockers[0]
+            elif 'trust' in joined or 'transfer' in joined:
+                title = 'Complete trust transfer'
+                detail = blockers[0]
+            else:
+                title = 'Outstanding payout requirements'
+                detail = blockers[0]
+            return _guided_trust_action(
+                'warn', title, detail,
+                action_label='Open Billing',
+                action_url='?tab=billing#payout-closing',
+                show_acceptance_link=False,
+            )
+        if not approval.get('approved'):
+            return _guided_trust_action(
+                'warn', 'Awaiting broker review',
+                'Commission has been received. Broker approval is required '
+                'before agent payout.',
+                action_label='Open Billing',
+                action_url='?tab=billing#payout-closing',
+                show_acceptance_link=False,
+            )
+        if preview.get('can_push') and preview.get('rows'):
+            return _guided_trust_action(
+                'success', 'Ready for agent payout',
+                'Commission has been received. Record the office-confirmed '
+                'agent payout from chequing.',
+                action_label='Record payout',
+                action_url=reverse('file_payout_push', kwargs={'pk': file.pk}),
+                show_acceptance_link=False,
+            )
+        return _guided_trust_action(
+            'warn', 'Outstanding payout requirements',
+            'Resolve the outstanding payout requirements before agent payout.',
+            action_label='Open Billing',
+            action_url='?tab=billing#payout-closing',
+            show_acceptance_link=False,
+        )
+
+    from transactions.operations import file_completion_blockers
+    completion = completion_blockers
+    if completion is None:
+        completion = file_completion_blockers(file)
+    if file.is_completed:
+        return _guided_trust_action(
+            'success', 'File closed',
+            'All trust, payout and closing requirements are complete.',
+            show_acceptance_link=False,
+        )
+    if not completion:
+        return _guided_trust_action(
+            'success', 'Ready to close',
+            'All payout and closing requirements are complete.',
+            action_label='Open Billing',
+            action_url='?tab=billing#payout-closing',
+            show_acceptance_link=False,
+        )
+    first_blocker = completion[0]
+    if any(
+        'trust balance' in blocker.lower()
+        or 'cleared funds' in blocker.lower()
+        for blocker in completion
+    ):
+        return _guided_trust_action(
+            'warn', 'Resolve remaining trust',
+            'Current Trust must be $0.00 before closing.',
+            show_acceptance_link=False,
+        )
+    return _guided_trust_action(
+        'warn', 'Outstanding closing items', first_blocker,
+        action_label='Open Billing',
+        action_url='?tab=billing#payout-closing',
+        show_acceptance_link=False,
+    )
+
+
 def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                               cleared_cents, payout_summary, buyer_summary,
-                              financial_shortfall=None):
+                              financial_shortfall=None, payout_preview=None,
+                              broker_payout_approval=None,
+                              completion_blockers=None,
+                              posted_agent_payouts=None):
     shortfall = financial_shortfall or {}
     if shortfall.get('shortfall_cents', 0) > 0:
         return {
@@ -4000,51 +4133,96 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
     workflow_kind = transaction_workflow(file)
     if workflow_kind == WORKFLOW_BUYER_RESALE:
         if not trust_rows and not buyer_summary['has_eligible_commission_receipt']:
-            return {'tone': 'info', 'title': 'Awaiting buyer deposit or commission receipt',
-                    'detail': 'Record any buyer trust deposit or eligible Buyer-side commission received directly into chequing.'}
-        if buyer_summary['pending_clearance_cents'] > 0 \
-                and buyer_summary['cleared_buyer_deposit_cents'] <= 0:
-            return {'tone': 'warn', 'title': 'Awaiting cheque clearance',
-                    'detail': 'Buyer deposit has not cleared. Mark the deposit cleared before transferring or refunding trust money.'}
-        if buyer_summary['listing_transfer_eligible'] \
-                and buyer_summary['refund_outstanding_cents'] == 0 \
-                and buyer_summary['listing_transfer_outstanding_cents'] > 0:
+            return _guided_trust_action(
+                'info', 'Awaiting buyer deposit or commission receipt',
+                'Record any buyer trust deposit or eligible Buyer-side commission '
+                'received directly into chequing.',
+                show_acceptance_link=False,
+            )
+        transfer_eligible = buyer_summary['listing_transfer_eligible']
+        listing_outstanding = buyer_summary['listing_transfer_outstanding_cents']
+        pending_clearance = buyer_summary['pending_clearance_cents']
+        if (transfer_eligible and buyer_summary['refund_outstanding_cents'] == 0
+                and listing_outstanding > 0):
             if buyer_summary['acceptance_date'] is None:
-                return {'tone': 'warn', 'title': 'Record the offer acceptance date',
-                        'detail': 'Record the offer acceptance date before transferring the buyer deposit.'}
-            if not buyer_summary.get('listing_brokerage_ready') \
-                    and not buyer_summary.get('seller_lawyer_ready'):
+                return _guided_trust_action(
+                    'warn', 'Record the offer acceptance date',
+                    'Record the offer acceptance date before transferring the buyer deposit.',
+                    action_label='Edit offer acceptance date',
+                    action_url='?tab=trust&acceptance=1',
+                    action_modal=True,
+                    show_acceptance_link=False,
+                )
+            if (not buyer_summary.get('listing_brokerage_ready')
+                    and not buyer_summary.get('seller_lawyer_ready')):
                 missing_detail = ' '.join(
                     item for item in (
                         buyer_summary.get('listing_brokerage_missing_message'),
                         buyer_summary.get('seller_lawyer_missing_message'),
                     ) if item
                 ) or "Please add the Listing Brokerage or the Seller's Lawyer in Contacts."
-                return {'tone': 'warn', 'title': 'Add a transfer recipient',
-                        'detail': missing_detail}
+                return _guided_trust_action(
+                    'warn', 'Add a transfer recipient', missing_detail,
+                    action_label='Open Contacts',
+                    action_url='?tab=contacts',
+                    show_acceptance_link=False,
+                )
             if buyer_summary['listing_transfer_overdue_days'] > 0:
-                return {'tone': 'danger', 'title': 'Deposit transfer overdue',
-                        'detail': f"Deadline was {buyer_summary['listing_transfer_deadline']:%b} "
-                                  f"{buyer_summary['listing_transfer_deadline'].day}, "
-                                  f"{buyer_summary['listing_transfer_deadline'].year}. "
-                                  'Record the actual transfer date and explanation for review.'}
-            return {'tone': 'warn', 'title': 'Transfer deposit',
-                    'detail': buyer_summary['listing_transfer_block_reason']}
+                return _guided_trust_action(
+                    'danger', 'Deposit transfer overdue',
+                    f"Deadline was {buyer_summary['listing_transfer_deadline']:%b} "
+                    f"{buyer_summary['listing_transfer_deadline'].day}, "
+                    f"{buyer_summary['listing_transfer_deadline'].year}. "
+                    'Record the actual transfer date and explanation for review.',
+                    action_label='Transfer Deposit',
+                    action_url='?tab=trust&payout=add&purpose=transfer',
+                    action_modal=True,
+                    show_acceptance_link=False,
+                )
+            return _guided_trust_action(
+                'warn', 'Transfer deposit',
+                f'{_plain_money(listing_outstanding)} is available to transfer.',
+                action_label='Transfer Deposit',
+                action_url='?tab=trust&payout=add&purpose=transfer',
+                action_modal=True,
+                show_acceptance_link=False,
+            )
         if buyer_summary['refund_outstanding_cents'] > 0:
-            return {'tone': 'warn', 'title': 'Record authorized buyer deposit refund',
-                    'detail': buyer_summary['listing_transfer_block_reason']
-                    or 'Return cleared funds to the original depositor / approved recipient.'}
-        if buyer_summary['commission_expected_cents'] > 0 and buyer_summary['commission_outstanding_cents'] > 0:
-            return {'tone': 'info', 'title': 'Record commission received into chequing',
-                    'detail': 'Buyer-side commission is a non-trust receipt and never increases trust.'}
-        if buyer_summary['commission_outstanding_cents'] == 0:
-            if buyer_summary['agent_payment_status'] != 'Paid':
-                return {'tone': 'success', 'title': 'Ready for agent payout',
-                        'detail': 'Commission has been collected into chequing. Record the office-confirmed agent payout Push from chequing.'}
-            return {'tone': 'success', 'title': 'Ready for completion',
-                    'detail': 'Commission collection and agent payout are recorded. Complete any remaining file requirements.'}
-        return {'tone': 'success', 'title': 'Buyer Resale trust steps complete',
-                'detail': 'Complete agent payout from chequing and file completion requirements separately.'}
+            return _guided_trust_action(
+                'warn', 'Record authorized buyer deposit refund',
+                buyer_summary['listing_transfer_block_reason']
+                or 'Return cleared funds to the original depositor / approved recipient.',
+                action_label='Record Refund',
+                action_url='?tab=trust&payout=add',
+                action_modal=True,
+                show_acceptance_link=False,
+            )
+        if pending_clearance > 0:
+            detail = f'{_plain_money(pending_clearance)} is awaiting bank clearance.'
+            if transfer_eligible:
+                detail += (
+                    f" Transferred {_plain_money(buyer_summary['transferred_cents'])}"
+                    f" · Available to transfer {_plain_money(buyer_summary['remaining_transferable_cents'])}."
+                )
+            return _guided_trust_action(
+                'warn', 'Awaiting deposit clearance', detail,
+                show_acceptance_link=False,
+            )
+        if (buyer_summary['commission_expected_cents'] > 0
+                and buyer_summary['commission_outstanding_cents'] > 0):
+            return _guided_trust_action(
+                'info', 'Awaiting commission',
+                f"{_plain_money(buyer_summary['commission_outstanding_cents'])} is outstanding. "
+                'Record the buyer commission received into chequing.',
+                action_label='Record buyer commission',
+                action_url='?tab=trust&commission=1',
+                action_modal=True,
+                show_acceptance_link=False,
+            )
+        return _payout_ready_guidance(
+            file, payout_preview, broker_payout_approval,
+            completion_blockers, posted_agent_payouts,
+        )
     if not trust_rows:
         if workflow_kind in NEW_HOME_WORKFLOWS:
             return {'tone': 'info', 'title': 'Awaiting builder commission payment',
@@ -4086,18 +4264,11 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
         if payout_summary['started'] and payout_summary['current_cents'] > 0:
             return {'tone': 'info', 'title': 'Transfer remaining commission to chequing',
                     'detail': 'Record the brokerage transfer from cleared funds.'}
+        return _payout_ready_guidance(
+            file, payout_preview, broker_payout_approval,
+            completion_blockers, posted_agent_payouts,
+        )
     if current_cents == 0:
-        if payout_summary.get('applies'):
-            agent_paid = file.agent_payouts.filter(kind='payout').exists()
-            if not agent_paid and (
-                payout_summary.get('workflow') == 'completed'
-                or (payout_summary.get('transfer_paid_cents') or 0) > 0
-            ):
-                return {'tone': 'success', 'title': 'Ready for agent payout',
-                        'detail': 'Commission has been transferred to brokerage chequing. Record the office-confirmed agent payout Push from chequing.'}
-            if agent_paid:
-                return {'tone': 'success', 'title': 'Ready for completion',
-                        'detail': 'Commission transfer and agent payout are recorded. Complete any remaining file requirements.'}
         return {'tone': 'success', 'title': 'Ready to complete',
                 'detail': 'Trust ledger is zero. Confirm agent payout from chequing and file completion requirements.'}
     return {'tone': 'info', 'title': 'Review outstanding trust items',
@@ -4818,6 +4989,10 @@ def _detail_context(request, file, read_only):
                 file, trust_profile, trust_rows, trust_current_cents,
                 trust_cleared_available_cents, payout_summary, buyer_summary,
                 financial_shortfall=financial_shortfall,
+                payout_preview=payout_preview,
+                broker_payout_approval=broker_payout_approval,
+                completion_blockers=completion_blockers,
+                posted_agent_payouts=posted_agent_payouts,
             )
         ),
         'non_trust_receipts': (

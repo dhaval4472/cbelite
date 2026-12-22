@@ -52,8 +52,12 @@
     <p class="text-xs text-ink-2 mt-1">{{ guided_next_action.detail }}</p>
     {% if not read_only %}
       <div class="mt-2 flex flex-wrap items-center gap-2">
-        <a href="?tab=trust&amp;acceptance=1" data-modal-link class="text-xs font-semibold text-accent underline">Edit offer acceptance date</a>
-        {% if buyer_trust_summary.listing_transfer_eligible %}
+        {% if guided_next_action.action_label %}
+          <a href="{{ guided_next_action.action_url }}"{% if guided_next_action.action_modal %} data-modal-link{% endif %} class="btn btn-primary btn-sm">{{ guided_next_action.action_label }}</a>
+        {% elif guided_next_action.show_acceptance_link is not False %}
+          <a href="?tab=trust&amp;acceptance=1" data-modal-link class="text-xs font-semibold text-accent underline">Edit offer acceptance date</a>
+        {% endif %}
+        {% if buyer_trust_summary.listing_transfer_eligible and guided_next_action.show_acceptance_link is not False %}
           <span class="text-[11px] text-ink-3">Accepted: {% if buyer_trust_summary.acceptance_date %}{{ buyer_trust_summary.acceptance_date|date:'M j, Y' }}{% else %}Not recorded{% endif %}</span>
         {% endif %}
       </div>
@@ -1303,8 +1307,10 @@
           {% if buyer_trust_summary.deposit_transfer_available and not file.is_completed %}
             {% if buyer_trust_summary.deposit_transferred %}
               <span class="badge badge-active">Deposit transferred</span>
-            {% else %}
+            {% elif buyer_trust_summary.listing_transfer_outstanding_cents > 0 %}
               <a href="?tab=trust&amp;payout=add&amp;purpose=transfer" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">north_east</span>Transfer Deposit</a>
+            {% elif buyer_trust_summary.pending_clearance_cents > 0 %}
+              <span class="badge badge-pending">Awaiting clearance</span>
             {% endif %}
           {% endif %}
           {% if not file.is_completed %}<a href="?tab=trust&amp;payout=add" data-modal-link class="btn btn-secondary btn-sm">Record Refund</a>{% endif %}
@@ -1312,7 +1318,7 @@
         </div>
       {% endif %}
     </div>
-    {% if not read_only and buyer_trust_summary.deposit_transfer_available and not buyer_trust_summary.deposit_transferred and not buyer_trust_summary.listing_transfer_ready %}
+    {% if not read_only and buyer_trust_summary.deposit_transfer_available and not buyer_trust_summary.deposit_transferred and not buyer_trust_summary.listing_transfer_ready and buyer_trust_summary.listing_transfer_outstanding_cents > 0 %}
       <div class="px-5 py-3 border-b border-line bg-amber-50 text-xs text-amber-900" role="status" data-listing-transfer-blocked>
         <span class="font-semibold">Deposit transfer:</span>{% if buyer_trust_summary.listing_transfer_block_reason %} {{ buyer_trust_summary.listing_transfer_block_reason }}{% endif %}
         {% if buyer_trust_summary.listing_brokerage_missing_message %}<span class="block mt-1">Please add the Listing Brokerage in Contacts. <a href="?tab=contacts" class="font-semibold underline">Open Contacts</a></span>{% endif %}
