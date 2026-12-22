@@ -909,6 +909,25 @@
       });
     });
 
+    // Trust deposit/balance forms: show only fields relevant to the chosen
+    // method (cheque-only fields for Cheque), keeping saved historical values.
+    document.querySelectorAll('[data-trust-deposit-form]').forEach(function (form) {
+      var methodSelect = form.querySelector('[data-trust-method]');
+      if (!methodSelect) return;
+      function syncTrustMethod() {
+        var isCheque = (methodSelect.value || 'cheque') === 'cheque';
+        form.querySelectorAll('[data-cheque-only]').forEach(function (block) {
+          block.hidden = !isCheque;
+          block.querySelectorAll('input, select, textarea').forEach(function (field) {
+            if (field.name === 'csrfmiddlewaretoken') return;
+            field.disabled = !isCheque;
+          });
+        });
+      }
+      methodSelect.addEventListener('change', syncTrustMethod);
+      syncTrustMethod();
+    });
+
     var roleSelect = document.querySelector('[data-contact-role-select]');
     var companyInput = document.querySelector('[data-company-field]');
     if (roleSelect && companyInput) {
@@ -962,8 +981,9 @@
       var input = wrapper.querySelector('[data-contact-picker-input]');
       var results = wrapper.querySelector('[data-contact-picker-results]');
       var url = wrapper.getAttribute('data-picker-url');
-      var source = document.querySelector('[data-contact-source]');
+      var source = wrapper.closest('form') ? wrapper.closest('form').querySelector('[data-contact-source]') : document.querySelector('[data-contact-source]');
       if (!input || !results || !url || !source) return;
+      var roleSelect = wrapper.closest('form') ? wrapper.closest('form').querySelector('[data-contact-role-select]') : document.querySelector('[data-contact-role-select]');
       var timer = null;
       var controller = null;
       function closeResults() {
@@ -973,7 +993,8 @@
       function fetchResults() {
         if (controller) controller.abort();
         controller = new AbortController();
-        fetch(url + '?q=' + encodeURIComponent(input.value.trim()), {
+        var role = roleSelect ? roleSelect.value : '';
+        fetch(url + '?q=' + encodeURIComponent(input.value.trim()) + (role ? '&role=' + encodeURIComponent(role) : ''), {
           signal: controller.signal,
           headers: { 'X-Requested-With': 'XMLHttpRequest' },
         }).then(function (response) {
@@ -1002,6 +1023,27 @@
         var form = wrapper.closest('form');
         if (form) form.dispatchEvent(new Event('input', { bubbles: true }));
       });
+      if (roleSelect) {
+        roleSelect.addEventListener('change', function () {
+          source.value = '';
+          source.dispatchEvent(new Event('change', { bubbles: true }));
+          if (input.value.trim().length >= 2) fetchResults();
+        });
+      }
+      var form = wrapper.closest('form');
+      if (form) {
+        form.querySelectorAll('[data-use-saved-contact]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            var contactId = button.getAttribute('data-use-saved-contact');
+            if (!contactId || !source) return;
+            source.value = contactId;
+            source.dispatchEvent(new Event('change', { bubbles: true }));
+            var linkMode = form.querySelector('input[name="link_mode"]');
+            if (linkMode) linkMode.value = 'link';
+            form.dispatchEvent(new Event('input', { bubbles: true }));
+          });
+        });
+      }
       document.addEventListener('click', function (event) {
         if (!wrapper.contains(event.target)) closeResults();
       });

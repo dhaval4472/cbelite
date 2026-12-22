@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -7,16 +8,18 @@ from django.views.decorators.http import require_POST
 
 from agents.models import AgentProfile
 from billing.forms import (
-    BillingSideForm, CapDealOverrideForm, MonthlyDueDeductionForm,
+    BillingSideForm, CapDealOverrideForm, ClearTrustAccountForm,
+    MonthlyDueDeductionForm,
 )
 from billing.models import BillingSide
 from billing.services import (
     active_split_waivers, agent_sides, apply_file_cap_charge, billing_accessible,
     billing_preview_sides, billing_sides_summary, billing_totals_summary,
     calculate_side_values, cap_deal_panel_data, cap_posted, cap_spec_mode,
-    clear_monthly_due_deduction, ensure_billing_sides, office_breakdown_summary,
-    office_breakdowns, refresh_file_commission, represented_sides,
-    save_cap_deal_override, set_monthly_due_deduction, side_completion_reason,
+    clear_monthly_due_deduction, clear_trust_account_state, ensure_billing_sides,
+    office_breakdown_summary, office_breakdowns, refresh_file_commission,
+    represented_sides, save_cap_deal_override, set_monthly_due_deduction,
+    side_completion_reason,
 )
 from transactions.operations import (
     create_split_waiver, remove_split_waiver,
@@ -96,8 +99,91 @@ def billing_edit(request, pk):
             side: side_agent_lists(file).get(side, []) for side in ('buyer', 'seller')
         },
         'assigned_agents_by_side': side_agent_lists(file),
+        'agent_monthly_dues': _monthly_dues_context(file),
+        'clear_trust_account': clear_trust_account_state(file),
         'deal_type_label': file.get_deal_type_display(),
     })
+
+
+def _monthly_dues_context(file):
+    from agents.services import monthly_due_ledger
+    from transactions.services import assigned_agents
+    result = {}
+    for agent in assigned_agents(file):
+        ledger = monthly_due_ledger(agent)
+        result[agent.pk] = {
+            'outstanding_cents': ledger.get('outstanding_cents', 0),
+            'outstanding': ledger.get('outstanding'),
+            'focus_period': ledger.get('focus_period') or timezone.localdate().replace(day=1),
+            'ledger': ledger,
+        }
+    return result
+
+
+@require_POST
+def billing_clear_trust_account(request, pk):
+    """B06: record an actual trust-to-chequing transfer for buyer new-home commission."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    file = get_object_or_404(
+        TransactionFile.objects.select_related('agent__user'), pk=pk,
+    )
+    if not billing_accessible(file):
+        messages.error(request, 'Billing opens after this file is finalized.')
+        return redirect(f'{file.get_absolute_url()}?tab=details')
+    state = clear_trust_account_state(file)
+    if not state['visible']:
+        messages.info(request, 'There is no eligible buyer commission trust balance to clear.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
+    if file.is_completed:
+        messages.error(request, 'This file is completed and locked. Reopen completion with a reason first.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
+    form = ClearTrustAccountForm(request.POST)
+    if form.is_valid():
+        data = form.cleaned_data
+        from transactions.services import (
+            record_trust_payout, start_commission_payout,
+        )
+        try:
+            with transaction.atomic():
+                summary = state['summary']
+                if not summary.get('started'):
+                    start_commission_payout(file, actor=request.user)
+                payout = record_trust_payout(
+                    file,
+                    payment_type='brokerage_account',
+                    amount_cents=to_cents(data['amount']),
+                    date_paid=data['date_paid'],
+                    method=data['method'],
+                    reference=data['reference'],
+                    notes=data['notes'],
+                    paid_to=state['destination'],
+                    actor=request.user,
+                    side='buyer' if file.representation == 'buyer' else '',
+                )
+        except (ValueError, PermissionError, ValidationError) as exc:
+            form.add_error(None, str(exc))
+        else:
+            AuditLog.record(
+                request.user, 'Trust account cleared to chequing',
+                'TrustPayout', payout.pk,
+                f'{file.file_number}: transfer to chequing recorded for '
+                f'{payout.amount_cents} cents; no bank instruction was sent.',
+            )
+            messages.success(
+                request,
+                'Transfer to chequing recorded in the trust ledger. '
+                'Agent Payout is available once Broker Review Done is set for the current figures.',
+            )
+            return redirect(f'{file.get_absolute_url()}?tab=billing#clear-trust-account')
+    messages.error(request, 'Please correct the trust transfer errors below.')
+    from transactions.views import _detail_context
+    context = _detail_context(request, file, False)
+    context.update({
+        'tab': 'billing',
+        'clear_trust_form': form,
+    })
+    return render(request, 'transactions/file_detail.html', context)
 
 
 @require_POST
@@ -210,6 +296,7 @@ def billing_preview(request, pk):
         'office_breakdown': office_breakdown_summary(file, sides),
         'office_breakdowns': office_breakdowns(file, sides),
         'cap_spec_mode': cap_spec_mode(),
+        'agent_monthly_dues': _monthly_dues_context(file),
     })
 
 

@@ -12,6 +12,12 @@
   <p class="text-sm text-ink-2 mt-1.5">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span> · Deal type: <span class="font-semibold text-ink">{{ deal_type_label }}</span></p>
   <p class="text-sm text-ink-2 mt-1.5">Enter each side's commission. Totals and the office breakdown update as you type; save to record the draft.</p>
   {% if cap_spec_mode %}<p class="text-xs text-ink-2 mt-1.5">Forecast only: saving Billing does not post cap ledger charges. The chronological cap target is settled on Payout Push or a valid collapse adjustment.</p>{% endif %}
+  {% if file.representation == 'buyer' and file.deal_type == 'resale' and not file.is_completed %}
+    <div class="mt-3 flex flex-wrap gap-2">
+      <a href="{% url 'file_detail' pk=file.pk %}?tab=trust&amp;commission=1" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission received in chequing</a>
+      <a href="{% url 'file_detail' pk=file.pk %}?tab=billing#payout-closing" class="btn btn-ghost btn-sm">Back to Billing closing</a>
+    </div>
+  {% endif %}
 </header>
 
 {% if billing_incomplete_reason %}<div class="notice notice-warn mb-5"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ billing_incomplete_reason }}</span></div>{% endif %}

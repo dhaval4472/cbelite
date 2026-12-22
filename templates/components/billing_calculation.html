@@ -206,6 +206,12 @@
             {% else %}
               <p class="text-[11px] text-ink-3 mt-0.5">No monthly due deducted from this file.</p>
             {% endif %}
+            {% with dues=agent_monthly_dues|get_item:office_breakdown.agent.pk %}
+              {% if dues %}
+                <p class="text-[11px] text-ink-2 mt-2" data-live-monthly-dues>Actual outstanding monthly dues: <span class="num font-semibold text-ink">{{ dues.outstanding|cad_amount }}</span>{% if dues.focus_period %} <span class="text-ink-3">(ledger focus {{ dues.focus_period|date:'M Y' }})</span>{% endif %}</p>
+                <p class="text-[11px] text-ink-3 mt-0.5">The deduction now is separate and editable above. Enter the amount to deduct; the routine explanation/comment is optional and never changes the actual dues owed automatically.</p>
+              {% endif %}
+            {% endwith %}
           </div>
           {% if request.user.role == 'admin' %}
             <a class="btn btn-secondary btn-sm" href="{% url 'file_detail' pk=file.pk %}?tab=billing&deduction_edit={{ office_breakdown.agent.pk }}" data-modal-link>
@@ -270,7 +276,7 @@
       <div class="app-dialog-head">
         <div>
           <h2 id="deduction-dialog-title-{{ office_breakdown.agent.pk }}" class="section-title">Monthly due deduction — {{ office_breakdown.agent.full_name }}</h2>
-          <p class="section-hint">The amount is withheld from this file's final pay. A comment is required because the agent sees it on the breakdown.</p>
+          <p class="section-hint">The amount is withheld from this file's final pay. The routine comment is optional and visible to the agent when entered; actual outstanding monthly dues are shown beside the deduction.</p>
         </div>
         <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
           <span class="material-symbols-outlined text-[18px]">close</span>

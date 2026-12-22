@@ -1,0 +1,187 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Sample Cheque Voucher — {{ file.file_number }}{% endblock %}
+{% block breadcrumb %}
+  <a href="{% url 'file_list' %}">Files</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <a href="{% url 'file_detail' pk=file.pk %}?tab=billing" class="num">{{ file.file_number }}</a>
+  <span class="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+  <span class="font-semibold text-accent">Sample Cheque Voucher</span>
+{% endblock %}
+{% block content %}
+<style>
+  .voucher-sheet { border: 1.5px dashed #94a3b8; border-radius: 14px; background: #fff; padding: 22px; position: relative; overflow: hidden; }
+  .voucher-sheet + .voucher-sheet { margin-top: 20px; }
+  .voucher-watermark { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+  .voucher-watermark span { transform: rotate(-22deg); font-size: 42px; font-weight: 800; letter-spacing: .06em; color: rgba(220, 38, 38, .12); white-space: nowrap; }
+  .voucher-stub { border-top: 1px dashed #94a3b8; padding-top: 12px; margin-top: 14px; }
+  @media print {
+    .no-print { display: none !important; }
+    body { background: #fff !important; }
+    .voucher-sheet { break-after: page; border-color: #cbd5e1; }
+    .voucher-sheet:last-child { break-after: auto; }
+    @page { size: letter; margin: 12mm; }
+  }
+</style>
+
+<header class="flex flex-wrap items-start justify-between gap-4 mb-5 no-print">
+  <div>
+    <p class="dashboard-eyebrow">Office-only sample preview · Payout tools</p>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Sample Cheque Voucher</h1>
+    <p class="text-sm text-ink-2 mt-1.5 max-w-3xl">{{ file.display_file_number }} — {{ file.address }}. Choose a single posted payout or several across dates, then preview the aligned cheque-and-two-stubs voucher. Every output is clearly marked SAMPLE; this never issues a cheque, sends money, records a payment or activates Payload.</p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'file_detail' pk=file.pk %}?tab=billing" class="btn btn-secondary">Back to Billing</a>
+  </div>
+</header>
+
+<div class="notice notice-warn mb-5 no-print" role="note">
+  <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+  <div>
+    <p class="text-xs font-semibold">Sample only — physical cheque stock is pending client confirmation.</p>
+    <p class="text-xs mt-1">Print at actual size (100%) on plain paper with dummy data. Stock dimensions, stub fields, printer offsets and reprint handling still need client approval. Reprinting this preview creates no payment record. Payload remains paused (P07 future).</p>
+  </div>
+</div>
+
+<section class="card overflow-hidden mb-5 no-print" aria-label="Select cheque vouchers">
+  <div class="card-head">
+    <div>
+      <h2 class="section-title">Select a single cheque or a suggested batch</h2>
+      <p class="section-hint">Filter by payout date, tick one or more posted payouts, or use the current payout forecast as a sample. Batch selection is a convenience only; each payee is isolated on its own voucher.</p>
+    </div>
+    <span class="badge badge-neutral">{{ available_payouts|length }} posted payout{{ available_payouts|length|pluralize }}</span>
+  </div>
+  <div class="card-body space-y-4">
+    <form method="get" class="grid sm:grid-cols-4 gap-3 items-end" aria-label="Filter vouchers by date">
+      <div>
+        <label class="field-label" for="voucher-date-from">From date</label>
+        <input id="voucher-date-from" type="date" name="date_from" value="{{ date_from }}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+      </div>
+      <div>
+        <label class="field-label" for="voucher-date-to">To date</label>
+        <input id="voucher-date-to" type="date" name="date_to" value="{{ date_to }}" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
+      </div>
+      <div class="sm:col-span-2 flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">filter_list</span>Apply date filter</button>
+        <a href="{% url 'file_cheque_preview' pk=file.pk %}" class="btn btn-ghost btn-sm">Clear</a>
+      </div>
+    </form>
+    {% if filter_error %}<p class="field-error" role="alert">{{ filter_error }}</p>{% endif %}
+
+    <form method="get" action="{% url 'file_cheque_preview' pk=file.pk %}" class="space-y-3" data-submit-once>
+      {% if date_from %}<input type="hidden" name="date_from" value="{{ date_from }}">{% endif %}
+      {% if date_to %}<input type="hidden" name="date_to" value="{{ date_to }}">{% endif %}
+      {% if available_payouts %}
+        <div class="overflow-x-auto border border-line rounded-lg">
+          <table class="data-table min-w-[760px]">
+            <thead><tr><th><span class="sr-only">Select</span></th><th>Payee</th><th>Payout date</th><th>Method / reference</th><th class="cell-amount">Gross incl. GST</th><th class="cell-amount">Office fees</th><th class="cell-amount">Deductions</th><th class="cell-amount">Net payout</th></tr></thead>
+            <tbody>
+              {% for payout in available_payouts %}
+                <tr>
+                  <td><input type="checkbox" name="payout" value="{{ payout.pk }}" class="h-4 w-4 accent-accent" aria-label="Select sample voucher for {{ payout.agent.full_name }} dated {{ payout.payout_date|date:'M j, Y' }}" {% if payout.pk in selected_ids %}checked{% endif %}></td>
+                  <td class="font-semibold">{{ payout.agent.full_name }}</td>
+                  <td>{{ payout.payout_date|date:'M j, Y' }}</td>
+                  <td class="text-xs">{{ payout.get_payment_method_display }}{% if payout.reference %} · {{ payout.reference }}{% endif %}</td>
+                  <td class="cell-amount num">{{ payout.total_commission_cents|money }}</td>
+                  <td class="cell-amount num">{{ payout.office_split_cents|money }}</td>
+                  <td class="cell-amount num">{{ payout.other_deductions_cents|money }}</td>
+                  <td class="cell-amount num font-semibold">{{ payout.net_payout_cents|money_signed }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="field-hint">Totals selected: checked rows are previewed together, one voucher per payee. No payment status changes.</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="submit" name="preview" value="1" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">visibility</span>Preview selected voucher</button>
+            <button type="submit" name="format" value="pdf" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>Download selected sample PDF</button>
+          </div>
+        </div>
+      {% else %}
+        <p class="field-hint">No posted agent payouts{% if date_from or date_to %} in this date range{% endif %} yet. A voucher preview always uses posted payout figures, or the sample button below when payout figures exist.</p>
+      {% endif %}
+    </form>
+
+    {% if forecast_rows %}
+      <div class="border-t border-line pt-3 flex flex-wrap items-center justify-between gap-2">
+        <p class="text-xs text-ink-2">No posted payout selected? Preview the current payout forecast as a clearly marked SAMPLE (never recorded as paid).</p>
+        <a href="{% url 'file_cheque_preview' pk=file.pk %}?sample=1" class="btn btn-secondary btn-sm">Preview forecast sample voucher</a>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+{% if vouchers %}
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3 no-print">
+    <p class="text-sm font-semibold text-ink">{{ vouchers|length }} sample voucher{{ vouchers|length|pluralize }} prepared — clearly marked SAMPLE, not negotiable.</p>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" onclick="window.print()" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">print</span>Print sample</button>
+      <a href="{% url 'file_cheque_preview' pk=file.pk %}?{{ pdf_query }}" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>Download sample PDF</a>
+    </div>
+  </div>
+  {% for voucher in vouchers %}
+    <article class="voucher-sheet mb-4" aria-label="Sample cheque voucher for {{ voucher.payee }}">
+      <div class="voucher-watermark" aria-hidden="true"><span>SAMPLE — NOT A NEGOTIABLE CHEQUE</span></div>
+      <div class="relative">
+        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wide text-rose-700">Sample cheque voucher — layout verification only</p>
+            <h2 class="text-lg font-semibold mt-1">CB Elite Realty</h2>
+            <p class="text-[11px] text-ink-3">Print at 100% on plain paper. Physical stock dimensions and alignment are not yet approved.</p>
+          </div>
+          <div class="text-right">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date</p>
+            <p class="num font-semibold">{{ voucher.date_display }}</p>
+            <p class="text-[11px] text-ink-3">{{ voucher.file_number }} · {{ voucher.file_address }}</p>
+          </div>
+        </div>
+
+        <div class="grid md:grid-cols-[minmax(0,1fr)_auto] gap-4 mt-4">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Pay to the order of</p>
+            <p class="text-base font-semibold">{{ voucher.payee }}</p>
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3 mt-3">Amount in words</p>
+            <p class="text-sm">{{ voucher.amount_words }}</p>
+          </div>
+          <div class="md:text-right">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Amount</p>
+            <p class="num text-2xl font-bold">{{ voucher.amount_cents|money }}</p>
+            {% if voucher.is_forecast_sample %}<span class="badge badge-pending mt-1">Forecast sample — not posted</span>{% else %}<span class="badge badge-neutral mt-1">Sample of posted payout #{{ voucher.payout_id }}</span>{% endif %}
+          </div>
+        </div>
+
+        <div class="grid sm:grid-cols-4 gap-3 mt-4 border-t border-line pt-3 text-xs">
+          <div><p class="text-ink-3">Gross before GST</p><p class="num font-semibold">{{ voucher.gross_cents|money }}</p></div>
+          <div><p class="text-ink-3">GST</p><p class="num font-semibold">{{ voucher.gst_cents|money }}</p></div>
+          <div><p class="text-ink-3">Office fees / split</p><p class="num font-semibold">{{ voucher.office_fees_cents|money }}</p></div>
+          <div><p class="text-ink-3">Deductions</p><p class="num font-semibold">{{ voucher.deductions_cents|money }}</p></div>
+          <div><p class="text-ink-3">Gross incl. GST</p><p class="num font-semibold">{{ voucher.total_cents|money }}</p></div>
+          <div><p class="text-ink-3">Net payout</p><p class="num font-semibold">{{ voucher.net_cents|money_signed }}</p></div>
+          <div><p class="text-ink-3">Method / reference</p><p class="font-semibold">{{ voucher.payment_method }}{% if voucher.reference %} · {{ voucher.reference }}{% endif %}</p></div>
+          <div><p class="text-ink-3">Year-to-date {{ voucher.ytd.year }}</p><p class="num font-semibold">Gross {{ voucher.ytd.gross_cents|money }} · Net {{ voucher.ytd.net_cents|money_signed }}</p></div>
+        </div>
+
+        {% for stub in "12" %}
+          <div class="voucher-stub">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-accent">Stub {{ forloop.counter }} — {% if forloop.first %}Payee copy{% else %}Office copy{% endif %} (sample)</p>
+            <div class="grid sm:grid-cols-3 gap-x-4 gap-y-1 text-[11px] mt-2">
+              <p><span class="text-ink-3">Payee:</span> <span class="font-semibold">{{ voucher.payee }}</span></p>
+              <p><span class="text-ink-3">Date:</span> <span class="font-semibold">{{ voucher.date_display }}</span></p>
+              <p><span class="text-ink-3">Net amount:</span> <span class="num font-semibold">{{ voucher.net_cents|money_signed }}</span></p>
+              <p><span class="text-ink-3">File:</span> {{ voucher.file_number }} — {{ voucher.file_address }}</p>
+              <p><span class="text-ink-3">GST / office fees / deductions:</span> {{ voucher.gst_cents|money }} / {{ voucher.office_fees_cents|money }} / {{ voucher.deductions_cents|money }}</p>
+              <p><span class="text-ink-3">YTD gross / net:</span> {{ voucher.ytd.gross_cents|money }} / {{ voucher.ytd.net_cents|money_signed }}</p>
+            </div>
+          </div>
+        {% endfor %}
+        <p class="text-[10px] text-rose-700 mt-3 font-semibold">SAMPLE ONLY — Not issued, not negotiable, not proof of payment. Reprinting creates no new payout.</p>
+      </div>
+    </article>
+  {% endfor %}
+{% elif not filter_error %}
+  <div class="card p-5 no-print">
+    <p class="text-sm text-ink-2">Select one or more posted payouts above{% if forecast_rows %} or preview the current forecast as a clearly marked sample{% endif %} to see the cheque-and-two-stubs voucher preview. No cheque is issued and Payload remains paused.</p>
+  </div>
+{% endif %}
+{% endblock %}

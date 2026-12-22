@@ -328,6 +328,76 @@ def _volume_trend(base_files, today):
     return buckets
 
 
+def _agent_finalized_estimate(agent, base_files):
+    """Labelled Finalized estimate alongside settled figures (A05).
+
+    Read-only and separate from Sold/close-date settled totals. Expected
+    commission comes only from complete saved represented Billing values; a
+    finalized file with incomplete billing still shows its sale-price estimate
+    and is counted as missing billing rather than inventing an amount.
+    """
+    active_files = list(
+        base_files.filter(status='active').distinct().select_related(
+            'agent',
+        ).order_by('billing_pushed_on', 'pk')
+    )
+    upcoming = _agent_upcoming_commission(agent, base_files)
+    upcoming_by_file = {row['file_pk']: row for row in upcoming['rows']}
+    rows = []
+    volume_cents = 0
+    expected_commission_cents = 0
+    expected_total_cents = 0
+    missing_volume = 0
+    missing_billing = 0
+    for transaction_file in active_files:
+        volume = transaction_file.sale_price_cents
+        if volume is None:
+            missing_volume += 1
+        else:
+            volume_cents += volume
+        forecast = upcoming_by_file.get(transaction_file.pk)
+        if forecast is None:
+            missing_billing += 1
+            commission_cents = None
+            gst_cents = None
+            total_cents = None
+        else:
+            commission_cents = forecast.get('commission_cents') or 0
+            gst_cents = forecast.get('gst_cents') or 0
+            total_cents = forecast.get('total_cents') or 0
+            expected_commission_cents += commission_cents
+            expected_total_cents += total_cents
+        rows.append({
+            'file_pk': transaction_file.pk,
+            'file_number': transaction_file.display_file_number,
+            'address': transaction_file.address,
+            'property_type': transaction_file.get_type_display(),
+            'deal_type': transaction_file.get_deal_type_display(),
+            'finalized_date': transaction_file.billing_pushed_on,
+            'sale_price_cents': volume,
+            'expected_commission_cents': commission_cents,
+            'expected_gst_cents': gst_cents,
+            'expected_total_cents': total_cents,
+        })
+    rows.sort(
+        key=lambda row: (
+            row['finalized_date'] is None,
+            row['finalized_date'] or date.max,
+            row['address'],
+        ),
+    )
+    return {
+        'rows': rows,
+        'count': len(rows),
+        'volume_cents': volume_cents,
+        'expected_commission_cents': expected_commission_cents,
+        'expected_gst_cents': expected_total_cents - expected_commission_cents,
+        'expected_total_cents': expected_total_cents,
+        'missing_volume': missing_volume,
+        'missing_billing': missing_billing,
+    }
+
+
 def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volume', compare=False):
     today = today or timezone.localdate()
     period = period if period in {'week', 'month', 'year'} else 'month'
@@ -417,10 +487,15 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
     )
 
     upcoming = _agent_upcoming_commission(agent, base_files)
+    finalized_estimate = _agent_finalized_estimate(agent, base_files)
     trend = _volume_trend(base_files, today)
     cap_progress = None
     if agent.plan == 'split' and agent.annual_cap_cents:
-        cap_progress = cap_snapshot(agent, today=today)
+        from agents.services import agent_earnings_summary
+        earnings = agent_earnings_summary(agent, today=today)
+        cap_progress = cap_snapshot(
+            agent, draft_charges_cents=earnings['draft_cap_cents'], today=today,
+        )
 
     bucket_count = len(metrics_info['labels'])
     current_values = [0] * bucket_count
@@ -593,6 +668,7 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
             {'label': 'Total sales volume', 'value': format_cad_cents(total)},
             {'label': 'Completed sales', 'value': str(len(closed_files))},
             {'label': 'Period', 'value': period_display},
+            {'label': 'Finalized estimate (not sold)', 'value': format_cad_cents(finalized_estimate['volume_cents']) + f" across {finalized_estimate['count']} file(s)"},
         ]
         if compare_available:
             insights.append({
@@ -604,6 +680,7 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
             {'label': 'Commission earned', 'value': format_cad_cents(total)},
             {'label': 'Applicable transactions', 'value': str(record_count)},
             {'label': 'Period', 'value': period_display},
+            {'label': 'Finalized expected commission (not earned)', 'value': format_cad_cents(finalized_estimate['expected_total_cents']) + f" across {finalized_estimate['count']} file(s)"},
         ]
         if compare_available:
             insights.append({
@@ -708,6 +785,7 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
         'earned_commission_cents': earned_commission,
         'upcoming_commission': upcoming,
         'upcoming_commission_cents': upcoming['total_cents'],
+        'finalized_estimate': finalized_estimate,
         'income_goal_cents': goal_cents,
         'income_remaining_cents': remaining_cents,
         'income_progress_percent': progress_percent,
@@ -724,7 +802,8 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
         ),
         'sales_basis_note': (
             'Closed sales use Sold + approved + Close Date in the selected period, '
-            'matching the Agent Volume Report. Multi-agent files are counted for each assigned agent.'
+            'matching the Agent Volume Report. Multi-agent files are counted for each assigned agent. '
+            'The separate Finalized estimate uses approved Finalized files not yet Sold and is not added to settled totals.'
         ),
     }
 

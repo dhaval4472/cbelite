@@ -480,7 +480,10 @@ class CommissionPayoutTests(TestCase):
         summary = page.context['commission_payout']
         self.assertFalse(summary['applies'])
         self.assertNotContains(page, 'Begin Payout')
-        self.assertContains(page, 'applies to Seller and Dual files')
+        # Video 2 B07 hides seller-side payout/outside brokerage panels on buyer resale.
+        self.assertNotContains(page, 'Outside Brokerage')
+        self.assertNotContains(page, 'aria-label="Pay agent review"')
+        self.assertNotContains(page, 'Pay Agent</h2>')
 
         response = self.client.post(
             f'/files/{buyer_file.pk}/trust/commission-payout/start/',

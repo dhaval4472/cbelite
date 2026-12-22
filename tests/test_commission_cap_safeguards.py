@@ -33,7 +33,8 @@ from contacts.models import Contact, FileContact
 from core.models import AuditLog, BusinessConfig
 from core.money import to_cents
 from tests.helpers import (
-    create_admin, create_agent, create_file, make_policies,
+    create_admin, create_agent, create_file, ensure_broker_payout_approval,
+    make_policies,
 )
 from tests.test_client_financial_workflow import (
     make_billing_side, settle_trust_commission,
@@ -45,7 +46,7 @@ from transactions.models import (
 )
 from transactions.operations import (
     PreviewConfirmationError, _issue_preview_token, payout_push_preview,
-    push_file_payout, save_agent_allocation,
+    push_file_payout as _service_push_file_payout, save_agent_allocation,
     sync_file_assignments, verify_preview_confirmation,
 )
 from transactions.services import (
@@ -64,6 +65,12 @@ def record_buyer_receipt(file, amount, when, reference='BUYER-COM', actor=None):
         received_on=when, payer='Listing Brokerage', method='e_transfer',
         reference=reference, actor=actor,
     )
+
+
+def push_file_payout(file, **kwargs):
+    """Safeguard fixtures approve current figures before exercising Push."""
+    ensure_broker_payout_approval(file, actor=kwargs.get('actor'))
+    return _service_push_file_payout(file, **kwargs)
 
 
 class SafeguardBase(CapSpecBase):
@@ -537,6 +544,7 @@ class GroupBPreviewConfirmationTests(SafeguardBase):
                 payout_push_preview(file, actor=self.admin)['preview_token']
             )
         payload.update(overrides)
+        ensure_broker_payout_approval(file, actor=self.admin)
         return self.client.post(f'/files/{file.pk}/payout-push/', payload)
 
     def test_b1_direct_post_without_opening_preview_rejected(self):
@@ -1685,6 +1693,7 @@ class GroupBConcurrencyTests(TransactionTestCase):
     def test_b11_simultaneous_duplicate_confirmation_creates_exactly_one_settlement(self):
         preview = payout_push_preview(self.file, actor=self.admin)
         token = preview['preview_token']
+        ensure_broker_payout_approval(self.file, actor=self.admin)
         barrier = threading.Barrier(2)
         results = []
         errors = []

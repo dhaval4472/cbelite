@@ -25,7 +25,8 @@ from billing.services import office_breakdown_summary, save_cap_deal_override
 from core.models import AuditLog, BusinessConfig
 from core.money import to_cents
 from tests.helpers import (
-    create_admin, create_agent, create_file, file_form_payload, make_policies,
+    create_admin, create_agent, create_file, ensure_broker_payout_approval,
+    file_form_payload, make_policies,
 )
 from tests.test_client_financial_workflow import (
     make_billing_side, settle_trust_commission,
@@ -37,6 +38,7 @@ from transactions.operations import payout_push_preview, push_file_payout
 def push_with_preview(file, *, actor, payout_date, **kwargs):
     """Obtain a valid current preview confirmation before posting in tests."""
     preview = payout_push_preview(file, actor=actor)
+    ensure_broker_payout_approval(file, actor=actor)
     kwargs.setdefault('confirmed', True)
     return push_file_payout(
         file, actor=actor, payout_date=payout_date,
@@ -841,6 +843,7 @@ class ViewAndForcedRollbackTests(CapSpecBase):
             self.agent, '202 Early 2025 Road', commission='90000',
             condition_date=date(2025, 1, 2),
         )
+        ensure_broker_payout_approval(file)
         response = self.client.post(f'/files/{file.pk}/payout-push/', {
             'payout_date': '2025-02-01', 'payment_method': 'e_transfer',
             'reference': 'VIEW-1', 'notes': 'Attempt stale token',

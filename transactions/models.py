@@ -215,6 +215,16 @@ class TransactionFile(models.Model):
         blank=True, default='',
         help_text='Leave unanswered until confirmed; drafts allow it to be blank.',
     )
+    CONDITIONS_STATUS_CHOICES = [
+        ('', 'Not answered'),
+        ('yes', 'Yes — conditions apply'),
+        ('no', 'No conditions'),
+    ]
+    conditions_status = models.CharField(
+        'Conditions?', max_length=3, choices=CONDITIONS_STATUS_CHOICES,
+        blank=True, default='',
+        help_text='Explicit Yes or No on the deal sheet; blank stays unanswered.',
+    )
 
     # Buyer-side dates
     offer_date = models.DateField(null=True, blank=True)
@@ -643,6 +653,7 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
     # existing rows keep their values and remain counted as before).
     METHOD_CHOICES = [
         ('cheque', 'Cheque'),
+        ('bank_draft', 'Bank Draft'),
         ('e_transfer', 'E-transfer'),
         ('wire_transfer', 'Wire transfer'),
         ('money_order', 'Money order'),
@@ -657,6 +668,10 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
     receipt_sent_offeree_on = models.DateField(null=True, blank=True)
     scan = models.FileField(
         storage=private_document_storage, upload_to='trust/scans/', blank=True,
+    )
+    late_proof = models.FileField(
+        storage=private_document_storage, upload_to='trust/proofs/', blank=True,
+        help_text='Separate supporting proof for a late receipt/deposit, e.g. an email trail.',
     )
     # Historical deadline preservation: the originally calculated deadline and
     # the holiday-calendar context used at the time the event was recorded.
@@ -787,6 +802,20 @@ class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
     receipt_sent_offeree_on = models.DateField(null=True, blank=True)
     scan = models.FileField(
         storage=private_document_storage, upload_to='trust/scans/', blank=True,
+    )
+    late_proof = models.FileField(
+        storage=private_document_storage, upload_to='trust/proofs/', blank=True,
+        help_text='Separate supporting proof for a late receipt/deposit, e.g. an email trail.',
+    )
+    SOURCE_TYPE_CHOICES = [
+        ('', 'Not specified'),
+        ('builder', 'Builder'),
+        ('lawyer', 'Lawyer'),
+        ('other', 'Other'),
+    ]
+    source_type = models.CharField(
+        max_length=15, choices=SOURCE_TYPE_CHOICES, blank=True, default='',
+        help_text='Source type (e.g. builder or lawyer); separate from the actual issuer.',
     )
     deadline_date = models.DateField(null=True, blank=True)
     deadline_source_date = models.DateField(null=True, blank=True)
@@ -1951,6 +1980,15 @@ class FileCondition(models.Model):
     )
     deadline = models.DateField()
     notes = models.CharField(max_length=300, blank=True)
+    actual_removal_date = models.DateField(
+        null=True, blank=True,
+        help_text='Actual date the condition was satisfied/removed. A deadline alone is not removal.',
+    )
+    actual_removed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    actual_removed_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
@@ -1963,6 +2001,10 @@ class FileCondition(models.Model):
 
     def __str__(self):
         return f'{self.display_name} — {self.file.file_number}'
+
+    @property
+    def is_removed_actual(self):
+        return bool(self.actual_removal_date)
 
     @property
     def display_name(self):
@@ -2082,6 +2124,30 @@ class CommissionCalculationSnapshot(models.Model):
 
     def __str__(self):
         return f'{self.file_number} commission snapshot v{self.version}'
+
+
+class PayoutBrokerApproval(models.Model):
+    """Broker review sign-off tied to the exact current payout figures.
+
+    A changed commission, deduction, allocation or other payout figure changes
+    the fingerprint and makes this approval stale; a fresh Broker approval is
+    required before the payment action is available.
+    """
+
+    file = models.OneToOneField(
+        TransactionFile, on_delete=models.CASCADE, related_name='payout_approval',
+    )
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    fingerprint = models.CharField(max_length=64, blank=True)
+    approved_rows = models.JSONField(default=list, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.file.file_number} · Broker payout review'
 
 
 class AgentPayout(PostedFinancialRecordMixin, models.Model):

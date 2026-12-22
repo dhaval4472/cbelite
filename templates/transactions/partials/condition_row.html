@@ -13,14 +13,20 @@
            value="{{ form.custom_label.value|default:'' }}" placeholder="Condition name"
            class="condition-custom-input" aria-label="Other condition name">
   </div>
+  <label class="sr-only" for="{{ form.deadline.id_for_label }}">Condition deadline</label>
   <span class="condition-date-wrap">{{ form.deadline }}</span>
+  <label class="text-[11px] text-ink-3 flex items-center gap-1" title="Record when the condition was actually removed/satisfied">
+    <span>Actual removal</span>
+    {{ form.actual_removal_date }}
+  </label>
   {{ form.notes.as_hidden }}
   <label class="inline-flex items-center" data-condition-delete-wrap>
     <input type="checkbox" name="{{ form.DELETE.html_name }}" id="{{ form.DELETE.id_for_label }}" class="sr-only" data-condition-delete>
-    <button type="button" class="condition-remove" data-condition-remove aria-label="Remove condition" title="Remove condition">&times;</button>
+    <button type="button" class="condition-remove" data-condition-remove aria-label="Remove condition" title="Remove condition">−</button>
   </label>
   {% for error in form.non_field_errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   {% for error in form.condition_type.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   {% for error in form.custom_label.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   {% for error in form.deadline.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
+  {% for error in form.actual_removal_date.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
 </div>

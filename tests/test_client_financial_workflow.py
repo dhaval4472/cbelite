@@ -741,9 +741,14 @@ def row_total_gross(report, file, agent):
 class PayoutPushTests(TestCase):
     def setUp(self):
         self.admin = create_admin()
+        self.broker = create_admin(
+            'push.broker@cbelite.ca', first='Push', last='Broker', designation='broker',
+        )
         self.agent = create_agent('push.agent@cbelite.ca', 'Push', 'Agent')
         self.admin_client = Client()
         self.admin_client.force_login(self.admin)
+        self.broker_client = Client()
+        self.broker_client.force_login(self.broker)
         self.agent_client = Client()
         self.agent_client.force_login(self.agent.user)
         self.today = timezone.localdate()
@@ -768,6 +773,8 @@ class PayoutPushTests(TestCase):
         )
         preview = payout_push_preview(self.file)
         self.assertTrue(preview['can_push'])
+        # Video 2 P01: Broker approval is required for the exact current figures.
+        self.broker_client.post(f'/files/{self.file.pk}/payout-review/', {'approved': 'yes'})
         self.assertEqual(preview['rows'][0]['gross_before_gst_cents'], to_cents('10000'))
         self.assertEqual(preview['rows'][0]['gst_cents'], to_cents('500'))
         self.assertEqual(preview['rows'][0]['gross_including_gst_cents'], to_cents('10500'))

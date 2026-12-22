@@ -112,16 +112,14 @@ class MonthlyDueDeductionTests(TestCase):
         self.assertFalse(FileMonthlyDueDeduction.objects.exists())
         self.assertContains(response, 'cannot exceed the final pay of $4,541.25 CAD')
 
-    def test_a_comment_is_required(self):
+    def test_a_comment_is_optional_routine_explanation(self):
         response = self.client.post(
-            self._deduction_url(), {'amount': '500.00', 'comment': '   '}, follow=True,
+            self._deduction_url(), {'amount': '500.00', 'comment': '   '},
         )
-        self.assertRedirects(
-            response,
-            f'/files/{self.file.pk}/?tab=billing&deduction_edit={self.agent.pk}',
-        )
-        self.assertFalse(FileMonthlyDueDeduction.objects.exists())
-        self.assertContains(response, 'Enter a valid deduction amount and a comment')
+        self.assertRedirects(response, f'/files/{self.file.pk}/?tab=billing')
+        deduction = FileMonthlyDueDeduction.objects.get()
+        self.assertEqual(deduction.amount_cents, to_cents('500.00'))
+        self.assertEqual(deduction.comment, '')
 
     def test_billing_figures_must_be_complete(self):
         file = create_file(

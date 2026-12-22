@@ -1,0 +1,121 @@
+{% load portal_tags %}
+<form method="post" data-dirty-form class="space-y-5" id="contact-form" action="{% if inline_modal %}{% if editing %}{% url 'file_contact_edit' pk=file.pk fc_pk=link.pk %}?from=detail{% else %}{% url 'file_contact_add' pk=file.pk %}?from=detail{% endif %}{% endif %}">
+  {% csrf_token %}
+  {% if inline_modal %}<input type="hidden" name="from_detail" value="1">{% endif %}
+  {% for error in role_form.errors.role %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+  {% for error in saved_contact_form.errors.source_contact %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+  {% for error in saved_contact_form.errors.crm_source_contact %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+  {% for error in contact_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+  {% if contact_form.errors or role_form.errors %}{% include 'components/error_summary.html' with form=contact_form %}{% endif %}
+
+  {% if contact_duplicate_matches %}
+    <div class="notice notice-warn" role="alert" data-duplicate-contact-warning>
+      <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+      <div>
+        <p class="font-semibold">Possible duplicate contact already exists.</p>
+        <ul class="mt-1 space-y-1 text-xs">
+          {% for match in contact_duplicate_matches %}
+            <li class="flex flex-wrap items-center justify-between gap-2">
+              <span>{{ match.display_name }}{% if match.company and match.company != match.display_name %} · {{ match.company }}{% endif %}{% if match.email %} · {{ match.email }}{% endif %}{% if match.phone %} · {{ match.phone }}{% endif %}</span>
+              <button type="button" class="btn btn-secondary btn-sm" data-use-saved-contact="{{ match.pk }}">Use this saved contact</button>
+            </li>
+          {% endfor %}
+        </ul>
+        <p class="mt-2 text-xs">Select the matching saved contact above to reuse it instead of creating a duplicate, or confirm below to create a separate person.</p>
+        <label class="mt-2 flex items-start gap-2 cursor-pointer text-xs">
+          <input type="checkbox" name="confirm_duplicate_contact" value="1" class="mt-0.5 accent-accent" {% if request.POST.confirm_duplicate_contact == '1' %}checked{% endif %}>
+          <span>I reviewed the possible duplicate(s) and still want to create a separate contact.</span>
+        </label>
+      </div>
+    </div>
+  {% endif %}
+  {% if crm_duplicate_matches %}
+    <div class="notice notice-warn" role="alert" data-duplicate-crm-contact-warning>
+      <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+      <div>
+        <p class="font-semibold">Possible duplicate in your private CRM.</p>
+        <ul class="mt-1 space-y-1 text-xs">
+          {% for match in crm_duplicate_matches %}
+            <li>{{ match.name }}{% if match.email %} · {{ match.email }}{% endif %}{% if match.phone %} · {{ match.phone }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+        <p class="mt-2 text-xs">Choose that CRM contact above to link it instead, or confirm below to create a new contact anyway.</p>
+        <label class="mt-2 flex items-start gap-2 cursor-pointer text-xs">
+          <input type="checkbox" name="confirm_duplicate_crm_contact" value="1" class="mt-0.5 accent-accent">
+          <span>I reviewed the similar contact(s) and still want to create a new CRM contact.</span>
+        </label>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if editing %}
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><h2 class="section-title">Role and update scope</h2></div>
+      <div class="card-body space-y-5">
+        <div>{% include 'components/form_field.html' with field=edit_form.role %}</div>
+        {% if link.source == 'assigned_agent' %}
+          <p class="field-hint">This contact is added automatically from the file's represented agent. Its Contact Type follows the file Representation and may be reset when the file is saved.</p>
+        {% endif %}
+        <fieldset>
+          <legend class="field-label">{{ edit_form.scope.label }}</legend>
+          <div class="space-y-2">
+            {% for radio in edit_form.scope %}
+              <label class="flex items-start gap-3 border border-line rounded-md p-3 cursor-pointer"><span>{{ radio.tag }}</span><span class="text-xs text-ink-2">{{ radio.choice_label }}</span></label>
+            {% endfor %}
+          </div>
+          <p class="field-hint mt-2">“This file only” preserves historical snapshots on other files and the directory contact. “Reusable contact and this file” updates the reusable contact but leaves other files’ snapshots unchanged.</p>
+        </fieldset>
+      </div>
+    </section>
+  {% else %}
+    <section class="card overflow-hidden">
+      <div class="card-head bg-inset"><h2 class="section-title">Role and saved person</h2></div>
+      <div class="card-body space-y-4">
+        <div>{% include 'components/form_field.html' with field=role_form.role %}</div>
+        <div class="border border-line rounded-md p-3" data-contact-picker data-picker-url="{% url 'contact_picker' pk=file.pk %}" data-picker-base-url="{% url 'contact_picker' pk=file.pk %}">
+          <label class="field-label" for="contact-picker-search">Search saved contacts</label>
+          <input type="search" id="contact-picker-search" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none" placeholder="Search by name, company, email or phone" autocomplete="off" data-contact-picker-input>
+          <div class="mt-2 hidden" data-contact-picker-results></div>
+          <p class="field-hint mt-2">{% if agent_view %}Matches are limited to contacts already attached to your assigned files. {% else %}Search the reusable contact book. {% endif %}Choosing a saved person fills the fields below and attaches only when you click Save. Enter details manually if no match fits.</p>
+        </div>
+        <div class="hidden">{{ saved_contact_form.source_contact }}</div>
+        {{ saved_contact_form.link_mode }}
+        {% if agent_view %}
+          <div>
+            {% include 'components/form_field.html' with field=saved_contact_form.crm_source_contact %}
+            <p class="field-hint mt-1">Optional. Choosing one of your private CRM contacts prefills public contact details; private CRM notes are never copied to the office contact.</p>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+
+  <section class="card overflow-hidden">
+    <div class="card-head bg-inset"><h2 class="section-title">Contact details</h2></div>
+    <div class="card-body grid md:grid-cols-2 gap-x-5 gap-y-4" data-contact-details-grid>
+      {% if opposite_brokerage %}
+        <div data-contact-field="company">{% include 'components/form_field.html' with field=contact_form.company %}</div>
+      {% endif %}
+      {% for field in contact_form %}
+        {% if field.name == 'address' %}
+          <div data-contact-field="address" class="md:col-span-2">
+            <label class="field-label" for="{{ field.id_for_label }}">Street address</label>
+            {% url 'address_suggestions' as address_suggestions_url %}
+            <div class="relative" data-typeahead data-suggest-url="{{ address_suggestions_url }}">
+              {{ field }}
+              <div class="typeahead-menu hidden" data-typeahead-menu></div>
+            </div>
+            {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+            <p class="field-hint mt-1">Type at least 3 characters for saved portal address suggestions, or enter manually. Selection fills city, province, postal code and available country.</p>
+          </div>
+        {% elif not opposite_brokerage or field.name != 'company' %}
+          <div data-contact-field="{{ field.name }}">{% include 'components/form_field.html' with field=field %}</div>
+        {% endif %}
+      {% endfor %}
+    </div>
+    <div class="px-5 pb-5 space-y-1">
+      <p class="field-hint" data-brokerage-hint hidden>Enter the brokerage name first, then the contact details below.</p>
+      <p class="field-hint">One phone field keeps the transaction contact short; legacy separate mobile and birthday values on existing contacts are preserved and never overwritten.</p>
+    </div>
+  </section>
+</form>

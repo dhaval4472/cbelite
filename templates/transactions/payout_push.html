@@ -17,6 +17,40 @@
     <p class="text-sm text-ink-2 mt-1.5">{{ file.file_number }} — <span class="break-words">{{ file.address }}</span>. Activated commission cap specification mode. Push records the brokerage chequing payout, cap ledger lines, invoices/credits and durable receipts together in one transaction; it never transfers money or creates a trust entry.</p>
   </header>
 
+  <section class="card overflow-hidden mb-5" aria-label="Broker Review Done" data-broker-review data-broker-review-state="{% if broker_approval.approved %}yes{% elif broker_approval.stale %}stale{% else %}no{% endif %}">
+    <div class="card-body flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Broker Review Done</p>
+        <div class="mt-1 flex flex-wrap items-center gap-2">
+          {% if broker_approval.approved %}
+            <span class="badge badge-active">Yes</span>
+            <span class="text-xs text-ink-2">Approved by {{ broker_approval.approved_by.get_full_name|default:'Broker' }} · {{ broker_approval.approved_at|date:'M j, Y g:i a' }}</span>
+          {% elif broker_approval.stale %}
+            <span class="badge badge-pending">No — stale approval</span>
+            <span class="text-xs text-amber-800">The payout figures changed after the last Broker review. The Broker must approve the current figures again.</span>
+          {% else %}
+            <span class="badge badge-neutral">No</span>
+            <span class="text-xs text-ink-2">Only the Broker can set Yes. An ordinary Administrator may prepare the figures.</span>
+          {% endif %}
+        </div>
+        <p class="field-hint mt-2">Approval is tied to the exact current payout figures, actor and time. A changed amount cannot use a stale approval. If the Broker is signed in, set it from the Billing tab or here.</p>
+      </div>
+      {% if request.user.role == 'admin' and request.user.designation == 'broker' %}
+        <div class="flex flex-wrap items-center gap-2">
+          {% if not broker_approval.approved %}
+            <form method="post" action="{% url 'file_payout_review' pk=file.pk %}">{% csrf_token %}<input type="hidden" name="approved" value="yes"><button type="submit" class="btn btn-primary btn-sm">Set Broker Review Done: Yes</button></form>
+          {% endif %}
+          {% if broker_approval.approved or broker_approval.stale %}
+            <form method="post" action="{% url 'file_payout_review' pk=file.pk %}">{% csrf_token %}<input type="hidden" name="approved" value="no"><button type="submit" class="btn btn-secondary btn-sm">Set No</button></form>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if not broker_approved %}
+  <div class="notice notice-warn mb-5" role="status" data-broker-approval-required><span class="material-symbols-outlined text-[18px] mt-0.5">lock</span><div><p class="text-xs font-semibold">Broker Review Done must be Yes for the current payout figures before a payout can be recorded.</p><p class="text-xs mt-1">{% if broker_approval.stale %}The previous approval is stale because the figures changed. {% endif %}An ordinary Administrator may prepare the figures; only the Broker can approve. No payout has been recorded.</p></div></div>
+  {% endif %}
   {% if preview.blockers %}
     <div class="notice notice-error" role="alert">
       <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
@@ -166,12 +200,12 @@
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.reference %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.notes %}</div>
             <div class="md:col-span-2"><label class="flex items-start gap-2 text-sm">{{ form.confirm }} <span>{{ form.confirm.label }}</span></label>{% for error in form.confirm.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}</div>
-            {% if not preview.can_push %}
+            {% if not preview.can_push or not broker_approved %}
               <div class="md:col-span-2 notice notice-error" role="status"><span class="material-symbols-outlined text-[18px] mt-0.5">block</span><div><p class="text-xs font-semibold">Confirmation is disabled because financial blockers are present.</p><p class="text-xs mt-1">Resolve the blockers listed on this page before recording a payout. Server-side validation remains authoritative.</p></div></div>
             {% endif %}
             <div class="md:col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
               <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary">Cancel</a>
-              <button type="submit" class="btn btn-primary" {% if not preview.can_push %}disabled aria-disabled="true"{% endif %} data-submit-button><span data-submit-label>Confirm &amp; Record Payout Push</span></button>
+              <button type="submit" class="btn btn-primary" {% if not preview.can_push or not broker_approved %}disabled aria-disabled="true"{% endif %} data-submit-button><span data-submit-label>Confirm &amp; Record Payout Push</span></button>
             </div>
           </form>
         </div>
@@ -233,6 +267,40 @@
     <p class="text-sm text-ink-2 mt-1.5">{{ file.file_number }} — {{ file.address }}. This records that funds were actually sent/paid on the confirmed date. It does not transfer money, issue a cheque, create a trust entry or replace the separate trust disbursement workflow.</p>
   </header>
 
+  <section class="card overflow-hidden mb-5" aria-label="Broker Review Done" data-broker-review data-broker-review-state="{% if broker_approval.approved %}yes{% elif broker_approval.stale %}stale{% else %}no{% endif %}">
+    <div class="card-body flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Broker Review Done</p>
+        <div class="mt-1 flex flex-wrap items-center gap-2">
+          {% if broker_approval.approved %}
+            <span class="badge badge-active">Yes</span>
+            <span class="text-xs text-ink-2">Approved by {{ broker_approval.approved_by.get_full_name|default:'Broker' }} · {{ broker_approval.approved_at|date:'M j, Y g:i a' }}</span>
+          {% elif broker_approval.stale %}
+            <span class="badge badge-pending">No — stale approval</span>
+            <span class="text-xs text-amber-800">The payout figures changed after the last Broker review. The Broker must approve the current figures again.</span>
+          {% else %}
+            <span class="badge badge-neutral">No</span>
+            <span class="text-xs text-ink-2">Only the Broker can set Yes. An ordinary Administrator may prepare the figures.</span>
+          {% endif %}
+        </div>
+        <p class="field-hint mt-2">Approval is tied to the exact current payout figures, actor and time. A changed amount cannot use a stale approval. If the Broker is signed in, set it from the Billing tab or here.</p>
+      </div>
+      {% if request.user.role == 'admin' and request.user.designation == 'broker' %}
+        <div class="flex flex-wrap items-center gap-2">
+          {% if not broker_approval.approved %}
+            <form method="post" action="{% url 'file_payout_review' pk=file.pk %}">{% csrf_token %}<input type="hidden" name="approved" value="yes"><button type="submit" class="btn btn-primary btn-sm">Set Broker Review Done: Yes</button></form>
+          {% endif %}
+          {% if broker_approval.approved or broker_approval.stale %}
+            <form method="post" action="{% url 'file_payout_review' pk=file.pk %}">{% csrf_token %}<input type="hidden" name="approved" value="no"><button type="submit" class="btn btn-secondary btn-sm">Set No</button></form>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if not broker_approved %}
+  <div class="notice notice-warn mb-5" role="status" data-broker-approval-required><span class="material-symbols-outlined text-[18px] mt-0.5">lock</span><div><p class="text-xs font-semibold">Broker Review Done must be Yes for the current payout figures before a payout can be recorded.</p><p class="text-xs mt-1">{% if broker_approval.stale %}The previous approval is stale because the figures changed. {% endif %}An ordinary Administrator may prepare the figures; only the Broker can approve. No payout has been recorded.</p></div></div>
+  {% endif %}
   {% if preview.blockers %}
     <div class="notice notice-error mb-5" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">error</span><div><p class="font-semibold">Payout Push is blocked until these items are resolved:</p><ul class="mt-1 text-xs list-disc ml-4 space-y-1">{% for blocker in preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>{% if 'commission' in preview.prerequisite_status|lower or 'transfer' in preview.prerequisite_status|lower or 'settlement' in preview.prerequisite_status|lower or 'outside' in preview.prerequisite_status|lower %}<p class="mt-2 text-xs"><a href="{% url 'file_detail' pk=file.pk %}?tab=trust" class="font-semibold underline">Open the Trust tab to complete the commission collection or trust-to-chequing step</a></p>{% endif %}</div></div>
   {% endif %}
@@ -278,10 +346,16 @@
         <div>{% include 'components/form_field.html' with field=form.reference %}</div>
         <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.notes %}</div>
         <div class="md:col-span-2"><label class="flex items-start gap-2 text-sm">{{ form.confirm }} <span>{{ form.confirm.label }}</span></label>{% for error in form.confirm.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>
-        {% if not preview.can_push %}<div class="md:col-span-2 notice notice-error" role="status"><span class="material-symbols-outlined text-[18px] mt-0.5">block</span><div><p class="text-xs font-semibold">Confirmation is disabled because financial blockers are present.</p><p class="text-xs mt-1">Resolve the blockers listed on this page before recording a payout.</p></div></div>{% endif %}
-        <div class="md:col-span-2 flex flex-wrap justify-end gap-2 border-t border-line pt-3">
-          <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary">Cancel</a>
-          <button type="submit" class="btn btn-primary" {% if not preview.can_push %}disabled aria-disabled="true"{% endif %} data-submit-button><span data-submit-label>Confirm &amp; Record Payout Push</span></button>
+        {% if not preview.can_push or not broker_approved %}<div class="md:col-span-2 notice notice-error" role="status"><span class="material-symbols-outlined text-[18px] mt-0.5">block</span><div><p class="text-xs font-semibold">Confirmation is disabled because financial blockers are present.</p><p class="text-xs mt-1">Resolve the blockers listed on this page before recording a payout.</p></div></div>{% endif %}
+        <div class="md:col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+          <div class="flex flex-wrap gap-2">
+            <a href="{% url 'file_cheque_preview' pk=file.pk %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">print</span>Print a cheque — sample preview</a>
+            <button type="button" class="btn btn-secondary btn-sm" disabled title="Payload remains paused (future option — P07)">Push to Payload — future / paused</button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <a href="{% url 'file_detail' pk=file.pk %}?tab=billing" class="btn btn-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary" {% if not preview.can_push or not broker_approved %}disabled aria-disabled="true"{% endif %} data-submit-button><span data-submit-label>Confirm &amp; Record Payout Push</span></button>
+          </div>
         </div>
       </form>
     </div>

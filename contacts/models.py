@@ -76,8 +76,8 @@ class FileContact(models.Model):
     ROLE_CHOICES = [
         ('seller', 'Seller'),
         ('buyer', 'Buyer'),
-        ('office_buyer', 'Office Buyer Side'),
-        ('office_seller', 'Office Seller Side'),
+        ('office_buyer', 'Office Agent — Buyer Side'),
+        ('office_seller', 'Office Agent — Seller Side'),
         ('dual', 'Dual'),
         ('lawyer_buyer', 'Lawyer — Buyer Side'),
         ('lawyer_seller', 'Lawyer — Seller Side'),

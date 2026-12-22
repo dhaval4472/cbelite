@@ -134,15 +134,32 @@ def file_form_payload(agent, address='200 Form Street', representation='buyer', 
         'address': address,
         'city': 'Winnipeg',
         'postal_code': 'R3C 1A1',
-        'sale_price': '',
+        'sale_price': '500000.00',
         'representation': representation,
+        'multiple_offers': 'no',
+        'conditions_status': 'no',
         'offer_date': date(2026, 11, 1).isoformat(),
         'condition_removal_date': '',
-        'possession_date': '',
+        'possession_date': date(2027, 1, 15).isoformat(),
         'list_date': '',
         'date_cheque_received': '',
         'cheque_amount': '',
         'date_cheque_deposited': '',
+        'buyer_commission_mode': '%',
+        'buyer_commission_value': '2.5',
+        'seller_commission_mode': '%',
+        'seller_commission_value': '2.5',
+        'buyer_name': 'Test Buyer',
+        'buyer_address': '1 Buyer Street',
+        'buyer_contact': 'buyer@example.test',
+        'buyer_lawyer': '',
+        'buyer_lawyer_contact': '',
+        'seller_name': 'Test Seller',
+        'seller_address': '2 Seller Street',
+        'seller_contact': 'seller@example.test',
+        'seller_lawyer': '',
+        'seller_lawyer_contact': '',
+        'opposite_brokerage_name': '',
     }
     payload.update(extra)
     return payload
@@ -166,10 +183,31 @@ def contact_form_payload(**extra):
     return payload
 
 
+def ensure_broker_payout_approval(file, actor=None):
+    """Test fixture helper: a Broker approves the file's current payout figures."""
+    from company.permissions import is_broker
+    from transactions.deal_sheet import (
+        payout_approval_state, set_payout_broker_approval,
+    )
+    if payout_approval_state(file)['approved']:
+        return True
+    broker = actor if is_broker(actor) else User.objects.filter(
+        role='admin', designation='broker', is_active=True,
+    ).order_by('pk').first()
+    if broker is None:
+        broker = create_admin(
+            'broker.payout.fixture@cbelite.ca', first='Fixture', last='Broker',
+            designation='broker',
+        )
+    set_payout_broker_approval(file, broker, True)
+    return True
+
+
 def push_file_payout_with_preview(file, *, actor, payout_date, **kwargs):
     """Test helper: obtain a valid current preview before posting a payout."""
     from transactions.operations import payout_push_preview, push_file_payout
     preview = payout_push_preview(file, actor=actor)
+    ensure_broker_payout_approval(file, actor=actor)
     kwargs.setdefault('confirmed', True)
     kwargs.setdefault('preview_token', preview['preview_token'])
     return push_file_payout(file, actor=actor, payout_date=payout_date, **kwargs)

@@ -126,7 +126,7 @@ class FileNumberTests(TestCase):
         self.assertEqual(response.status_code, 302)
         file = TransactionFile.objects.get(address='45 List Price Lane')
         self.assertEqual(file.list_price_cents, to_cents('399000.00'))
-        self.assertIsNone(file.sale_price_cents)
+        self.assertEqual(file.sale_price_cents, to_cents('500000.00'))
 
         page = self.client.get(f'/files/{file.pk}/edit/')
         self.assertContains(page, 'name="list_price"')
@@ -162,7 +162,7 @@ class FileNumberTests(TestCase):
         self.assertNotContains(page, 'name="payout_date"')
         self.assertContains(page, 'Internal Comments')
         self.assertContains(page, 'Condominium')
-        self.assertContains(page, 'The trust deposit can be edited later in the Trust deposit record.')
+        self.assertContains(page, 'Trust cheque and deposit records are managed from the Trust tab.')
         self.assertLess(
             page.content.index(b'name="postal_code"'),
             page.content.index(b'name="sale_price"'),
@@ -307,28 +307,32 @@ class ConditionalFieldTests(TestCase):
         self.client.force_login(admin)
         html = self.client.get('/files/add/').content.decode()
 
-        before_representation = html.split('data-representation-section', 1)[0]
-        self.assertNotIn('id="id_agent"', before_representation)
-        self.assertNotIn('name="representation"', before_representation)
+        before_agents = html.split('id="agents"', 1)[0]
+        self.assertNotIn('id="id_agent"', before_agents)
+        self.assertIn('name="representation"', before_agents)
 
-        representation_section = html.split('data-representation-section', 1)[1].split('</section>', 1)[0]
-        self.assertIn('data-agent-single', representation_section)
-        self.assertIn('data-agent-pair hidden', representation_section)
+        agents_section = html.split('id="agents"', 1)[1]
+        self.assertIn('data-agent-single', agents_section)
+        self.assertIn('data-agent-pair hidden', agents_section)
         positions = [
-            representation_section.index('name="representation"'),
-            representation_section.index('name="dual_agent_mode"'),
-            representation_section.index('id="id_agent"'),
-            representation_section.index('id="id_buyer_agent"'),
-            representation_section.index('id="id_seller_agent"'),
+            agents_section.index('name="dual_agent_mode"'),
+            agents_section.index('id="id_agent"'),
+            agents_section.index('id="id_buyer_agent"'),
+            agents_section.index('id="id_seller_agent"'),
         ]
         self.assertEqual(positions, sorted(positions))
 
-    def test_incomplete_dates_are_allowed(self):
+    def test_optional_dates_may_be_blank_but_creation_possession_is_required(self):
         form = TransactionFileForm(file_form_payload(
             self.agent, representation='buyer', offer_date='',
-            condition_removal_date='', possession_date='',
+            condition_removal_date='',
         ))
         self.assertTrue(form.is_valid(), form.errors)
+        missing = TransactionFileForm(file_form_payload(
+            self.agent, representation='buyer', possession_date='',
+        ))
+        self.assertFalse(missing.is_valid())
+        self.assertIn('possession_date', missing.errors)
 
 
 class FileSearchAndDetailsTests(TestCase):
@@ -378,36 +382,25 @@ class FileSearchAndDetailsTests(TestCase):
         self.assertContains(response, 'q=Paged')
 
     def test_details_tab_uses_saved_values_and_escapes_comments(self):
-        payload = {
-            'sale_price': '485000.00',
-            'list_price': '499000.00',
-            'expected_agent_payout': '15750.00',
-            'payout_date': '2026-12-01',
-            'comments': '<script>alert(1)</script>',
-        }
-        response = self.client.post(f'/files/{self.file_a.pk}/details/', payload)
-        self.assertRedirects(response, f'/files/{self.file_a.pk}/?tab=details&edit=1')
-        self.file_a.refresh_from_db()
-        self.assertEqual(self.file_a.sale_price_cents, to_cents('485000'))
-        self.assertEqual(self.file_a.list_price_cents, to_cents('499000'))
-        self.assertEqual(self.file_a.expected_agent_payout_cents, to_cents('15750'))
-
+        self.file_a.sale_price_cents = to_cents('485000')
+        self.file_a.list_price_cents = to_cents('499000')
+        self.file_a.comments = '<script>alert(1)</script>'
+        self.file_a.save()
         page = self.client.get(f'/files/{self.file_a.pk}/')
         self.assertContains(page, '$485,000.00 CAD')
         self.assertContains(page, '$499,000.00 CAD')
-        self.assertContains(page, '$15,750.00 CAD')
-        self.assertContains(page, 'Expected Agent Payout')
+        # Payout figures live with Billing/Payout, not Details.
+        self.assertNotContains(page, 'Expected Agent Payout')
         self.assertNotContains(page, 'Trust deposit record')
         self.assertNotContains(page, '>Trust Balance<')
         self.assertNotContains(page, 'unit to be confirmed')
         self.assertNotContains(page, '<script>alert(1)</script>')
         self.assertContains(page, '&lt;script&gt;')
 
-        edit_page = self.client.get(f'/files/{self.file_a.pk}/?tab=details&edit=1')
+        edit_page = self.client.get(f'/files/{self.file_a.pk}/?tab=details&file_edit=1')
         self.assertContains(edit_page, 'name="list_price"')
         self.assertContains(edit_page, '499000.00')
-        self.assertContains(edit_page, 'name="expected_agent_payout"')
-        self.assertContains(edit_page, '15750.00')
+        self.assertNotContains(edit_page, 'name="expected_agent_payout"')
 
     def test_buyer_details_allow_an_empty_trust_deposit(self):
         response = self.client.post(f'/files/{self.file_a.pk}/details/', {
@@ -420,10 +413,8 @@ class FileSearchAndDetailsTests(TestCase):
         self.assertRedirects(response, f'/files/{self.file_a.pk}/?tab=details&edit=1')
         self.file_a.refresh_from_db()
         self.assertIsNone(self.file_a.trust_balance_cents)
-
-        edit_page = self.client.get(f'/files/{self.file_a.pk}/?tab=details&edit=1')
+        edit_page = self.client.get(f'/files/{self.file_a.pk}/?tab=details&file_edit=1')
         self.assertNotContains(edit_page, 'name="trust_balance"')
-        self.assertNotContains(edit_page, 'Trust deposit record')
 
     def test_details_endpoint_is_post_only(self):
         self.assertEqual(self.client.get(f'/files/{self.file_a.pk}/details/').status_code, 405)
@@ -434,7 +425,7 @@ class FileSearchAndDetailsTests(TestCase):
             r'<a class="tab[^"]*"[^>]*href="\?tab=[^"]+"[^>]*>([^<]+)</a>',
             page.content.decode(),
         )
-        self.assertEqual(tabs, ['Details', 'History', 'Trust', 'Contacts', 'Billing'])
+        self.assertEqual(tabs, ['Details', 'Contacts', 'Billing', 'Trust'])
 
     def test_active_tab_is_marked_for_assistive_tech(self):
         page = self.client.get(f'/files/{self.file_a.pk}/?tab=contacts')
@@ -557,13 +548,13 @@ class FinalizationGateTests(TestCase):
         self.assertEqual(file.status, 'pending')
 
         page = self.client.get(f'/files/{file.pk}/')
-        self.assertContains(page, 'Billing locked')
+        self.assertContains(page, 'Billing locked until this file is Finalized.')
         self.assertNotContains(page, '>Billing</a>')
         tabs = re.findall(
             r'<a class="tab[^"]*"[^>]*href="\?tab=[^"]+"[^>]*>([^<]+)</a>',
             page.content.decode(),
         )
-        self.assertEqual(tabs, ['Details', 'History', 'Trust', 'Contacts'])
+        self.assertEqual(tabs, ['Details', 'Contacts', 'Trust'])
 
         response = self.client.get(f'/files/{file.pk}/billing/edit/')
         self.assertRedirects(response, f'/files/{file.pk}/?tab=details')
@@ -590,7 +581,7 @@ class FinalizationGateTests(TestCase):
 
         page = self.client.get(f'/files/{file.pk}/')
         self.assertContains(page, '>Billing</a>')
-        self.assertNotContains(page, 'Billing locked')
+        self.assertNotContains(page, 'Billing locked until this file is Finalized.')
 
 
 class TrustLedgerTests(TestCase):
@@ -637,9 +628,10 @@ class TrustLedgerTests(TestCase):
         self.assertContains(page, '$12,500.50 CAD')
 
     def test_general_details_form_no_longer_contains_record_fields(self):
-        page = self.client.get(f'/files/{self.file.pk}/?tab=details&edit=1')
+        page = self.client.get(f'/files/{self.file.pk}/?tab=details&file_edit=1')
         self.assertContains(page, 'name="sale_price"')
-        self.assertContains(page, 'name="expected_agent_payout"')
+        # Video 2 moves Expected Agent Payout to Billing; ordinary Edit File excludes it.
+        self.assertNotContains(page, 'name="expected_agent_payout"')
         for field_name in (
             'trust_balance', 'date_cheque_received', 'date_cheque_deposited',
             'balance', 'balance_received_date', 'balance_deposited_date',

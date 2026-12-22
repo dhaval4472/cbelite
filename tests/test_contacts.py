@@ -26,7 +26,7 @@ class ContactWorkflowTests(TestCase):
         data.update(changes)
         return self.client.post(f'/files/{file.pk}/contacts/add/', data)
 
-    def test_saved_contact_prefill_creates_new_contacts_with_independent_roles(self):
+    def test_saved_person_attaches_once_with_independent_role_links(self):
         source = Contact.objects.create(
             first_name='Margaret', last_name='Halloway',
             company='Halloway Legal', email='margaret@example.test', city='Winnipeg',
@@ -36,19 +36,18 @@ class ContactWorkflowTests(TestCase):
             f'/files/{self.file_a.pk}/?tab=contacts',
         )
         self.assertRedirects(
-            self._add_saved(self.file_b, source, 'lawyer_seller'),
+            self._add_saved(self.file_b, source, 'seller'),
             f'/files/{self.file_b.pk}/?tab=contacts',
         )
-        # The selected saved contact is only a prefill source; each save creates
-        # a new reusable contact from the submitted details.
-        self.assertEqual(Contact.objects.count(), 3)
+        # C03: a selected saved person attaches directly on one Save; no copy.
+        self.assertEqual(Contact.objects.count(), 1)
         source.refresh_from_db()
         self.assertEqual(source.first_name, 'Margaret')
         links = FileContact.objects.order_by('pk')
-        self.assertEqual([link.role for link in links], ['buyer', 'lawyer_seller'])
+        self.assertEqual([link.role for link in links], ['buyer', 'seller'])
         self.assertEqual([link.snapshot_company for link in links],
                          ['Halloway Legal', 'Halloway Legal'])
-        self.assertNotIn(source.pk, [link.contact_id for link in links])
+        self.assertIn(source.pk, [link.contact_id for link in links])
 
     def test_new_company_only_contact_is_valid_and_reusable(self):
         data = contact_form_payload(
@@ -63,7 +62,7 @@ class ContactWorkflowTests(TestCase):
         self.assertEqual(link.snapshot_display_name, 'Northstar Realty')
         self.assertEqual(contact.first_name, '')
 
-    def test_saved_details_edits_create_new_contacts_without_touching_source(self):
+    def test_saved_person_attach_ignores_unsubmitted_manual_edits(self):
         source = Contact.objects.create(
             first_name='Priya', last_name='Sharma', city='Winnipeg',
             email='priya@example.test',
@@ -72,21 +71,12 @@ class ContactWorkflowTests(TestCase):
             self._add_saved(self.file_a, source, 'buyer', city='Brandon'),
             f'/files/{self.file_a.pk}/?tab=contacts',
         )
-        self.assertRedirects(
-            self._add_saved(self.file_b, source, 'lawyer_buyer'),
-            f'/files/{self.file_b.pk}/?tab=contacts',
-        )
         source.refresh_from_db()
         link_a = FileContact.objects.get(file=self.file_a)
-        link_b = FileContact.objects.get(file=self.file_b)
-        self.assertEqual(Contact.objects.count(), 3)
+        self.assertEqual(Contact.objects.count(), 1)
         self.assertEqual(source.city, 'Winnipeg')
         self.assertEqual(link_a.role, 'buyer')
-        self.assertEqual(link_a.snapshot_city, 'Brandon')
-        self.assertEqual(link_a.contact.city, 'Brandon')
-        self.assertEqual(link_b.role, 'lawyer_buyer')
-        self.assertEqual(link_b.snapshot_city, 'Winnipeg')
-        self.assertEqual(link_b.contact.city, 'Winnipeg')
+        self.assertEqual(link_a.snapshot_city, 'Winnipeg')
 
     def test_admin_can_add_multiple_new_contacts(self):
         first = contact_form_payload(first_name='Amy', last_name='Cheng', role='seller')
@@ -148,20 +138,20 @@ class ContactWorkflowTests(TestCase):
         self._add_saved(self.file_b, contact, 'buyer')
         link_a = FileContact.objects.get(file=self.file_a)
         link_b = FileContact.objects.get(file=self.file_b)
-        created_contact = link_a.contact
+        shared_contact = contact
 
         response = self.client.post(f'/files/{self.file_a.pk}/contacts/{link_a.pk}/edit/', {
-            'role': 'dual', 'scope': 'this_file',
+            'role': 'buyer', 'scope': 'this_file',
             **contact_form_payload(first_name='Elaine', last_name='Dubois', city='Brandon'),
         })
         self.assertRedirects(response, f'/files/{self.file_a.pk}/?tab=contacts')
         link_a.refresh_from_db()
         link_b.refresh_from_db()
-        created_contact.refresh_from_db()
+        shared_contact.refresh_from_db()
         self.assertEqual(link_a.snapshot_city, 'Brandon')
-        self.assertEqual(link_a.role, 'dual')
+        self.assertEqual(link_a.role, 'buyer')
         self.assertEqual(link_b.snapshot_city, 'Winnipeg')
-        self.assertEqual(created_contact.city, 'Winnipeg')
+        self.assertEqual(shared_contact.city, 'Winnipeg')
 
     def test_edit_address_book_updates_contact_but_not_other_file_snapshots(self):
         contact = Contact.objects.create(
@@ -171,20 +161,18 @@ class ContactWorkflowTests(TestCase):
         self._add_saved(self.file_b, contact, 'buyer')
         link_a = FileContact.objects.get(file=self.file_a)
         link_b = FileContact.objects.get(file=self.file_b)
-        created_contact = link_a.contact
+        shared_contact = contact
 
         self.client.post(f'/files/{self.file_a.pk}/contacts/{link_a.pk}/edit/', {
             'role': 'seller', 'scope': 'address_book',
             **contact_form_payload(first_name='Samuel', last_name='Okoye', city='Selkirk'),
         })
-        created_contact.refresh_from_db()
+        shared_contact.refresh_from_db()
         link_a.refresh_from_db()
         link_b.refresh_from_db()
-        self.assertEqual(created_contact.city, 'Selkirk')
+        self.assertEqual(shared_contact.city, 'Selkirk')
         self.assertEqual(link_a.snapshot_city, 'Selkirk')
         self.assertEqual(link_b.snapshot_city, 'Winnipeg')
-        contact.refresh_from_db()
-        self.assertEqual(contact.city, 'Winnipeg')
 
     def test_invalid_shared_contact_form_is_rejected_without_changes(self):
         contact = Contact.objects.create(first_name='Cynthia', last_name='Reyes')
@@ -312,17 +300,16 @@ class ContactWorkflowTests(TestCase):
         self.assertContains(page, 'Visible Contact')
         self.assertNotContains(page, 'Hidden Contact')
 
-    def test_admin_file_pages_show_edit_contact_link_but_agent_pages_do_not(self):
+    def test_admin_contact_cards_have_pencil_edit_and_agent_pages_do_not(self):
         contact = Contact.objects.create(first_name='Editable', last_name='Contact')
         self._add_saved(self.file_a, contact, 'buyer')
         link = FileContact.objects.get(file=self.file_a)
-        urls = (f'/files/{self.file_a.pk}/', f'/files/{self.file_a.pk}/?tab=contacts')
-        edit_url = f'/files/{self.file_a.pk}/contacts/{link.pk}/edit/'
-        for url in urls:
-            with self.subTest(url=url, role='admin'):
-                page = self.client.get(url)
-                self.assertContains(page, edit_url)
-                self.assertContains(page, 'Edit Contact')
+        # C07: full cards live on Contacts only; Details has no duplicate list.
+        detail = self.client.get(f'/files/{self.file_a.pk}/')
+        self.assertNotContains(detail, f'contact_edit={link.pk}')
+        contacts_page = self.client.get(f'/files/{self.file_a.pk}/?tab=contacts')
+        self.assertContains(contacts_page, f'contact_edit={link.pk}')
+        self.assertContains(contacts_page, f'aria-label="Edit {link.snapshot_display_name}"')
         self.client.force_login(self.agent.user)
         for url in (
             f'/my-files/{self.file_a.pk}/',
@@ -331,8 +318,7 @@ class ContactWorkflowTests(TestCase):
             with self.subTest(url=url, role='agent'):
                 page = self.client.get(url)
                 self.assertEqual(page.status_code, 200)
-                self.assertNotContains(page, edit_url)
-                self.assertNotContains(page, 'Edit Contact')
+                self.assertNotContains(page, f'contact_edit={link.pk}')
 
     def test_opposite_brokerage_requires_brokerage_name(self):
         response = self.client.post(
@@ -424,14 +410,14 @@ class AssignedAgentContactTests(TestCase):
 
     def test_buyer_seller_and_dual_map_to_one_auto_contact_each(self):
         cases = [
-            ('10 Auto Buyer Lane', 'buyer', 'office_buyer', 'Office Buyer Side'),
-            ('11 Auto Seller Lane', 'seller', 'office_seller', 'Office Seller Side'),
+            ('10 Auto Buyer Lane', 'buyer', 'office_buyer', 'Office Agent — Buyer Side'),
+            ('11 Auto Seller Lane', 'seller', 'office_seller', 'Office Agent — Seller Side'),
             ('12 Auto Dual Lane', 'dual', 'dual', 'Dual'),
         ]
         for address, representation, expected_role, expected_display in cases:
             with self.subTest(representation=representation):
                 file = self._create_file(address, representation)
-                links = FileContact.objects.filter(file=file)
+                links = FileContact.objects.filter(file=file, source='assigned_agent')
                 self.assertEqual(links.count(), 1)
                 link = links.get()
                 self.assertEqual(link.source, 'assigned_agent')
@@ -440,7 +426,7 @@ class AssignedAgentContactTests(TestCase):
 
     def test_auto_contact_copies_agent_and_cb_elite_details(self):
         file = self._create_file('13 Auto Details Lane', 'dual')
-        link = FileContact.objects.get(file=file)
+        link = FileContact.objects.get(file=file, source='assigned_agent')
         self.assertEqual(link.snapshot_first_name, 'Auto')
         self.assertEqual(link.snapshot_last_name, 'Agent')
         self.assertEqual(link.snapshot_email, 'auto.agent@cbelite.ca')
@@ -456,8 +442,8 @@ class AssignedAgentContactTests(TestCase):
         first = self._create_file('14 Auto Reuse One', 'buyer')
         second = self._create_file('15 Auto Reuse Two', 'seller')
         self.assertEqual(Contact.objects.filter(email='auto.agent@cbelite.ca').count(), 1)
-        first_contact = FileContact.objects.get(file=first).contact
-        second_contact = FileContact.objects.get(file=second).contact
+        first_contact = FileContact.objects.get(file=first, source='assigned_agent').contact
+        second_contact = FileContact.objects.get(file=second, source='assigned_agent').contact
         self.assertEqual(first_contact.pk, second_contact.pk)
 
     def test_representation_change_updates_only_the_auto_contact_role(self):
@@ -466,7 +452,7 @@ class AssignedAgentContactTests(TestCase):
             f'/files/{file.pk}/contacts/add/',
             contact_form_payload(first_name='Manual', last_name='Buyer', role='buyer'),
         )
-        manual = FileContact.objects.get(file=file, source='manual')
+        manual = FileContact.objects.get(file=file, source='manual', snapshot_first_name='Manual')
 
         response = self.client.post(f'/files/{file.pk}/edit/', file_form_payload(
             self.agent, address=file.address, representation='dual',
@@ -477,7 +463,7 @@ class AssignedAgentContactTests(TestCase):
         manual.refresh_from_db()
         self.assertEqual(auto.role, 'dual')
         self.assertEqual(manual.role, 'buyer')
-        self.assertEqual(FileContact.objects.filter(file=file).count(), 2)
+        self.assertEqual(FileContact.objects.filter(file=file, source='assigned_agent').count(), 1)
 
     def test_assigned_agent_change_switches_the_auto_contact(self):
         other = create_agent(
@@ -500,7 +486,7 @@ class AssignedAgentContactTests(TestCase):
         self.assertEqual(link.snapshot_last_name, 'Agent')
         self.assertEqual(link.snapshot_address, '88 New Brokerage Road')
         self.assertEqual(link.snapshot_postal_code, 'R3C 5T3')
-        self.assertEqual(FileContact.objects.filter(file=file).count(), 1)
+        self.assertEqual(FileContact.objects.filter(file=file, source='assigned_agent').count(), 1)
 
     def test_existing_manual_link_to_the_agent_contact_is_adopted(self):
         file = create_file(self.agent, '18 Auto Adopt Lane', representation='buyer')
@@ -522,14 +508,14 @@ class AssignedAgentContactTests(TestCase):
     def test_auto_contact_is_marked_and_uses_office_side_label(self):
         file = self._create_file('19 Auto Marker Lane', 'buyer')
         page = self.client.get(f'/files/{file.pk}/?tab=contacts')
-        self.assertContains(page, 'Assigned agent')
-        self.assertContains(page, 'Office Buyer Side')
+        self.assertContains(page, 'Office Agent')
+        self.assertContains(page, 'Office Agent — Buyer Side')
 
     def test_manual_contact_form_does_not_offer_office_roles(self):
         file = self._create_file('20 Manual Roles Lane', 'buyer')
         page = self.client.get(f'/files/{file.pk}/contacts/add/')
-        self.assertNotContains(page, 'Office Buyer Side')
-        self.assertNotContains(page, 'Office Seller Side')
+        self.assertNotContains(page, 'Office Agent — Buyer Side')
+        self.assertNotContains(page, 'Office Agent — Seller Side')
 
 
 class DualAgentContactTests(TestCase):
@@ -572,7 +558,7 @@ class DualAgentContactTests(TestCase):
             f'/files/{file.pk}/contacts/add/',
             contact_form_payload(first_name='Manual', last_name='Buyer', role='buyer'),
         )
-        manual = FileContact.objects.get(file=file, source='manual')
+        manual = FileContact.objects.get(file=file, source='manual', snapshot_first_name='Manual')
 
         response = self.client.post(f'/files/{file.pk}/edit/', file_form_payload(
             self.buyer_agent, address=file.address, representation='dual',
@@ -587,7 +573,6 @@ class DualAgentContactTests(TestCase):
         self.assertEqual(auto.auto_agent, self.buyer_agent)
         manual.refresh_from_db()
         self.assertEqual(manual.role, 'buyer')
-        self.assertEqual(FileContact.objects.filter(file=file).count(), 2)
 
     def test_changing_one_side_agent_updates_only_that_auto_link(self):
         file = self._create_dual_file()

@@ -12,6 +12,12 @@
   </div>
   {% if file and file.pk %}
   <div class="internal-notes-body">
+    {% if file.commission_note %}
+      <div class="mb-4 rounded-md border border-line bg-inset p-2.5" data-commission-note>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Commission note (office only, not used in calculations)</p>
+        <p class="text-xs text-ink-2 whitespace-pre-line mt-1">{{ file.commission_note }}</p>
+      </div>
+    {% endif %}
     {% if legacy_internal_note %}
       <div class="mb-4 rounded-md border border-line bg-inset p-2.5" data-legacy-internal-note>
         <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Historical Internal Comments (imported)</p>

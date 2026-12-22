@@ -12,123 +12,14 @@
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{% if editing %}Edit Contact{% else %}Add Contact{% endif %}</h1>
     <p class="text-sm text-ink-2 mt-1.5">{{ file.address }} · {{ file.file_number }}</p>
   </header>
-
   <div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved changes.</span></div>
-
-  <form method="post" data-dirty-form class="space-y-5" id="contact-form">
-    {% csrf_token %}
-    {% for error in edit_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-    {% for error in role_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-    {% for error in saved_contact_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-    {% for error in contact_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-    {% if crm_duplicate_matches %}
-      <div class="notice notice-warn" role="alert" data-duplicate-crm-contact-warning>
-        <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
-        <div>
-          <p class="font-semibold">Possible duplicate in your private CRM.</p>
-          <ul class="mt-1 space-y-1 text-xs">
-            {% for match in crm_duplicate_matches %}
-              <li>{{ match.name }}{% if match.email %} · {{ match.email }}{% endif %}{% if match.phone %} · {{ match.phone }}{% endif %}</li>
-            {% endfor %}
-          </ul>
-          <p class="mt-2 text-xs">Choose that CRM contact above with “Attach the selected private CRM contact” to link it instead, or confirm below to create a new contact anyway.</p>
-          <label class="mt-2 flex items-start gap-2 cursor-pointer text-xs">
-            <input type="checkbox" name="confirm_duplicate_crm_contact" value="1" class="mt-0.5 accent-accent">
-            <span>I reviewed the similar contact(s) and still want to create a new CRM contact.</span>
-          </label>
-        </div>
-      </div>
+  {% include 'contacts/partials/contact_form_body.html' with editing=editing inline_modal=False %}
+  <div class="flex flex-wrap items-center justify-end gap-2 pt-4">
+    <a href="{% if agent_view %}{% url 'agent_file_detail' pk=file.pk %}{% else %}{% url 'file_detail' pk=file.pk %}{% endif %}?tab=contacts" class="btn btn-secondary">Cancel</a>
+    {% if not editing %}
+      <button type="submit" form="contact-form" name="add_another" value="1" class="btn btn-secondary" data-submit-button><span data-submit-label>Save and Add Another</span></button>
     {% endif %}
-
-    {% if editing %}
-      <section class="card overflow-hidden">
-        <div class="card-head bg-inset"><h2 class="section-title">Role and update scope</h2></div>
-        <div class="card-body space-y-5">
-          <div>{% include 'components/form_field.html' with field=edit_form.role %}</div>
-          {% if link.source == 'assigned_agent' %}
-            <p class="field-hint">This contact is added automatically from the file's represented agent{% if file.representation == 'dual' and file.dual_agent_mode == 'different' %} for this side{% endif %}. Its Contact Type follows the file Representation and may be reset when the file is saved.</p>
-          {% endif %}
-          <fieldset>
-            <legend class="field-label">{{ edit_form.scope.label }}</legend>
-            <div class="space-y-2">
-              {% for radio in edit_form.scope %}
-                <label class="flex items-start gap-3 border border-line rounded-md p-3 cursor-pointer"><span>{{ radio.tag }}</span><span class="text-xs text-ink-2">{{ radio.choice_label }}</span></label>
-              {% endfor %}
-            </div>
-            <p class="field-hint mt-2">Editing a reused contact can affect other files. Choose “This file only” to preserve historical records; the address-book option updates the reusable contact but leaves other files’ snapshots unchanged.</p>
-          </fieldset>
-        </div>
-      </section>
-    {% else %}
-      <section class="card overflow-hidden">
-        <div class="card-head bg-inset"><h2 class="section-title">Contact type and saved details</h2></div>
-        <div class="card-body space-y-5">
-          <div>{% include 'components/form_field.html' with field=role_form.role %}</div>
-          <div class="border border-line rounded-md p-3" data-contact-picker data-picker-url="{% url 'contact_picker' pk=file.pk %}">
-            <label class="field-label" for="contact-picker-search">Search saved contacts</label>
-            <input type="search" id="contact-picker-search" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none" placeholder="Search by name, company, email or phone" autocomplete="off" data-contact-picker-input>
-            <div class="mt-2 hidden" data-contact-picker-results></div>
-            <p class="field-hint mt-2">{% if agent_view %}Matches are limited to contacts already attached to your assigned files.{% else %}Search the full reusable contact book.{% endif %}</p>
-          </div>
-          <div>
-            {% include 'components/form_field.html' with field=saved_contact_form.source_contact %}
-            <p class="field-hint mt-2">Select a saved office contact to prefill the details below, or choose “Attach the selected saved office contact directly” to link it without creating a duplicate.</p>
-          </div>
-          {% if agent_view %}
-          <div>
-            {% include 'components/form_field.html' with field=saved_contact_form.crm_source_contact %}
-            <p class="field-hint mt-2">Your private CRM contacts are visible only to you here. Selecting one can prefill the public contact details below; private CRM notes are never copied to the office contact or shown to the office.</p>
-          </div>
-          {% endif %}
-          <fieldset>
-            <legend class="field-label">{{ saved_contact_form.link_mode.label }}</legend>
-            <div class="space-y-2">
-              {% for radio in saved_contact_form.link_mode %}
-                {% if agent_view or radio.data.value != 'link_crm' %}
-                <label class="flex items-start gap-3 border border-line rounded-md p-3 cursor-pointer">
-                  <span>{{ radio.tag }}</span>
-                  <span class="text-xs text-ink-2">{{ radio.choice_label }}</span>
-                </label>
-                {% endif %}
-              {% endfor %}
-            </div>
-            {% for error in saved_contact_form.crm_source_contact.errors %}<p class="field-error mt-2" role="alert">{{ error }}</p>{% endfor %}
-          </fieldset>
-          {% if agent_view %}
-            <p class="field-hint">A newly entered person is added to your private CRM automatically. If a similar CRM contact exists, you will review it before saving.</p>
-          {% endif %}
-        </div>
-      </section>
-    {% endif %}
-
-    <section class="card overflow-hidden">
-      <div class="card-head bg-inset"><h2 class="section-title">Contact details</h2></div>
-      <div class="card-body grid md:grid-cols-2 gap-x-6 gap-y-5" data-contact-details-grid>
-        {% if opposite_brokerage %}
-          <div data-contact-field="company">{% include 'components/form_field.html' with field=contact_form.company %}</div>
-        {% endif %}
-        {% for field in contact_form %}
-          {% if not opposite_brokerage or field.name != 'company' %}
-            <div data-contact-field="{{ field.name }}">{% include 'components/form_field.html' with field=field %}</div>
-          {% endif %}
-        {% endfor %}
-      </div>
-      {% if contact_form.instance.dob and not contact_form.instance.dob_year_known %}
-        <p class="px-5 pb-3 field-hint">Google supplied only the birthday month and day; the stored year (1900) is a placeholder and is not displayed to agents.</p>
-      {% endif %}
-      <div class="px-5 pb-5 space-y-1">
-        <p class="field-hint" data-brokerage-hint hidden>Enter the brokerage name first, then the contact details below.</p>
-        <p class="field-hint">A company-only contact is valid — a personal first and last name is not required.</p>
-      </div>
-    </section>
-
-    <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
-      <a href="{% if agent_view %}{% url 'agent_file_detail' pk=file.pk %}{% else %}{% url 'file_detail' pk=file.pk %}{% endif %}?tab=contacts" class="btn btn-secondary">Cancel</a>
-      {% if not editing %}
-        <button type="submit" name="add_another" value="1" class="btn btn-secondary" data-submit-button><span data-submit-label>Save and Add Another</span></button>
-      {% endif %}
-      <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Contact</span></button>
-    </div>
-  </form>
+    <button type="submit" form="contact-form" class="btn btn-primary" data-submit-button><span data-submit-label>Save Contact</span></button>
+  </div>
 </div>
 {% endblock %}

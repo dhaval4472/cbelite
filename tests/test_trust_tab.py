@@ -458,9 +458,9 @@ class OpeningTrustDepositTests(TestCase):
         })
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
         self.assertNotContains(page, 'Balance Received')
-        self.assertNotContains(page, 'Add Deposit')
+        # Video 2 T01 makes Add Deposit obvious; separate old inline sections stay gone.
+        self.assertContains(page, 'Add Deposit')
         self.assertNotContains(page, 'Add Balance Payment')
-        # The records are still listed, in the history.
         self.assertContains(page, 'Trust History')
         self.assertContains(page, '$1,000.00')
         self.assertContains(page, '$500.00')
@@ -794,7 +794,8 @@ class TrustPayoutTests(TestCase):
 
         page = client.get(f'/my-files/{self.file.pk}/?tab=trust')
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, 'Pay Agent')
+        # T13: agents get no trust tab, payout data or controls.
+        self.assertNotContains(page, 'aria-label="Pay agent review"')
         self.assertNotContains(page, 'Record Payout')
         self.assertNotContains(
             page, f'/files/{self.file.pk}/trust/payout/{payout.pk}/delete/',

@@ -9,6 +9,8 @@ urlpatterns = [
     path('<int:pk>/', views.file_detail, name='file_detail'),
     path('<int:pk>/edit/', views.file_edit, name='file_edit'),
     path('<int:pk>/status/', views.file_status_change, name='file_status_change'),
+    path('<int:pk>/acceptance-date/', views.file_acceptance_date_update, name='file_acceptance_date_update'),
+    path('<int:pk>/payout-review/', views.file_payout_review, name='file_payout_review'),
     path('<int:pk>/void/', views.file_void, name='file_void'),
     path('<int:pk>/cancel/', views.file_cancel, name='file_cancel'),
     path('<int:pk>/reactivate/', views.file_reactivate, name='file_reactivate'),
@@ -61,6 +63,7 @@ urlpatterns = [
         name='file_allocation_save',
     ),
     path('<int:pk>/payout-push/', views.file_payout_push, name='file_payout_push'),
+    path('<int:pk>/cheque-preview/', views.file_cheque_preview, name='file_cheque_preview'),
     path(
         '<int:pk>/payouts/<int:payout_pk>/correction/',
         views.file_payout_correction, name='file_payout_correction',

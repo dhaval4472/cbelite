@@ -1,0 +1,215 @@
+{% load portal_tags %}
+{% with cf=condition_formset %}
+{{ form.comments.as_hidden }}
+{{ form.condition_removal_date.as_hidden }}
+{{ form.mortgage_condition_date.as_hidden }}
+{{ form.inspection_condition_date.as_hidden }}
+{{ form.lawyer_condition_date.as_hidden }}
+{{ form.other_condition_date.as_hidden }}
+{{ form.other_condition_text.as_hidden }}
+
+<section class="card compact-deal-sheet" aria-label="Transaction deal sheet">
+  <div class="deal-sheet-body">
+    <div class="grid md:grid-cols-2 gap-x-8 gap-y-1.5">
+      {% if file %}
+        <div>
+          <p class="block text-sm font-medium text-ink-2 mb-1">File number</p>
+          {% if file.file_number %}
+            <p class="num text-[15px] font-semibold text-ink">{{ file.file_number }}</p>
+            <span class="sr-only">File numbers are permanent and cannot be changed.</span>
+          {% else %}
+            {% include 'components/compact_field.html' with field=form.file_number label='File number' %}
+          {% endif %}
+        </div>
+        {{ form.status.as_hidden }}
+      {% else %}
+        <div>
+          {% include 'components/compact_field.html' with field=form.file_number label='File number' %}
+          <span class="sr-only">{{ form.file_number.help_text }}</span>
+        </div>
+        <div id="file-status">{% include 'components/compact_field.html' with field=form.status label='Status' %}</div>
+      {% endif %}
+
+      <div class="min-w-0 md:col-span-2">
+        <label class="block text-sm font-medium text-ink-2 mb-1" for="{{ form.address.id_for_label }}">Address *</label>
+        {% url 'address_suggestions' as address_suggestions_url %}
+        <div class="relative" data-typeahead data-suggest-url="{{ address_suggestions_url }}">
+          {{ form.address }}
+          <div class="typeahead-menu hidden" data-typeahead-menu></div>
+        </div>
+        {% for error in form.address.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      </div>
+      <div>{% include 'components/compact_field.html' with field=form.mls_no label='MLS number (optional)' %}</div>
+      <div>{% include 'components/compact_field.html' with field=form.city label='City' %}</div>
+      <div>{% include 'components/compact_field.html' with field=form.postal_code label='Postal code' %}</div>
+
+      <div>{% include 'components/compact_field.html' with field=form.type label='Property type' %}</div>
+      <div>{% include 'components/compact_field.html' with field=form.deal_type label='Deal type' %}</div>
+
+      <div class="min-w-0" data-representation-field>
+        <label class="block text-sm font-medium text-ink-2 mb-1" for="{{ form.representation.id_for_label }}">Representing Side *</label>
+        {{ form.representation }}
+        {% for error in form.representation.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      </div>
+
+      <div class="min-w-0">
+        <span class="block text-sm font-medium text-ink-2 mb-1">Multiple Offers? *</span>
+        <div class="flex flex-wrap items-center gap-4 min-h-[40px]" role="radiogroup" aria-label="Multiple Offers?">
+          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="multiple_offers" value="yes" class="accent-accent" {% if form.multiple_offers.value == 'yes' %}checked{% endif %}>Yes</label>
+          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="multiple_offers" value="no" class="accent-accent" {% if form.multiple_offers.value == 'no' %}checked{% endif %}>No</label>
+        </div>
+        {% for error in form.multiple_offers.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      </div>
+
+      <div>{% include 'components/compact_field.html' with field=form.list_price label='List price (optional)' %}</div>
+      <div>{% include 'components/compact_field.html' with field=form.sale_price label='Sale price' %}</div>
+
+      <div>{% include 'components/compact_field.html' with field=form.offer_date label='Offer written date' %}</div>
+      <div>{% include 'components/compact_field.html' with field=form.possession_date label='Possession date' %}</div>
+      <div>
+        {% include 'components/compact_field.html' with field=form.acceptance_date label='Offer accepted on' %}
+        <p class="field-hint mt-1">Actual acceptance date; shared with Trust deadlines. Distinct from offer written, condition dates and possession.</p>
+      </div>
+      <div class="min-w-0">
+        <span class="block text-sm font-medium text-ink-2 mb-1">Conditions? *</span>
+        <div class="flex flex-wrap items-center gap-4 min-h-[40px]" role="radiogroup" aria-label="Conditions?">
+          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="conditions_status" value="yes" class="accent-accent" {% if form.conditions_status.value == 'yes' %}checked{% endif %}>Yes</label>
+          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="conditions_status" value="no" class="accent-accent" {% if form.conditions_status.value == 'no' %}checked{% endif %}>No</label>
+        </div>
+        {% for error in form.conditions_status.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      </div>
+    </div>
+
+    <div class="mt-4 border-t border-line pt-3" id="agents" data-representation-section aria-label="Side and agent assignment">
+      <div class="grid md:grid-cols-[170px_minmax(0,1fr)] gap-x-6 gap-y-2 items-start">
+        <div>
+          <span class="text-sm font-medium text-ink-2">Assigned Agent(s)</span>
+        </div>
+        <div class="min-w-0 space-y-3">
+          <div class="flex flex-wrap items-center gap-2" data-dual-mode-section data-conditional-section data-rep="dual"{% if form.representation.value != 'dual' %} hidden{% endif %}>
+            <label class="sr-only" for="{{ form.dual_agent_mode.id_for_label }}">Dual agent setup</label>
+            {{ form.dual_agent_mode }}
+            <span class="sr-only">Choose whether one agent covers both sides or two CB Elite agents split the sides.</span>
+            {% for error in form.dual_agent_mode.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+          <div data-agent-single{% if form.representation.value == 'dual' and form.dual_agent_mode.value == 'different' %} hidden{% endif %}>
+            {% include 'transactions/partials/agent_picker.html' with field=form.agent search_id='agent-search' label='Agent' %}
+          </div>
+          <div class="grid md:grid-cols-2 gap-x-4 gap-y-2" data-agent-pair{% if form.representation.value != 'dual' or form.dual_agent_mode.value != 'different' %} hidden{% endif %}>
+            {% include 'transactions/partials/agent_picker.html' with field=form.buyer_agent search_id='buyer-agent-search' label='Buyer Agent' %}
+            {% include 'transactions/partials/agent_picker.html' with field=form.seller_agent search_id='seller-agent-search' label='Seller Agent' %}
+          </div>
+          <div class="grid md:grid-cols-2 gap-x-4 gap-y-2">
+            <div data-conditional-section data-rep="buyer,dual"{% if form.representation.value == 'seller' %} hidden{% endif %}>
+              {% include 'transactions/partials/agent_tags_picker.html' with field=form.buyer_co_agents search_id='buyer-co-agent-search' label='Buyer-side co-agents' %}
+            </div>
+            <div data-conditional-section data-rep="dual,seller"{% if form.representation.value == 'buyer' or not form.representation.value %} hidden{% endif %}>
+              {% include 'transactions/partials/agent_tags_picker.html' with field=form.seller_co_agents search_id='seller-co-agent-search' label='Seller-side co-agents' %}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-4 border-t border-line pt-3" aria-label="Conditions">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span class="text-[16px] font-bold text-ink">Conditions</span>
+        <div class="relative" data-condition-add-wrap>
+          <button type="button" class="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-white text-lg font-semibold text-accent hover:bg-inset" data-condition-add-toggle aria-expanded="false" aria-haspopup="menu" aria-label="Add condition" title="Add condition">+</button>
+          <div class="condition-add-menu hidden" role="menu" data-condition-add-menu>
+            <button type="button" role="menuitem" data-condition-add="mortgage">Mortgage</button>
+            <button type="button" role="menuitem" data-condition-add="inspection">Home Inspection</button>
+            <button type="button" role="menuitem" data-condition-add="lawyer">Lawyer Approval</button>
+            <button type="button" role="menuitem" data-condition-add="other">Other</button>
+          </div>
+        </div>
+        <span class="text-xs text-ink-2">Add only the conditions that apply. Use the minus button to remove a mistaken row; record Actual removal date when the condition is actually satisfied.</span>
+      </div>
+      {% if cf %}
+        <div class="sr-only">{{ cf.management_form }}</div>
+        {% for error in cf.non_form_errors %}<p class="field-error mt-2" role="alert">{{ error }}</p>{% endfor %}
+        <div class="mt-3 flex flex-wrap gap-3" data-condition-rows>
+          {% for cform in cf %}
+            {% include 'transactions/partials/condition_row.html' with form=cform %}
+          {% endfor %}
+        </div>
+        <template data-condition-template>
+          {% include 'transactions/partials/condition_row.html' with form=cf.empty_form %}
+        </template>
+      {% endif %}
+      <span class="sr-only" data-condition-empty-hint>Only selected conditions appear here. The exact condition date is used for your reminder.</span>
+    </div>
+
+    {% if not file %}
+      <div class="mt-4 border-t border-line pt-3" aria-label="Initial commission">
+        <p class="text-[16px] font-bold text-ink">Commission</p>
+        <p class="field-hint mb-2">Collected once on creation and carried into the Billing draft for each represented side. No charge is posted here.</p>
+        <div class="grid md:grid-cols-2 gap-x-8 gap-y-3">
+          <div class="rounded-xl border border-line p-3 space-y-2" data-conditional-section data-rep="buyer,dual"{% if form.representation.value == 'seller' %} hidden{% endif %}>
+            <p class="text-sm font-semibold">Buyer side commission</p>
+            <div class="grid grid-cols-[130px_minmax(0,1fr)] gap-2">
+              <div>{% include 'components/compact_field.html' with field=form.buyer_commission_mode label='Type' %}</div>
+              <div>{% include 'components/compact_field.html' with field=form.buyer_commission_value label='Commission' %}</div>
+            </div>
+          </div>
+          <div class="rounded-xl border border-line p-3 space-y-2" data-conditional-section data-rep="seller,dual"{% if form.representation.value == 'buyer' or not form.representation.value %} hidden{% endif %}>
+            <p class="text-sm font-semibold">Seller side commission</p>
+            <div class="grid grid-cols-[130px_minmax(0,1fr)] gap-2">
+              <div>{% include 'components/compact_field.html' with field=form.seller_commission_mode label='Type' %}</div>
+              <div>{% include 'components/compact_field.html' with field=form.seller_commission_value label='Commission' %}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-4 border-t border-line pt-3" aria-label="Deal sheet parties">
+        <p class="text-[16px] font-bold text-ink">Deal sheet parties</p>
+        <p class="field-hint mb-2">Enter each party once; buyer, seller and lawyers are added to Contacts automatically. Lawyer and brokerage details may be left unknown for now.</p>
+        <div class="grid md:grid-cols-2 gap-4">
+          <div class="rounded-xl border border-line p-3 space-y-2" data-conditional-section data-rep="buyer,dual"{% if form.representation.value == 'seller' %} hidden{% endif %}>
+            <p class="text-sm font-semibold">Buyer’s side</p>
+            <div>{% include 'components/compact_field.html' with field=form.buyer_name label="Buyer name" %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.buyer_address label="Buyer's address" %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.buyer_contact label="Buyer's phone or email" %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.buyer_lawyer label="Buyer's lawyer / firm" %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.buyer_lawyer_contact label="Buyer's lawyer contact" %}</div>
+          </div>
+          <div class="rounded-xl border border-line p-3 space-y-2" data-conditional-section data-rep="seller,dual"{% if form.representation.value == 'buyer' or not form.representation.value %} hidden{% endif %}>
+            <p class="text-sm font-semibold">Seller’s side</p>
+            <div>{% include 'components/compact_field.html' with field=form.seller_name label="Seller name" %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.seller_address label="Seller's address" %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.seller_contact label="Seller's phone or email" %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.seller_lawyer label="Seller's lawyer / firm" %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.seller_lawyer_contact label="Seller's lawyer contact" %}</div>
+          </div>
+        </div>
+        <div class="mt-3 max-w-md">{% include 'components/compact_field.html' with field=form.opposite_brokerage_name label='Listing / opposite brokerage (optional until known)' %}</div>
+      </div>
+    {% endif %}
+
+    <details class="mt-3 border-t border-line pt-2" data-extra-details>
+      <summary class="inline-flex cursor-pointer items-center gap-1 text-[15px] font-semibold text-ink-2 hover:text-accent">Additional transaction details <span class="material-symbols-outlined text-[18px]" data-details-chevron aria-hidden="true">expand_more</span></summary>
+      <div class="mt-3 space-y-3">
+        <div class="grid md:grid-cols-2 gap-x-6 gap-y-3" data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
+          <div>{% include 'components/compact_field.html' with field=form.list_date label='Listing date' %}</div>
+        </div>
+        {% if not file %}
+        <div class="border-t border-line pt-4" data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
+          <p class="text-sm font-semibold text-ink-2 mb-3">Trust cheque record</p>
+          <div class="grid md:grid-cols-3 gap-x-5 gap-y-3">
+            <div>{% include 'components/compact_field.html' with field=form.date_cheque_received label='Trust date cheque received' %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.cheque_amount label='Trust cheque amount' %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.date_cheque_deposited label='Trust date cheque deposited' %}</div>
+          </div>
+          <p class="field-hint mt-2">The trust deposit can be edited later in the Trust deposit record.</p>
+        </div>
+        {% else %}
+        <div class="border-t border-line pt-4" data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
+          <p class="field-hint">Trust cheque and deposit records are managed from the Trust tab.</p>
+        </div>
+        {% endif %}
+      </div>
+    </details>
+  </div>
+</section>
+{% endwith %}

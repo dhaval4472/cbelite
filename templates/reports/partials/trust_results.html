@@ -54,33 +54,45 @@
           </header>
 
           <div class="hidden md:block overflow-x-auto">
-            <table class="data-table min-w-[680px]">
-              <colgroup>
-                <col class="w-[21%]">
-                <col>
-                <col class="w-[14%]">
-                <col class="w-[14%]">
-                <col class="w-[18%]">
-              </colgroup>
+            <table class="data-table min-w-[1040px]">
               <thead>
                 <tr>
-                  <th>Date</th><th>Particulars</th>
+                  <th>Date</th><th>Payer / Payee &amp; purpose</th><th>Method</th><th>Reference</th><th>Clearance / dates</th>
                   <th class="cell-amount">DR</th><th class="cell-amount">CR</th>
-                  <th class="cell-amount">Trust Balance</th>
+                  <th class="cell-amount">Trust Balance</th><th>Receipt</th>
                 </tr>
               </thead>
               <tbody>
                 {% for row in group.rows %}
-                  <tr>
+                  {% if row.kind == 'deposit' or row.kind == 'balance' %}
+                    {% url 'trust_receipt' pk=group.file.pk kind=row.kind entry_pk=row.entry.pk as receipt_url %}
+                  {% else %}
+                    {% url 'file_detail' pk=group.file.pk as receipt_url %}
+                  {% endif %}
+                  <tr class="cursor-pointer" data-row-href="{{ receipt_url }}" tabindex="0" role="link" aria-label="Open receipt or trust entry for {{ row.particulars }}">
                     <td class="num whitespace-nowrap">{{ row.date|date:"F j, Y" }}</td>
-                    <td class="font-medium">{{ row.particulars }}</td>
+                    <td class="font-medium">
+                      <a href="{{ receipt_url }}" class="hover:text-accent hover:underline">{{ row.particulars }}</a>
+                      {% if row.entry %}<span class="block text-[11px] text-ink-3">{{ row.entry.get_method_display }}{% if row.kind == 'deposit' %} · {{ row.entry.payer }}{% elif row.kind == 'balance' %} · {{ row.entry.received_from|default:row.entry.payer }}{% else %} · {{ row.entry.paid_to }}{% endif %}</span>{% endif %}
+                    </td>
+                    <td class="text-xs">{{ row.entry.get_method_display|default:'—' }}</td>
+                    <td class="text-xs">{{ row.entry.reference|default:'—' }}</td>
+                    <td class="text-xs">
+                      {% if row.entry.date_cleared %}<span class="block">Cleared {{ row.entry.date_cleared|date:'M j, Y' }}</span>{% else %}<span class="block text-amber-800">Not cleared</span>{% endif %}
+                      {% if row.entry.date_received %}<span class="block text-ink-3">Received {{ row.entry.date_received|date:'M j, Y' }}</span>{% endif %}
+                      {% if row.entry.date_deposited %}<span class="block text-ink-3">Deposited {{ row.entry.date_deposited|date:'M j, Y' }}</span>{% endif %}
+                      {% if row.entry.date_paid %}<span class="block text-ink-3">Paid {{ row.entry.date_paid|date:'M j, Y' }}</span>{% endif %}
+                    </td>
                     <td class="cell-amount num text-ink-3">{{ row.debit_cents|money }}</td>
                     <td class="cell-amount num font-semibold text-emerald-700">{{ row.credit_cents|money }}</td>
                     <td class="cell-amount num font-semibold">{{ row.balance_cents|money_signed }}</td>
+                    <td>
+                      <a href="{{ receipt_url }}" class="btn btn-ghost btn-sm" data-no-row-link>{% if row.kind == 'deposit' or row.kind == 'balance' %}Open receipt{% else %}Open trust{% endif %}</a>
+                    </td>
                   </tr>
                 {% empty %}
                   <tr>
-                    <td colspan="5" class="text-xs text-ink-3">No entries in this range; opening balance carried forward.</td>
+                    <td colspan="9" class="text-xs text-ink-3">No entries in this range; opening balance carried forward.</td>
                   </tr>
                 {% endfor %}
               </tbody>
@@ -89,9 +101,17 @@
 
           <ul class="md:hidden divide-y divide-line">
             {% for row in group.rows %}
+              {% if row.kind == 'deposit' or row.kind == 'balance' %}
+                {% url 'trust_receipt' pk=group.file.pk kind=row.kind entry_pk=row.entry.pk as receipt_url %}
+              {% else %}
+                {% url 'file_detail' pk=group.file.pk as receipt_url %}
+              {% endif %}
               <li class="p-4">
-                <p class="text-sm font-medium">{{ row.particulars }}</p>
-                <p class="text-xs text-ink-3 mt-0.5">{{ row.date|date:"F j, Y" }}</p>
+                <a href="{{ receipt_url }}" class="block">
+                  <p class="text-sm font-medium">{{ row.particulars }}</p>
+                  <p class="text-xs text-ink-3 mt-0.5">{{ row.entry.get_method_display|default:'' }}{% if row.entry.reference %} · {{ row.entry.reference }}{% endif %} · {{ row.date|date:"F j, Y" }}</p>
+                  {% if row.entry.date_cleared %}<p class="text-[11px] text-emerald-700 mt-0.5">Cleared {{ row.entry.date_cleared|date:'M j, Y' }}</p>{% else %}<p class="text-[11px] text-amber-800 mt-0.5">Not cleared</p>{% endif %}
+                </a>
                 <div class="mt-3 grid grid-cols-3 gap-2 rounded-md bg-inset p-3 text-xs">
                   <div>
                     <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">DR</p>
@@ -106,6 +126,7 @@
                     <p class="num mt-1 font-semibold">{{ row.balance_cents|money_signed }}</p>
                   </div>
                 </div>
+                <div class="mt-2 text-right"><a href="{{ receipt_url }}" class="text-xs font-semibold text-accent hover:underline">{% if row.kind == 'deposit' or row.kind == 'balance' %}Open receipt{% else %}Open trust{% endif %}</a></div>
               </li>
             {% empty %}
               <li class="p-4 text-xs text-ink-3">No entries in this range; opening balance carried forward.</li>

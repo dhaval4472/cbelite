@@ -274,25 +274,30 @@ class ChequeDateAndLedgerReportRequirementTests(TestCase):
 
     def test_trust_entries_and_outside_brokerage_store_cheque_date(self):
         deposit = self.client.post(f'/files/{self.file.pk}/trust/deposit/', {
-            'amount': '1000', 'date_received': '2026-02-01',
-            'date_deposited': '2026-02-02', 'cheque_date': '2026-01-30',
-            'reference': 'CHQ-1', 'notes': '',
+            'amount': '1000', 'payer': 'Cheque Depositor',
+            'date_received': '2026-02-01',
+            'date_deposited': '2026-02-02', 'date_cleared': '2026-02-02',
+            'cheque_date': '2026-01-30',
+            'method': 'cheque', 'reference': 'CHQ-1', 'notes': '',
         })
         self.assertEqual(deposit.status_code, 302)
         entry = self.file.trust_deposits.latest('pk')
         self.assertEqual(entry.cheque_date, date(2026, 1, 30))
 
         balance = self.client.post(f'/files/{self.file.pk}/trust/balance/', {
-            'amount': '500', 'received_from': 'Lawyer', 'date_received': '2026-02-03',
-            'date_deposited': '2026-02-04', 'cheque_date': '2026-02-02',
-            'reference': '', 'notes': '',
+            'amount': '500', 'received_from': 'Lawyer', 'method': 'cheque',
+            'date_received': '2026-02-03',
+            'date_deposited': '2026-02-04', 'date_cleared': '2026-02-04',
+            'cheque_date': '2026-02-02',
+            'reference': 'CHQ-BAL', 'notes': '',
         })
         self.assertEqual(balance.status_code, 302)
         payment = self.file.trust_balance_payments.latest('pk')
         self.assertEqual(payment.cheque_date, date(2026, 2, 2))
 
         payout = self.client.post(f'/files/{self.file.pk}/trust/payout/', {
-            'amount': '250', 'paid_to': 'Payee', 'date_paid': '2026-02-10',
+            'payment_type': 'deposit_refund',
+            'amount': '250', 'paid_to': 'Cheque Depositor', 'date_paid': '2026-02-10',
             'cheque_date': '2026-02-08', 'reference': 'CHQ-2', 'notes': '',
         })
         self.assertEqual(payout.status_code, 302)
@@ -402,13 +407,18 @@ class PaidToAndAgentPayoutRequirementTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.client.post(f'/files/{self.file.pk}/trust/deposit/', {
             'amount': '5000', 'date_received': '2026-05-30',
-            'date_deposited': '2026-06-01', 'reference': '', 'notes': '',
+            'date_deposited': '2026-06-01', 'date_cleared': '2026-06-01',
+            'payer': 'Doe Law', 'method': 'cheque',
+            'reference': 'LATEST-DEP', 'notes': '',
             'cheque_date': '2026-05-29',
         })
         self.client.post(f'/files/{self.file.pk}/trust/balance/', {
             'amount': '10000', 'received_from': 'Doe Law',
             'date_received': '2026-05-31', 'date_deposited': '2026-06-02',
-            'reference': '', 'notes': '', 'cheque_date': '',
+            'date_cleared': '2026-06-02', 'method': 'cheque',
+            'reference': 'LATEST-BAL',
+            'notes': 'Courier and bank processing delay',
+            'cheque_date': '',
         })
 
     def test_paid_to_breakdown_shows_applicable_brokerage_for_both_sides(self):
@@ -424,7 +434,7 @@ class PaidToAndAgentPayoutRequirementTests(TestCase):
         self.assertEqual(by_side['seller']['brokerage_name'], 'CB Elite')
         self.assertEqual(by_side['seller']['amount_cents'], to_cents('10500'))
 
-    def test_agent_payout_is_gated_and_shows_paid_and_cheque_dates(self):
+    def test_agent_payout_from_trust_is_disabled_and_cheque_dates_stored(self):
         self.client.post(f'/files/{self.file.pk}/trust/commission-payout/start/')
         page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
         self.assertNotContains(page, 'id="agent-payout-button"')
@@ -440,12 +450,10 @@ class PaidToAndAgentPayoutRequirementTests(TestCase):
         outside = TrustPayout.objects.get(payment_type='outside_brokerage')
         self.assertEqual(outside.cheque_date, date(2026, 6, 4))
         page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
-        self.assertContains(page, '?tab=trust&amp;agent_payout=1')
-        self.assertContains(page, 'Cheque date')
+        self.assertNotContains(page, '?tab=trust&amp;agent_payout=1')
         dialog = self.client.get(f'/files/{self.file.pk}/?tab=trust&agent_payout=1')
-        self.assertContains(dialog, 'Record Agent Payout')
-        self.assertContains(dialog, 'id="agent-payout-form"')
-
+        self.assertNotContains(dialog, 'id="agent-payout-form"')
+        # Direct agent-payout from trust remains disabled; agent pay is from chequing.
         response = self.client.post(
             f'/files/{self.file.pk}/trust/commission-payout/payment/',
             {
@@ -454,21 +462,24 @@ class PaidToAndAgentPayoutRequirementTests(TestCase):
                 'cheque_date': '2026-06-05', 'reference': 'CHQ-AGENT', 'notes': '',
             },
         )
-        self.assertEqual(response.status_code, 302)
-        payout = TrustPayout.objects.get(payment_type='agent_payout')
-        self.assertEqual(payout.cheque_date, date(2026, 6, 5))
-        self.assertEqual(payout.date_paid, date(2026, 6, 6))
+        self.assertRedirects(response, f'/files/{self.file.pk}/?tab=trust')
+        self.assertFalse(TrustPayout.objects.filter(payment_type='agent_payout').exists())
+        # Transferring the remainder to chequing completes the trust workflow.
+        transfer = self.client.post(
+            f'/files/{self.file.pk}/trust/commission-payout/payment/',
+            {
+                'payment_type': 'brokerage_account', 'amount': '10500',
+                'paid_to': 'CB Elite Chequing', 'date_paid': '2026-06-06',
+                'cheque_date': '2026-06-05', 'reference': 'CHQ-TRF', 'notes': '',
+            },
+        )
+        self.assertEqual(transfer.status_code, 302)
         summary = self.client.get(f'/files/{self.file.pk}/?tab=trust').context[
             'commission_payout'
         ]
         self.assertEqual(summary['current_cents'], 0)
-        self.assertEqual(summary['agent_paid_cents'], to_cents('10500'))
         self.assertEqual(summary['workflow'], 'completed')
         self.assertFalse(summary['can_record_agent_payout'])
-        history = self.client.get(f'/files/{self.file.pk}/?tab=trust')
-        self.assertContains(history, 'Agent payout')
-        self.assertContains(history, 'Jun 5, 2026')
-        self.assertContains(history, 'Jun 6, 2026')
 
     def test_agent_cannot_post_agent_payout(self):
         agent_client = Client()

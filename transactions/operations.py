@@ -2055,6 +2055,7 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
     )
     if replay is not None:
         return _existing_payout_result(transaction_file, replay)
+    _require_broker_payout_approval(transaction_file)
     from transactions.models import TransactionFile
     with transaction.atomic():
         # SQLite serializes writes through this first UPDATE; PostgreSQL also
@@ -2069,6 +2070,7 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
         )
         if replay is not None:
             return _existing_payout_result(transaction_file, replay)
+        _require_broker_payout_approval(transaction_file)
         preview_initial = payout_push_preview(transaction_file)
         if preview_initial['blockers']:
             raise ValueError(' '.join(preview_initial['blockers']))
@@ -2290,6 +2292,23 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
     }
 
 
+def _require_broker_payout_approval(transaction_file):
+    """Server-side Broker Review Done gate for the exact current payout figures."""
+    from transactions.deal_sheet import payout_approval_state
+    state = payout_approval_state(transaction_file)
+    if state['stale']:
+        raise ValueError(
+            'Broker Review Done is stale because the payout figures changed. '
+            'The Broker must review and approve the current figures again before recording a payout.'
+        )
+    if not state['approved']:
+        raise ValueError(
+            'Broker Review Done must be set to Yes for the current payout figures '
+            'before recording a payout. Only the Broker can set approval.'
+        )
+    return state
+
+
 def push_file_payout(transaction_file, *, actor, payout_date, payment_method='e_transfer',
                      reference='', notes='', confirmed=False, preview_token=None):
     """Create immutable payout settlement from an explicit office confirmation.
@@ -2337,6 +2356,7 @@ def _legacy_push_file_payout(transaction_file, *, actor, payout_date,
     )
     if replay is not None:
         return _existing_payout_result(transaction_file, replay)
+    _require_broker_payout_approval(transaction_file)
     key_base = f'payout-push:{transaction_file.pk}:{payout_date.isoformat()}'
     created = []
     with transaction.atomic():
@@ -2352,6 +2372,7 @@ def _legacy_push_file_payout(transaction_file, *, actor, payout_date,
         )
         if replay is not None:
             return _existing_payout_result(transaction_file, replay)
+        _require_broker_payout_approval(transaction_file)
         preview = payout_push_preview(transaction_file)
         if preview['blockers']:
             raise ValueError(' '.join(preview['blockers']))
@@ -2477,6 +2498,11 @@ def approve_and_finalize_file(transaction_file, *, actor, office_data=None):
         raise ValueError('Only files submitted for review (Need Review) can be approved and finalized.')
     if transaction_file.status != 'pending':
         raise ValueError('Only Pending files can be finalized for billing.')
+    from transactions.services import unresolved_file_conditions
+    if unresolved_file_conditions(transaction_file).exists():
+        raise ValueError(
+            'Record the actual removal date for every condition before finalizing for billing.'
+        )
     previous_commission_note = transaction_file.commission_note
     if office_data:
         for field, value in office_data.items():
@@ -2693,18 +2719,28 @@ def complete_file(transaction_file, *, actor):
     return transaction_file
 
 
-def reopen_file_completion(transaction_file, *, actor, reason):
+def reopen_file_completion(transaction_file, *, actor, reason, target_status=None):
     _require_admin(actor)
     reason = (reason or '').strip()
     if not reason:
         raise ValueError('Enter a reason for reopening the completed file.')
     if not transaction_file.is_completed:
         raise ValueError('This file is not marked completed.')
+    if target_status and target_status not in {'active', 'pending'}:
+        raise ValueError('Choose to reopen the file to Finalized or Pending.')
     from transactions.models import TrustFileProfile
     with transaction.atomic():
+        previous_status = transaction_file.status
+        if target_status:
+            transaction_file.status = target_status
+            transaction_file.status_changed_at = timezone.now()
+            transaction_file.status_changed_by = actor
         transaction_file.completed_at = None
         transaction_file.completed_by = None
-        transaction_file.save(update_fields=['completed_at', 'completed_by', 'updated_at'])
+        transaction_file.save(update_fields=[
+            'status', 'status_changed_at', 'status_changed_by',
+            'completed_at', 'completed_by', 'updated_at',
+        ])
         profile = TrustFileProfile.objects.filter(file=transaction_file).first()
         if profile is not None and profile.status == 'closed':
             profile.status = 'open'
@@ -2714,9 +2750,13 @@ def reopen_file_completion(transaction_file, *, actor, reason):
                 actor, 'Trust file reopened', 'TransactionFile', transaction_file.pk,
                 f'{transaction_file.file_number}: trust ledger reopened with completion. Reason: {reason}',
             )
+        status_note = (
+            f' Status: {previous_status} -> {target_status}.'
+            if target_status and target_status != previous_status else ''
+        )
         AuditLog.record(
             actor, 'File completion reopened', 'TransactionFile', transaction_file.pk,
-            f'{transaction_file.file_number}: completion reopened. Reason: {reason}',
+            f'{transaction_file.file_number}: completion reopened.{status_note} Reason: {reason}',
         )
     return transaction_file
 

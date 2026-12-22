@@ -1,14 +1,19 @@
 <div class="border border-line rounded-md divide-y divide-line max-h-64 overflow-y-auto">
   {% if contacts %}
     {% for contact in contacts %}
-      <button type="button" class="w-full text-left px-3 py-2.5 hover:bg-accent-soft" data-select-contact="{{ contact.pk }}">
+      <button type="button" class="w-full text-left px-3 py-2.5 hover:bg-accent-soft" data-select-contact="{{ contact.pk }}"
+              data-first-name="{{ contact.first_name }}" data-last-name="{{ contact.last_name }}"
+              data-company="{{ contact.company }}" data-address="{{ contact.address }}"
+              data-city="{{ contact.city }}" data-country="{{ contact.country }}"
+              data-province="{{ contact.province }}" data-postal-code="{{ contact.postal_code }}"
+              data-phone="{{ contact.phone }}" data-email="{{ contact.email }}">
         <span class="block text-sm font-semibold">{{ contact.display_name }}</span>
         <span class="block text-[11px] text-ink-2 truncate">
-          {{ contact.company|default:'—' }} · {{ contact.email|default:'no email' }} · {{ contact.city|default:'—' }}
+          {{ contact.company|default:'—' }} · {{ contact.email|default:contact.phone|default:'no contact' }} · {{ contact.city|default:'—' }}{% if contact.province %}, {{ contact.province }}{% endif %}
         </span>
       </button>
     {% endfor %}
   {% else %}
-    <p class="px-3 py-4 text-xs text-ink-3 text-center">{% if q %}No saved contacts match “{{ q }}”.{% else %}No saved contacts yet. Create a new contact instead.{% endif %}</p>
+    <p class="px-3 py-4 text-xs text-ink-3 text-center">{% if q %}No saved contacts match “{{ q }}”{% if role %} for this role{% endif %}. Enter the details below or try another role.{% else %}No saved contacts yet. Enter the details below to create one.{% endif %}</p>
   {% endif %}
 </div>

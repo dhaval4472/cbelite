@@ -48,7 +48,9 @@ class AgentObjectIsolationTests(TestCase):
         self.assertContains(response, 'Read-only view')
         self.assertNotContains(response, 'Edit File')
         self.assertNotContains(response, 'Edit Billing')
-        self.assertContains(response, 'Add Contact')
+        # Video 2 moves contact cards and Add Contact to the Contacts tab.
+        contacts = self.client.get(f'/my-files/{self.file_a.pk}/?tab=contacts')
+        self.assertContains(contacts, 'Add Contact')
 
     def test_admin_urls_are_unavailable_to_agents(self):
         cases = [

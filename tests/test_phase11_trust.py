@@ -345,11 +345,9 @@ class TrustAcceptanceTests(TestCase):
         self.assertEqual(trust_current_balance_cents(self.file), to_cents('5000'))
 
     def test_period_lock_blocks_posting_and_unlock_needs_reason(self):
-        month_end = self.base.replace(day=1)
-        from calendar import monthrange
-        month_end = month_end.replace(
-            day=monthrange(self.base.year, self.base.month)[1],
-        )
+        # Use the last completed month so the lock rule is date-independent.
+        month_end = self.base.replace(day=1) - timedelta(days=1)
+        self.base = month_end
         save_reconciliation_record(
             month_end=month_end,
             trust_account_balance_cents=0,
@@ -586,7 +584,10 @@ class TrustReportTests(TestCase):
             f'/files/{self.file.pk}/trust/deposit/{self.d1.pk}/clear/',
             {'cleared_date': '2026-06-03'},
         )
-        self.assertRedirects(response, f'/files/{self.file.pk}/?tab=trust')
+        self.assertRedirects(
+            response,
+            f'/files/{self.file.pk}/?tab=trust#trust-row-deposit-{self.d1.pk}',
+        )
         # Reverse a posted payout via UI endpoint with reason.
         response = admin_client.post(
             f'/files/{self.file.pk}/trust/payout/{self.p1.pk}/reverse/',

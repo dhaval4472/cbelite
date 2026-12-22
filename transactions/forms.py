@@ -15,6 +15,7 @@ from transactions.deal_types import (
     allowed_deal_type_keys, deal_type_form_choices, default_deal_type_key,
 )
 from transactions.services import editable_file_status_choices
+from transactions.trust_workflow import is_late_deposit_values
 from transactions.models import (
     FileAgentAllocation, FileCondition, NonTrustReceipt, OutsideBrokeragePayment,
     TaskTemplate, TaskTemplateItem, TransactionFile, TrustBalancePayment,
@@ -132,6 +133,8 @@ class AgentChoiceField(forms.ModelChoiceField):
 
 
 class TransactionFileForm(forms.ModelForm):
+    enforce_creation_requirements = True
+
     deal_type = forms.ChoiceField(
         label='Deal Type', required=False,
         choices=[], widget=forms.Select(attrs={'class': SELECT}),
@@ -187,6 +190,54 @@ class TransactionFileForm(forms.ModelForm):
         label='List Price', max_digits=14, decimal_places=2, required=False,
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0'}),
     )
+    conditions_status = forms.ChoiceField(
+        label='Conditions?',
+        choices=TransactionFile.CONDITIONS_STATUS_CHOICES,
+        required=False,
+        widget=forms.RadioSelect(attrs={'class': 'accent-accent'}),
+    )
+    buyer_commission_mode = forms.ChoiceField(
+        label='Buyer-side commission type',
+        choices=[('%', 'Percentage (%)'), ('$', 'Fixed amount ($)')],
+        required=False, initial='%',
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    buyer_commission_value = forms.DecimalField(
+        label='Buyer-side commission',
+        max_digits=12, decimal_places=3, required=False, min_value=Decimal('0'),
+        widget=forms.TextInput(attrs={'class': INPUT, 'inputmode': 'decimal', 'autocomplete': 'off'}),
+    )
+    seller_commission_mode = forms.ChoiceField(
+        label='Seller-side commission type',
+        choices=[('%', 'Percentage (%)'), ('$', 'Fixed amount ($)')],
+        required=False, initial='%',
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    seller_commission_value = forms.DecimalField(
+        label='Seller-side commission',
+        max_digits=12, decimal_places=3, required=False, min_value=Decimal('0'),
+        widget=forms.TextInput(attrs={'class': INPUT, 'inputmode': 'decimal', 'autocomplete': 'off'}),
+    )
+    acceptance_date = forms.DateField(
+        label='Offer accepted on',
+        required=False,
+        widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+        help_text='Actual acceptance date; distinct from offer written, condition dates and possession.',
+    )
+    buyer_name = forms.CharField(label='Buyer name', required=False, max_length=150, widget=forms.TextInput(attrs={'class': INPUT}))
+    buyer_address = forms.CharField(label="Buyer's address", required=False, max_length=300, widget=forms.TextInput(attrs={'class': INPUT}))
+    buyer_contact = forms.CharField(label="Buyer's contact", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
+    buyer_lawyer = forms.CharField(label="Buyer's lawyer / firm", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
+    buyer_lawyer_contact = forms.CharField(label="Buyer's lawyer contact", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
+    seller_name = forms.CharField(label='Seller name', required=False, max_length=150, widget=forms.TextInput(attrs={'class': INPUT}))
+    seller_address = forms.CharField(label="Seller's address", required=False, max_length=300, widget=forms.TextInput(attrs={'class': INPUT}))
+    seller_contact = forms.CharField(label="Seller's contact", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
+    seller_lawyer = forms.CharField(label="Seller's lawyer / firm", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
+    seller_lawyer_contact = forms.CharField(label="Seller's lawyer contact", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
+    opposite_brokerage_name = forms.CharField(
+        label='Listing / opposite brokerage', required=False, max_length=150,
+        widget=forms.TextInput(attrs={'class': INPUT, 'placeholder': 'Brokerage firm name'}),
+    )
     buyer_co_agents = forms.ModelMultipleChoiceField(
         label='Buyer Agents',
         queryset=AgentProfile.objects.none(), required=False,
@@ -203,7 +254,7 @@ class TransactionFileForm(forms.ModelForm):
         fields = [
             'agent', 'dual_agent_mode', 'buyer_agent', 'seller_agent',
             'status', 'type', 'deal_type', 'mls_no', 'address', 'city', 'postal_code',
-            'representation', 'multiple_offers',
+            'representation', 'multiple_offers', 'conditions_status',
             'offer_date', 'condition_removal_date',
             'mortgage_condition_date', 'inspection_condition_date',
             'lawyer_condition_date', 'other_condition_date', 'other_condition_text',
@@ -249,11 +300,28 @@ class TransactionFileForm(forms.ModelForm):
                 ('different', 'Different buyer and seller agents'),
             ]
         if 'representation' in self.fields:
+            self.fields['representation'].label = 'Representing Side'
             self.fields['representation'].choices = [
-                ('buyer', 'Buyer side'),
-                ('seller', 'Seller side'),
-                ('dual', 'Dual side'),
+                ('buyer', 'Buyer'),
+                ('seller', 'Seller'),
+                ('dual', 'Dual'),
             ]
+        if self.instance and self.instance.pk:
+            try:
+                profile = self.instance.trust_profile
+            except Exception:
+                profile = None
+            if profile is not None:
+                self.fields['acceptance_date'].initial = profile.acceptance_date
+        else:
+            self.fields['acceptance_date'].initial = None
+            if self.enforce_creation_requirements:
+                for name in ('buyer_name', 'buyer_address', 'buyer_contact',
+                             'seller_name', 'seller_address', 'seller_contact'):
+                    self.fields[name].required = True
+                self.fields['buyer_commission_value'].required = False
+                self.fields['seller_commission_value'].required = False
+                self.fields['conditions_status'].required = False
         if 'deal_type' in self.fields:
             # Dynamic Deal Types come from Settings. Existing records keep their
             # current key selectable even if it was later archived.
@@ -377,6 +445,40 @@ class TransactionFileForm(forms.ModelForm):
                 cleaned['multiple_offers'] = self.instance.multiple_offers or ''
             elif cleaned.get('multiple_offers') not in {'', 'yes', 'no'}:
                 cleaned['multiple_offers'] = ''
+        if not self.instance.pk and self.enforce_creation_requirements:
+            sale = cleaned.get('sale_price')
+            if sale is None or sale <= 0:
+                self.add_error('sale_price', 'Enter a sale price greater than zero.')
+            if not cleaned.get('possession_date'):
+                self.add_error('possession_date', 'Enter the possession date.')
+            if cleaned.get('multiple_offers') not in {'yes', 'no'}:
+                self.add_error('multiple_offers', 'Choose Yes or No for Multiple Offers.')
+            if cleaned.get('conditions_status') not in {'yes', 'no'}:
+                self.add_error('conditions_status', 'Choose Yes or No for conditions.')
+            if representation in {'buyer', 'dual'}:
+                if cleaned.get('buyer_commission_value') is None:
+                    self.add_error('buyer_commission_value', 'Enter the buyer-side commission.')
+                elif cleaned.get('buyer_commission_value') <= 0:
+                    self.add_error('buyer_commission_value', 'Commission must be greater than zero.')
+                for field_name, label in (
+                    ('buyer_name', 'Buyer name'),
+                    ('buyer_address', "Buyer's address"),
+                    ('buyer_contact', "Buyer's contact"),
+                ):
+                    if not (cleaned.get(field_name) or '').strip():
+                        self.add_error(field_name, f'Enter the {label.lower()}.')
+            if representation in {'seller', 'dual'}:
+                if cleaned.get('seller_commission_value') is None:
+                    self.add_error('seller_commission_value', 'Enter the seller-side commission.')
+                elif cleaned.get('seller_commission_value') <= 0:
+                    self.add_error('seller_commission_value', 'Commission must be greater than zero.')
+                for field_name, label in (
+                    ('seller_name', 'Seller name'),
+                    ('seller_address', "Seller's address"),
+                    ('seller_contact', "Seller's contact"),
+                ):
+                    if not (cleaned.get(field_name) or '').strip():
+                        self.add_error(field_name, f'Enter the {label.lower()}.')
         # Changing transaction side hides the other side's controls. Preserve
         # already-saved values when an omitted field was only hidden by the UI,
         # while still allowing an explicit posted blank value to clear a field.
@@ -633,6 +735,8 @@ class AgentDraftFileForm(TransactionFileForm):
     agent, and a Dual file always uses that same agent for both sides.
     """
 
+    enforce_creation_requirements = False
+
     class Meta(TransactionFileForm.Meta):
         fields = [
             'agent', 'type', 'deal_type', 'mls_no', 'address', 'city', 'postal_code',
@@ -720,7 +824,13 @@ class AgentDraftFileForm(TransactionFileForm):
             'file_number', 'status', 'dual_agent_mode', 'buyer_agent',
             'seller_agent', 'cheque_amount', 'date_cheque_received',
             'date_cheque_deposited', 'buyer_co_agents', 'seller_co_agents',
-            'comments', 'commission_note',
+            'comments', 'commission_note', 'conditions_status',
+            'buyer_commission_mode', 'buyer_commission_value',
+            'seller_commission_mode', 'seller_commission_value',
+            'acceptance_date', 'buyer_name', 'buyer_address', 'buyer_contact',
+            'buyer_lawyer', 'buyer_lawyer_contact', 'seller_name',
+            'seller_address', 'seller_contact', 'seller_lawyer',
+            'seller_lawyer_contact', 'opposite_brokerage_name',
         ):
             self.fields.pop(name, None)
 
@@ -929,58 +1039,75 @@ class TrustDepositForm(forms.ModelForm):
     class Meta:
         model = TrustDeposit
         fields = [
-            'amount', 'payer', 'method', 'date_received', 'date_deposited',
-            'date_cleared', 'cheque_date', 'reference', 'receipt_no',
-            'receipt_sent_offeror_on', 'receipt_sent_offeree_on', 'notes',
-            'scan', 'migrated',
+            'amount', 'payer', 'method', 'cheque_date', 'date_received',
+            'date_deposited', 'reference', 'notes', 'scan', 'late_proof',
         ]
         widgets = {
-            'payer': forms.TextInput(attrs={'class': INPUT}),
-            'method': forms.Select(attrs={'class': SELECT}),
+            'payer': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'list': 'deposit-payer-suggestions'}),
+            'method': forms.Select(attrs={'class': SELECT, 'data-trust-method': 'true'}),
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'date_deposited': forms.DateInput(
                 attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
             ),
-            'date_cleared': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'reference': forms.TextInput(attrs={'class': INPUT}),
-            'receipt_no': forms.NumberInput(attrs={'class': INPUT, 'min': '1'}),
-            'receipt_sent_offeror_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'receipt_sent_offeree_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-cheque-date': 'true'}),
+            'reference': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
-            'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
-            'migrated': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png', 'data-cheque-scan': 'true'}),
+            'late_proof': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
             'date_received': 'Date received',
-            'date_deposited': 'Deposit / transaction date',
+            'date_deposited': 'Date deposited',
             'cheque_date': 'Cheque date',
-            'receipt_sent_offeror_on': 'Receipt copy sent to offeror',
-            'receipt_sent_offeree_on': 'Receipt copy sent to offeree',
-            'notes': 'Reason / description',
-            'migrated': 'Migrated / Historical Transaction',
+            'reference': 'Cheque number / reference',
+            'notes': 'Description',
+            'scan': 'Cheque photo or PDF',
+            'late_proof': 'Additional proof (for example an email trail)',
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+        routine = [('cheque', 'Cheque'), ('bank_draft', 'Bank Draft'), ('e_transfer', 'E-transfer')]
+        legacy = getattr(self.instance, 'method', '')
+        if legacy and legacy not in {'cheque', 'bank_draft', 'e_transfer'}:
+            routine.append((legacy, 'Historical: ' + dict(TrustDeposit.METHOD_CHOICES).get(legacy, legacy)))
+        self.fields['method'].choices = routine
         self.fields['date_deposited'].help_text = (
-            'The date it was deposited. For a negative adjustment, enter the '
-            'transaction date here instead.'
+            'The date it was deposited. For a negative adjustment, enter the transaction date here instead.'
         )
         self.fields['notes'].help_text = (
-            'Required when the amount is negative, so the trust history '
-            'explains the adjustment. When correcting a specific posted entry, '
-            'use the linked reversal/correction workflow instead of a standalone '
-            'negative adjustment.'
+            'Optional description for routine entries. Required for a negative adjustment or late deposit explanation.'
         )
+        self.fields['reference'].help_text = (
+            'Cheque number or transfer reference. A scan can stand in for a generic reference where no number exists.'
+        )
+        for legacy_field in ('date_cleared', 'receipt_no', 'receipt_sent_offeror_on',
+                             'receipt_sent_offeree_on', 'migrated'):
+            if legacy_field in self.fields:
+                self.fields.pop(legacy_field)
+        if self.instance.pk and self.instance.scan:
+            self.fields['remove_scan'] = forms.BooleanField(
+                label='Remove saved cheque photo / PDF', required=False,
+                widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+            )
+        if self.instance.pk and self.instance.late_proof:
+            self.fields['remove_late_proof'] = forms.BooleanField(
+                label='Remove saved additional proof', required=False,
+                widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+            )
 
     def clean_scan(self):
         return clean_trust_scan(self.cleaned_data.get('scan'))
 
+    def clean_late_proof(self):
+        return clean_trust_scan(self.cleaned_data.get('late_proof'))
+
     def clean(self):
         cleaned = super().clean()
+        if not cleaned.get('method'):
+            cleaned['method'] = 'cheque'
         amount = cleaned.get('amount')
         if amount is None:
             self.add_error('amount', 'Enter the amount.')
@@ -994,6 +1121,9 @@ class TrustDepositForm(forms.ModelForm):
         deposited = cleaned.get('date_deposited')
         cleared = cleaned.get('date_cleared')
         cheque_date = cleaned.get('cheque_date')
+        if (cleaned.get('method') or 'cheque') != 'cheque':
+            cleaned['cheque_date'] = None
+            cheque_date = None
         today = timezone.localdate()
         if received and received > today:
             self.add_error('date_received', 'Date received cannot be in the future.')
@@ -1013,15 +1143,19 @@ class TrustDepositForm(forms.ModelForm):
                 'date_deposited',
                 'A post-dated cheque must remain pending until its cheque date or later.',
             )
-        if amount is not None and amount > 0 and deposited and not cleaned.get('migrated'):
+        if amount is not None and amount > 0 and deposited:
             if not (cleaned.get('method') or '').strip():
                 self.add_error('method', 'Choose an approved trust payment method.')
             if not (cleaned.get('payer') or '').strip():
                 self.add_error('payer', 'Enter the payer for the trust deposit.')
             if not received:
                 self.add_error('date_received', 'Enter the date the payment was received.')
-            if not (cleaned.get('reference') or '').strip():
-                self.add_error('reference', 'Enter the cheque number or transaction reference.')
+            has_scan = bool(cleaned.get('scan') or (self.instance and self.instance.scan))
+            method = cleaned.get('method') or 'cheque'
+            if not (cleaned.get('reference') or '').strip() and method == 'cheque' and not has_scan:
+                self.add_error('reference', 'Enter the cheque number or transaction reference, attach a scan, or use another method.')
+            if is_late_deposit_values(received, deposited) and not (cleaned.get('notes') or '').strip():
+                self.add_error('notes', 'A late deposit needs a note or explanation before saving.')
         return cleaned
 
     def save(self, commit=True):
@@ -1051,59 +1185,82 @@ class TrustBalancePaymentForm(forms.ModelForm):
     class Meta:
         model = TrustBalancePayment
         fields = [
-            'amount', 'received_from', 'payer', 'method', 'date_received',
-            'date_deposited', 'date_cleared', 'cheque_date', 'reference',
-            'receipt_no', 'receipt_sent_offeror_on', 'receipt_sent_offeree_on',
-            'notes', 'scan', 'migrated',
+            'amount', 'received_from', 'payer', 'source_type', 'method',
+            'cheque_date', 'date_received', 'date_deposited', 'reference',
+            'notes', 'scan', 'late_proof',
         ]
         widgets = {
-            'received_from': forms.TextInput(attrs={'class': INPUT}),
-            'payer': forms.TextInput(attrs={'class': INPUT}),
-            'method': forms.Select(attrs={'class': SELECT}),
+            'received_from': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'list': 'balance-payer-suggestions'}),
+            'payer': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'source_type': forms.Select(attrs={'class': SELECT}),
+            'method': forms.Select(attrs={'class': SELECT, 'data-trust-method': 'true'}),
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'date_deposited': forms.DateInput(
                 attrs={'class': DATE, 'type': 'date', 'data-trust-date-deposited': 'true'},
             ),
-            'date_cleared': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'reference': forms.TextInput(attrs={'class': INPUT}),
-            'receipt_no': forms.NumberInput(attrs={'class': INPUT, 'min': '1'}),
-            'receipt_sent_offeror_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-            'receipt_sent_offeree_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date', 'data-cheque-date': 'true'}),
+            'reference': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
-            'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
-            'migrated': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
+            'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png', 'data-cheque-scan': 'true'}),
+            'late_proof': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
+            'received_from': 'Received from (payer / issuer)',
+            'source_type': 'Source type',
             'date_received': 'Date received',
-            'date_deposited': 'Deposit / transaction date',
+            'date_deposited': 'Date deposited',
             'cheque_date': 'Cheque date',
-            'receipt_sent_offeror_on': 'Receipt copy sent to offeror',
-            'receipt_sent_offeree_on': 'Receipt copy sent to offeree',
-            'notes': 'Reason / description',
-            'migrated': 'Migrated / Historical Transaction',
+            'reference': 'Cheque number / reference',
+            'notes': 'Description',
+            'scan': 'Cheque photo or PDF',
+            'late_proof': 'Additional proof (for example an email trail)',
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
+        if self.instance.pk and not self.initial.get('received_from'):
+            self.initial['received_from'] = self.instance.received_from or self.instance.payer
+        routine = [('cheque', 'Cheque'), ('bank_draft', 'Bank Draft'), ('e_transfer', 'E-transfer')]
+        legacy = getattr(self.instance, 'method', '')
+        if legacy and legacy not in {'cheque', 'bank_draft', 'e_transfer'}:
+            routine.append((legacy, 'Historical: ' + dict(TrustDeposit.METHOD_CHOICES).get(legacy, legacy)))
+        self.fields['method'].choices = routine
+        self.fields['payer'].required = False
+        self.fields['payer'].widget = forms.HiddenInput()
+        self.fields['source_type'].required = False
         self.fields['date_deposited'].help_text = (
-            'The date it was deposited. For a negative adjustment, enter the '
-            'transaction date here instead.'
+            'The date it was deposited. For a negative adjustment, enter the transaction date here instead.'
         )
         self.fields['notes'].help_text = (
-            'Required when the amount is negative, so the trust history '
-            'explains the adjustment. When correcting a specific posted entry, '
-            'use the linked reversal/correction workflow instead of a standalone '
-            'negative adjustment.'
+            'Optional description for routine entries. Required for a negative adjustment or late deposit explanation.'
         )
+        for legacy_field in ('date_cleared', 'receipt_no', 'receipt_sent_offeror_on',
+                             'receipt_sent_offeree_on', 'migrated'):
+            if legacy_field in self.fields:
+                self.fields.pop(legacy_field)
+        if self.instance.pk and self.instance.scan:
+            self.fields['remove_scan'] = forms.BooleanField(
+                label='Remove saved cheque photo / PDF', required=False,
+                widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+            )
+        if self.instance.pk and self.instance.late_proof:
+            self.fields['remove_late_proof'] = forms.BooleanField(
+                label='Remove saved additional proof', required=False,
+                widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+            )
 
     def clean_scan(self):
         return clean_trust_scan(self.cleaned_data.get('scan'))
 
+    def clean_late_proof(self):
+        return clean_trust_scan(self.cleaned_data.get('late_proof'))
+
     def clean(self):
         cleaned = super().clean()
+        if not cleaned.get('method'):
+            cleaned['method'] = 'cheque'
         amount = cleaned.get('amount')
         if amount is None:
             self.add_error('amount', 'Enter the amount.')
@@ -1117,6 +1274,9 @@ class TrustBalancePaymentForm(forms.ModelForm):
         deposited = cleaned.get('date_deposited')
         cleared = cleaned.get('date_cleared')
         cheque_date = cleaned.get('cheque_date')
+        if (cleaned.get('method') or 'cheque') != 'cheque':
+            cleaned['cheque_date'] = None
+            cheque_date = None
         today = timezone.localdate()
         if received and received > today:
             self.add_error('date_received', 'Date received cannot be in the future.')
@@ -1136,15 +1296,23 @@ class TrustBalancePaymentForm(forms.ModelForm):
                 'date_deposited',
                 'A post-dated cheque must remain pending until its cheque date or later.',
             )
-        if amount is not None and amount > 0 and deposited and not cleaned.get('migrated'):
+        received_from = (cleaned.get('received_from') or cleaned.get('payer') or '').strip()
+        if received_from:
+            cleaned['received_from'] = received_from
+            cleaned['payer'] = received_from
+        if amount is not None and amount > 0 and deposited:
             if not (cleaned.get('method') or '').strip():
                 self.add_error('method', 'Choose an approved trust payment method.')
-            if not (cleaned.get('payer') or cleaned.get('received_from') or '').strip():
-                self.add_error('payer', 'Enter the payer or received-from name.')
+            if not received_from:
+                self.add_error('received_from', 'Enter the payer / issuer who sent the money.')
             if not received:
                 self.add_error('date_received', 'Enter the date the payment was received.')
-            if not (cleaned.get('reference') or '').strip():
-                self.add_error('reference', 'Enter the cheque number or transaction reference.')
+            has_scan = bool(cleaned.get('scan') or (self.instance and self.instance.scan))
+            method = cleaned.get('method') or 'cheque'
+            if not (cleaned.get('reference') or '').strip() and method == 'cheque' and not has_scan:
+                self.add_error('reference', 'Enter the cheque number or transaction reference, attach a scan, or use another method.')
+            if is_late_deposit_values(received, deposited) and not (cleaned.get('notes') or '').strip():
+                self.add_error('notes', 'A late deposit needs a note or explanation before saving.')
         return cleaned
 
     def save(self, commit=True):
@@ -1176,7 +1344,7 @@ class TrustPayoutForm(forms.ModelForm):
         model = TrustPayout
         fields = [
             'amount', 'paid_to', 'method', 'date_paid', 'cheque_date',
-            'date_cleared', 'reference', 'notes', 'scan', 'migrated',
+            'date_cleared', 'reference', 'notes', 'scan',
             'refund_recipient_type', 'instruction_date',
         ]
         widgets = {
@@ -1236,6 +1404,8 @@ class TrustPayoutForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
+        if not cleaned.get('method'):
+            cleaned['method'] = 'cheque'
         amount = cleaned.get('amount')
         if amount is None:
             self.add_error('amount', 'Enter the amount.')
@@ -1743,22 +1913,27 @@ class FileConditionForm(forms.ModelForm):
 
     class Meta:
         model = FileCondition
-        fields = ['condition_type', 'custom_label', 'deadline', 'notes']
+        fields = ['condition_type', 'custom_label', 'deadline', 'actual_removal_date', 'notes']
         widgets = {
             'condition_type': forms.Select(attrs={'class': SELECT}),
             'custom_label': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'deadline': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'actual_removal_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'notes': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
         }
         labels = {
             'custom_label': 'Other condition name / custom text',
             'deadline': 'Condition satisfaction deadline',
+            'actual_removal_date': 'Actual removal date',
         }
 
     def clean(self):
         cleaned = super().clean()
         if cleaned.get('condition_type') == 'other' and not (cleaned.get('custom_label') or '').strip():
             self.add_error('custom_label', 'Enter the custom condition name when type is Other.')
+        removed = cleaned.get('actual_removal_date')
+        if removed and removed > timezone.localdate():
+            self.add_error('actual_removal_date', 'Actual removal date cannot be in the future.')
         return cleaned
 
 
@@ -1963,25 +2138,18 @@ class OutsideBrokerageAgreementForm(forms.Form):
 
 
 class BaseFileConditionFormSet(forms.BaseModelFormSet):
-    """Validate dynamic condition rows without duplicate standard conditions."""
+    """Validate dynamic condition rows; multiple conditions of a type are allowed."""
 
     def clean(self):
         super().clean()
         if any(self.errors):
             return
-        seen = set()
         for form in self.forms:
             data = getattr(form, 'cleaned_data', None)
             if not data or data.get('DELETE'):
                 continue
-            condition_type = data.get('condition_type')
-            if condition_type and condition_type != 'other':
-                if condition_type in seen:
-                    raise ValidationError(
-                        'Only one of each standard condition can be added. '
-                        'Change its date instead of adding a duplicate.'
-                    )
-                seen.add(condition_type)
+            if data.get('condition_type') == 'other' and not (data.get('custom_label') or '').strip():
+                form.add_error('custom_label', 'Enter the custom condition name when type is Other.')
 
 
 FileConditionFormSet = forms.modelformset_factory(

@@ -703,10 +703,7 @@ def set_monthly_due_deduction(transaction_file, agent, amount_cents, comment, ac
     comment = (comment or '').strip()
     if amount_cents is None or amount_cents <= 0:
         raise ValidationError('Enter a monthly due deduction greater than zero.')
-    if not comment:
-        raise ValidationError(
-            'Add a comment explaining the deduction; the agent sees it on the file.'
-        )
+    # Routine explanation is optional; the amount and audit record remain clear.
     breakdown = office_breakdown_summary(transaction_file, agent=agent)
     if not breakdown['complete']:
         raise ValidationError('Enter this agent\'s billing figures before deducting a monthly due.')
@@ -733,7 +730,8 @@ def set_monthly_due_deduction(transaction_file, agent, amount_cents, comment, ac
         AuditLog.record(
             actor, 'Monthly due deduction recorded', 'TransactionFile', transaction_file.pk,
             f'{transaction_file.file_number} — {agent.full_name}: '
-            f'{format_cad_cents(amount_cents)} deducted. {comment}',
+            f'{format_cad_cents(amount_cents)} deducted.'
+            + (f' {comment}' if comment else ''),
         )
     return deduction
 
@@ -907,6 +905,86 @@ def office_breakdowns(transaction_file, sides: dict = None) -> list:
         office_breakdown_summary(transaction_file, sides, agent)
         for agent in mapping
     ]
+
+
+def clear_trust_account_state(transaction_file):
+    """B06 state for the conditional Billing "Clear your trust account" action.
+
+    Only applies to eligible buyer new-home builder commission funds held in
+    trust. Hidden at zero. Never moves money; only records the office's actual
+    transfer in the trust ledger through the existing authoritative service.
+    """
+    from transactions.services import (
+        WORKFLOW_BUYER_NEW_HOME, commission_payout_summary, transaction_workflow,
+    )
+    state = {
+        'visible': False,
+        'amount_cents': 0,
+        'amount': None,
+        'destination': 'Coldwell Banker Elite Realty',
+        'can_clear': False,
+        'reason': '',
+        'summary': None,
+        'is_new_home': False,
+    }
+    if transaction_workflow(transaction_file) != WORKFLOW_BUYER_NEW_HOME:
+        return state
+    summary = commission_payout_summary(transaction_file)
+    state['summary'] = summary
+    state['is_new_home'] = bool(summary.get('is_new_home'))
+    if (summary.get('current_cents') or 0) <= 0:
+        return state
+    state['visible'] = True
+    state['amount_cents'] = min(
+        summary.get('current_cents') or 0,
+        max(0, summary.get('cleared_available_cents') or 0),
+    )
+    state['amount'] = from_cents(state['amount_cents']) if state['amount_cents'] > 0 else None
+    reason = ''
+    can_clear = False
+    if transaction_file.is_completed:
+        reason = 'This file is completed and locked. Reopen completion with a reason first.'
+    elif not summary.get('complete'):
+        reason = 'Complete and save the Billing commission before clearing trust.'
+    elif summary.get('trust_hold_blocked'):
+        reason = 'Resolve the trust financial hold or shortfall in Trust first.'
+    elif summary.get('stale_reason'):
+        reason = summary['stale_reason'] + ' Recalculate the payout figures in Trust first.'
+    elif not summary.get('started'):
+        if summary.get('status') == 'shortfall':
+            reason = (
+                'Trust is short by ' + format_cad_cents(summary.get('shortfall_cents') or 0)
+                + '. Record the actual builder commission received before clearing trust.'
+            )
+        elif summary.get('status') == 'excess':
+            reason = (
+                'Trust exceeds the expected commission by '
+                + format_cad_cents(summary.get('excess_cents') or 0)
+                + '. Resolve the authorized excess return in Trust first.'
+            )
+        elif (summary.get('outside_required_cents') or 0) > 0:
+            reason = 'Pay the outside brokerage share first; use the Trust payout workflow.'
+        elif (summary.get('cleared_available_cents') or 0) < (summary.get('current_cents') or 0):
+            reason = (
+                'Only ' + format_cad_cents(max(0, summary.get('cleared_available_cents') or 0))
+                + ' is cleared. Wait for actual bank clearance before transferring.'
+            )
+        elif summary.get('can_start'):
+            can_clear = True
+        else:
+            reason = 'Resolve the Trust prerequisites before clearing trust.'
+    else:
+        if (summary.get('outside_remaining_cents') or 0) > 0:
+            reason = 'Record the outside brokerage payment in full in Trust before transferring.'
+        elif (summary.get('cleared_available_cents') or 0) <= 0:
+            reason = 'No cleared trust funds are available to transfer yet.'
+        elif summary.get('can_transfer'):
+            can_clear = True
+        else:
+            reason = 'Resolve the Trust prerequisites before transferring.'
+    state['can_clear'] = can_clear
+    state['reason'] = reason
+    return state
 
 
 def refresh_file_commission(transaction_file, actor=None):

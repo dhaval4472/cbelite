@@ -71,6 +71,31 @@ def file_status_change_blocker(transaction_file, actor):
     return ''
 
 
+def unresolved_file_conditions(transaction_file):
+    """Active condition rows whose actual removal has not been recorded."""
+    return transaction_file.conditions.filter(actual_removal_date__isnull=True)
+
+
+def file_finalization_blockers(transaction_file):
+    """Existing finalization safeguards plus actual condition-removal rule."""
+    blockers = []
+    if transaction_file.review_status != 'approved':
+        blockers.append('Approve this file review before finalizing it for billing.')
+    if transaction_file.status != 'pending':
+        blockers.append('Only Pending files can be finalized for billing.')
+    if transaction_file.completed_at is not None:
+        blockers.append('Completed / 100% files are locked against status changes until reopened.')
+    unresolved = unresolved_file_conditions(transaction_file)
+    if unresolved.exists():
+        names = ', '.join(item.display_name for item in unresolved[:4])
+        more = '…' if unresolved.count() > 4 else ''
+        blockers.append(
+            'Record the actual removal date for every condition before finalizing for billing '
+            f'({names}{more}). A scheduled deadline alone is not actual removal.'
+        )
+    return blockers
+
+
 def change_file_status(transaction_file, new_status, *, actor):
     """Apply one authorized manual status transition and record it once.
 
@@ -86,6 +111,11 @@ def change_file_status(transaction_file, new_status, *, actor):
     allowed = dict(editable_file_status_choices())
     if new_status not in allowed:
         raise ValueError('Select an authorized status: Finalized, Pending or Sold.')
+    if new_status in {'active', 'sold'} and unresolved_file_conditions(transaction_file).exists():
+        raise ValueError(
+            'Record the actual removal date for every condition before marking this file '
+            f'{"Finalized" if new_status == "active" else "Sold"}.'
+        )
     previous_status = transaction_file.status
     previous_label = transaction_file.get_status_display()
     if new_status == previous_status:
@@ -99,19 +129,24 @@ def change_file_status(transaction_file, new_status, *, actor):
         }
     now = timezone.now()
     with transaction.atomic():
+        update_values = {
+            'status': new_status,
+            'status_changed_at': now,
+            'status_changed_by': actor,
+            'updated_at': now,
+        }
+        if new_status == 'active' and transaction_file.billing_pushed_on is None:
+            update_values['billing_pushed_on'] = timezone.localdate()
         updated = TransactionFile.objects.filter(
             pk=transaction_file.pk, status=previous_status,
-        ).update(
-            status=new_status,
-            status_changed_at=now,
-            status_changed_by=actor,
-            updated_at=now,
-        )
+        ).update(**update_values)
         if updated != 1:
             raise ValueError(
                 'This file changed before it could be updated. Refresh and try again.'
             )
         transaction_file.status = new_status
+        if 'billing_pushed_on' in update_values:
+            transaction_file.billing_pushed_on = update_values['billing_pushed_on']
         transaction_file.status_changed_at = now
         transaction_file.status_changed_by = actor
         transaction_file.updated_at = now
@@ -510,6 +545,7 @@ def trust_transactions(transaction_file, as_of=None) -> list:
             'debit_cents': abs(amount) if amount < 0 else None,
             'credit_cents': amount if amount > 0 else None,
             'entry': deposit,
+            'kind': 'deposit',
             'type_label': deposit.entry_type,
             'description': deposit.notes,
         })
@@ -528,6 +564,7 @@ def trust_transactions(transaction_file, as_of=None) -> list:
             'debit_cents': abs(amount) if amount < 0 else None,
             'credit_cents': amount if amount > 0 else None,
             'entry': payment,
+            'kind': 'balance',
             'type_label': payment.entry_type,
             'description': payment.notes,
         })
@@ -544,6 +581,7 @@ def trust_transactions(transaction_file, as_of=None) -> list:
             'debit_cents': abs(payout.amount_cents),
             'credit_cents': None,
             'entry': payout,
+            'kind': 'payout',
             'type_label': payout.entry_type,
             'description': payout.notes,
         })

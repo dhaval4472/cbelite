@@ -153,20 +153,37 @@ class ContactBirthdayTests(TestCase):
         self.file = create_file(self.agent, '12 Birthday Road')
         self.client.force_login(self.admin)
 
-    def test_contact_form_saves_a_birthday_and_snapshot(self):
+    def test_transaction_contact_form_omits_birthday_and_preserves_legacy_value(self):
+        # Video 2 C11 removes Date of Birth from the transaction contact form.
+        add_page = self.client.get(f'/files/{self.file.pk}/?tab=contacts&contact_add=1')
+        self.assertNotContains(add_page, 'name="dob"')
+        legacy = Contact.objects.create(
+            first_name='Bday', last_name='Person', dob=date(1975, 4, 9),
+            dob_year_known=True,
+        )
+        link = FileContact.objects.create(
+            file=self.file, contact=legacy, role='buyer',
+        )
+        link.apply_snapshot()
+        link.save()
+        edit = self.client.get(
+            f'/files/{self.file.pk}/?tab=contacts&contact_edit={link.pk}',
+        )
+        self.assertNotContains(edit, 'name="dob"')
         response = self.client.post(
-            f'/files/{self.file.pk}/contacts/add/',
+            f'/files/{self.file.pk}/contacts/{link.pk}/edit/',
             contact_form_payload(
                 first_name='Bday', last_name='Person', role='buyer',
-                dob='1975-04-09',
+                scope='this_file', dob='1980-01-01',
             ),
         )
         self.assertEqual(response.status_code, 302)
-        link = self.file.file_contacts.get()
+        link.contact.refresh_from_db()
+        link.refresh_from_db()
         self.assertEqual(link.contact.dob, date(1975, 4, 9))
         self.assertEqual(link.snapshot_dob, date(1975, 4, 9))
         page = self.client.get(f'/files/{self.file.pk}/?tab=contacts')
-        self.assertContains(page, 'Birthday Apr 9')
+        self.assertNotContains(page, 'Birthday Apr 9')
 
 
 class NotificationPreferenceTests(TestCase):

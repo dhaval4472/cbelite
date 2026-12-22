@@ -21,10 +21,51 @@ class MonthlyDueDeductionForm(forms.Form):
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
     )
     comment = forms.CharField(
-        label='Comment (visible to the agent)',
-        max_length=500,
-        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 3, 'maxlength': 500}),
+        label='Comment (optional, visible to the agent)',
+        max_length=500, required=False,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2, 'maxlength': 500}),
     )
+
+
+class ClearTrustAccountForm(forms.Form):
+    """Billing action to record an actual trust-to-chequing commission transfer."""
+
+    amount = forms.DecimalField(
+        label='Amount to transfer', max_digits=14, decimal_places=2,
+        min_value=Decimal('0.01'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
+    )
+    date_paid = forms.DateField(
+        label='Transfer date',
+        widget=forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
+    )
+    method = forms.ChoiceField(
+        label='Transfer method',
+        choices=[
+            ('direct_transfer', 'Direct transfer to brokerage chequing'),
+            ('e_transfer', 'E-transfer'),
+            ('cheque', 'Cheque'),
+            ('wire_transfer', 'Wire transfer'),
+            ('eft', 'Electronic funds transfer'),
+        ],
+        initial='direct_transfer',
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
+    reference = forms.CharField(
+        label='Transfer reference', max_length=100,
+        widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+    )
+    notes = forms.CharField(
+        label='Note (optional)', max_length=500, required=False,
+        widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
+    )
+
+    def clean_date_paid(self):
+        from django.utils import timezone
+        value = self.cleaned_data.get('date_paid')
+        if value and value > timezone.localdate():
+            raise forms.ValidationError('The transfer date cannot be in the future.')
+        return value
 
 
 class CapDealOverrideForm(forms.ModelForm):

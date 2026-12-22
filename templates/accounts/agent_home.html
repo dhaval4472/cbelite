@@ -43,6 +43,7 @@
       {% with cap=dashboard.cap_progress %}
         <p class="num mt-2 text-[22px] font-bold text-ink" tabindex="0" title="Contribution to date {{ cap.accumulated_cents|cad_amount }} of {{ cap.annual_cap_cents|cad_amount }}; remaining cap {{ cap.remaining_cents|cad_amount }}" aria-label="Annual cap progress {{ cap.progress_percent }} percent. Contribution to date {{ cap.accumulated_cents|cad_amount }} of {{ cap.annual_cap_cents|cad_amount }}. Remaining cap {{ cap.remaining_cents|cad_amount }}.">{{ cap.progress_percent }}%</p>
         <p class="sr-only">Annual cap: {{ cap.annual_cap_cents|cad_amount }}. Contribution to date: {{ cap.accumulated_cents|cad_amount }}. Remaining cap: {{ cap.remaining_cents|cad_amount }}. Progress: {{ cap.progress_percent }}%. Period {{ cap.period_start|date:'M j, Y' }} – {{ cap.period_end|date:'M j, Y' }}.</p>
+        <p class="mt-2 text-[11px] text-ink-2" data-cap-projection>Posted <span class="num font-semibold">{{ cap.accumulated_cents|cad_amount }}</span>{% if cap.draft_charges_cents %} · Projected from Finalized Billing +<span class="num font-semibold">{{ cap.draft_charges_cents|cad_amount }}</span> → <span class="num font-semibold">{{ cap.projected_cents|cad_amount }}</span>{% else %} · No posted/unposted projection gap from Finalized Billing{% endif %}</p>
       {% endwith %}
     </a>
   {% else %}
@@ -291,6 +292,40 @@
       <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Pending deals</p><p class="num text-2xl font-semibold">{{ dashboard.pending_count }}</p></div>
       <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Homes sold ({{ dashboard.year }})</p><p class="num text-2xl font-semibold">{{ dashboard.homes_sold_count }}</p></div>
       <div class="metric-tile !p-3"><p class="text-xs text-ink-2">Total sales volume</p><p class="num text-2xl font-semibold">{{ dashboard.total_sales_volume_cents|cad_amount }}</p></div>
+    </div>
+    <div class="rounded-xl border border-line bg-inset/30 p-4" data-finalized-estimate>
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p class="text-sm font-semibold">Finalized estimate <span class="badge badge-pending ml-1">Not yet Sold</span></p>
+          <p class="text-xs text-ink-2 mt-1">Grows when a file is finalized. Shown separately from settled volume and earned commission; nothing is counted twice.</p>
+        </div>
+        <div class="flex flex-wrap gap-4 text-right">
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Finalized volume</p><p class="num text-lg font-semibold">{{ dashboard.finalized_estimate.volume_cents|cad_amount }}</p></div>
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Expected commission (incl. GST)</p><p class="num text-lg font-semibold">{{ dashboard.finalized_estimate.expected_total_cents|cad_amount }}</p></div>
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Files</p><p class="num text-lg font-semibold">{{ dashboard.finalized_estimate.count }}</p></div>
+        </div>
+      </div>
+      {% if dashboard.finalized_estimate.rows %}
+        <div class="overflow-x-auto mt-3">
+          <table class="data-table min-w-[620px]">
+            <thead><tr><th>File</th><th>Property category</th><th>Finalized</th><th class="cell-amount">Sale price</th><th class="cell-amount">Expected commission (incl. GST)</th></tr></thead>
+            <tbody>
+              {% for row in dashboard.finalized_estimate.rows %}
+                <tr>
+                  <td><a href="{% url 'agent_file_detail' pk=row.file_pk %}" class="font-semibold text-accent hover:underline"><span class="num">{{ row.file_number }}</span> {{ row.address }}</a></td>
+                  <td class="text-xs">{{ row.property_type }} · {{ row.deal_type }}</td>
+                  <td class="text-xs">{{ row.finalized_date|date:'M j, Y'|default:'—' }}</td>
+                  <td class="cell-amount num">{% if row.sale_price_cents is not None %}{{ row.sale_price_cents|cad_amount }}{% else %}Not entered{% endif %}</td>
+                  <td class="cell-amount num">{% if row.expected_total_cents is not None %}{{ row.expected_total_cents|cad_amount }}{% else %}<span class="text-amber-700">Billing incomplete</span>{% endif %}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="field-hint mt-2">No approved Finalized files awaiting Sale yet.</p>
+      {% endif %}
+      {% if dashboard.finalized_estimate.missing_volume %}<p class="field-hint text-amber-700 mt-2">{{ dashboard.finalized_estimate.missing_volume }} Finalized file(s) have no sale price.</p>{% endif %}
     </div>
     {% if dashboard.open_files %}
       <div class="flex flex-wrap gap-2">

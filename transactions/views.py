@@ -33,6 +33,10 @@ from core.mixins import AdminRequiredMixin, AgentRequiredMixin
 from core.models import AuditLog
 from core.money import format_cad_cents, from_cents, to_cents
 from transactions.deal_types import deal_type_filter_choices
+from transactions.deal_sheet import (
+    payout_approval_state, save_deal_sheet_parties, save_initial_commission,
+    set_acceptance_date, set_payout_broker_approval,
+)
 from transactions.models import DealType
 from transactions.forms import (
     AgentDraftFileForm, AgentFileVoidForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
@@ -96,7 +100,8 @@ from transactions.services import (
     start_commission_payout, sync_opening_trust_deposit,
     transaction_workflow, trust_debit_balance_error, trust_history_rows,
     trust_opening_breakdown, trust_payment_balance_error, trust_transactions,
-    change_file_status, file_status_change_summary,
+    change_file_status, editable_file_status_choices, file_finalization_blockers,
+    file_status_change_summary, unresolved_file_conditions,
     void_file_blocker, workspace_participants, workspace_task_progress,
 )
 
@@ -414,20 +419,32 @@ def _sync_condition_formset(formset, transaction_file, actor):
                 )
             continue
         was_new = condition_form.instance.pk is None
+        previous_removed = None if was_new else condition_form.instance.actual_removal_date
         condition = condition_form.save(commit=False)
         condition.file = transaction_file
         if not condition.created_by_id:
             condition.created_by = actor
+        if condition.actual_removal_date:
+            if previous_removed != condition.actual_removal_date or was_new:
+                condition.actual_removed_by = actor
+                condition.actual_removed_at = timezone.now()
+        else:
+            condition.actual_removed_by = None
+            condition.actual_removed_at = None
         condition.save()
+        removal_note = (
+            f'; actual removal {condition.actual_removal_date}'
+            if condition.actual_removal_date else '; not yet removed'
+        )
         if was_new:
             AuditLog.record(
                 actor, 'File condition added', 'FileCondition', condition.pk,
-                f'{transaction_file.file_label}: {condition.display_name} due {condition.deadline}.',
+                f'{transaction_file.file_label}: {condition.display_name} due {condition.deadline}{removal_note}.',
             )
         else:
             AuditLog.record(
                 actor, 'File condition updated', 'FileCondition', condition.pk,
-                f'{transaction_file.file_label}: {condition.display_name} due {condition.deadline}.',
+                f'{transaction_file.file_label}: {condition.display_name} due {condition.deadline}{removal_note}.',
             )
 
 
@@ -446,6 +463,40 @@ def _safe_next_url(request):
     return ''
 
 
+def _condition_formset_rows(condition_formset):
+    rows = []
+    for form in condition_formset.forms:
+        data = getattr(form, 'cleaned_data', None)
+        if not data:
+            continue
+        if data.get('DELETE'):
+            continue
+        if not data.get('condition_type'):
+            continue
+        rows.append((form, data))
+    return rows
+
+
+def _posted_unresolved_condition_count(condition_formset, file):
+    existing = {item.pk: item for item in file.conditions.all()}
+    overrides = {}
+    new_unresolved = 0
+    for form, data in _condition_formset_rows(condition_formset):
+        pk = form.instance.pk
+        if not pk:
+            if not data.get('actual_removal_date'):
+                new_unresolved += 1
+            continue
+        overrides[pk] = data.get('actual_removal_date')
+    for pk, condition in existing.items():
+        if pk in overrides:
+            if overrides[pk] is None:
+                new_unresolved += 1
+        elif condition.actual_removal_date is None:
+            new_unresolved += 1
+    return new_unresolved
+
+
 def file_create(request):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
@@ -457,6 +508,12 @@ def file_create(request):
     confirmed = request.POST.get('confirm_duplicate_address') == '1'
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     next_url = _safe_next_url(request)
+    if request.method == 'POST' and form.is_valid() and conditions_valid:
+        condition_rows = _condition_formset_rows(condition_formset) if has_conditions_data else []
+        if form.cleaned_data.get('conditions_status') == 'yes' and not condition_rows:
+            form.add_error('conditions_status', 'Add at least one condition or choose No.')
+        elif form.cleaned_data.get('conditions_status') == 'no' and condition_rows:
+            form.add_error('conditions_status', 'Remove the condition rows or choose Yes.')
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         if matches and not confirmed:
             form.add_error(
@@ -486,6 +543,12 @@ def file_create(request):
                     )
                     ensure_billing_sides(file)
                     sync_agent_contacts(file, actor=request.user)
+                    save_initial_commission(file, form.cleaned_data, actor=request.user)
+                    save_deal_sheet_parties(file, form.cleaned_data, actor=request.user)
+                    if form.cleaned_data.get('acceptance_date'):
+                        set_acceptance_date(
+                            file, form.cleaned_data['acceptance_date'], actor=request.user,
+                        )
                     sync_opening_trust_deposit(file, actor=request.user)
                     AuditLog.record(request.user, 'File created', 'TransactionFile', file.pk,
                                     f'{file.file_number} — {file.address}')
@@ -534,6 +597,17 @@ def file_edit(request, pk):
     next_url = _safe_next_url(request)
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     if request.method == 'POST' and form.is_valid() and conditions_valid:
+        condition_rows = _condition_formset_rows(condition_formset) if has_conditions_data else []
+        if form.cleaned_data.get('conditions_status') == 'yes' and not condition_rows and not file.conditions.exists():
+            form.add_error('conditions_status', 'Add at least one condition or choose No.')
+        if form.cleaned_data.get('status') in {'active', 'sold'} and form.cleaned_data.get('status') != file.status:
+            prospective_unresolved = _posted_unresolved_condition_count(condition_formset, file)
+            if prospective_unresolved:
+                form.add_error(
+                    'status',
+                    'Record the actual removal date for every condition before marking this file Finalized or Sold.',
+                )
+    if request.method == 'POST' and form.is_valid() and conditions_valid:
         with transaction.atomic():
             assigned_number = (
                 (form.cleaned_data.get('file_number') or '').strip()
@@ -556,6 +630,12 @@ def file_edit(request, pk):
                 )
             if has_conditions_data:
                 _sync_condition_formset(condition_formset, file, request.user)
+            if form.cleaned_data.get('acceptance_date') != (
+                file.trust_profile.acceptance_date if hasattr(file, 'trust_profile') else None
+            ):
+                set_acceptance_date(
+                    file, form.cleaned_data.get('acceptance_date'), actor=request.user,
+                )
             file.deal_type_review_flagged = False
             file.save(update_fields=['deal_type_review_flagged', 'updated_at'])
             _sync_trust_profile_deal_type(file)
@@ -580,6 +660,15 @@ def file_edit(request, pk):
         return redirect('file_detail', pk=file.pk)
     if request.method != 'GET' and not has_conditions_data:
         condition_formset, _ = _make_condition_formset(request, file)
+    if request.GET.get('from') == 'detail' or request.POST.get('return_to') == 'details':
+        context = _detail_context(request, file, False)
+        context.update({
+            'tab': 'details',
+            'file_edit_form': form,
+            'file_edit_condition_formset': condition_formset,
+            'file_edit_editing': True,
+        })
+        return render(request, 'transactions/file_detail.html', context)
     return render(request, 'transactions/file_form.html', {
         'form': form, 'file': file, 'title': 'Edit File', 'submit_label': 'Save file',
         'condition_formset': condition_formset,
@@ -1151,8 +1240,9 @@ def file_finalize(request, pk):
     if file.status == 'active':
         messages.info(request, 'This file is already finalized; billing is open.')
         return redirect(detail_url)
-    if file.status != 'pending':
-        messages.error(request, 'Only Pending files can be finalized for billing.')
+    blockers = file_finalization_blockers(file)
+    if blockers:
+        messages.error(request, ' '.join(blockers))
         return redirect(detail_url)
 
     with transaction.atomic():
@@ -1739,6 +1829,7 @@ def file_reopen_completion(request, pk):
     try:
         reopen_file_completion(
             file, actor=request.user, reason=request.POST.get('reason') or '',
+            target_status=(request.POST.get('target_status') or '').strip() or None,
         )
     except (ValueError, PermissionError) as exc:
         messages.error(request, str(exc))
@@ -1825,14 +1916,21 @@ def file_condition_update(request, pk, condition_pk):
         return denied
     condition = get_object_or_404(FileCondition, pk=condition_pk, file=file)
     data = request.POST.copy()
-    for field_name in ('condition_type', 'custom_label', 'deadline', 'notes'):
+    for field_name in ('condition_type', 'custom_label', 'deadline', 'actual_removal_date', 'notes'):
         if field_name not in data:
             current = getattr(condition, field_name)
             data[field_name] = current.isoformat() if hasattr(current, 'isoformat') else (current or '')
+    previous_removed = condition.actual_removal_date
     form = FileConditionForm(data, instance=condition)
     if form.is_valid():
         updated = form.save(commit=False)
         updated.file = file
+        if updated.actual_removal_date and updated.actual_removal_date != previous_removed:
+            updated.actual_removed_by = request.user
+            updated.actual_removed_at = timezone.now()
+        elif not updated.actual_removal_date:
+            updated.actual_removed_by = None
+            updated.actual_removed_at = None
         updated.save()
         AuditLog.record(
             request.user, 'File condition updated', 'FileCondition', updated.pk,
@@ -1951,12 +2049,110 @@ def file_payout_push(request, pk):
     # Always render the latest authoritative preview after a failed POST.
     if request.method != 'GET':
         preview = payout_push_preview(file, actor=request.user)
+    broker_approval = payout_approval_state(file, preview=preview)
     return render(request, 'transactions/payout_push.html', {
         'file': file,
         'preview': preview,
         'form': form,
         'correction_form': PayoutCorrectionForm(),
         'cap_spec_mode': spec_mode,
+        'broker_approval': broker_approval,
+        'broker_approved': broker_approval['approved'],
+    })
+
+
+def file_cheque_preview(request, pk):
+    """P05/P06: sample-only cheque voucher selection, HTML preview and PDF.
+
+    Admin-only, read-only. Never issues a cheque, records a payment, posts a
+    trust debit or enables Payload. Physical cheque stock dimensions remain
+    pending, so every output is clearly marked SAMPLE for plain-paper review.
+    """
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    from urllib.parse import urlencode
+    from transactions.cheque_voucher import (
+        build_voucher_pdf, voucher_from_payout, voucher_from_preview_row,
+    )
+    from transactions.models import AgentPayout
+    from transactions.operations import payout_push_preview
+    file = get_object_or_404(
+        TransactionFile.objects.select_related('agent__user'), pk=pk,
+    )
+    payouts_qs = file.agent_payouts.filter(kind='payout').select_related(
+        'agent',
+    ).order_by('payout_date', 'pk')
+    date_from_raw = (request.GET.get('date_from') or '').strip()
+    date_to_raw = (request.GET.get('date_to') or '').strip()
+    date_from = parse_date(date_from_raw) if date_from_raw else None
+    date_to = parse_date(date_to_raw) if date_to_raw else None
+    filter_error = ''
+    if date_from_raw and date_from is None:
+        filter_error = f'"{date_from_raw}" is not a valid From date.'
+    elif date_to_raw and date_to is None:
+        filter_error = f'"{date_to_raw}" is not a valid To date.'
+    elif date_from and date_to and date_from > date_to:
+        filter_error = 'The From date must be on or before the To date.'
+    if filter_error:
+        date_from = date_to = None
+    else:
+        if date_from:
+            payouts_qs = payouts_qs.filter(payout_date__gte=date_from)
+        if date_to:
+            payouts_qs = payouts_qs.filter(payout_date__lte=date_to)
+    available_payouts = list(payouts_qs)
+
+    selected_raw = request.GET.getlist('payout')
+    selected_ids = []
+    for raw in selected_raw:
+        for part in str(raw).split(','):
+            part = part.strip()
+            if part.isdigit() and int(part) not in selected_ids:
+                selected_ids.append(int(part))
+    selected_payouts = [
+        payout for payout in available_payouts
+        if payout.pk in set(selected_ids)
+    ]
+    sample_requested = request.GET.get('sample') == '1'
+    vouchers = [voucher_from_payout(file, payout) for payout in selected_payouts]
+    preview = payout_push_preview(file)
+    forecast_rows = preview.get('rows') or []
+    if sample_requested and not vouchers:
+        vouchers = [
+            voucher_from_preview_row(file, row) for row in forecast_rows
+        ]
+    if vouchers and request.GET.get('format') == 'pdf':
+        pdf = build_voucher_pdf(vouchers)
+        response = HttpResponse(pdf, content_type='application/pdf')
+        response['Content-Disposition'] = (
+            f'attachment; filename="sample-cheque-voucher-{file.pk}.pdf"'
+        )
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+    selected_query = [('payout', str(payout.pk)) for payout in selected_payouts]
+    if sample_requested and not selected_payouts:
+        selected_query.append(('sample', '1'))
+    if date_from:
+        selected_query.append(('date_from', date_from.isoformat()))
+    if date_to:
+        selected_query.append(('date_to', date_to.isoformat()))
+    preview_query = urlencode(selected_query)
+    pdf_query = urlencode(selected_query + [('format', 'pdf')])
+    return render(request, 'transactions/cheque_preview.html', {
+        'file': file,
+        'available_payouts': available_payouts,
+        'selected_ids': [payout.pk for payout in selected_payouts],
+        'vouchers': vouchers,
+        'sample_requested': sample_requested,
+        'forecast_rows': forecast_rows,
+        'date_from': date_from_raw,
+        'date_to': date_to_raw,
+        'filter_error': filter_error,
+        'preview_query': preview_query,
+        'pdf_query': pdf_query,
+        'broker_approval': payout_approval_state(file, preview=preview),
     })
 
 
@@ -2217,10 +2413,20 @@ def trust_deposit_save(request, pk):
         )
         return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = TrustDepositForm(request.POST, request.FILES or None, instance=instance)
+    legacy_cleared_raw = (request.POST.get('date_cleared') or '').strip()
+    legacy_cleared = parse_date(legacy_cleared_raw) if legacy_cleared_raw else None
+    if legacy_cleared_raw and legacy_cleared is None:
+        form.add_error(None, 'Enter a valid date cleared.')
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
         record.created_by = request.user
+        if 'date_cleared' in request.POST:
+            record.date_cleared = legacy_cleared
+        if form.cleaned_data.get('remove_scan'):
+            record.scan = None
+        if form.cleaned_data.get('remove_late_proof'):
+            record.late_proof = None
         if not record.method:
             record.method = 'cheque'
         try:
@@ -2248,6 +2454,8 @@ def trust_deposit_save(request, pk):
                     notes=record.notes or '',
                     migrated=record.migrated,
                     exclude_pk=instance.pk if instance else None,
+                    scan=record.scan,
+                    late_proof=record.late_proof,
                 )
                 if record.is_posted and instance is None and _duplicate_credit_exists(
                     TrustDeposit, file, record,
@@ -2287,7 +2495,7 @@ def trust_deposit_save(request, pk):
                     'Trust entry recorded. It is not counted in Current Trust until a '
                     'deposit date is entered.',
                 )
-            return redirect(f"{file.get_absolute_url()}?tab=trust")
+            return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-deposit-{record.pk}")
     messages.error(request, 'Please correct the deposit errors below.')
     return _render_trust_with_errors(
         request, file, trust_deposit_form=form, trust_deposit_editing=deposit_raw or 'add',
@@ -2324,10 +2532,20 @@ def trust_balance_save(request, pk):
         )
         return redirect(f"{file.get_absolute_url()}?tab=trust")
     form = TrustBalancePaymentForm(request.POST, request.FILES or None, instance=instance)
+    legacy_cleared_raw = (request.POST.get('date_cleared') or '').strip()
+    legacy_cleared = parse_date(legacy_cleared_raw) if legacy_cleared_raw else None
+    if legacy_cleared_raw and legacy_cleared is None:
+        form.add_error(None, 'Enter a valid date cleared.')
     if form.is_valid():
         record = form.save(commit=False)
         record.file = file
         record.created_by = request.user
+        if 'date_cleared' in request.POST:
+            record.date_cleared = legacy_cleared
+        if form.cleaned_data.get('remove_scan'):
+            record.scan = None
+        if form.cleaned_data.get('remove_late_proof'):
+            record.late_proof = None
         if not record.method:
             record.method = 'cheque'
         if not (record.payer or '').strip():
@@ -2357,6 +2575,8 @@ def trust_balance_save(request, pk):
                     notes=record.notes or '',
                     migrated=record.migrated,
                     exclude_pk=instance.pk if instance else None,
+                    scan=record.scan,
+                    late_proof=record.late_proof,
                 )
                 if record.is_posted and instance is None and _duplicate_credit_exists(
                     TrustBalancePayment, file, record,
@@ -2396,7 +2616,7 @@ def trust_balance_save(request, pk):
                     'Balance entry recorded. It is not counted in Current Trust until a '
                     'deposit date is entered.',
                 )
-            return redirect(f"{file.get_absolute_url()}?tab=trust")
+            return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-balance-{record.pk}")
     messages.error(request, 'Please correct the balance payment errors below.')
     return _render_trust_with_errors(
         request, file, trust_balance_form=form, trust_balance_editing=payment_raw or 'add',
@@ -2579,7 +2799,7 @@ def trust_payout_save(request, pk):
                     'Payout recorded. It is not counted in Current Trust until a '
                     'date paid is entered.',
                 )
-            return redirect(f"{file.get_absolute_url()}?tab=trust")
+            return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-payout-{record.pk}")
     messages.error(request, 'Please correct the payout errors below.')
     if payment_type == 'trust_return':
         return _render_trust_with_errors(
@@ -2845,6 +3065,58 @@ def trust_profile_save(request, pk):
 
 
 @require_POST
+def file_acceptance_date_update(request, pk):
+    """Record the actual offer acceptance date (one shared source for Details/Trust)."""
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    raw = (request.POST.get('acceptance_date') or '').strip()
+    acceptance = parse_date(raw) if raw else None
+    if raw and acceptance is None:
+        messages.error(request, 'Enter a valid offer acceptance date.')
+        return redirect(f'{file.get_absolute_url()}?tab=trust')
+    if acceptance and acceptance > timezone.localdate():
+        messages.error(request, 'The offer acceptance date cannot be in the future.')
+        return redirect(f'{file.get_absolute_url()}?tab=trust')
+    changed = set_acceptance_date(file, acceptance, actor=request.user)
+    if changed:
+        messages.success(request, 'Offer acceptance date saved. The transfer deadline uses this same date.')
+    else:
+        messages.info(request, 'That offer acceptance date is already recorded.')
+    next_tab = (request.POST.get('next_tab') or 'trust').strip()
+    if next_tab not in {'trust', 'details'}:
+        next_tab = 'trust'
+    return redirect(f'{file.get_absolute_url()}?tab={next_tab}')
+
+
+@require_POST
+def file_payout_review(request, pk):
+    """Broker-only Broker Review Done sign-off linked to the exact payout figures."""
+    if not request.user.is_authenticated or request.user.role != 'admin':
+        return redirect('admin_login')
+    from company.permissions import is_broker
+    file = get_object_or_404(TransactionFile, pk=pk)
+    if not is_broker(request.user):
+        messages.error(request, 'Only the Broker can set Broker Review Done.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
+    if file.status in {'void', 'cancelled'} or file.is_completed:
+        messages.error(request, 'Broker payout review is not available on this file status.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
+    approved = (request.POST.get('approved') or '').strip().lower() in {'yes', '1', 'true', 'on'}
+    try:
+        set_payout_broker_approval(file, request.user, approved)
+    except (PermissionError, ValueError) as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(
+            request,
+            'Broker Review Done set to Yes for the current payout figures.'
+            if approved else 'Broker Review Done set to No.',
+        )
+    return redirect(f'{file.get_absolute_url()}?tab=billing')
+
+
+@require_POST
 def trust_hold_toggle(request, pk):
     file, denied = _trust_admin_file(request, pk)
     if denied:
@@ -2890,7 +3162,7 @@ def trust_deposit_clear(request, pk, deposit_pk):
         messages.error(request, str(exc))
     else:
         messages.success(request, 'Deposit marked cleared. The posted amount was not changed.')
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+    return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-deposit-{deposit.pk}")
 
 
 @require_POST
@@ -2910,7 +3182,7 @@ def trust_balance_clear(request, pk, payment_pk):
         messages.error(request, str(exc))
     else:
         messages.success(request, 'Balance payment marked cleared. The posted amount was not changed.')
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+    return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-balance-{payment.pk}")
 
 
 @require_POST
@@ -2930,7 +3202,7 @@ def trust_payout_clear(request, pk, payout_pk):
         messages.error(request, str(exc))
     else:
         messages.success(request, 'Payment marked cleared by the bank. No second trust debit was posted.')
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+    return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-payout-{payout.pk}")
 
 
 @require_POST
@@ -3001,9 +3273,26 @@ def trust_receipt(request, pk, kind, entry_pk):
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
     entry = _receipt_entry(file, kind, entry_pk)
+    attachment = entry.scan if entry.scan else None
+    attachment_name = attachment.name.rsplit('/', 1)[-1].lower() if attachment else ''
+    is_image = bool(attachment and attachment_name.endswith(('.jpg', '.jpeg', '.png')))
+    is_pdf = bool(attachment and attachment_name.endswith('.pdf'))
     return render(request, 'transactions/trust_receipt.html', {
         **_receipt_display_rows(file, kind, entry),
         'title': f'Trust receipt {entry.receipt_no or ""}'.strip(),
+        'attachment': attachment,
+        'attachment_is_image': is_image,
+        'attachment_is_pdf': is_pdf,
+        'attachment_preview_url': (
+            reverse('trust_attachment_download', kwargs={
+                'pk': file.pk, 'kind': kind, 'entry_pk': entry.pk,
+            }) + '?inline=1'
+        ) if attachment else '',
+        'attachment_download_url': (
+            reverse('trust_attachment_download', kwargs={
+                'pk': file.pk, 'kind': kind, 'entry_pk': entry.pk,
+            })
+        ) if attachment else '',
     })
 
 
@@ -3106,10 +3395,19 @@ def trust_attachment_download(request, pk, kind, entry_pk):
         messages.error(request, 'No supporting document is attached to that entry.')
         return redirect(f'{file.get_absolute_url()}?tab=trust')
     filename = attachment.name.rsplit('/', 1)[-1]
-    response = FileResponse(
-        attachment.open('rb'), as_attachment=True, filename=filename,
-    )
-    response['Content-Type'] = 'application/octet-stream'
+    inline = request.GET.get('inline') == '1'
+    if inline:
+        import mimetypes
+        content_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+        response = FileResponse(
+            attachment.open('rb'), as_attachment=False, filename=filename,
+            content_type=content_type,
+        )
+    else:
+        response = FileResponse(
+            attachment.open('rb'), as_attachment=True, filename=filename,
+        )
+        response['Content-Type'] = 'application/octet-stream'
     response['X-Content-Type-Options'] = 'nosniff'
     response['Cache-Control'] = 'private, no-store'
     return response
@@ -3298,7 +3596,8 @@ def trust_deposit_reverse(request, pk, deposit_pk):
                 'NSF / returned deposit reversal posted as a new debit entry. '
                 'The original deposit was not changed.',
             )
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+            return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-payout-{payout.pk}")
+    return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-deposit-{deposit.pk}")
 
 
 @require_POST
@@ -3328,7 +3627,8 @@ def trust_payout_reverse(request, pk, payout_pk):
                 'Payout reversal credit posted as a new trust credit. '
                 'The original posted payout was not changed.',
             )
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+            return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-deposit-{entry.pk}")
+    return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-payout-{payout.pk}")
 
 
 @require_POST
@@ -3359,7 +3659,8 @@ def trust_balance_reverse(request, pk, payment_pk):
                 'Balance payment reversal posted as a new debit entry. '
                 'The original posted payment was not changed.',
             )
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+            return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-payout-{payout.pk}")
+    return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-balance-{payment.pk}")
 
 
 def _plain_money(cents):
@@ -3367,6 +3668,26 @@ def _plain_money(cents):
     if amount < 0:
         return f'-${abs(amount):,.2f}'
     return f'${amount:,.2f}'
+
+
+def _file_payer_options(transaction_file):
+    """Payer suggestions come only from people/companies attached to this file."""
+    links = list(transaction_file.file_contacts.select_related('contact').all())
+    buyers = []
+    others = []
+    for link in links:
+        name = (
+            f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
+            or link.snapshot_company or ''
+        )
+        if not name:
+            continue
+        if link.role in {'buyer', 'office_buyer'}:
+            if name not in buyers:
+                buyers.append(name)
+        elif name not in others:
+            others.append(name)
+    return buyers, buyers + [name for name in others if name not in buyers]
 
 
 def _buyer_trust_summary(file, billing_totals):
@@ -3722,6 +4043,12 @@ def _detail_context(request, file, read_only):
             numbered[link.pk] = f'{link.get_role_display()} — {counters[link.role]}'
         else:
             numbered[link.pk] = link.get_role_display()
+    role_order = {
+        'buyer': 0, 'seller': 1, 'office_buyer': 2, 'office_seller': 3,
+        'dual': 4, 'lawyer_buyer': 5, 'lawyer_seller': 6, 'lawyer_dual': 7,
+        'lawyer_builder': 8, 'opposite_brokerage': 9, 'builder': 10,
+    }
+    links.sort(key=lambda item: (role_order.get(item.role, 99), item.pk))
     for link in links:
         link.role_label = numbered[link.pk]
 
@@ -3804,9 +4131,15 @@ def _detail_context(request, file, read_only):
     balance_editing = ''
     payout_form = None
     payout_editing = ''
+    payer_buyers, payer_options = (
+        ([], []) if read_only else _file_payer_options(file)
+    )
     if not read_only and deposit_raw:
         if deposit_raw == 'add':
-            deposit_form = TrustDepositForm()
+            deposit_initial = {}
+            if len(payer_buyers) == 1:
+                deposit_initial['payer'] = payer_buyers[0]
+            deposit_form = TrustDepositForm(initial=deposit_initial)
             deposit_editing = 'add'
         elif deposit_raw.isdigit():
             existing = next((item for item in deposits if item.pk == int(deposit_raw)), None)
@@ -3815,7 +4148,10 @@ def _detail_context(request, file, read_only):
                 deposit_editing = str(existing.pk)
     if not read_only and balance_raw:
         if balance_raw == 'add':
-            balance_form = TrustBalancePaymentForm()
+            balance_initial = {}
+            if len(payer_buyers) == 1:
+                balance_initial['received_from'] = payer_buyers[0]
+            balance_form = TrustBalancePaymentForm(initial=balance_initial)
             balance_editing = 'add'
         elif balance_raw.isdigit():
             existing = next((item for item in balance_payments if item.pk == int(balance_raw)), None)
@@ -3829,6 +4165,9 @@ def _detail_context(request, file, read_only):
                 authorized = buyer_summary.get('authorized_listing_brokerage') or ''
                 if authorized:
                     payout_initial['paid_to'] = authorized
+                remaining = buyer_summary.get('listing_transfer_outstanding_cents') or 0
+                if remaining > 0:
+                    payout_initial['amount'] = from_cents(remaining)
             payout_form = TrustPayoutForm(initial=payout_initial)
             payout_editing = 'add'
         elif payout_raw.isdigit():
@@ -4084,6 +4423,114 @@ def _detail_context(request, file, read_only):
     else:
         pass
 
+    file_edit_form = None
+    file_edit_condition_formset = None
+    file_edit_editing = False
+    if (
+        not read_only and not is_void and not is_cancelled and not file.is_completed
+        and request.GET.get('file_edit') == '1'
+    ):
+        file_edit_form = TransactionFileForm(instance=file)
+        file_edit_condition_formset = FileConditionFormSet(
+            queryset=file.conditions.all(), prefix='conditions',
+        )
+        file_edit_editing = True
+    broker_payout_approval = None
+    can_set_broker_review = False
+    if not read_only:
+        from company.permissions import is_broker
+        broker_payout_approval = payout_approval_state(file)
+        can_set_broker_review = is_broker(request.user)
+    # Outstanding actual monthly dues shown beside today's deduction (P02).
+    agent_monthly_dues = {}
+    if not read_only and tab == 'billing':
+        from agents.services import monthly_due_ledger
+        from transactions.services import assigned_agents
+        for agent in assigned_agents(file):
+            ledger = monthly_due_ledger(agent)
+            agent_monthly_dues[agent.pk] = {
+                'outstanding_cents': ledger.get('outstanding_cents', 0),
+                'outstanding': ledger.get('outstanding'),
+                'focus_period': ledger.get('focus_period') or timezone.localdate().replace(day=1),
+                'ledger': ledger,
+            }
+    clear_trust_account = None
+    clear_trust_form = None
+    if not read_only and tab == 'billing':
+        from billing.forms import ClearTrustAccountForm
+        from billing.services import clear_trust_account_state
+        clear_trust_account = clear_trust_account_state(file)
+        if clear_trust_account.get('visible') and clear_trust_account.get('can_clear'):
+            clear_trust_form = ClearTrustAccountForm(initial={
+                'amount': clear_trust_account.get('amount'),
+                'date_paid': timezone.localdate(),
+                'method': 'direct_transfer',
+            })
+    payout_recorded = any(
+        payout.kind == 'payout' for payout in posted_agent_payouts
+    )
+    office_earnings_rows = []
+    expected_payout_calc_cents = 0
+    if not read_only and payout_preview:
+        posted_by_agent = {}
+        for payout in posted_agent_payouts:
+            posted_by_agent[payout.agent_id] = (
+                posted_by_agent.get(payout.agent_id, 0)
+                + (payout.net_payout_cents or 0)
+            )
+        expected_payout_calc_cents = sum(
+            (row.get('net_payout_cents') or 0)
+            for row in payout_preview.get('rows') or []
+        )
+        for row in payout_preview.get('rows') or []:
+            net_cents = row.get('net_payout_cents') or 0
+            paid_cents = posted_by_agent.get(row['agent'].pk, 0)
+            office_earnings_rows.append({
+                'agent': row['agent'],
+                'sides_label': row.get('sides_label') or '',
+                'gross_before_gst_cents': row.get('gross_before_gst_cents') or 0,
+                'gst_cents': row.get('gst_cents') or 0,
+                'gross_including_gst_cents': row.get('gross_including_gst_cents') or 0,
+                'office_split_cents': row.get('office_split_cents') or 0,
+                'other_deductions_cents': row.get('other_deductions_cents') or 0,
+                'net_payout_cents': net_cents,
+                'paid_cents': paid_cents,
+                'remaining_cents': max(0, net_cents - paid_cents),
+            })
+    agent_payment_update = None
+    if read_only:
+        payout_recorded = file.agent_payouts.filter(kind='payout').exists()
+        if transaction_workflow(file) == WORKFLOW_BUYER_RESALE:
+            commission_received = file.non_trust_receipts.filter(
+                source='buyer_commission', amount_cents__gt=0,
+                received_on__isnull=False,
+            ).exists()
+        else:
+            commission_received = any(
+                payout.date_paid and (payout.amount_cents or 0) != 0
+                and not payout.has_reversal
+                for payout in file.trust_payouts.filter(
+                    payment_type='brokerage_account',
+                )
+            )
+        if payout_recorded:
+            agent_payment_update = {
+                'stage': 'paid',
+                'headline': 'Payout recorded',
+                'detail': 'The office has recorded the agent payout for this file.',
+            }
+        elif commission_received:
+            agent_payment_update = {
+                'stage': 'received',
+                'headline': 'Brokerage has received your commission',
+                'detail': 'Expected to be paid soon.',
+            }
+        elif file.status in {'active', 'sold'} and not file.is_completed:
+            agent_payment_update = {
+                'stage': 'awaiting',
+                'headline': 'Commission not yet received by the brokerage',
+                'detail': 'The office will update this status when the commission is actually received.',
+            }
     history_filter = (request.GET.get('history') or 'all').strip().lower()
     if history_filter not in {'all', 'active', 'reversed', 'nsf', 'voided'}:
         history_filter = 'all'
@@ -4129,6 +4576,7 @@ def _detail_context(request, file, read_only):
         'read_only': read_only,
         'is_void': is_void,
         'is_cancelled': is_cancelled,
+        'is_buyer_resale': bool(file.representation == 'buyer' and (file.deal_type or 'resale') == 'resale'),
         'trust_visible': trust_visible,
         'billing_visible': billing_visible,
         'can_add_contacts': True,
@@ -4203,6 +4651,11 @@ def _detail_context(request, file, read_only):
         'trust_deposit_editing': deposit_editing,
         'trust_balance_form': balance_form,
         'trust_balance_editing': balance_editing,
+        'deposit_payer_options': payer_options,
+        'trust_acceptance_editing': (
+            not read_only and tab == 'trust'
+            and request.GET.get('acceptance') == '1' and not is_void
+        ),
         'trust_payout_form': payout_form,
         'trust_payout_editing': payout_editing,
         'return_trust_form': return_trust_form,
@@ -4312,7 +4765,65 @@ def _detail_context(request, file, read_only):
         'agent_owned_voided_file': (
             read_only and is_void and file.created_by_id == request.user.id
         ),
+        'file_edit_form': file_edit_form,
+        'file_edit_condition_formset': file_edit_condition_formset,
+        'file_edit_editing': file_edit_editing,
+        'broker_payout_approval': broker_payout_approval,
+        'can_set_broker_review': can_set_broker_review,
+        'agent_monthly_dues': agent_monthly_dues,
+        'clear_trust_account': clear_trust_account,
+        'clear_trust_form': clear_trust_form,
+        'office_earnings_rows': office_earnings_rows,
+        'expected_payout_calc_cents': expected_payout_calc_cents,
+        'payout_recorded': payout_recorded if not read_only else False,
+        'agent_payment_update': agent_payment_update,
+        'file_acceptance_date': (
+            None if read_only or trust_profile is None else trust_profile.acceptance_date
+        ),
+        'status_transition_choices': [
+            choice for choice in editable_file_status_choices()
+            if choice[0] != file.status
+        ] if not read_only else [],
+        'can_use_status_menu': bool(
+            not read_only and file.review_status == 'approved'
+            and file.status in {'pending', 'active', 'sold'}
+            and not file.is_completed
+        ),
+        'can_void_or_cancel': bool(
+            not read_only and file.review_status == 'approved'
+            and file.status in {'pending', 'active', 'sold'}
+            and not file.is_completed
+        ),
+        'has_unresolved_conditions': bool(
+            not read_only and unresolved_file_conditions(file).exists()
+        ),
+        'can_finalize_now': bool(
+            not read_only and file.review_status == 'approved'
+            and file.status == 'pending' and not file.is_completed
+            and not unresolved_file_conditions(file).exists()
+        ),
+        'ready_to_close': bool(
+            not read_only and file.status in {'active', 'sold'}
+            and not file.is_completed and not completion_blockers
+        ),
     }
+    context['contact_modal_mode'] = None
+    if tab == 'contacts' and not is_void:
+        from contacts.views import (
+            build_contact_add_modal_context, build_contact_edit_modal_context,
+        )
+        if request.GET.get('contact_add') == '1':
+            modal = build_contact_add_modal_context(
+                request, file.pk, role_value=request.GET.get('role', ''),
+            )
+            if modal:
+                context.update(modal)
+        elif request.GET.get('contact_edit') and not read_only:
+            raw_link = (request.GET.get('contact_edit') or '').strip()
+            if raw_link.isdigit():
+                modal = build_contact_edit_modal_context(request, file.pk, int(raw_link))
+                if modal:
+                    context.update(modal)
     if read_only:
         # Never serialize office-only conversation data into an agent view.
         context.pop('internal_comments', None)

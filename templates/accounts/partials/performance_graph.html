@@ -17,6 +17,15 @@
       <span class="performance-loading text-xs text-ink-3" data-performance-loading hidden>Updating…</span>
     </div>
 
+    {% if dashboard.metric == 'sales_volume' or dashboard.metric == 'commission_earned' %}
+      <p class="mt-2 text-xs text-ink-2" data-finalized-estimate-note>
+        <span class="badge badge-pending">Finalized estimate</span>
+        <span class="ml-1">Separate from settled figures: {{ dashboard.finalized_estimate.count }} Finalized file{{ dashboard.finalized_estimate.count|pluralize }} not yet Sold —
+        volume <span class="num font-semibold">{{ dashboard.finalized_estimate.volume_cents|cad_amount }}</span>,
+        expected commission <span class="num font-semibold">{{ dashboard.finalized_estimate.expected_total_cents|cad_amount }}</span>.
+        {% if dashboard.finalized_estimate.missing_billing %}{{ dashboard.finalized_estimate.missing_billing }} awaiting complete Billing.{% endif %}</span>
+      </p>
+    {% endif %}
     <div class="mt-3">
       {% if dashboard.graph_unavailable_reason %}
         <p class="text-2xl font-bold tracking-tight text-ink-2">Unavailable</p>

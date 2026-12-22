@@ -7,50 +7,65 @@ SELECT = INPUT
 
 
 class ContactFieldsForm(forms.ModelForm):
-    """All requested contact fields. Excludes unrequested legacy fields."""
+    """Short transaction contact form: one phone field, no birthday, no duplicate mobile field.
+
+    Legacy Contact.mobile and Contact.dob values remain on the model and are
+    preserved because omitted form fields are never overwritten.
+    """
 
     class Meta:
         model = Contact
         fields = [
             'first_name', 'last_name', 'company', 'address', 'city',
-            'country', 'province', 'postal_code', 'phone', 'mobile', 'email',
-            'dob',
+            'country', 'province', 'postal_code', 'phone', 'email',
         ]
         widgets = {
             field: forms.TextInput(attrs={'class': INPUT})
             for field in [
                 'first_name', 'last_name', 'company', 'address', 'city',
-                'country', 'province', 'postal_code', 'phone', 'mobile', 'email',
+                'country', 'province', 'postal_code', 'phone', 'email',
             ]
         }
         widgets['company'] = forms.TextInput(attrs={'class': INPUT, 'data-company-field': 'true'})
-        widgets['dob'] = forms.DateInput(attrs={'class': INPUT, 'type': 'date'})
+        widgets['address'] = forms.TextInput(attrs={
+            'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off',
+        })
+        widgets['phone'] = forms.TextInput(attrs={'class': INPUT, 'inputmode': 'tel', 'autocomplete': 'tel'})
+        widgets['email'] = forms.EmailInput(attrs={'class': INPUT, 'autocomplete': 'email'})
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['first_name'].label = 'First Name'
         self.fields['last_name'].label = 'Last Name'
-        self.fields['email'].widget.input_type = 'email'
-        self.fields['dob'].label = 'Date of Birth'
-        self.fields['dob'].help_text = 'Optional. Used only for birthday reminders.'
-        self._original_dob = self.instance.dob if self.instance.pk else None
+        self.fields['phone'].label = 'Phone'
+        self.fields['address'].label = 'Street address'
+        self.fields['province'].label = 'Province'
+        self.fields['postal_code'].label = 'Postal code'
+        self.fields['country'].label = 'Country'
 
     def save(self, commit=True):
         contact = super().save(commit=False)
-        # A date newly entered by an administrator includes a real year. A
-        # month/day-only Google birthday keeps its placeholder year when an
-        # unrelated field is edited.
-        if contact.dob and contact.dob != self._original_dob:
-            contact.dob_year_known = True
         if commit:
             contact.save()
             self.save_m2m()
         return contact
 
 
+NEW_FILE_CONTACT_ROLES = [
+    ('buyer', 'Buyer'),
+    ('seller', 'Seller'),
+    ('lawyer_buyer', 'Lawyer — Buyer Side'),
+    ('lawyer_seller', 'Lawyer — Seller Side'),
+    ('lawyer_dual', 'Lawyer — Dual'),
+    ('lawyer_builder', "Builder's Lawyer"),
+    ('opposite_brokerage', 'Opposite Brokerage'),
+    ('builder', 'Builder'),
+]
+
+
 class RoleChoiceForm(forms.Form):
     role = forms.ChoiceField(
-        label='Contact Type', choices=FileContact.MANUAL_ROLE_CHOICES,
+        label='Contact Type', choices=NEW_FILE_CONTACT_ROLES,
         widget=forms.Select(attrs={'class': SELECT, 'data-contact-role-select': 'true'}),
     )
 
@@ -97,13 +112,13 @@ class SavedContactForm(forms.Form):
     link_mode = forms.ChoiceField(
         label='When a saved contact is selected',
         required=False,
-        initial='new',
+        initial='link',
         choices=[
-            ('new', 'Create a new contact from the details below'),
             ('link', 'Attach the selected saved office contact directly'),
+            ('new', 'Create a new contact from the details below'),
             ('link_crm', 'Attach the selected private CRM contact to this file'),
         ],
-        widget=forms.RadioSelect,
+        widget=forms.HiddenInput,
     )
 
     def __init__(self, *args, contacts=None, crm_contacts=None, **kwargs):
@@ -118,16 +133,17 @@ class SavedContactForm(forms.Form):
     def clean(self):
         cleaned = super().clean()
         mode = cleaned.get('link_mode')
+        # Manual entry in the same form is a new contact. A selected saved
+        # office or CRM contact attaches directly on one Save without a second
+        # create-versus-attach confirmation step.
         if mode == 'link' and not cleaned.get('source_contact'):
-            self.add_error(
-                'source_contact',
-                'Choose a saved office contact to attach directly, or choose to create a new contact.',
-            )
-        if mode == 'link_crm' and not cleaned.get('crm_source_contact'):
-            self.add_error(
-                'crm_source_contact',
-                'Choose a private CRM contact to attach, or choose to create a new contact.',
-            )
+            cleaned['link_mode'] = 'new'
+        elif mode == 'link_crm' and not cleaned.get('crm_source_contact'):
+            cleaned['link_mode'] = 'new'
+        elif cleaned.get('source_contact'):
+            cleaned['link_mode'] = 'link'
+        elif cleaned.get('crm_source_contact'):
+            cleaned['link_mode'] = 'link_crm'
         return cleaned
 
 
@@ -136,6 +152,14 @@ class FileContactEditForm(forms.Form):
         label='Contact Type', choices=FileContact.ROLE_CHOICES,
         widget=forms.Select(attrs={'class': SELECT, 'data-contact-role-select': 'true'}),
     )
+
+    def __init__(self, *args, current_role='', **kwargs):
+        super().__init__(*args, **kwargs)
+        choices = list(NEW_FILE_CONTACT_ROLES)
+        if current_role and current_role not in {value for value, _ in choices}:
+            legacy_label = dict(FileContact.ROLE_CHOICES).get(current_role, current_role)
+            choices.append((current_role, f'Legacy — {legacy_label}'))
+        self.fields['role'].choices = choices
     scope = forms.ChoiceField(
         label='Apply changes to',
         choices=[

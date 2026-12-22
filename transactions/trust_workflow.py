@@ -423,7 +423,8 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
                                  date_received=None, date_deposited=None,
                                  date_cleared=None, cheque_date=None,
                                  payer='', method='', reference='', notes='',
-                                 migrated=False, exclude_pk=None):
+                                 migrated=False, exclude_pk=None, scan=None,
+                                 late_proof=None):
     """Shared server-side validation for incoming trust credit/adjustment rows."""
     if amount_cents is None or amount_cents == 0:
         raise ValueError('Enter a trust amount greater than zero (or a negative adjustment).')
@@ -472,7 +473,7 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
                     f'{activation:%B} {activation.day}, {activation.year}.'
                 )
         if is_late_deposit_values(date_received, date_deposited) and not (notes or '').strip():
-            raise ValueError('A late deposit needs a note explaining the delay.')
+            raise ValueError('A late deposit needs a note or explanation before saving.')
         if amount_cents > 0 and not migrated:
             allowed_methods = {
                 value for value, _ in TrustDeposit._meta.get_field('method').choices
@@ -480,6 +481,14 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
             method = (method or 'cheque').strip()
             if method not in allowed_methods:
                 raise ValueError('Choose an approved trust payment method.')
+            buyer_resale = (
+                transaction_file.representation == 'buyer'
+                and (transaction_file.deal_type or 'resale') == 'resale'
+            )
+            if buyer_resale and method not in {'cheque', 'bank_draft', 'e_transfer'}:
+                raise ValueError(
+                    'Choose an approved buyer deposit method: Cheque, Bank Draft or E-transfer.'
+                )
             if method == 'other' and not (notes or '').strip():
                 raise ValueError(
                     'Describe the specifically approved payment method in the notes.'
@@ -488,9 +497,10 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
                 raise ValueError('Enter the payer for the trust deposit.')
             if date_received is None:
                 raise ValueError('Enter the date the payment was received.')
-            if not (reference or '').strip():
+            has_scan = bool(scan)
+            if not (reference or '').strip() and method == 'cheque' and not has_scan:
                 raise ValueError(
-                    'Enter the cheque number or transaction reference for the deposit.'
+                    'Enter the cheque number, attach a cheque scan, or use another method.'
                 )
     if date_cleared is not None:
         _check_clearance_period(date_cleared)
@@ -2340,7 +2350,7 @@ def financial_shortfall_timeline(transaction_file, *, since_date=None,
 def post_trust_deposit(transaction_file, *, amount_cents, date_received,
                        date_deposited, date_cleared=None, payer='', method='cheque',
                        reference='', cheque_date=None, receipt_no=None, notes='',
-                       scan=None, migrated=False, actor=None):
+                       scan=None, late_proof=None, migrated=False, actor=None):
     """Record a money-in entry with the shared receipt/deadline/safety rules."""
     _require_admin_actor(actor)
     if amount_cents is None or amount_cents <= 0:
@@ -2361,6 +2371,7 @@ def post_trust_deposit(transaction_file, *, amount_cents, date_received,
         reference=reference,
         notes=notes,
         migrated=migrated,
+        scan=scan, late_proof=late_proof,
     )
     with transaction.atomic():
         # Serialize receipt allocation before inserting.
@@ -2388,6 +2399,7 @@ def post_trust_deposit(transaction_file, *, amount_cents, date_received,
                 reference=reference,
                 notes=notes,
                 migrated=migrated,
+                scan=scan, late_proof=late_proof,
             )
         if receipt_no is None:
             receipt_no = allocate_receipt_number()
@@ -2404,6 +2416,7 @@ def post_trust_deposit(transaction_file, *, amount_cents, date_received,
             notes=(notes or '').strip(),
             receipt_no=receipt_no,
             scan=scan or None,
+            late_proof=late_proof or None,
             migrated=migrated,
             deposited=bool(date_deposited),
             created_by=actor,

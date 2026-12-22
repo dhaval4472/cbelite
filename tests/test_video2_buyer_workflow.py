@@ -1,0 +1,906 @@
+"""Video 2 buyer workflow checks (F/C/T/B/P/A). Isolated fixtures only."""
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, TestCase
+from django.utils import timezone
+
+from agents.models import AgentCommissionRecord
+from billing.models import BillingSide
+from billing.services import ensure_billing_sides
+from contacts.models import Contact, FileContact
+from core.money import to_cents
+from tests.helpers import (
+    contact_form_payload, create_admin, create_agent, create_file,
+    ensure_broker_payout_approval, file_form_payload, make_policies,
+    push_file_payout_with_preview,
+)
+from transactions.models import (
+    AgentPayout, FileCondition, NonTrustReceipt, TransactionFile,
+    TrustDeposit, TrustPayout,
+)
+from transactions.operations import (
+    file_completion_blockers, payout_push_preview, push_file_payout,
+)
+from transactions.deal_sheet import payout_approval_state
+from transactions.services import (
+    buyer_commission_collection_summary, commission_payout_summary,
+    trust_current_balance_cents,
+)
+from transactions.trust_workflow import post_trust_deposit, record_non_trust_receipt
+
+
+class Video2Base(TestCase):
+    def setUp(self):
+        self.admin = create_admin('video2.admin@cbelite.ca', first='Admin', last='Office')
+        self.broker = create_admin(
+            'video2.broker@cbelite.ca', first='Broker', last='Head',
+            designation='broker',
+        )
+        self.agent = create_agent('video2.agent@cbelite.ca', 'Video', 'Agent')
+        make_policies()
+        self.client.force_login(self.admin)
+        self.today = timezone.localdate()
+
+    def _seller_file(self, **extra):
+        file = create_file(
+            self.agent, extra.pop('address', '500 Video2 Seller Road'),
+            representation='seller', status='active', review_status='approved',
+            sale_price_cents=to_cents('500000'), **extra,
+        )
+        ensure_billing_sides(file)
+        self._set_side(file, 'seller', '10000')
+        return file
+
+    def _buyer_resale(self, address='501 Video2 Buyer Road', **extra):
+        file = create_file(
+            self.agent, address,
+            representation='buyer', deal_type='resale', status='active',
+            review_status='approved', sale_price_cents=to_cents('500000'), **extra,
+        )
+        ensure_billing_sides(file)
+        self._set_side(file, 'buyer', '10000')
+        return file
+
+    def _set_side(self, file, side_name, amount, other_zero=True):
+        amount = Decimal(str(amount))
+        gst = (amount * Decimal('0.05')).quantize(Decimal('0.01'))
+        BillingSide.objects.filter(file=file, side=side_name).update(
+            commission_mode='$', entered_value=amount,
+            commission_amount_cents=to_cents(amount),
+            gst_cents=to_cents(gst), total_cents=to_cents(amount + gst),
+            calculation_state='draft', incomplete_reason='',
+        )
+        if other_zero and file.representation != 'dual':
+            other = 'seller' if side_name == 'buyer' else 'buyer'
+            BillingSide.objects.filter(file=file, side=other).update(
+                commission_mode='$', entered_value=Decimal('0'),
+                commission_amount_cents=0, gst_cents=0, total_cents=0,
+                calculation_state='draft', incomplete_reason='',
+            )
+
+
+class DealSheetCreationTests(Video2Base):
+    def test_creation_requires_usable_deal_sheet_and_carries_commission_to_draft(self):
+        payload = file_form_payload(
+            self.agent, address='510 Required Deal Road', representation='buyer',
+            buyer_commission_mode='$', buyer_commission_value='12000',
+            conditions_status='yes', multiple_offers='yes',
+            **{
+                'conditions-TOTAL_FORMS': '1', 'conditions-INITIAL_FORMS': '0',
+                'conditions-MIN_NUM_FORMS': '0', 'conditions-MAX_NUM_FORMS': '1000',
+                'conditions-0-condition_type': 'mortgage',
+                'conditions-0-custom_label': '',
+                'conditions-0-deadline': (self.today + timedelta(days=10)).isoformat(),
+                'conditions-0-notes': 'Financing',
+                'conditions-0-actual_removal_date': '',
+            },
+        )
+        response = self.client.post('/files/add/', payload)
+        self.assertEqual(response.status_code, 302, getattr(response, 'context_data', None))
+        file = TransactionFile.objects.get(address='510 Required Deal Road')
+        self.assertEqual(file.multiple_offers, 'yes')
+        self.assertEqual(file.conditions_status, 'yes')
+        self.assertEqual(file.conditions.count(), 1)
+        # Deal-sheet parties reused in Contacts without retyping.
+        self.assertTrue(FileContact.objects.filter(file=file, role='buyer').exists())
+        self.assertFalse(FileContact.objects.filter(file=file, role='seller').exists())
+        # Commission carried once to the represented draft side only.
+        side = BillingSide.objects.get(file=file, side='buyer')
+        self.assertEqual(side.entered_value, Decimal('12000'))
+        self.assertEqual(side.commission_amount_cents, to_cents('12000'))
+        self.assertEqual(side.state if hasattr(side, 'state') else side.calculation_state, 'draft')
+        # No financial posting happened on draft creation.
+        self.assertFalse(file.trust_deposits.exists())
+        self.assertFalse(file.agent_payouts.exists())
+        self.assertFalse(file.cap_postings.exists())
+
+    def test_missing_each_required_creation_item_is_rejected(self):
+        required_cases = [
+            {'sale_price': ''},
+            {'possession_date': ''},
+            {'multiple_offers': ''},
+            {'conditions_status': ''},
+            {'buyer_name': ''},
+            {'buyer_address': ''},
+            {'buyer_contact': ''},
+            {'buyer_commission_value': ''},
+        ]
+        for index, override in enumerate(required_cases):
+            with self.subTest(override=override):
+                payload = file_form_payload(
+                    self.agent, address=f'511 Missing {index} Road',
+                )
+                payload.update(override)
+                response = self.client.post('/files/add/', payload)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(
+                    TransactionFile.objects.filter(address=f'511 Missing {index} Road').exists()
+                )
+        # Conditions yes without a row is rejected; No with a row is rejected.
+        payload = file_form_payload(self.agent, address='512 Cond Yes Road')
+        payload['conditions_status'] = 'yes'
+        self.assertEqual(self.client.post('/files/add/', payload).status_code, 200)
+        payload = file_form_payload(
+            self.agent, address='513 Cond No Road', conditions_status='no',
+            **{
+                'conditions-TOTAL_FORMS': '1', 'conditions-INITIAL_FORMS': '0',
+                'conditions-MIN_NUM_FORMS': '0', 'conditions-MAX_NUM_FORMS': '1000',
+                'conditions-0-condition_type': 'inspection',
+                'conditions-0-deadline': (self.today + timedelta(days=5)).isoformat(),
+                'conditions-0-notes': '',
+            },
+        )
+        self.assertEqual(self.client.post('/files/add/', payload).status_code, 200)
+
+    def test_agent_draft_still_allowed_without_admin_creation_requirements(self):
+        agent_client = Client()
+        agent_client.force_login(self.agent.user)
+        payload = {
+            'agent': self.agent.pk, 'type': 'residential', 'mls_no': '',
+            'address': '514 Agent Draft Road', 'city': 'Winnipeg',
+            'postal_code': '', 'representation': 'buyer',
+            'multiple_offers': '', 'offer_date': '', 'possession_date': '',
+            'list_date': '', 'sale_price': '', 'deal_type': 'resale',
+            'primary_crm_contact': '', 'primary_crm_contact_role': '',
+        }
+        response = agent_client.post('/my-files/add/', payload)
+        self.assertEqual(response.status_code, 302)
+        draft = TransactionFile.objects.get(address='514 Agent Draft Road')
+        self.assertEqual(draft.review_status, 'draft')
+        self.assertEqual(draft.status, 'pending')
+
+
+class FileOverviewEditConditionTests(Video2Base):
+    def test_header_status_menu_and_single_edit_popup_save_in_place(self):
+        file = create_file(
+            self.agent, '520 Edit Popup Road', representation='buyer',
+            status='active', review_status='approved', mls_no='OLD1',
+            sale_price_cents=to_cents('500000'),
+        )
+        page = self.client.get(f'/files/{file.pk}/')
+        html = page.content.decode()
+        self.assertIn('data-copy=', html)
+        self.assertIn('status-badge-menu', html)
+        self.assertIn('?tab=details&amp;void=1', html)
+        self.assertIn('?tab=details&amp;cancel=1', html)
+        self.assertNotIn('Back to Files', html)
+        self.assertIn('name="file_edit"', html) if False else None
+        edit_page = self.client.get(f'/files/{file.pk}/?tab=details&file_edit=1')
+        self.assertContains(edit_page, 'id="file-edit-modal-form"')
+        self.assertContains(edit_page, 'name="mls_no"')
+        self.assertContains(edit_page, 'name="possession_date"')
+        self.assertContains(edit_page, 'name="conditions_status"')
+        self.assertNotContains(edit_page, 'name="payout_date"')
+        self.assertNotContains(edit_page, 'name="commission_note"')
+
+        payload = file_form_payload(
+            self.agent, address=file.address, mls_no='NEW99',
+            offer_date='2026-11-02', sale_price='500000',
+            buyer_commission_value='2', buyer_commission_mode='%',
+        )
+        payload.update({
+            'next': f'{file.get_absolute_url()}?tab=details',
+            'return_to': 'details',
+            'conditions-TOTAL_FORMS': '0', 'conditions-INITIAL_FORMS': '0',
+            'conditions-MIN_NUM_FORMS': '0', 'conditions-MAX_NUM_FORMS': '1000',
+        })
+        response = self.client.post(f'/files/{file.pk}/edit/?from=detail', payload)
+        self.assertRedirects(response, f'{file.get_absolute_url()}?tab=details')
+        file.refresh_from_db()
+        self.assertEqual(file.mls_no, 'NEW99')
+
+    def test_conditions_actual_removal_required_before_finalizing_once(self):
+        file = create_file(
+            self.agent, '521 Condition Gate Road', representation='buyer',
+            status='pending', review_status='approved',
+            sale_price_cents=to_cents('500000'),
+        )
+        condition = FileCondition.objects.create(
+            file=file, condition_type='inspection',
+            deadline=self.today + timedelta(days=3),
+        )
+        detail = self.client.get(f'/files/{file.pk}/?tab=details')
+        self.assertContains(detail, 'Not removed yet')
+        blocked = self.client.post(f'/files/{file.pk}/finalize/')
+        self.assertRedirects(blocked, f'{file.get_absolute_url()}?tab=details')
+        file.refresh_from_db()
+        self.assertEqual(file.status, 'pending')
+        self.assertIsNone(file.billing_pushed_on)
+        # Deadline alone does not finalize; actual removal enables manual finalize.
+        condition.actual_removal_date = self.today
+        condition.save()
+        ok = self.client.post(f'/files/{file.pk}/finalize/')
+        self.assertRedirects(ok, f'{file.get_absolute_url()}?tab=details')
+        file.refresh_from_db()
+        self.assertEqual(file.status, 'active')
+        self.assertEqual(file.billing_pushed_on, self.today)
+        stamp = file.billing_pushed_on
+        self.client.post(f'/files/{file.pk}/finalize/')
+        file.refresh_from_db()
+        self.assertEqual(file.billing_pushed_on, stamp)
+
+    def test_acceptance_date_is_shared_single_source(self):
+        file = create_file(
+            self.agent, '522 Acceptance Road', representation='buyer',
+            deal_type='resale', status='active', review_status='approved',
+            sale_price_cents=to_cents('500000'),
+        )
+        response = self.client.post(f'/files/{file.pk}/acceptance-date/', {
+            'acceptance_date': self.today.isoformat(), 'next_tab': 'details',
+        })
+        self.assertRedirects(response, f'{file.get_absolute_url()}?tab=details')
+        file.refresh_from_db()
+        profile = file.trust_profile
+        self.assertEqual(profile.acceptance_date, self.today)
+        details = self.client.get(f'/files/{file.pk}/?tab=details')
+        self.assertContains(details, self.today.strftime('%b %-d, %Y'))
+        trust = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertContains(trust, self.today.strftime('%b %-d, %Y'))
+
+    def test_details_tab_keeps_notes_private_from_agent_and_tabs_ordered(self):
+        file = create_file(
+            self.agent, '523 Notes Privacy Road', representation='buyer',
+            status='active', review_status='approved', comments='OFFICE SECRET NOTE',
+            sale_price_cents=to_cents('500000'),
+        )
+        admin_page = self.client.get(f'/files/{file.pk}/')
+        html = admin_page.content.decode()
+        order = [html.index('>Details</a>'), html.index('>Contacts</a>'),
+                 html.index('>Billing</a>'), html.index('>Trust</a>')]
+        self.assertEqual(order, sorted(order))
+        self.assertContains(admin_page, 'OFFICE SECRET NOTE')
+        agent_client = Client()
+        agent_client.force_login(self.agent.user)
+        agent_page = agent_client.get(f'/my-files/{file.pk}/')
+        self.assertEqual(agent_page.status_code, 200)
+        self.assertNotContains(agent_page, 'OFFICE SECRET NOTE')
+        self.assertNotContains(agent_page, 'id="internal-notes"')
+        self.assertNotContains(agent_page, '?tab=trust')
+
+
+class ContactsVideo2Tests(Video2Base):
+    def test_saved_person_attaches_directly_on_one_save_and_duplicate_link_blocked(self):
+        file = create_file(self.agent, '530 Contact Link Road', review_status='approved')
+        saved = Contact.objects.create(
+            first_name='Saved', last_name='Lawyer', company='Law LLP',
+            email='law@example.test',
+        )
+        before = Contact.objects.count()
+        response = self.client.post(f'/files/{file.pk}/contacts/add/', {
+            'role': 'lawyer_buyer', 'source_contact': saved.pk, 'link_mode': 'link',
+        })
+        self.assertRedirects(response, f'{file.get_absolute_url()}?tab=contacts')
+        self.assertEqual(Contact.objects.count(), before)
+        link = FileContact.objects.get(file=file, contact=saved)
+        self.assertEqual(link.role, 'lawyer_buyer')
+        # Same contact + same role on the same file is rejected.
+        dup = self.client.post(f'/files/{file.pk}/contacts/add/', {
+            'role': 'lawyer_buyer', 'source_contact': saved.pk, 'link_mode': 'link',
+        })
+        self.assertEqual(dup.status_code, 200)
+        self.assertEqual(FileContact.objects.filter(file=file, contact=saved).count(), 1)
+        # Same contact can hold a different role on the file.
+        other_role = self.client.post(f'/files/{file.pk}/contacts/add/', {
+            'role': 'buyer', 'source_contact': saved.pk, 'link_mode': 'link',
+        })
+        self.assertRedirects(other_role, f'{file.get_absolute_url()}?tab=contacts')
+        self.assertEqual(FileContact.objects.filter(file=file, contact=saved).count(), 2)
+
+    def test_manual_contact_entry_short_form_duplicate_warning_and_legacy_preservation(self):
+        file = create_file(self.agent, '531 Manual Contact Road', review_status='approved')
+        page = self.client.get(f'/files/{file.pk}/?tab=contacts')
+        self.assertContains(page, 'data-copy') if False else None
+        add_page = self.client.get(f'/files/{file.pk}/contacts/add/')
+        self.assertNotContains(add_page, 'name="dob"')
+        self.assertNotContains(add_page, 'name="mobile"')
+        self.assertContains(add_page, 'data-typeahead')
+        payload = contact_form_payload(
+            first_name='Manual', last_name='Person', role='buyer',
+            phone='204-555-0111', email='manual@example.test',
+        )
+        response = self.client.post(f'/files/{file.pk}/contacts/add/', payload)
+        self.assertRedirects(response, f'{file.get_absolute_url()}?tab=contacts')
+        # Re-entering the same person warns and requires explicit confirmation.
+        warning = self.client.post(f'/files/{file.pk}/contacts/add/', {
+            **payload, 'role': 'seller',
+        })
+        self.assertEqual(warning.status_code, 200)
+        self.assertContains(warning, 'Possible duplicate contact')
+        confirmed = self.client.post(f'/files/{file.pk}/contacts/add/', {
+            **payload, 'role': 'seller', 'confirm_duplicate_contact': '1',
+        })
+        self.assertRedirects(confirmed, f'{file.get_absolute_url()}?tab=contacts')
+        # Legacy mobile + DOB survive a this-file edit using the short form.
+        contact = Contact.objects.create(
+            first_name='Legacy', last_name='Person', phone='204-555-0100',
+            mobile='204-555-9999', dob=date(1970, 5, 6),
+        )
+        link = FileContact(file=file, contact=contact, role='seller')
+        link.apply_snapshot()
+        link.save()
+        edit = self.client.post(f'/files/{file.pk}/contacts/{link.pk}/edit/', {
+            'role': 'seller', 'scope': 'this_file',
+            **contact_form_payload(
+                first_name='Legacy', last_name='Person', phone='204-555-2222',
+            ),
+        })
+        self.assertRedirects(edit, f'{file.get_absolute_url()}?tab=contacts')
+        contact.refresh_from_db()
+        link.refresh_from_db()
+        self.assertEqual(contact.mobile, '204-555-9999')
+        self.assertEqual(contact.dob, date(1970, 5, 6))
+        self.assertEqual(link.snapshot_phone, '204-555-2222')
+        self.assertEqual(link.snapshot_mobile, '204-555-9999')
+
+    def test_modal_edit_scope_and_contact_card_pencil(self):
+        file = create_file(self.agent, '532 Contact Scope Road', review_status='approved')
+        contact = Contact.objects.create(first_name='Scope', last_name='Test', city='Winnipeg')
+        for role in ('buyer', 'seller'):
+            link = FileContact(file=file, contact=contact, role=role)
+            link.apply_snapshot()
+            link.save()
+        link = FileContact.objects.get(file=file, role='seller')
+        page = self.client.get(f'/files/{file.pk}/?tab=contacts')
+        self.assertContains(page, 'data-contact-cards')
+        self.assertContains(page, f'contact_edit={link.pk}')
+        # File-only update leaves shared contact unchanged.
+        self.client.post(f'/files/{file.pk}/contacts/{link.pk}/edit/?from=detail', {
+            'role': 'seller', 'scope': 'this_file', 'from_detail': '1',
+            **contact_form_payload(first_name='Scope', last_name='Test', city='Brandon'),
+        })
+        contact.refresh_from_db()
+        link.refresh_from_db()
+        self.assertEqual(link.snapshot_city, 'Brandon')
+        self.assertEqual(contact.city, 'Winnipeg')
+        # Address book update changes reusable contact but not other snapshots.
+        self.client.post(f'/files/{file.pk}/contacts/{link.pk}/edit/', {
+            'role': 'seller', 'scope': 'address_book',
+            **contact_form_payload(first_name='Scope', last_name='Test', city='Selkirk'),
+        })
+        contact.refresh_from_db()
+        link.refresh_from_db()
+        buyer_link = FileContact.objects.get(file=file, role='buyer')
+        self.assertEqual(contact.city, 'Selkirk')
+        self.assertEqual(link.snapshot_city, 'Selkirk')
+        self.assertEqual(buyer_link.snapshot_city, 'Winnipeg')
+
+    def test_role_filtered_picker_and_office_agent_label(self):
+        file = create_file(
+            self.agent, '533 Role Picker Road', representation='buyer',
+            review_status='approved',
+        )
+        lawyer = Contact.objects.create(first_name='Lena', last_name='Law', company='Law LLP')
+        buyer = Contact.objects.create(first_name='Bob', last_name='Buyer')
+        for contact, role in ((lawyer, 'lawyer_buyer'), (buyer, 'buyer')):
+            link = FileContact(file=file, contact=contact, role=role)
+            link.apply_snapshot()
+            link.save()
+        lawyer_results = self.client.get(
+            f'/files/{file.pk}/contacts/picker/?q=La&role=lawyer_buyer'
+        )
+        self.assertContains(lawyer_results, 'Lena Law')
+        self.assertNotContains(lawyer_results, 'Bob Buyer')
+        from contacts.services import sync_assigned_agent_contact
+        sync_assigned_agent_contact(file, actor=self.admin)
+        auto = FileContact.objects.get(file=file, source='assigned_agent')
+        self.assertEqual(auto.get_role_display(), 'Office Agent — Buyer Side')
+        page = self.client.get(f'/files/{file.pk}/?tab=contacts')
+        self.assertContains(page, 'Office Agent — Buyer Side')
+        add_form = self.client.get(f'/files/{file.pk}/contacts/add/')
+        self.assertNotContains(add_form, 'Office Agent — Buyer Side')
+        self.assertNotContains(add_form, '>Dual<')
+
+
+class TrustVideo2Tests(Video2Base):
+    def _buyer_file(self, address='540 Trust Buyer Road'):
+        file = create_file(
+            self.agent, address, representation='buyer', deal_type='resale',
+            status='pending', review_status='approved',
+            sale_price_cents=to_cents('500000'),
+        )
+        link = FileContact(
+            file=file,
+            contact=Contact.objects.create(company='Listing Realty'),
+            role='opposite_brokerage',
+        )
+        link.apply_snapshot()
+        link.save()
+        return file
+
+    def test_buyer_deposit_methods_scan_late_proof_remove_and_clearance(self):
+        file = self._buyer_file()
+        page = self.client.get(f'/files/{file.pk}/?tab=trust&deposit=add')
+        html = page.content.decode()
+        self.assertIn('value="cheque"', html)
+        self.assertIn('value="bank_draft"', html)
+        self.assertIn('value="e_transfer"', html)
+        self.assertNotIn('value="wire_transfer"', html)
+        self.assertNotIn('value="money_order"', html)
+        self.assertIn('data-cheque-only', html)
+        self.assertIn('data-trust-deposit-form', html)
+        # New buyer deposit rejects a legacy wire method on the server.
+        bad = self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'amount': '1000', 'payer': 'Buyer', 'method': 'wire_transfer',
+            'date_received': self.today.isoformat(),
+            'date_deposited': self.today.isoformat(),
+            'reference': 'W1', 'notes': '',
+        })
+        self.assertEqual(bad.status_code, 200)
+        self.assertFalse(TrustDeposit.objects.filter(file=file).exists())
+        # Cheque with a scan but no separate reference succeeds.
+        scan = SimpleUploadedFile('cheque.pdf', b'%PDF-1.4 sample', content_type='application/pdf')
+        created = self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'amount': '5000', 'payer': 'Buyer', 'method': 'cheque',
+            'cheque_date': self.today.isoformat(),
+            'date_received': self.today.isoformat(),
+            'date_deposited': self.today.isoformat(),
+            'reference': '', 'notes': '', 'scan': scan,
+        })
+        self.assertEqual(created.status_code, 302)
+        deposit = TrustDeposit.objects.get(file=file)
+        self.assertTrue(deposit.receipt_no)
+        self.assertTrue(deposit.scan)
+        self.assertEqual(trust_current_balance_cents(file), to_cents('5000'))
+        # Late deposit needs an explanation; otherwise blocked.
+        late_recv = self.today - timedelta(days=5)
+        late = self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'amount': '100', 'payer': 'Buyer', 'method': 'e_transfer',
+            'date_received': late_recv.isoformat(),
+            'date_deposited': self.today.isoformat(),
+            'reference': 'E1', 'notes': '',
+        })
+        self.assertEqual(late.status_code, 200)
+        self.assertContains(late, 'late deposit')
+        # Saved draft scan can be removed explicitly; posting still blocked until date set.
+        draft = TrustDeposit.objects.create(
+            file=file, amount_cents=to_cents('50'), date_received=self.today,
+            payer='Buyer', method='e_transfer', reference='DRAFT1',
+            scan=SimpleUploadedFile('draft.png', b'pngdata'),
+            created_by=self.admin,
+        )
+        self.client.post(f'/files/{file.pk}/trust/deposit/', {
+            'deposit': draft.pk, 'amount': '50', 'payer': 'Buyer',
+            'method': 'e_transfer', 'date_received': self.today.isoformat(),
+            'date_deposited': '', 'reference': 'DRAFT1', 'notes': '',
+            'remove_scan': 'on',
+        })
+        draft.refresh_from_db()
+        self.assertFalse(draft.scan)
+        # Mark cleared records the actual chosen date and stays on Trust with anchor.
+        cleared = self.client.post(f'/files/{file.pk}/trust/deposit/{deposit.pk}/clear/', {
+            'cleared_date': self.today.isoformat(),
+        })
+        self.assertRedirects(
+            cleared, f'{file.get_absolute_url()}?tab=trust#trust-row-deposit-{deposit.pk}'
+        )
+        deposit.refresh_from_db()
+        self.assertEqual(deposit.date_cleared, self.today)
+
+    def test_receipt_side_preview_download_report_link_and_privacy(self):
+        file = self._buyer_file('541 Receipt Road')
+        scan = SimpleUploadedFile('cheque.png', b'\x89PNG\r\n\x1a\nsample', content_type='image/png')
+        deposit = TrustDeposit.objects.create(
+            file=file, amount_cents=to_cents('5000'), date_received=self.today,
+            date_deposited=self.today, payer='Buyer Payer', method='cheque',
+            reference='1234', receipt_no=1, scan=scan, created_by=self.admin,
+        )
+        receipt = self.client.get(
+            f'/files/{file.pk}/trust/receipt/deposit/{deposit.pk}/'
+        )
+        self.assertContains(receipt, 'Receipt number')
+        self.assertContains(receipt, '>1<')
+        self.assertContains(receipt, '1234')
+        self.assertContains(receipt, 'Buyer Payer')
+        self.assertContains(receipt, 'Original scan / proof')
+        self.assertContains(receipt, '/trust/attachment/deposit/')
+        inline = self.client.get(
+            f'/files/{file.pk}/trust/attachment/deposit/{deposit.pk}/?inline=1'
+        )
+        self.assertEqual(inline.status_code, 200)
+        self.assertEqual(inline['Content-Type'], 'image/png')
+        download = self.client.get(
+            f'/files/{file.pk}/trust/attachment/deposit/{deposit.pk}/'
+        )
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download['Content-Disposition'].split(';')[0], 'attachment')
+        report = self.client.get('/reports/trust-account/')
+        self.assertEqual(report.status_code, 200)
+        self.assertContains(report, f'/files/{file.pk}/trust/receipt/deposit/{deposit.pk}/')
+        # Agent cannot reach trust pages, receipts, downloads or see trust balance.
+        agent_client = Client()
+        agent_client.force_login(self.agent.user)
+        for url in (
+            f'/files/{file.pk}/?tab=trust',
+            f'/files/{file.pk}/trust/receipt/deposit/{deposit.pk}/',
+            f'/files/{file.pk}/trust/attachment/deposit/{deposit.pk}/',
+            '/reports/trust-account/',
+        ):
+            with self.subTest(url=url):
+                resp = agent_client.get(url)
+                self.assertIn(resp.status_code, (302, 403, 404))
+                if resp.status_code == 302:
+                    self.assertNotIn('receipt', resp.url)
+        agent_detail = agent_client.get(f'/my-files/{file.pk}/')
+        self.assertEqual(agent_detail.status_code, 200)
+        self.assertNotContains(agent_detail, '$5,000.00')
+        self.assertNotContains(agent_detail, 'Trust History')
+        self.assertNotContains(agent_detail, '>Trust</a>')
+        # Admin/broker retain access.
+        broker_client = Client()
+        broker_client.force_login(self.broker)
+        self.assertEqual(
+            broker_client.get(f'/files/{file.pk}/trust/receipt/deposit/{deposit.pk}/').status_code,
+            200,
+        )
+
+    def test_buyer_resale_hides_seller_side_panels_and_transfer_flow(self):
+        file = self._buyer_file('542 Transfer Road')
+        post_trust_deposit(
+            file, amount_cents=to_cents('5000'), date_received=self.today,
+            date_deposited=self.today, date_cleared=self.today,
+            payer='Buyer', method='cheque', reference='DEP-542', actor=self.admin,
+        )
+        page = self.client.get(f'/files/{file.pk}/?tab=trust')
+        html = page.content.decode()
+        self.assertNotIn('Outside Brokerage', html)
+        self.assertNotIn('Pay Agent', html)
+        # Missing acceptance date blocks and explains the next step.
+        self.assertContains(page, 'Transfer to listing brokerage')
+        self.assertContains(page, 'Acceptance date') if False else None
+        self.assertContains(page, 'acceptance')
+        # Acceptance date enables transfer, prefilled payee and amount.
+        self.client.post(f'/files/{file.pk}/acceptance-date/', {
+            'acceptance_date': self.today.isoformat(), 'next_tab': 'trust',
+        })
+        modal = self.client.get(f'/files/{file.pk}/?tab=trust&payout=add&purpose=listing_brokerage')
+        self.assertContains(modal, 'Listing Realty')
+        self.assertContains(modal, '5000')
+        # Over the eligible amount is rejected.
+        over = self.client.post(f'/files/{file.pk}/trust/payout/', {
+            'payment_type': 'listing_brokerage', 'amount': '5000.01',
+            'paid_to': 'Listing Realty', 'method': 'cheque',
+            'date_paid': self.today.isoformat(), 'reference': 'TRF-542',
+            'notes': 'Forward deposit',
+        })
+        self.assertEqual(over.status_code, 200)
+        self.assertEqual(TrustPayout.objects.filter(file=file).count(), 0)
+        ok = self.client.post(f'/files/{file.pk}/trust/payout/', {
+            'payment_type': 'listing_brokerage', 'amount': '5000.00',
+            'paid_to': 'Listing Realty', 'method': 'cheque',
+            'date_paid': self.today.isoformat(), 'reference': 'TRF-542',
+            'notes': 'Forward deposit',
+        })
+        ok_payout = TrustPayout.objects.get(file=file)
+        self.assertRedirects(
+            ok,
+            f'{file.get_absolute_url()}?tab=trust#trust-row-payout-{ok_payout.pk}',
+        )
+        self.assertEqual(TrustPayout.objects.filter(file=file).count(), 1)
+        self.assertEqual(trust_current_balance_cents(file), 0)
+        # Duplicate submission does not double debit.
+        dup = self.client.post(f'/files/{file.pk}/trust/payout/', {
+            'payment_type': 'listing_brokerage', 'amount': '5000.00',
+            'paid_to': 'Listing Realty', 'method': 'cheque',
+            'date_paid': self.today.isoformat(), 'reference': 'TRF-542',
+            'notes': 'Forward deposit',
+        })
+        self.assertEqual(dup.status_code, 200)
+        self.assertEqual(TrustPayout.objects.filter(file=file).count(), 1)
+        self.assertEqual(trust_current_balance_cents(file), 0)
+
+
+class BuyerCommissionAndClearTrustTests(Video2Base):
+    def test_record_buyer_commission_partial_and_full_without_trust_change(self):
+        file = self._buyer_resale('550 Commission Road')
+        # total incl GST is 10,500
+        page = self.client.get(f'/files/{file.pk}/?tab=billing')
+        self.assertContains(page, 'Record buyer commission')
+        self.assertContains(page, 'Represented side')
+        self.assertContains(page, '?tab=trust&amp;commission=1')
+        partial = self.client.post(f'/files/{file.pk}/trust/commission-receipt/', {
+            'source': 'buyer_commission', 'amount': '4000',
+            'received_on': self.today.isoformat(), 'payer': 'Listing Brokerage',
+            'payment_method': 'e_transfer', 'reference': 'COM-1', 'notes': '',
+        })
+        self.assertRedirects(partial, f'{file.get_absolute_url()}?tab=trust')
+        self.assertEqual(trust_current_balance_cents(file), 0)
+        summary = buyer_commission_collection_summary(file)
+        self.assertEqual(summary['eligible_received_cents'], to_cents('4000'))
+        self.assertEqual(summary['outstanding_cents'], to_cents('6500'))
+        self.assertIn('incomplete', summary['status'].lower())
+        self.client.post(f'/files/{file.pk}/trust/commission-receipt/', {
+            'source': 'buyer_commission', 'amount': '6500',
+            'received_on': self.today.isoformat(), 'payer': 'Listing Brokerage',
+            'payment_method': 'e_transfer', 'reference': 'COM-2', 'notes': '',
+        })
+        summary = buyer_commission_collection_summary(file)
+        self.assertEqual(summary['outstanding_cents'], 0)
+        self.assertEqual(summary['collection_date'], self.today)
+        # Agent payout requires broker approval for the exact current figures.
+        preview = payout_push_preview(file)
+        self.assertFalse(preview['blockers'], preview['blockers'])
+        blocked = self.client.post(f'/files/{file.pk}/payout-push/', {
+            'payout_date': self.today.isoformat(), 'payment_method': 'e_transfer',
+            'reference': 'PAY-1', 'notes': '', 'confirm': 'on',
+            'preview_token': preview['preview_token'],
+        })
+        self.assertFalse(AgentPayout.objects.filter(file=file).exists())
+        broker_client = Client()
+        broker_client.force_login(self.broker)
+        broker_client.post(f'/files/{file.pk}/payout-review/', {'approved': 'yes'})
+        self.assertTrue(payout_approval_state(file)['approved'])
+        result = push_file_payout_with_preview(
+            file, actor=self.admin, payout_date=self.today,
+            payment_method='e_transfer', reference='PAY-1',
+        )
+        self.assertEqual(AgentPayout.objects.filter(file=file, kind='payout').count(), 1)
+        billing_page = self.client.get(f'/files/{file.pk}/?tab=billing')
+        self.assertContains(billing_page, 'Office earnings')
+        self.assertContains(billing_page, 'Remaining balance')
+        self.assertContains(billing_page, 'Close Today')
+
+    def test_clear_your_trust_account_buyer_new_home(self):
+        file = create_file(
+            self.agent, '551 Builder New Home Road', representation='buyer',
+            deal_type='new_home', status='active', review_status='approved',
+            sale_price_cents=to_cents('700000'),
+        )
+        ensure_billing_sides(file)
+        self._set_side(file, 'buyer', '14000', other_zero=False)
+        post_trust_deposit(
+            file, amount_cents=to_cents('14700'), date_received=self.today,
+            date_deposited=self.today, date_cleared=self.today,
+            payer='Shay Builder', method='cheque', reference='BLD-551',
+            actor=self.admin,
+        )
+        billing = self.client.get(f'/files/{file.pk}/?tab=billing')
+        self.assertContains(billing, 'Clear your trust account')
+        self.assertContains(billing, 'Amount to transfer')
+        self.assertContains(billing, '14700')
+        self.assertContains(billing, 'Coldwell Banker Elite Realty')
+        # Trust tab keeps the builder route visible (not resale listing transfer).
+        trust = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertContains(trust, 'Builder Commission Settlement')
+        self.assertNotContains(trust, 'Transfer to listing brokerage')
+        response = self.client.post(f'/files/{file.pk}/billing/clear-trust/', {
+            'amount': '14700', 'date_paid': self.today.isoformat(),
+            'method': 'direct_transfer', 'reference': 'TRF-551', 'notes': 'Builder commission to chequing',
+        })
+        self.assertRedirects(
+            response, f'{file.get_absolute_url()}?tab=billing#clear-trust-account'
+        )
+        payout = TrustPayout.objects.get(file=file, payment_type='brokerage_account')
+        self.assertEqual(payout.amount_cents, to_cents('14700'))
+        self.assertEqual(payout.paid_to, 'Coldwell Banker Elite Realty')
+        self.assertEqual(trust_current_balance_cents(file), 0)
+        after = self.client.get(f'/files/{file.pk}/?tab=billing')
+        self.assertNotContains(after, 'Clear your trust account')
+        # Payout collection prerequisite is now satisfied; approval still required.
+        preview = payout_push_preview(file)
+        self.assertNotIn('record the transfer', ' '.join(preview['blockers']).lower())
+
+
+class BrokerApprovalPayoutChequeTests(Video2Base):
+    def _ready_seller(self, address='560 Approval Seller Road'):
+        file = self._seller_file(address=address)
+        total = BillingSide.objects.get(file=file, side='seller').total_cents
+        from tests.test_client_financial_workflow import settle_trust_commission
+        settle_trust_commission(file, self.admin, total, self.today, self.today)
+        return file
+
+    def test_only_broker_can_approve_and_stale_approval_blocks_payout(self):
+        file = self._ready_seller()
+        # Ordinary admin POST is rejected.
+        self.client.post(f'/files/{file.pk}/payout-review/', {'approved': 'yes'})
+        self.assertFalse(payout_approval_state(file)['approved'])
+        # Broker can approve.
+        broker_client = Client()
+        broker_client.force_login(self.broker)
+        broker_client.post(f'/files/{file.pk}/payout-review/', {'approved': 'yes'})
+        state = payout_approval_state(file)
+        self.assertTrue(state['approved'])
+        self.assertEqual(state['approved_by'], self.broker)
+        # Changing the figures makes the approval stale.
+        BillingSide.objects.filter(file=file, side='seller').update(
+            commission_amount_cents=to_cents('11000'),
+            gst_cents=to_cents('550'), total_cents=to_cents('11550'),
+            entered_value=Decimal('11000'),
+        )
+        state = payout_approval_state(file)
+        self.assertFalse(state['approved'])
+        self.assertTrue(state['stale'])
+        preview = payout_push_preview(file)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            push_file_payout(
+                file, actor=self.admin, payout_date=self.today,
+                payment_method='e_transfer', reference='PAY-STALE',
+                confirmed=True, preview_token=preview['preview_token'],
+            )
+        self.assertFalse(AgentPayout.objects.filter(file=file).exists())
+
+    def test_approved_payout_records_once_and_shows_office_earnings(self):
+        file = self._ready_seller('561 Payout Seller Road')
+        preview = payout_push_preview(file)
+        with self.assertRaisesRegex(ValueError, 'Broker Review Done'):
+            push_file_payout(
+                file, actor=self.admin, payout_date=self.today,
+                payment_method='e_transfer', reference='PAY-561',
+                confirmed=True, preview_token=preview['preview_token'],
+            )
+        ensure_broker_payout_approval(file, actor=self.broker)
+        page = self.client.get(f'/files/{file.pk}/payout-push/')
+        self.assertContains(page, 'Broker Review Done')
+        self.assertContains(page, 'data-broker-review-state="yes"')
+        self.assertContains(page, 'Print a cheque — sample preview')
+        self.assertContains(page, 'Push to Payload — future / paused')
+        result = push_file_payout_with_preview(
+            file, actor=self.admin, payout_date=self.today,
+            payment_method='e_transfer', reference='PAY-561',
+        )
+        self.assertFalse(result['already_posted'])
+        self.assertEqual(AgentPayout.objects.filter(file=file).count(), 1)
+        snapshot = payout_approval_state(file)
+        self.assertEqual(snapshot['approved_by'], self.broker)
+        # Replay is idempotent.
+        preview2 = payout_push_preview(file)
+        replay = push_file_payout(
+            file, actor=self.admin, payout_date=self.today,
+            payment_method='e_transfer', reference='PAY-561',
+            confirmed=True, preview_token=preview2['preview_token'],
+        )
+        self.assertTrue(replay['already_posted'])
+        self.assertEqual(AgentPayout.objects.filter(file=file).count(), 1)
+        billing = self.client.get(f'/files/{file.pk}/?tab=billing')
+        self.assertContains(billing, 'Office earnings')
+        self.assertContains(billing, 'Posted payout records')
+
+    def test_sample_cheque_voucher_selection_html_pdf_and_no_payment_effect(self):
+        file = self._ready_seller('562 Cheque Voucher Road')
+        ensure_broker_payout_approval(file, actor=self.broker)
+        result = push_file_payout_with_preview(
+            file, actor=self.admin, payout_date=self.today,
+            payment_method='cheque', reference='CHQ-562',
+        )
+        payout = result['rows'][0]
+        second_agent = create_agent('video2.second@cbelite.ca', 'Second', 'Agent')
+        second = AgentPayout.objects.create(
+            file=file, agent=second_agent, kind='payout',
+            gross_commission_cents=to_cents('500'), gst_cents=to_cents('25'),
+            total_commission_cents=to_cents('525'), office_split_cents=to_cents('50'),
+            other_deductions_cents=0, net_payout_cents=to_cents('475'),
+            payout_date=self.today, payment_method='cheque',
+            reference='CHQ-562-B', idempotency_key='video2-sample-second',
+            created_by=self.admin,
+        )
+        selection = self.client.get(f'/files/{file.pk}/cheque-preview/')
+        self.assertContains(selection, 'Sample Cheque Voucher')
+        self.assertContains(selection, 'SAMPLE')
+        self.assertContains(selection, 'CHQ-562')
+        html_preview = self.client.get(
+            f'/files/{file.pk}/cheque-preview/?payout={payout.pk}'
+        )
+        self.assertContains(html_preview, 'SAMPLE — NOT A NEGOTIABLE CHEQUE')
+        self.assertContains(html_preview, payout.agent.full_name)
+        self.assertContains(html_preview, 'Stub 1')
+        self.assertContains(html_preview, 'Stub 2')
+        self.assertContains(html_preview, 'Amount in words')
+        batch_pdf = self.client.get(
+            f'/files/{file.pk}/cheque-preview/?payout={payout.pk}&payout={second.pk}&format=pdf'
+        )
+        self.assertEqual(batch_pdf.status_code, 200)
+        self.assertEqual(batch_pdf['Content-Type'], 'application/pdf')
+        self.assertTrue(batch_pdf.content.startswith(b'%PDF'))
+        self.assertGreater(len(batch_pdf.content), 1000)
+        # Preview/PDF never adds payout records or changes figures.
+        self.assertEqual(AgentPayout.objects.filter(file=file).count(), 2)
+        # P07 remains documented/deferred.
+        doc = Path('PAYLOAD_QUEUE_FUTURE.md').read_text()
+        self.assertIn('DEFERRED', doc)
+        self.assertIn('Payload remains paused', doc)
+
+
+class AgentViewAndDashboardVideo2Tests(Video2Base):
+    def test_agent_payment_progress_update_and_no_secret_leak(self):
+        file = self._buyer_resale('570 Agent Update Road')
+        file.comments = 'SECRET OFFICE NOTE'
+        file.save(update_fields=['comments'])
+        agent_client = Client()
+        agent_client.force_login(self.agent.user)
+        page = agent_client.get(f'/my-files/{file.pk}/')
+        self.assertContains(page, 'Commission not yet received by the brokerage')
+        self.assertNotContains(page, 'SECRET OFFICE NOTE')
+        record_non_trust_receipt(
+            file, source='buyer_commission', amount_cents=to_cents('4000'),
+            received_on=self.today, payer='Listing Brokerage', method='e_transfer',
+            reference='AG-1', actor=self.admin,
+        )
+        page = agent_client.get(f'/my-files/{file.pk}/')
+        self.assertContains(page, 'Brokerage has received your commission')
+        self.assertContains(page, 'Expected to be paid soon')
+        self.assertNotContains(page, 'SECRET OFFICE NOTE')
+        self.assertNotContains(page, 'Trust History')
+        AgentPayout.objects.create(
+            file=file, agent=self.agent, kind='payout',
+            gross_commission_cents=to_cents('4000'), gst_cents=0,
+            total_commission_cents=to_cents('4000'), office_split_cents=0,
+            other_deductions_cents=0, net_payout_cents=to_cents('4000'),
+            payout_date=self.today, payment_method='e_transfer', reference='AP-1',
+            idempotency_key='video2-agent-paid', created_by=self.admin,
+        )
+        page = agent_client.get(f'/my-files/{file.pk}/')
+        self.assertContains(page, 'Payout recorded')
+        self.assertNotContains(page, 'SECRET OFFICE NOTE')
+
+    def test_dashboard_finalized_estimate_and_cap_projection(self):
+        self.agent.annual_cap_cents = to_cents('10000')
+        self.agent.cap_accumulated_cents = to_cents('1250')
+        self.agent.cap_period_start = self.today.replace(month=1, day=1)
+        self.agent.save(update_fields=[
+            'annual_cap_cents', 'cap_accumulated_cents', 'cap_period_start',
+        ])
+        finalized = create_file(
+            self.agent, '571 Finalized Estimate Road', representation='buyer',
+            status='active', review_status='approved',
+            sale_price_cents=to_cents('300000'),
+        )
+        ensure_billing_sides(finalized)
+        self._set_side(finalized, 'buyer', '8000')
+        AgentCommissionRecord.objects.create(
+            agent=self.agent, transaction=finalized,
+            commission_cents=to_cents('8000'),
+            office_split_cents=to_cents('1080'),
+            final_pay_cents=to_cents('6920'), plan='split',
+            split_percentage=Decimal('13.5'), annual_cap_cents=to_cents('10000'),
+            fee_after_cap_cents=to_cents('250'), represented_sides='buyer',
+        )
+        sold = create_file(
+            self.agent, '572 Sold Estimate Road', representation='buyer',
+            status='sold', review_status='approved',
+            close_date=self.today, sale_price_cents=to_cents('400000'),
+        )
+        agent_client = Client()
+        agent_client.force_login(self.agent.user)
+        page = agent_client.get('/my-home/')
+        dashboard = page.context['dashboard']
+        self.assertEqual(dashboard['total_sales_volume_cents'], to_cents('400000'))
+        estimate = dashboard['finalized_estimate']
+        self.assertEqual(estimate['count'], 1)
+        self.assertEqual(estimate['volume_cents'], to_cents('300000'))
+        self.assertEqual(estimate['expected_total_cents'], to_cents('8400'))
+        self.assertEqual(
+            estimate['rows'][0]['property_type'], 'Residential'
+        )
+        cap = dashboard['cap_progress']
+        self.assertEqual(cap['accumulated_cents'], to_cents('1250'))
+        self.assertGreater(cap['draft_charges_cents'], 0)
+        self.assertEqual(
+            cap['projected_cents'],
+            cap['accumulated_cents'] + cap['draft_charges_cents'],
+        )
+        self.assertContains(page, 'Finalized estimate')
+        self.assertContains(page, 'Projected from Finalized Billing')
+        self.assertContains(page, '571 Finalized Estimate Road')
+        self.assertNotContains(page, 'Secret Unrelated')

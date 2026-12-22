@@ -465,7 +465,7 @@ class ConditionsAndRemindersTests(TestCase):
         ]
         self.assertFalse(any('Financing Approval' in title for title in titles))
 
-    def test_duplicate_standard_condition_in_form_is_rejected(self):
+    def test_multiple_same_type_conditions_are_allowed(self):
         payload = self._edit_payload(**{
             'conditions-TOTAL_FORMS': '2',
             'conditions-INITIAL_FORMS': '0',
@@ -477,9 +477,8 @@ class ConditionsAndRemindersTests(TestCase):
             'conditions-1-deadline': (timezone.localdate() + timedelta(days=3)).isoformat(),
         })
         response = self.client.post(f'/files/{self.file.pk}/edit/', payload)
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Only one of each standard condition')
-        self.assertEqual(self.file.conditions.count(), 0)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.file.conditions.filter(condition_type='mortgage').count(), 2)
 
     def test_other_requires_custom_name_and_condition_form_is_dynamic(self):
         page = self.client.get(f'/files/{self.file.pk}/edit/')
@@ -508,16 +507,30 @@ class MultipleOffersAndPricingTests(TestCase):
         self.agent = create_agent('pricing@cbelite.ca', first='Price', last='Agent')
         self.client.force_login(self.admin)
 
-    def test_multiple_offers_is_optional_for_drafts_and_never_defaults_to_no(self):
+    def test_multiple_offers_required_on_admin_creation_and_never_defaults_to_no(self):
         page = self.client.get('/files/add/')
         self.assertContains(page, 'Multiple Offers?')
         self.assertContains(page, 'value="yes"')
         self.assertContains(page, 'value="no"')
         self.assertNotContains(page, 'value="no" class="accent-accent" checked')
-        response = self.client.post('/files/add/', file_form_payload(
+        # Video 2 F18 requires an explicit answer on full admin creation.
+        blocked = self.client.post('/files/add/', file_form_payload(
             self.agent, address='600 Offer Road', multiple_offers='',
         ))
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(blocked.status_code, 200)
+        self.assertFalse(TransactionFile.objects.filter(address='600 Offer Road').exists())
+        # Agent drafts remain optional.
+        agent_client = Client()
+        agent_client.force_login(self.agent.user)
+        draft = agent_client.post('/my-files/add/', {
+            'agent': self.agent.pk, 'type': 'residential', 'mls_no': '',
+            'address': '600 Offer Road', 'city': 'Winnipeg',
+            'postal_code': '', 'representation': 'buyer',
+            'multiple_offers': '', 'offer_date': '', 'possession_date': '',
+            'list_date': '', 'sale_price': '', 'deal_type': 'resale',
+            'primary_crm_contact': '', 'primary_crm_contact_role': '',
+        })
+        self.assertEqual(draft.status_code, 302)
         file = TransactionFile.objects.get(address='600 Offer Road')
         self.assertEqual(file.multiple_offers, '')
         self.assertEqual(file.get_multiple_offers_display(), 'Not entered')
@@ -530,8 +543,9 @@ class MultipleOffersAndPricingTests(TestCase):
         file.refresh_from_db()
         self.assertEqual(file.multiple_offers, 'yes')
 
-        # Historical/edit posts that omit the new field do not erase it.
+        # Historical/edit posts that omit the field do not erase it.
         payload = file_form_payload(self.agent, address='600 Offer Road')
+        payload.pop('multiple_offers')
         self.client.post(f'/files/{file.pk}/edit/', payload)
         file.refresh_from_db()
         self.assertEqual(file.multiple_offers, 'yes')
