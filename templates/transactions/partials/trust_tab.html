@@ -249,7 +249,7 @@
           <p class="mt-2 text-xs {% if buyer_trust_summary.listing_transfer_ready %}text-ink-2{% else %}font-semibold text-amber-800{% endif %}">{{ buyer_trust_summary.listing_transfer_block_reason }}</p>
         {% endif %}
         <p class="text-[11px] text-ink-3 mt-2">Buyer-side commission is received directly into chequing and is not a trust receipt. Total commission is not shown as money required from a lawyer or builder.</p>
-        {% if not read_only and not file.is_completed %}
+        {% if collection_open %}
           <div class="mt-3 flex flex-wrap gap-2">
             <a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission</a>
             {% if buyer_trust_summary.listing_transfer_eligible and not buyer_trust_summary.listing_transfer_ready %}
@@ -295,7 +295,7 @@
   <section class="card overflow-hidden" aria-label="Commission received into chequing">
     <div class="card-head">
       <div><h2 class="section-title">Commission received into chequing</h2><p class="section-hint">Only receipts classified as Buyer-side commission count toward commission collection and agent payout eligibility. Other non-trust receipts remain visible here but never satisfy commission collection. Neither creates a trust ledger credit or trial-balance item.</p></div>
-      {% if not read_only and not file.is_completed %}<a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-secondary btn-sm">Record Receipt</a>{% endif %}
+      {% if collection_open %}<a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-secondary btn-sm">Record Receipt</a>{% endif %}
     </div>
     <div class="card-body space-y-2 text-xs">
       {% for receipt in non_trust_receipts %}
@@ -359,7 +359,7 @@
             <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">{% if commission_payout.is_new_home %}Builder Commission Comparison{% else %}Commission Payout Comparison{% endif %}</p>
             {% if not commission_payout.complete %}
               <p class="text-lg font-semibold text-amber-800 mt-1">Billing incomplete — {% if commission_payout.is_new_home %}settlement{% else %}payout{% endif %} locked</p>
-              <p class="text-xs text-ink-2 mt-1">{% if commission_payout.is_new_home %}Enter and save the applicable builder commission calculation before settlement.{% else %}Enter and save both sides of the Billing commission.{% endif %} The comparison updates from the saved Billing figures and the posted trust entries.</p>
+              <p class="text-xs text-ink-2 mt-1">{% if commission_payout.is_new_home %}Enter and save the applicable builder commission calculation before settlement.{% else %}{% if billing_gaps %}{{ billing_gaps|join:' ' }}{% else %}Enter and save the Billing commission.{% endif %}{% endif %} The comparison updates from the saved Billing figures and the posted trust entries.</p>
             {% elif commission_payout.status == 'matched' %}
               <p class="text-lg font-semibold text-emerald-700 mt-1">Matched — Ready for payout review.</p>
               <p class="text-xs text-ink-2 mt-1">Current Trust equals the expected {% if commission_payout.is_new_home %}builder commission{% else %}total commission{% endif %} including GST.</p>
@@ -472,7 +472,7 @@
               <datalist id="deposit-payer-suggestions">
                 {% for name in deposit_payer_options %}<option value="{{ name }}"></option>{% endfor %}
               </datalist>
-              <p class="field-hint mt-1">Suggested from people/companies on this file. A single buyer is prefilled; another actual payer may be entered.</p>
+              <p class="field-hint mt-1">A single buyer is prefilled; another actual payer may be entered.</p>
               {% for error in trust_deposit_form.payer.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
             </div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.method %}</div>
@@ -482,7 +482,7 @@
                 {% include 'components/form_field.html' with field=trust_deposit_form.scan %}
                 {% if trust_deposit_form.remove_scan %}<label class="mt-2 flex items-center gap-2 text-xs cursor-pointer">{{ trust_deposit_form.remove_scan }}<span>{{ trust_deposit_form.remove_scan.label }}</span></label>{% endif %}
               </div>
-              <p class="field-hint sm:col-span-2">Place the cheque photo or PDF beside the cheque date. Kept through validation until explicitly removed.</p>
+              <p class="field-hint sm:col-span-2">Attach the cheque photo or PDF beside the cheque date.</p>
             </div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_received %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_deposited %}</div>
@@ -604,7 +604,7 @@
       <div class="card-body">
         <div class="notice notice-warn" role="note">
           <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
-          <span class="text-xs">Commission payout is locked while Billing is incomplete. <a href="{% url 'billing_edit' pk=file.pk %}" class="font-semibold underline">Open Billing</a> and save both sides.</span>
+          <span class="text-xs">Commission payout is locked while Billing is incomplete.{% for gap in billing_gaps %} {{ gap }}{% endfor %} <a href="{% url 'billing_edit' pk=file.pk %}" class="font-semibold underline">Open Billing</a></span>
         </div>
       </div>
     {% elif not commission_payout.started %}

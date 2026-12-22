@@ -266,6 +266,9 @@ def billing_waiver_remove(request, pk, waiver_pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
+    if not billing_accessible(file):
+        messages.error(request, 'Billing opens after this file is finalized.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
     if file.is_completed:
         messages.error(request, 'Completed files cannot have waivers changed without reopening completion.')
         return redirect(f'{file.get_absolute_url()}?tab=details')

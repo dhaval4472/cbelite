@@ -17,10 +17,10 @@ from django.views.generic import ListView
 from billing.forms import MonthlyDueDeductionForm
 from billing.models import FileMonthlyDueDeduction
 from billing.services import (
-    apply_file_cap_charge, billing_accessible, billing_sides_summary,
-    billing_totals_summary, cap_posted, cap_spec_mode, ensure_billing_sides,
-    office_breakdown_summary, office_breakdowns, refresh_file_commission,
-    side_completion_reason,
+    apply_file_cap_charge, billing_accessible, billing_completion_messages,
+    billing_sides_summary, billing_totals_summary, cap_posted, cap_spec_mode,
+    ensure_billing_sides, financial_action_state, office_breakdown_summary,
+    office_breakdowns, refresh_file_commission, side_completion_reason,
 )
 from company.permissions import (
     can_access_workspace, can_reactivate_file as user_can_reactivate_file,
@@ -69,7 +69,7 @@ from transactions.trust_workflow import (
     authorized_listing_brokerage_name, builder_lawyer_authorized_names,
     buyer_deposit_transfer_figures, cleared_available_cents, close_trust_file,
     deposit_deadline, file_trust_summary, financial_shortfall_state,
-    holiday_configuration_warnings,
+    holiday_configuration_warnings, record_outside_brokerage_agreement,
     reconciliation_configuration_warnings,
     create_refund_allocations, mark_balance_payment_cleared,
     mark_deposit_cleared, mark_payout_cleared, period_is_locked,
@@ -3234,6 +3234,9 @@ def trust_non_trust_receipt_save(request, pk):
     file, denied = _trust_admin_file(request, pk)
     if denied:
         return denied
+    if file.status == 'cancelled':
+        messages.error(request, 'Receipts cannot be recorded on a cancelled file.')
+        return redirect(f'{file.get_absolute_url()}?tab=trust')
     form = NonTrustReceiptForm(request.POST, request.FILES or None)
     if form.is_valid():
         data = form.cleaned_data
@@ -4036,6 +4039,9 @@ def _detail_context(request, file, read_only):
     billing_visible = billing_open or (
         (is_cancelled or file.status == 'sold') and file.review_status == 'approved'
     )
+    financial_state = financial_action_state(file)
+    billing_terms_open = bool(not read_only and financial_state['billing_terms_open'])
+    collection_open = bool(not read_only and financial_state['collection_open'])
     tab = request.GET.get('tab', 'details')
     # New client instruction: Trust tab and trust data are admin-only.
     trust_visible = (not read_only) and not is_void
@@ -4140,6 +4146,7 @@ def _detail_context(request, file, read_only):
         if entry.is_posted and entry.amount_cents > 0
     )
     billing_totals = billing_totals_summary(file, sides)
+    billing_gaps = billing_completion_messages(file, billing_totals)
     buyer_summary = _buyer_trust_summary(file, billing_totals)
     non_trust_form = (
         NonTrustReceiptForm()
@@ -4625,6 +4632,8 @@ def _detail_context(request, file, read_only):
     context = {
         'file': file,
         'read_only': read_only,
+        'billing_terms_open': billing_terms_open,
+        'collection_open': collection_open,
         'is_void': is_void,
         'is_cancelled': is_cancelled,
         'is_buyer_resale': bool(file.representation == 'buyer' and (file.deal_type or 'resale') == 'resale'),
@@ -4772,6 +4781,7 @@ def _detail_context(request, file, read_only):
         'commission_reconciliation': commission_reconciliation,
         'billing_totals': billing_totals,
         'billing_incomplete_reason': side_completion_reason(),
+        'billing_gaps': billing_gaps,
         'office_breakdown': office_breakdown_summary(file),
         'office_breakdowns': [
             row for row in office_breakdowns(file)

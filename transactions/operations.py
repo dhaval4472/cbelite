@@ -1664,7 +1664,7 @@ def _cap_spec_payout_push_preview(transaction_file, *, actor=None):
     from agents.models import CapPayoutReceipt
     from agents.reconciliation import commission_reconciliation
     from billing.services import (
-        billing_sides_summary, billing_totals_summary,
+        billing_completion_messages, billing_sides_summary, billing_totals_summary,
     )
     from transactions.services import side_agent_lists
 
@@ -1679,8 +1679,7 @@ def _cap_spec_payout_push_preview(transaction_file, *, actor=None):
         blockers.append('Finalize the file for billing before recording a payout.')
     if transaction_file.status in {'void', 'cancelled'}:
         blockers.append('Voided or cancelled files cannot receive a payout push.')
-    if not totals['complete']:
-        blockers.append('Complete both Billing sides before recording a payout.')
+    blockers.extend(billing_completion_messages(transaction_file, totals))
     if plan['multi_agent_side'] and plan['warnings']:
         blockers.extend(plan['warnings'])
     if plan['errors']:
@@ -1768,8 +1767,8 @@ def payout_push_preview(transaction_file, *, actor=None):
 def _legacy_payout_push_preview(transaction_file, *, actor=None):
     """Legacy preview payout breakdown for every represented agent before Push."""
     from billing.services import (
-        billing_sides_summary, billing_totals_summary, office_breakdowns,
-        represented_sides,
+        billing_completion_messages, billing_sides_summary, billing_totals_summary,
+        office_breakdowns, represented_sides,
     )
     from transactions.models import FileAgentAllocation, SplitWaiver
     from transactions.services import side_agent_lists
@@ -1792,8 +1791,7 @@ def _legacy_payout_push_preview(transaction_file, *, actor=None):
         blockers.append('Finalize the file for billing before recording a payout.')
     if transaction_file.status in {'void', 'cancelled'}:
         blockers.append('Voided or cancelled files cannot receive a payout push.')
-    if not totals['complete']:
-        blockers.append('Complete both Billing sides before recording a payout.')
+    blockers.extend(billing_completion_messages(transaction_file, totals))
     if plan['multi_agent_side'] and plan['warnings']:
         blockers.extend(plan['warnings'])
     if plan['errors']:
@@ -2557,7 +2555,9 @@ def approve_and_finalize_file(transaction_file, *, actor, office_data=None):
 
 def file_completion_blockers(transaction_file):
     """Actionable checklist explaining why a file cannot be Completed/100%."""
-    from billing.services import billing_sides_summary, billing_totals_summary
+    from billing.services import (
+        billing_completion_messages, billing_sides_summary, billing_totals_summary,
+    )
     from transactions.services import trust_current_balance_cents
     from transactions.models import NonTrustReceipt, TrustFileProfile, TrustPayout
 
@@ -2574,8 +2574,10 @@ def file_completion_blockers(transaction_file):
         return []  # idempotent completed state
     sides = billing_sides_summary(transaction_file)
     totals = billing_totals_summary(transaction_file, sides)
-    if not totals['complete'] or totals['total_cents'] <= 0:
-        blockers.append('Complete both Billing sides before completing the file.')
+    if not totals['complete']:
+        blockers.extend(billing_completion_messages(transaction_file, totals))
+    elif totals['total_cents'] <= 0:
+        blockers.append('Enter a commission amount before completing the file.')
     profile = TrustFileProfile.objects.filter(file=transaction_file).first()
     if profile is not None and profile.status == 'on_hold':
         blockers.append('Resolve the trust hold/dispute before completing the file.')

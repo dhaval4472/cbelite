@@ -211,7 +211,7 @@
               {% endif %}
             {% endwith %}
           </div>
-          {% if request.user.role == 'admin' %}
+          {% if request.user.role == 'admin' and billing_terms_open %}
             <a class="btn btn-secondary btn-sm" href="{% url 'file_detail' pk=file.pk %}?tab=billing&deduction_edit={{ office_breakdown.agent.pk }}" data-modal-link>
               <span class="material-symbols-outlined text-[16px]">edit</span>Edit
             </a>
@@ -268,7 +268,7 @@
   </div>
 </section>
 
-{% if request.user.role == 'admin' and deduction_editing_agent_id == office_breakdown.agent.pk and deduction_form %}
+{% if request.user.role == 'admin' and billing_terms_open and deduction_editing_agent_id == office_breakdown.agent.pk and deduction_form %}
   <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=billing" aria-labelledby="deduction-dialog-title-{{ office_breakdown.agent.pk }}">
     <div class="app-dialog-panel">
       <div class="app-dialog-head">

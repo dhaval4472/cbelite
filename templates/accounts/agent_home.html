@@ -20,9 +20,10 @@
   <a href="?metric=upcoming_commission&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="upcoming_commission" id="upcoming-commission" class="card block p-5 transition-colors hover:border-accent/40">
     <p class="text-sm font-semibold text-ink">Upcoming Commission</p>
     <span class="sr-only">Upcoming commission</span>
-    <p class="num mt-2 text-[22px] font-bold text-ink" title="{{ dashboard.upcoming_commission.count }} forecast file{{ dashboard.upcoming_commission.count|pluralize }} from saved billing">{{ dashboard.upcoming_commission.total_cents|cad_amount }}</p>
-    <p class="mt-1 text-[11px] text-ink-2" data-summary-scope>All open files · forecast, not received</p>
-    <p class="sr-only">Expected from saved billing on approved Pending/Finalized files. Forecast only — not received or paid.</p>
+    <p class="num mt-2 text-[22px] font-bold text-ink" title="{{ dashboard.upcoming_commission.count }} Finalized file{{ dashboard.upcoming_commission.count|pluralize }}">{{ dashboard.upcoming_commission.total_cents|cad_amount }}</p>
+    <p class="mt-1 text-[11px] text-ink-2" data-summary-scope>All Finalized files · not received</p>
+    {% if dashboard.pending_estimate.count %}<p class="mt-1 text-[11px] text-ink-2" data-pending-estimate>Pending estimates: {{ dashboard.pending_estimate.total_cents|cad_amount }} (not included)</p>{% endif %}
+    <p class="sr-only">Expected from saved Billing values on approved Finalized files. Forecast only — not received or paid.</p>
   </a>
   <a href="?metric=commission_earned&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="commission_earned" id="commission-earned" class="card block p-5 transition-colors hover:border-accent/40">
     <p class="text-sm font-semibold text-ink">Commission Earned</p>

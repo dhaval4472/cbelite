@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from agents.models import CapContribution, CapLedgerEntry
 from agents.cap_engine import calculate_targets, plan_for_date, preview_charge
+from agents.services import cap_snapshot
 from billing.models import BillingSide
 from billing.services import agent_sides, billing_accessible
 from core.money import from_cents, round_money, to_cents
@@ -106,6 +107,76 @@ def _condition_trigger_date(transaction_file):
     if present:
         return max(present)
     return transaction_file.offer_date
+
+
+UPCOMING_FORECAST_STATUSES = ('active',)  # Finalized = ready for Billing
+PENDING_ESTIMATE_STATUSES = ('pending',)  # potential transactions, never earned
+
+
+def upcoming_forecast_date(transaction_file):
+    """Forecast date for upcoming commission: expected payout date, else possession."""
+    return transaction_file.payout_date or transaction_file.possession_date
+
+
+def _forecast_row(transaction_file, share):
+    complete = share is not None and share['gross_before_gst_cents'] is not None
+    return {
+        'file': transaction_file,
+        'file_pk': transaction_file.pk,
+        'file_number': transaction_file.display_file_number,
+        'address': transaction_file.address,
+        'status': transaction_file.get_status_display(),
+        'status_label': transaction_file.get_status_display(),
+        'status_code': transaction_file.status,
+        'possession_date': transaction_file.possession_date,
+        'payout_date': transaction_file.payout_date,
+        'forecast_date': upcoming_forecast_date(transaction_file),
+        'commission_cents': share['gross_before_gst_cents'] if complete else None,
+        'gst_cents': share['gst_cents'] if complete else None,
+        'total_cents': share['total_cents'] if complete else None,
+        'has_data': complete,
+        'sides_label': ' + '.join(name.title() for name in share['sides']) if share else '—',
+        'created_on': transaction_file.created_at.date(),
+        'billing_pushed_on': transaction_file.billing_pushed_on,
+        'offer_date': transaction_file.offer_date,
+        'condition_date': _condition_trigger_date(transaction_file),
+        'close_date': transaction_file.close_date,
+    }
+
+
+def agent_forecast_rows(agent, files, statuses):
+    """Shared forecast rows for one agent across dashboard and reports.
+
+    ``statuses`` selects Finalized (UPCOMING_FORECAST_STATUSES) or Pending
+    estimates (PENDING_ESTIMATE_STATUSES). Uses the same per-agent side share
+    as the period report, including co-agent allocations. Returns
+    ``(complete_rows, incomplete_rows)``; files with incomplete billing have
+    no amounts and are never guessed into totals.
+    """
+    rows = []
+    incomplete_rows = []
+    candidates = files.filter(status__in=statuses).distinct().select_related('agent')
+    for transaction_file in candidates:
+        share = _agent_side_share(transaction_file, agent)
+        if not share['sides']:
+            continue
+        if share['gross_before_gst_cents'] is None:
+            incomplete_rows.append(_forecast_row(transaction_file, None))
+        else:
+            rows.append(_forecast_row(transaction_file, share))
+    def sort_key(row):
+        return (row['forecast_date'] is None, row['forecast_date'] or date.max, row['address'])
+    rows.sort(key=sort_key)
+    incomplete_rows.sort(key=sort_key)
+    return rows, incomplete_rows
+
+
+def forecast_totals(rows):
+    return {
+        'commission_cents': sum(row['commission_cents'] or 0 for row in rows),
+        'gst_cents': sum(row['gst_cents'] or 0 for row in rows),
+        'total_cents': sum(row['total_cents'] or 0 for row in rows),
+    }
 
 
 def _agent_files(agent):
@@ -349,20 +420,31 @@ def _legacy_agent_upcoming_commission_report(agent, year):
         }
         all_rows.append(row)
         if (
-            transaction_file.status != 'sold'
-            and transaction_file.billing_pushed_on is not None
-            and transaction_file.possession_date is not None
-            and start <= transaction_file.possession_date <= end
-        ):
-            upcoming_rows.append(row)
-        if (
             transaction_file.status == 'sold'
             and transaction_file.close_date is not None
             and start <= transaction_file.close_date <= end
         ):
             closed_rows.append(row)
-    upcoming_rows.sort(key=lambda row: (row['possession_date'], row['file_number']))
     closed_rows.sort(key=lambda row: (row['close_date'], row['file_number']))
+    forecast_files = files_for_agent(agent).filter(review_status='approved')
+    finalized_rows, finalized_incomplete = agent_forecast_rows(
+        agent, forecast_files, UPCOMING_FORECAST_STATUSES,
+    )
+    pending_rows, pending_incomplete = agent_forecast_rows(
+        agent, forecast_files, PENDING_ESTIMATE_STATUSES,
+    )
+
+    def in_year(row):
+        return bool(row['forecast_date']) and start <= row['forecast_date'] <= end
+
+    upcoming_rows = sorted(
+        [row for row in finalized_rows + finalized_incomplete if in_year(row)],
+        key=lambda row: (row['forecast_date'], row['address']),
+    )
+    pending_estimate_rows = sorted(
+        [row for row in pending_rows + pending_incomplete if in_year(row)],
+        key=lambda row: (row['forecast_date'], row['address']),
+    )
     cap_condition = _cap_preview_rows(
         all_rows, agent, year, 'condition_date',
         'Condition removal / accepted offer date (client cap spec)',
@@ -392,11 +474,19 @@ def _legacy_agent_upcoming_commission_report(agent, year):
         'upcoming_rows': upcoming_rows,
         'closed_rows': closed_rows,
         'recorded_rows': recorded_rows,
-        'upcoming_totals': _sum_rows(upcoming_rows),
+        'upcoming_totals': forecast_totals(upcoming_rows),
         'closed_totals': _sum_rows(closed_rows),
         'upcoming_count': len(upcoming_rows),
+        'pending_estimate_rows': pending_estimate_rows,
+        'pending_estimate_totals': forecast_totals(pending_estimate_rows),
+        'pending_estimate_count': len(pending_estimate_rows),
         'closed_count': len(closed_rows),
-        'missing_billing_count': sum(1 for row in upcoming_rows + closed_rows if not row['has_data']),
+        'missing_billing_count': (
+            sum(1 for row in closed_rows if not row['has_data'])
+            + sum(1 for row in upcoming_rows + pending_estimate_rows if not row['has_data'])
+        ),
+        'cap_applies': agent.plan == 'split',
+        'cap_summary': cap_snapshot(agent) if agent.plan == 'split' else None,
         'cap_condition': cap_condition,
         'cap_push': cap_push,
         'cap_trigger_mode': _cap_trigger_mode(),
@@ -545,7 +635,6 @@ def _legacy_agent_period_report(agent, start, end):
     """
     from django.db.models import Sum
     from agents.models import CapLedgerEntry
-    from agents.services import cap_snapshot
     from core.models import BusinessConfig
     from transactions.models import AgentPayout
     from transactions.operations import payout_push_preview
@@ -569,16 +658,22 @@ def _legacy_agent_period_report(agent, start, end):
         actual_net = sum(p.net_payout_cents for p in posted_payouts)
         latest_payout = posted_payouts[-1] if posted_payouts else None
         forecast_date = (
-            transaction_file.possession_date or transaction_file.close_date
+            upcoming_forecast_date(transaction_file) or transaction_file.close_date
             or transaction_file.billing_pushed_on or transaction_file.created_at.date()
         )
         report_date = latest_payout.payout_date if latest_payout is not None else forecast_date
         sides_label = ' + '.join(name.title() for name in share['sides']) or '—'
         if report_date is not None and start <= report_date <= end:
+            is_pending_estimate = False
             if latest_payout is not None:
                 basis = 'Posted payout (actual Push record)'
                 is_actual = True
                 actual_date = latest_payout.payout_date
+            elif transaction_file.status == 'pending':
+                basis = 'Pending estimate — not Billing-ready'
+                is_actual = False
+                is_pending_estimate = True
+                actual_date = None
             else:
                 basis = 'Forecast / provisional — not paid'
                 is_actual = False
@@ -620,6 +715,7 @@ def _legacy_agent_period_report(agent, start, end):
                 'possession_date': transaction_file.possession_date,
                 'close_date': transaction_file.close_date,
                 'is_adjustment': False,
+                'is_pending_estimate': is_pending_estimate,
             })
         # Each correction is a separate posted adjustment row on its own date;
         # it never rewrites the original payout's period or amount.
@@ -651,6 +747,7 @@ def _legacy_agent_period_report(agent, start, end):
                 'possession_date': transaction_file.possession_date,
                 'close_date': transaction_file.close_date,
                 'is_adjustment': True,
+                'is_pending_estimate': False,
             })
     rows.sort(key=lambda row: (row['report_date'], row['file_number']))
 
@@ -667,8 +764,12 @@ def _legacy_agent_period_report(agent, start, end):
             'actual_payout_cents': total('actual_payout_cents'),
         }
 
-    actual_rows = [row for row in rows if row['is_actual']]
-    forecast_rows = [row for row in rows if not row['is_actual']]
+    pending_rows = [row for row in rows if row['is_pending_estimate']]
+    # Pending estimates are shown in their own totals and never mix into the
+    # Finalized forecast or posted payout totals.
+    rows_in_totals = [row for row in rows if not row['is_pending_estimate']]
+    actual_rows = [row for row in rows_in_totals if row['is_actual']]
+    forecast_rows = [row for row in rows_in_totals if not row['is_actual']]
     # Cap progress: legacy live snapshot and pre-GST spec preview/ledger separate.
     legacy_cap = cap_snapshot(agent)
     cap_year = end.year
@@ -680,10 +781,9 @@ def _legacy_agent_period_report(agent, start, end):
         agent=agent, cap_period_start__year=cap_year,
     ).select_related('deal').order_by('posted_at', 'pk'))
 
-    # Volume/unit provisional rule: each completed/closed file counts once per
-    # file (not once per side). Where multiple unique assigned agents share a
-    # file, unit/volume are shown as equal provisional shares pending Jay's
-    # confirmation; cancelled/void/draft/under-review never count.
+    # Volume/unit rule: each Sold file counts once per file (not once per side).
+    # Where multiple unique assigned agents share a file, unit/volume are shown
+    # as equal shares between the agents; cancelled/void/draft/under-review never count.
     from transactions.services import side_agent_lists as _side_lists
     volume_rows = []
     unit_rows = []
@@ -727,7 +827,9 @@ def _legacy_agent_period_report(agent, start, end):
         'rows': rows,
         'actual_rows': actual_rows,
         'forecast_rows': forecast_rows,
-        'totals': totals_for(rows),
+        'pending_estimate_rows': pending_rows,
+        'pending_estimate_totals': totals_for(pending_rows),
+        'totals': totals_for(rows_in_totals),
         'actual_totals': totals_for(actual_rows),
         'forecast_totals': totals_for(forecast_rows),
         'legacy_cap': legacy_cap,
@@ -748,9 +850,8 @@ def _legacy_agent_period_report(agent, start, end):
         'units_provisional_share': sum(row['unit_share'] for row in volume_rows),
         'units_full_count': len(volume_rows),
         'volume_unit_rule_note': (
-            'Proposed provisional rule pending Jay confirmation: each closed/Sold file counts '
-            'once (same agent on both sides = 1), multiple unique assigned agents share equally; '
-            'draft/under-review/cancelled/void files are excluded.'
+            'Each Sold file counts once per agent. Files shared by several agents are split '
+            'equally between them. Draft, under-review, cancelled and void files are excluded.'
         ),
     }
 

@@ -102,7 +102,7 @@
       </div>
     {% endif %}
     {% if dashboard.metric == 'upcoming_commission' and dashboard.upcoming_undated_count %}
-      <p class="field-hint mt-2">{{ dashboard.upcoming_undated_count }} undated forecast file{{ dashboard.upcoming_undated_count|pluralize }} not shown in the graph.</p>
+      <p class="field-hint mt-2">{{ dashboard.upcoming_undated_count }} file{{ dashboard.upcoming_undated_count|pluralize }} without a possession or payout date {{ dashboard.upcoming_undated_count|pluralize:'is,are' }} not shown in the graph.</p>
     {% endif %}
     {% if dashboard.missing_volume_count and dashboard.metric == 'sales_volume' %}<p class="field-hint text-amber-700 mt-2">{{ dashboard.missing_volume_count }} closed file(s) have no sale price and are excluded from volume.</p>{% endif %}
   </div>

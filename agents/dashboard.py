@@ -11,15 +11,14 @@ approved Pending/Finalized files and is clearly labelled as forecast, not paid.
 """
 from calendar import monthrange
 from datetime import date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
 
 from django.utils import timezone
 
 from agents.models import AgentCommissionRecord, CapContribution
 from agents.services import cap_snapshot
+from billing.reporting import PENDING_ESTIMATE_STATUSES, UPCOMING_FORECAST_STATUSES
 from core.money import format_cad_cents, format_cad_signed, format_percentage
 from crm.models import CrmContact
-from transactions.services import side_agent_lists
 
 
 def _period_bounds(period, today):
@@ -34,101 +33,18 @@ def _period_bounds(period, today):
     return date(today.year, 1, 1), date(today.year, 12, 31), str(today.year)
 
 
-def _agent_upcoming_commission(agent, base_files):
-    """Forecast from saved represented BillingSide values, never new money."""
-    rows = []
-    commission_total = gst_total = incl_total = 0
-    incomplete_count = 0
-    files = list(
-        base_files.exclude(status__in=['void', 'cancelled', 'sold'])
-        .prefetch_related(
-            'agent_assignments__agent', 'billing_sides', 'agent_allocations__agent',
-        )
-    )
-    from billing.services import represented_sides
-    for transaction_file in files:
-        represented = represented_sides(transaction_file)
-        side_lists = side_agent_lists(transaction_file)
-        own_sides = [
-            side for side in ('buyer', 'seller')
-            if side in represented and agent in side_lists.get(side, [])
-        ]
-        if not own_sides:
-            continue
-        sides_by_name = {side.side: side for side in transaction_file.billing_sides.all()}
-        allocations = {item.agent_id: item for item in transaction_file.agent_allocations.all()}
-        file_commission = file_gst = file_total = 0
-        file_complete = True
-        for side_name in own_sides:
-            side = sides_by_name.get(side_name)
-            if (
-                side is None or side.calculation_state != 'draft'
-                or side.commission_amount_cents is None
-            ):
-                file_complete = False
-                break
-            side_gross = side.commission_amount_cents or 0
-            side_gst = side.gst_cents or 0
-            side_total = side.total_cents or 0
-            agents_on_side = side_lists.get(side_name, [])
-            if len(agents_on_side) > 1:
-                if any(member.pk not in allocations for member in agents_on_side):
-                    file_complete = False
-                    break
-                allocation = allocations[agent.pk]
-                if allocation.allocation_type == 'fixed':
-                    gross_share = allocation.fixed_amount_cents or 0
-                else:
-                    gross_share = int((
-                        Decimal(side_gross) * Decimal(allocation.percentage or 0) / Decimal('100')
-                    ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-                total_allocated = sum(
-                    (allocations[m.pk].fixed_amount_cents or 0)
-                    if allocations[m.pk].allocation_type == 'fixed'
-                    else int((
-                        Decimal(side_gross)
-                        * Decimal(allocations[m.pk].percentage or 0)
-                        / Decimal('100')
-                    ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-                    for m in agents_on_side
-                ) or 1
-                gst_share = int(
-                    (Decimal(side_gst) * Decimal(gross_share) / Decimal(total_allocated))
-                    .quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-                )
-                file_commission += gross_share
-                file_gst += gst_share
-                file_total += gross_share + gst_share
-            else:
-                file_commission += side_gross
-                file_gst += side_gst
-                file_total += side_total
-        if not file_complete:
-            incomplete_count += 1
-            continue
-        commission_total += file_commission
-        gst_total += file_gst
-        incl_total += file_total
-        rows.append({
-            'file_pk': transaction_file.pk,
-            'file_number': transaction_file.display_file_number,
-            'address': transaction_file.address,
-            'status': transaction_file.get_status_display(),
-            'possession_date': transaction_file.possession_date,
-            'payout_date': transaction_file.payout_date,
-            'forecast_date': transaction_file.payout_date or transaction_file.possession_date,
-            'commission_cents': file_commission,
-            'gst_cents': file_gst,
-            'total_cents': file_total,
-        })
-    rows.sort(key=lambda row: (row['forecast_date'] is None, row['forecast_date'] or date.max, row['address']))
+def _agent_forecast(agent, base_files, statuses):
+    """Forecast rows and totals from the shared billing report calculation."""
+    from billing.reporting import agent_forecast_rows, forecast_totals
+    rows, incomplete_rows = agent_forecast_rows(agent, base_files, statuses)
+    totals = forecast_totals(rows)
     return {
         'rows': rows,
         'count': len(rows),
-        'commission_cents': commission_total,
-        'gst_cents': gst_total,
-        'total_cents': incl_total,
-        'incomplete_count': incomplete_count,
+        'commission_cents': totals['commission_cents'],
+        'gst_cents': totals['gst_cents'],
+        'total_cents': totals['total_cents'],
+        'incomplete_count': len(incomplete_rows),
     }
 
 
@@ -279,13 +195,22 @@ def _last_period_closed_files(base_files, start, end):
     )
 
 
-def _previous_bucket_index(period, value_date, prev_start, elapsed):
-    if period == 'week':
-        index = (value_date - prev_start).days
-    elif period == 'month':
-        index = value_date.day - 1
-    else:
-        index = value_date.month - 1
+def _period_bucket(period, value_date, period_start, period_end, bucket_count):
+    """Graph bucket for a date that really falls inside the selected period.
+
+    Month and year buckets use only the day or month number, so the full date
+    must be checked first or a February 2027 value lands in December 2026.
+    """
+    if value_date is None or not period_start <= value_date <= period_end:
+        return None
+    index = _bucket_index(period, value_date, period_start)
+    return index if 0 <= index < bucket_count else None
+
+
+def _previous_bucket(period, value_date, prev_start, prev_end, elapsed):
+    if value_date is None or not prev_start <= value_date <= prev_end:
+        return None
+    index = _bucket_index(period, value_date, prev_start)
     return index if 0 <= index < elapsed else None
 
 
@@ -341,7 +266,7 @@ def _agent_finalized_estimate(agent, base_files):
             'agent',
         ).order_by('billing_pushed_on', 'pk')
     )
-    upcoming = _agent_upcoming_commission(agent, base_files)
+    upcoming = _agent_forecast(agent, base_files, UPCOMING_FORECAST_STATUSES)
     upcoming_by_file = {row['file_pk']: row for row in upcoming['rows']}
     rows = []
     volume_cents = 0
@@ -486,7 +411,8 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
         value for value in year_commission_map.values() if value is not None
     )
 
-    upcoming = _agent_upcoming_commission(agent, base_files)
+    upcoming = _agent_forecast(agent, base_files, UPCOMING_FORECAST_STATUSES)
+    pending_estimate = _agent_forecast(agent, base_files, PENDING_ESTIMATE_STATUSES)
     finalized_estimate = _agent_finalized_estimate(agent, base_files)
     trend = _volume_trend(base_files, today)
     cap_progress = None
@@ -511,8 +437,10 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
         for transaction_file in closed_files:
             if transaction_file.close_date is None or transaction_file.sale_price_cents is None:
                 continue
-            index = _bucket_index(period, transaction_file.close_date, period_start)
-            if 0 <= index < bucket_count:
+            index = _period_bucket(
+                period, transaction_file.close_date, period_start, period_end, bucket_count,
+            )
+            if index is not None:
                 current_values[index] += transaction_file.sale_price_cents
         record_count = len(closed_files)
         if compare_available:
@@ -522,11 +450,11 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
             for transaction_file in previous_closed:
                 if transaction_file.close_date is None or transaction_file.sale_price_cents is None:
                     continue
-                index = _previous_bucket_index(
-                    period, transaction_file.close_date,
-                    metrics_info['prev_start'], metrics_info['elapsed'],
+                index = _previous_bucket(
+                    period, transaction_file.close_date, metrics_info['prev_start'],
+                    metrics_info['prev_end'], metrics_info['elapsed'],
                 )
-                if index is not None and index < bucket_count:
+                if index is not None:
                     previous_values[index] += transaction_file.sale_price_cents
             previous_record_count = len(previous_closed)
         has_data = any(value > 0 for value in current_values)
@@ -535,8 +463,10 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
             value = commission_map.get(transaction_file.pk)
             if transaction_file.close_date is None or value is None:
                 continue
-            index = _bucket_index(period, transaction_file.close_date, period_start)
-            if 0 <= index < bucket_count:
+            index = _period_bucket(
+                period, transaction_file.close_date, period_start, period_end, bucket_count,
+            )
+            if index is not None:
                 current_values[index] += value
                 record_count += 1
         if compare_available:
@@ -553,11 +483,11 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
                 value = previous_map.get(transaction_file.pk)
                 if transaction_file.close_date is None or value is None:
                     continue
-                index = _previous_bucket_index(
-                    period, transaction_file.close_date,
-                    metrics_info['prev_start'], metrics_info['elapsed'],
+                index = _previous_bucket(
+                    period, transaction_file.close_date, metrics_info['prev_start'],
+                    metrics_info['prev_end'], metrics_info['elapsed'],
                 )
-                if index is not None and index < bucket_count:
+                if index is not None:
                     previous_values[index] += value
                     previous_record_count += 1
         has_data = any(value > 0 for value in current_values)
@@ -578,18 +508,19 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
                     timezone.localtime(created_at).date()
                     if timezone.is_aware(created_at) else created_at.date()
                 )
-                index = _bucket_index(period, local_day, period_start)
-                if 0 <= index < bucket_count:
+                index = _period_bucket(
+                    period, local_day, period_start, period_end, bucket_count,
+                )
+                if index is not None:
                     current_values[index] += row['amount_cents'] or 0
             record_count = len(contributions)
             has_data = any(value != 0 for value in current_values)
     else:  # upcoming_commission
         for row in upcoming['rows']:
-            forecast_date = row.get('forecast_date')
-            if not forecast_date:
-                continue
-            index = _bucket_index(period, forecast_date, period_start)
-            if 0 <= index < bucket_count:
+            index = _period_bucket(
+                period, row.get('forecast_date'), period_start, period_end, bucket_count,
+            )
+            if index is not None:
                 current_values[index] += row['total_cents'] or 0
                 record_count += 1
         has_data = any(value > 0 for value in current_values)
@@ -784,6 +715,7 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
         'income_cents': earned_commission,
         'earned_commission_cents': earned_commission,
         'upcoming_commission': upcoming,
+        'pending_estimate': pending_estimate,
         'upcoming_commission_cents': upcoming['total_cents'],
         'finalized_estimate': finalized_estimate,
         'income_goal_cents': goal_cents,
@@ -795,15 +727,12 @@ def agent_dashboard_metrics(agent, today=None, period='year', metric='sales_volu
         'cap_plan': agent.plan,
         'contact_count': CrmContact.objects.filter(agent=agent).count(),
         'income_basis_note': (
-            'Provisional: recorded agent commission on approved Sold files with a '
-            'Close Date this year. Not confirmed paid income; the final income '
-            'definition (gross commission, agent commission or paid payout) needs '
-            'client confirmation.'
+            'Recorded commission on Sold files closed this year. Not a paid amount.'
         ),
         'sales_basis_note': (
-            'Closed sales use Sold + approved + Close Date in the selected period, '
-            'matching the Agent Volume Report. Multi-agent files are counted for each assigned agent. '
-            'The separate Finalized estimate uses approved Finalized files not yet Sold and is not added to settled totals.'
+            'Sold files with a close date in the selected period. Files shared by '
+            'several agents count for each agent. Finalized files not yet sold are '
+            'shown separately.'
         ),
     }
 

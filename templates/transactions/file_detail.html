@@ -531,7 +531,7 @@
 
 {% if tab == 'contacts' and not is_void %}
   <div class="flex items-center justify-between gap-3 mb-1">
-    <div><h2 class="section-title text-base">Contacts ({{ file_contacts|length }})</h2><p class="section-hint">Two cards across on desktop; role, saved address, company, phone and email together.</p></div>
+    <div><h2 class="section-title text-base">Contacts ({{ file_contacts|length }})</h2><p class="section-hint">Role, saved address, company, phone and email for each contact.</p></div>
     {% if can_add_contacts %}
       <a href="?tab=contacts&amp;contact_add=1" data-modal-link class="btn btn-primary"><span class="material-symbols-outlined text-[18px] person_add" aria-hidden="true">person_add</span>Add Contact</a>
     {% endif %}
@@ -624,9 +624,9 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="section-title text-base">Billing</h2>
-      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.{% if file.status == 'sold' %} Read-only financial history for this Sold file.{% else %} Draft figures only.{% endif %}</p>
+      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.{% if file.status == 'sold' and not collection_open %} Read-only financial history.{% elif file.status == 'sold' %} Billing terms are final. Record collections and payouts below.{% else %} Draft figures only.{% endif %}</p>
     </div>
-    {% if not read_only and billing_accessible %}
+    {% if billing_terms_open %}
       <div class="flex flex-wrap items-center gap-2">
         <a href="{% url 'billing_edit' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px] edit" aria-hidden="true">edit</span>Edit Billing</a>
       </div>

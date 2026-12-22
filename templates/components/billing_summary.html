@@ -56,7 +56,7 @@
           </table>
         </div>
       {% endif %}
-      {% if not read_only and not file.is_completed %}
+      {% if collection_open %}
         <div class="flex flex-wrap items-center justify-between gap-2">
           <p class="field-hint">Receipts recorded here never create a trust deposit or change Current Trust.</p>
           <a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission</a>

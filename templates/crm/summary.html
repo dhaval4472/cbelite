@@ -36,7 +36,7 @@
 
 <section class="card overflow-hidden">
   <div class="card-head">
-    <div><h2 class="section-title">Legacy leads by agent and status</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }}. Basis: legacy lead creation date. Active/Pending mappings are flagged for client confirmation ({{ flagged_total }}) and are not assumed to be Leads or Customers.</p></div>
+    <div><h2 class="section-title">Legacy leads by agent and status</h2><p class="section-hint">{{ start|date:'M j, Y' }} to {{ end|date:'M j, Y' }}. Basis: legacy lead creation date. Legacy Active and Pending statuses are flagged for review ({{ flagged_total }}) and are not assumed to be Leads or Customers.</p></div>
     <span class="badge badge-neutral">{{ rows|length }} agent{{ rows|length|pluralize }}</span>
   </div>
   {% if rows %}

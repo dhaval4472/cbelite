@@ -1258,6 +1258,15 @@ def capture_commission_snapshot(transaction_file, actor=None, summary=None):
     return snapshot
 
 
+def _billing_gap_message(transaction_file, fallback):
+    from billing.services import (
+        billing_completion_messages, billing_sides_summary, billing_totals_summary,
+    )
+    sides = billing_sides_summary(transaction_file)
+    gaps = billing_completion_messages(transaction_file, billing_totals_summary(transaction_file, sides))
+    return ' '.join(gaps) or fallback
+
+
 def start_commission_payout(transaction_file, actor=None):
     """Explicitly start payout from a matched, complete position."""
     from django.db import IntegrityError, transaction
@@ -1277,7 +1286,7 @@ def start_commission_payout(transaction_file, actor=None):
         raise ValueError('The commission payout has already started for this file.')
     if not summary['complete']:
         raise ValueError(
-            'Enter both sides of the Billing commission before starting the payout.'
+            _billing_gap_message(transaction_file, 'Enter the Billing commission before starting the payout.')
         )
     if summary['status'] != 'matched':
         raise ValueError(
@@ -1323,7 +1332,7 @@ def recalculate_commission_payout(transaction_file, actor=None):
         raise ValueError('The commission payout has not started for this file.')
     summary = commission_payout_summary(transaction_file)
     if not summary['complete']:
-        raise ValueError('Enter both sides of the Billing commission before recalculating.')
+        raise ValueError(_billing_gap_message(transaction_file, 'Enter the Billing commission before recalculating.'))
     # Once the payout has started, Current Trust is no longer compared with the
     # full expected total: the payments recorded since the start have reduced it.
     # Payments made before the start (for example a seller's-lawyer excess

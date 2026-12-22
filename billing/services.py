@@ -684,6 +684,52 @@ def billing_totals_summary(transaction_file, sides: dict) -> dict:
     }
 
 
+def financial_action_state(transaction_file) -> dict:
+    """Which financial actions are open on a file. One source for UI and checks.
+
+    Billing terms (sides, commission inputs, monthly deduction) change only while
+    the file is Finalized. A Sold file keeps its collection actions open until
+    the buyer commission is collected, so unfinished obligations are never
+    locked. Completed and voided files are locked; cancelled files keep only
+    the administrator trust return workflow.
+    """
+    from transactions.services import buyer_commission_collection_summary
+
+    status = transaction_file.status
+    locked = transaction_file.is_completed or status == 'void'
+    collection_outstanding = False
+    if not locked and status in {'active', 'sold'}:
+        summary = buyer_commission_collection_summary(transaction_file)
+        collection_outstanding = not summary.get('collection_complete')
+    return {
+        'locked': locked,
+        'billing_terms_open': status == 'active' and not locked,
+        'collection_open': collection_outstanding,
+    }
+
+
+def billing_completion_messages(transaction_file, totals) -> list:
+    """Actionable reasons a Billing total is incomplete, one per missing side.
+
+    The completeness rule is unchanged: an opposite side with no entered amount
+    is still incomplete, and $0 is the explicit answer for "no outside
+    brokerage payable". Messages name only the side that is actually missing.
+    """
+    if totals.get('complete'):
+        return []
+    represented = represented_sides(transaction_file)
+    messages = []
+    for side_name in totals.get('incomplete_sides') or []:
+        if side_name in represented:
+            messages.append(f'Enter {side_name.title()} commission.')
+        else:
+            messages.append(
+                f'Enter the {side_name.title()}-side outside brokerage amount, '
+                'or $0 if none is payable.'
+            )
+    return messages
+
+
 def monthly_due_deduction_for(transaction_file, agent):
     """Return this file's monthly due deduction for one agent, if any."""
     if agent is None or agent.pk is None:

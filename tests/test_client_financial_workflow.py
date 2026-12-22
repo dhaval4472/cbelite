@@ -650,7 +650,8 @@ class PeriodReportAndGstTests(TestCase):
         self.assertEqual(report['units_provisional_share'], 3.5)
         self.assertEqual(report['volume_total_cents'], to_cents('1350000'))
         self.assertEqual(report['volume_shared_total_cents'], to_cents('1100000'))
-        self.assertIn('pending jay confirmation', report['volume_unit_rule_note'].lower())
+        self.assertNotIn('jay', report['volume_unit_rule_note'].lower())
+        self.assertIn('split equally', report['volume_unit_rule_note'])
 
         # The other agent's report gets only their shared half of the co-file.
         other_report = agent_period_report(
