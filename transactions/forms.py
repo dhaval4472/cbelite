@@ -1826,6 +1826,13 @@ class NonTrustReceiptForm(forms.ModelForm):
         label='Amount', max_digits=14, decimal_places=2, required=True, min_value=Decimal('0.01'),
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
     )
+    payment_method = forms.ChoiceField(
+        label='Payment method',
+        required=True,
+        choices=[('', 'Select payment method')] + list(TrustDeposit.METHOD_CHOICES),
+        error_messages={'required': 'Choose the payment method or confirmation type.'},
+        widget=forms.Select(attrs={'class': SELECT}),
+    )
 
     class Meta:
         model = NonTrustReceipt
@@ -1856,13 +1863,6 @@ class NonTrustReceiptForm(forms.ModelForm):
         self.fields['source'].choices = [
             ('buyer_commission', 'Commission received into chequing'),
             ('other', 'Other non-trust receipt'),
-        ]
-        self.fields['payment_method'].choices = [
-            ('', 'Select method'),
-            ('cheque', 'Cheque'),
-            ('e_transfer', 'E-transfer'),
-            ('direct_deposit', 'Direct deposit'),
-            ('wire_transfer', 'Wire transfer'),
         ]
 
     def clean_scan(self):
