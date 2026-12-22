@@ -40,7 +40,8 @@ def commission_reconciliation(transaction_file, *, sides=None):
         CapPayoutReceipt,
     )
     from billing.services import (
-        billing_sides_summary, billing_totals_summary, represented_sides,
+        billing_sides_summary, billing_totals_summary,
+        buyer_resale_seller_optional, represented_sides,
     )
     from transactions.models import (
         AgentPayout, CommissionPayoutState, NonTrustReceipt, TrustPayout,
@@ -106,6 +107,11 @@ def commission_reconciliation(transaction_file, *, sides=None):
             elif (
                 (transaction_file.deal_type or 'resale') != 'new_home'
                 and state != 'draft'
+                and not (
+                    side_name == 'seller'
+                    and buyer_resale_seller_optional(transaction_file)
+                    and state == 'empty'
+                )
             ):
                 billing_blockers.append(
                     f'{transaction_file.file_number}: Billing figures are incomplete '

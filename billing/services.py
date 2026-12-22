@@ -456,6 +456,13 @@ def represented_sides(transaction_file) -> set:
     return set()
 
 
+def buyer_resale_seller_optional(transaction_file) -> bool:
+    """Buyer-only Resale files do not require an opposite Seller-side entry."""
+    representation = (transaction_file.representation or '').strip()
+    deal_type = (transaction_file.deal_type or 'resale').strip()
+    return representation == 'buyer' and deal_type == 'resale'
+
+
 def agent_sides(transaction_file) -> dict:
     """Ordered mapping of each represented agent to the sides they own."""
     mapping = {}
@@ -528,9 +535,17 @@ def _side_summary(transaction_file, side, side_name, is_represented, brokerage_c
     else:
         brokerage_name = 'Unknown'
         agent_name = 'Not entered'
+    values = calculate_side_values(side, transaction_file)
+    if (
+        side_name == 'seller'
+        and not is_represented
+        and buyer_resale_seller_optional(transaction_file)
+        and values.get('state') == 'empty'
+    ):
+        values = {**values, 'reason': ''}
     return {
         'side': side,
-        'values': calculate_side_values(side, transaction_file),
+        'values': values,
         'represented': is_represented,
         'agent': side_agent if is_represented else None,
         'brokerage_contact': brokerage_contact,
@@ -636,7 +651,10 @@ def billing_totals_summary(transaction_file, sides: dict) -> dict:
     For New Home transactions only represented sides are required; an
     unrepresented opposite side is included only when a positive saved draft
     commission genuinely exists for it (an applicable outside-brokerage share).
-    Resale/Dual/Shay retain the established both-sides calculation.
+    Buyer-only Resale files likewise do not require the opposite Seller-side
+    entry: an empty Seller-side value is treated as zero, while any explicitly
+    entered Seller-side value or obligation is still included.
+    Seller/Dual/Shay retain the established both-sides calculation.
     Trust deposits apply to Seller and Dual files only. A Buyer file may keep
     a stored deposit, but it is ignored here and the balance rows are hidden.
     """
@@ -645,6 +663,7 @@ def billing_totals_summary(transaction_file, sides: dict) -> dict:
         (transaction_file.deal_type or 'resale') == 'new_home'
         and transaction_file.representation in {'buyer', 'seller', 'dual'}
     )
+    buyer_resale_seller = buyer_resale_seller_optional(transaction_file)
     commission_cents = 0
     gst_cents = 0
     total_cents = 0
@@ -652,17 +671,18 @@ def billing_totals_summary(transaction_file, sides: dict) -> dict:
     for side_name in ('buyer', 'seller'):
         values = sides.get(side_name, {}).get('values', {})
         state = values.get('state')
+        new_home_optional = new_home_workflow and side_name not in represented
+        seller_optional = buyer_resale_seller and side_name == 'seller'
         if state == 'draft' and values.get('total_cents') is not None:
             if (
-                new_home_workflow
-                and side_name not in represented
+                (new_home_optional or seller_optional)
                 and (values.get('total_cents') or 0) <= 0
             ):
                 continue
             commission_cents += values.get('commission_cents') or 0
             gst_cents += values.get('gst_cents') or 0
             total_cents += values['total_cents']
-        elif not (new_home_workflow and side_name not in represented):
+        elif not new_home_optional and not (seller_optional and state == 'empty'):
             incomplete_sides.append(side_name)
     deposit_applies = transaction_file.representation in {'seller', 'dual'}
     deposit_cents = (transaction_file.trust_balance_cents or 0) if deposit_applies else 0
@@ -711,9 +731,10 @@ def financial_action_state(transaction_file) -> dict:
 def billing_completion_messages(transaction_file, totals) -> list:
     """Actionable reasons a Billing total is incomplete, one per missing side.
 
-    The completeness rule is unchanged: an opposite side with no entered amount
-    is still incomplete, and $0 is the explicit answer for "no outside
-    brokerage payable". Messages name only the side that is actually missing.
+    An opposite side with no entered amount is still incomplete, and $0 is the
+    explicit answer for "no outside brokerage payable", except that Buyer-only
+    Resale files do not require the non-applicable Seller side. Messages name
+    only the side that is actually missing.
     """
     if totals.get('complete'):
         return []
