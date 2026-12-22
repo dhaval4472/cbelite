@@ -456,7 +456,7 @@
         <div class="app-dialog-head">
           <div>
             <h2 id="deposit-dialog-title" class="section-title">{% if trust_deposit_editing == 'add' %}Add a Deposit{% else %}Edit trust entry{% endif %}</h2>
-            <p class="section-hint">Record an actual trust payment received for this file. Cheque, Bank Draft and E-transfer only for a new buyer deposit; historical methods remain readable in history.</p>
+            <p class="section-hint">Record an actual trust payment received for this file. Cheque, Bank Draft and E-transfer are accepted for new buyer deposits.</p>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span></button>
         </div>
@@ -469,10 +469,6 @@
             <div>
               <label class="field-label" for="{{ trust_deposit_form.payer.id_for_label }}">Payer</label>
               {{ trust_deposit_form.payer }}
-              <datalist id="deposit-payer-suggestions">
-                {% for name in deposit_payer_options %}<option value="{{ name }}"></option>{% endfor %}
-              </datalist>
-              <p class="field-hint mt-1">A single buyer is prefilled; another actual payer may be entered.</p>
               {% for error in trust_deposit_form.payer.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
             </div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.method %}</div>
@@ -488,12 +484,6 @@
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_deposited %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.reference %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.notes %}</div>
-            <div class="md:col-span-2">
-              {% include 'components/form_field.html' with field=trust_deposit_form.late_proof %}
-              <p class="field-hint">Required explanation for a late receipt/deposit goes in Description; attach separate proof here when needed (for example an email trail).</p>
-              {% if trust_deposit_form.remove_late_proof %}<label class="mt-2 flex items-center gap-2 text-xs cursor-pointer">{{ trust_deposit_form.remove_late_proof }}<span>{{ trust_deposit_form.remove_late_proof.label }}</span></label>{% endif %}
-            </div>
-            <p class="md:col-span-2 text-[11px] text-ink-3">Dates are ordered Cheque date → Date received → Date deposited. Receipt number is assigned automatically. Date cleared is recorded later when the bank actually clears the funds; receipt-copy dispatch is tracked separately on the receipt.</p>
           </form>
         </div>
         <div class="app-dialog-foot">
@@ -524,9 +514,6 @@
             <div>
               <label class="field-label" for="{{ trust_balance_form.received_from.id_for_label }}">Received from (payer / issuer)</label>
               {{ trust_balance_form.received_from }}
-              <datalist id="balance-payer-suggestions">
-                {% for name in deposit_payer_options %}<option value="{{ name }}"></option>{% endfor %}
-              </datalist>
               {% for error in trust_balance_form.received_from.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
             </div>
             <div class="rounded-md border border-line bg-inset px-3 py-2.5">
@@ -546,12 +533,6 @@
             <div>{% include 'components/form_field.html' with field=trust_balance_form.date_deposited %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.reference %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.notes %}</div>
-            <div class="md:col-span-2">
-              {% include 'components/form_field.html' with field=trust_balance_form.late_proof %}
-              <p class="field-hint">Optional Description for routine entries; late receipt/deposit explanation is required in Description with separate proof available here.</p>
-              {% if trust_balance_form.remove_late_proof %}<label class="mt-2 flex items-center gap-2 text-xs cursor-pointer">{{ trust_balance_form.remove_late_proof }}<span>{{ trust_balance_form.remove_late_proof.label }}</span></label>{% endif %}
-            </div>
-            <p class="md:col-span-2 text-[11px] text-ink-3">Same date order as Add a Deposit: Cheque date → Date received → Date deposited. Source type (builder/lawyer) is separate from the actual issuer above. Receipt numbering is automatic.</p>
           </form>
         </div>
         <div class="app-dialog-foot">

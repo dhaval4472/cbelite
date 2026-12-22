@@ -278,17 +278,20 @@ class PaymentEvidenceTests(FixtureBase):
         self.assertNotContains(page, 'Payout recorded')
         self.assertContains(page, 'Brokerage has received your commission')
 
-    def test_single_linked_buyer_is_default_payer_and_office_roles_are_not_options(self):
+    def test_payer_starts_blank_as_plain_text_without_file_contact_suggestions(self):
         file = self._buyer_resale('703 Payer Road')
         buyer = Contact.objects.create(first_name='Dana', last_name='Buyer')
         office = Contact.objects.create(first_name='Office', last_name='Agent')
         self._attach(file, buyer, 'buyer')
         self._attach(file, office, 'office_buyer')
         page = self.client.get(f'/files/{file.pk}/?tab=trust&deposit=add')
-        self.assertEqual(page.context['trust_deposit_form'].initial.get('payer'), 'Dana Buyer')
+        self.assertIsNone(page.context['trust_deposit_form'].initial.get('payer'))
+        self.assertNotContains(page, 'deposit-payer-suggestions')
+        self.assertNotContains(page, 'A single buyer is prefilled')
+        self.assertContains(page, 'placeholder="Enter payer name"')
         self.assertNotContains(page, 'value="Office Agent"')
 
-    def test_multiple_buyers_require_an_explicit_payer(self):
+    def test_multiple_buyers_also_start_with_a_blank_payer(self):
         file = self._buyer_resale('704 Two Buyers Road')
         self._attach(file, Contact.objects.create(first_name='Ann', last_name='One'), 'buyer')
         self._attach(file, Contact.objects.create(first_name='Ben', last_name='Two'), 'buyer')

@@ -2449,8 +2449,6 @@ def trust_deposit_save(request, pk):
             record.date_cleared = legacy_cleared
         if form.cleaned_data.get('remove_scan'):
             record.scan = None
-        if form.cleaned_data.get('remove_late_proof'):
-            record.late_proof = None
         if not record.method:
             record.method = 'cheque'
         try:
@@ -2520,7 +2518,6 @@ def trust_deposit_save(request, pk):
                     'deposit date is entered.',
                 )
             return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-deposit-{record.pk}")
-    messages.error(request, 'Please correct the deposit errors below.')
     return _render_trust_with_errors(
         request, file, trust_deposit_form=form, trust_deposit_editing=deposit_raw or 'add',
     )
@@ -2568,8 +2565,6 @@ def trust_balance_save(request, pk):
             record.date_cleared = legacy_cleared
         if form.cleaned_data.get('remove_scan'):
             record.scan = None
-        if form.cleaned_data.get('remove_late_proof'):
-            record.late_proof = None
         if not record.method:
             record.method = 'cheque'
         if not (record.payer or '').strip():
@@ -2641,7 +2636,6 @@ def trust_balance_save(request, pk):
                     'deposit date is entered.',
                 )
             return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-balance-{record.pk}")
-    messages.error(request, 'Please correct the balance payment errors below.')
     return _render_trust_with_errors(
         request, file, trust_balance_form=form, trust_balance_editing=payment_raw or 'add',
     )
@@ -3699,31 +3693,6 @@ def _plain_money(cents):
     return f'${amount:,.2f}'
 
 
-def _file_payer_options(transaction_file):
-    """Payer suggestions come only from people/companies attached to this file.
-
-    Office agent roles are never payer suggestions. A single linked buyer is the
-    default; with several buyers the payer is chosen explicitly. Real
-    third-party payers stay available as alternatives.
-    """
-    links = list(transaction_file.file_contacts.select_related('contact').all())
-    buyers = []
-    others = []
-    for link in links:
-        name = (
-            f'{link.snapshot_first_name} {link.snapshot_last_name}'.strip()
-            or link.snapshot_company or ''
-        )
-        if not name or link.role in OFFICE_ROLE_CODES:
-            continue
-        if link.role == 'buyer':
-            if name not in buyers:
-                buyers.append(name)
-        elif name not in others:
-            others.append(name)
-    return buyers, buyers + [name for name in others if name not in buyers]
-
-
 def _buyer_trust_summary(file, billing_totals):
     workflow_kind = transaction_workflow(file)
     eligible = listing_brokerage_transfer_applies(file)
@@ -4169,15 +4138,9 @@ def _detail_context(request, file, read_only):
     balance_editing = ''
     payout_form = None
     payout_editing = ''
-    payer_buyers, payer_options = (
-        ([], []) if read_only else _file_payer_options(file)
-    )
     if not read_only and deposit_raw:
         if deposit_raw == 'add':
-            deposit_initial = {}
-            if len(payer_buyers) == 1:
-                deposit_initial['payer'] = payer_buyers[0]
-            deposit_form = TrustDepositForm(initial=deposit_initial)
+            deposit_form = TrustDepositForm()
             deposit_editing = 'add'
         elif deposit_raw.isdigit():
             existing = next((item for item in deposits if item.pk == int(deposit_raw)), None)
@@ -4186,10 +4149,7 @@ def _detail_context(request, file, read_only):
                 deposit_editing = str(existing.pk)
     if not read_only and balance_raw:
         if balance_raw == 'add':
-            balance_initial = {}
-            if len(payer_buyers) == 1:
-                balance_initial['received_from'] = payer_buyers[0]
-            balance_form = TrustBalancePaymentForm(initial=balance_initial)
+            balance_form = TrustBalancePaymentForm()
             balance_editing = 'add'
         elif balance_raw.isdigit():
             existing = next((item for item in balance_payments if item.pk == int(balance_raw)), None)
@@ -4711,7 +4671,6 @@ def _detail_context(request, file, read_only):
         'trust_deposit_editing': deposit_editing,
         'trust_balance_form': balance_form,
         'trust_balance_editing': balance_editing,
-        'deposit_payer_options': payer_options,
         'trust_acceptance_editing': (
             not read_only and tab == 'trust'
             and request.GET.get('acceptance') == '1' and not is_void
