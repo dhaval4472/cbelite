@@ -3550,7 +3550,10 @@ def file_financial_summary(request, pk):
         [
             'Outstanding buyer commission',
             collection.get('status') or '',
-            _money_summary(collection.get('outstanding_cents', 0)), '',
+            (
+                _money_summary(collection.get('outstanding_cents'))
+                if collection.get('outstanding_cents') is not None else '—'
+            ), '',
         ],
         [
             'Other non-trust receipts (not commission)',

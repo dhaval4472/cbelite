@@ -1083,20 +1083,39 @@ def buyer_commission_collection_summary(transaction_file, expected_cents=None) -
     )
     from transactions.models import NonTrustReceipt
 
+    sides = billing_sides_summary(transaction_file)
+    represented = represented_sides(transaction_file)
     if expected_cents is None:
-        sides = billing_sides_summary(transaction_file)
         totals = billing_totals_summary(transaction_file, sides)
         if transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE:
             # Buyer-side commission collection is the represented buyer side only;
             # any optional opposite-side Billing entry belongs to another brokerage.
             expected_cents = 0
-            for side_name in represented_sides(transaction_file):
+            for side_name in represented:
                 values = sides.get(side_name, {}).get('values', {})
                 if values.get('state') == 'draft' and values.get('total_cents') is not None:
                     expected_cents += values.get('total_cents') or 0
         else:
             expected_cents = totals.get('total_cents') or 0
     expected_cents = max(0, int(expected_cents or 0))
+    applicable_sides = [
+        side_name for side_name in ('buyer', 'seller')
+        if side_name in represented
+    ]
+    commission_info_entered = bool(applicable_sides) and all(
+        sides.get(side_name, {}).get('side') is not None
+        and sides.get(side_name)['side'].entered_value is not None
+        for side_name in applicable_sides
+    )
+    commission_calculated = bool(applicable_sides) and all(
+        sides.get(side_name, {}).get('values', {}).get('state') == 'draft'
+        for side_name in applicable_sides
+    )
+    commission_ready = commission_info_entered and commission_calculated
+    commission_not_applicable = not applicable_sides and expected_cents <= 0
+    commission_missing = (
+        expected_cents <= 0 and not (commission_not_applicable or commission_ready)
+    )
     receipts = list(
         NonTrustReceipt.objects.filter(file=transaction_file).order_by(
             'received_on', 'pk',
@@ -1116,7 +1135,10 @@ def buyer_commission_collection_summary(transaction_file, expected_cents=None) -
     other_receipts_cents = sum(
         receipt.amount_cents for receipt in other_receipts
     )
-    outstanding_cents = max(0, expected_cents - eligible_received_cents)
+    outstanding_cents = (
+        None if commission_missing
+        else max(0, expected_cents - eligible_received_cents)
+    )
     collection_date = None
     if expected_cents > 0:
         cumulative = 0
@@ -1126,7 +1148,10 @@ def buyer_commission_collection_summary(transaction_file, expected_cents=None) -
                 collection_date = receipt.received_on
                 break
     if expected_cents <= 0:
-        status = 'Commission not required'
+        if commission_missing:
+            status = 'Commission not entered yet.'
+        else:
+            status = 'Commission not required'
     elif not eligible_receipts:
         status = 'Commission collection outstanding'
     elif outstanding_cents > 0:
@@ -1144,7 +1169,7 @@ def buyer_commission_collection_summary(transaction_file, expected_cents=None) -
         'other_receipts': other_receipts,
         'has_eligible_receipt': bool(eligible_receipts),
         'has_any_receipt': bool(receipts),
-        'collection_complete': expected_cents <= 0 or outstanding_cents == 0,
+        'collection_complete': outstanding_cents is not None and outstanding_cents == 0,
     }
 
 

@@ -421,7 +421,9 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
                 'before recording the agent payout.'
             )
             prerequisite_status = 'Commission collection outstanding'
-        elif collection_summary['outstanding_cents'] > 0:
+        elif collection_summary['status'] == 'Commission not entered yet.':
+            prerequisite_status = collection_summary['status']
+        elif (collection_summary['outstanding_cents'] or 0) > 0:
             blockers.append(
                 'Buyer commission collected into chequing is less than the expected '
                 'commission. Record the remaining office collection before agent payout.'

@@ -21,7 +21,7 @@
         </div>
         <div class="border border-line rounded-md p-3">
           <p class="text-ink-3">Outstanding (current collection check)</p>
-          <p class="num font-semibold mt-1 {% if buyer_trust_summary.commission_outstanding_cents %}text-amber-800{% else %}text-emerald-700{% endif %}">{{ buyer_trust_summary.commission_outstanding_cents|money }}</p>
+          <p class="num font-semibold mt-1 {% if buyer_trust_summary.commission_outstanding_cents or not buyer_trust_summary.commission_collection_complete %}text-amber-800{% else %}text-emerald-700{% endif %}">{{ buyer_trust_summary.commission_outstanding_cents|money }}</p>
         </div>
       </div>
       {% if buyer_trust_summary.commission_collection_date %}
