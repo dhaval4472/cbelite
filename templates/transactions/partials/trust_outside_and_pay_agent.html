@@ -1,0 +1,213 @@
+{% load portal_tags %}
+  {# ---------- 5. Outside Brokerage ---------- #}
+  {% if not commission_payout.is_new_home or commission_payout.outside_required_cents > 0 or outside_brokerage %}
+  <section class="card overflow-hidden" aria-label="Outside brokerage">
+    <div class="card-head">
+      <div><h2 class="section-title">Outside Brokerage</h2><p class="section-hint">Amount payable comes from the opposite side of Billing, including GST. The record below is for cheque details only and never posts a trust debit on its own.</p></div>
+      {% if not read_only and not outside_form %}
+        {% if outside_brokerage %}
+          <a href="?tab=trust&amp;outside=1" data-modal-link class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">edit</span>Edit record</a>
+        {% else %}
+          <a href="?tab=trust&amp;outside=1" data-modal-link class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">add</span>Add record</a>
+        {% endif %}
+      {% endif %}
+    </div>
+
+    {% if commission_payout.applies %}
+      <div class="card-body border-b border-line">
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3 mb-2">Amount payable from Billing (incl. GST)</p>
+        <div class="grid sm:grid-cols-2 gap-x-6 gap-y-3">
+          {% for row in commission_payout.outside_rows %}
+            <div class="rounded-md border border-line p-3">
+              <p class="text-[11px] text-ink-3">{{ row.side_label }}{% if row.brokerage_name %} · {{ row.brokerage_name }}{% endif %}</p>
+              {% if row.state == 'not_required' %}
+                <p class="text-sm font-semibold text-emerald-700 mt-0.5">No payment required</p>
+                <p class="text-[11px] text-ink-3">$0.00 confirmed in Billing</p>
+              {% elif row.state == 'not_entered' %}
+                <p class="text-sm font-semibold text-ink-3 mt-0.5">Not entered</p>
+                <p class="text-[11px] text-ink-3">Enter this side's commission in Billing to show the amount payable.</p>
+              {% else %}
+                <p class="text-lg font-semibold num mt-0.5">{{ row.amount_cents|money }}</p>
+                <p class="text-[11px] text-ink-3">Commission plus GST from Billing</p>
+              {% endif %}
+            </div>
+          {% empty %}
+            <p class="text-sm text-ink-3">No outside brokerage side applies to this file.</p>
+          {% endfor %}
+        </div>
+        <p class="text-[11px] text-ink-3 mt-2">An amount payable does not mean it was paid. Record the actual payment in the Commission Payout section; only then is a DR trust entry posted.</p>
+      </div>
+    {% endif %}
+
+    {% if outside_brokerage %}
+      <div class="card-body">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Recorded cheque details</p>
+            <p class="text-sm font-semibold mt-0.5">{{ outside_brokerage.display_name }}</p>
+          </div>
+          <div class="text-right">
+            {% if outside_brokerage.amount_state == 'not_required' %}
+              <p class="text-sm font-semibold text-emerald-700">No payment required</p>
+              <span class="badge badge-active mt-1">$0 entered</span>
+            {% elif outside_brokerage.amount_state == 'not_entered' %}
+              <p class="text-sm font-semibold text-ink-3">Not entered</p>
+              <span class="badge badge-neutral mt-1">Amount not entered</span>
+            {% else %}
+              <p class="text-lg font-semibold num">{{ outside_brokerage.amount_cents|money }}</p>
+              <span class="badge badge-pending mt-1">{{ outside_brokerage.display_status }}</span>
+            {% endif %}
+          </div>
+        </div>
+        {% if outside_brokerage.amount_state == 'amount' %}
+          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-3 mt-4 border-t border-line pt-3">
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date|default:'Not entered' }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date sent</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date_sent|default:'Not entered' }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Cheque date deposited</p><p class="text-sm mt-0.5">{{ outside_brokerage.cheque_date_deposited|default:'Not entered' }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reference</p><p class="text-sm mt-0.5">{{ outside_brokerage.reference|default:'Not entered' }}</p></div>
+          </div>
+        {% endif %}
+        {% if outside_brokerage.notes %}<p class="text-xs text-ink-2 mt-3 whitespace-pre-wrap">{{ outside_brokerage.notes }}</p>{% endif %}
+        <p class="text-[11px] text-ink-3 mt-3">This amount is a record only. It does not mean the payment was made or cleared, and it creates no trust debit. The Billing-derived payable above is the source for the payout amount.</p>
+      </div>
+    {% elif not outside_form %}
+      <div class="card-body"><p class="text-sm text-ink-3">No outside brokerage record yet. Use <span class="font-semibold text-ink">Add record</span> to keep the cheque details beside the Billing-derived amount.</p></div>
+    {% endif %}
+    {% if not read_only %}
+      <div class="card-body border-t border-line">
+        <details>
+          <summary class="cursor-pointer text-xs font-semibold text-accent">Outside brokerage reduced-settlement agreement record</summary>
+          {% if outside_agreements %}
+            <ul class="mt-2 text-xs space-y-1">{% for agreement in outside_agreements %}<li>{{ agreement.agreement_date|date:'M j, Y' }} · original {{ agreement.original_entitlement_cents|money }} · agreed {{ agreement.agreed_amount_cents|money }} · {{ agreement.reason }}{% if agreement.supporting_document %} · <a class="underline text-accent" href="/files/{{ file.pk }}/trust/attachment/outside_agreement/{{ agreement.pk }}/">document</a>{% endif %}</li>{% endfor %}</ul>
+          {% endif %}
+          {% if outside_agreement_form %}
+          <form method="post" action="{% url 'trust_outside_agreement_save' pk=file.pk %}" enctype="multipart/form-data" class="mt-3 grid sm:grid-cols-2 gap-3">
+            {% csrf_token %}
+            {% for error in outside_agreement_form.non_field_errors %}<p class="field-error sm:col-span-2" role="alert">{{ error }}</p>{% endfor %}
+            <div>{% include 'components/form_field.html' with field=outside_agreement_form.original_entitlement %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_agreement_form.agreed_amount %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_agreement_form.agreement_date %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_agreement_form.supporting_document %}</div>
+            <div class="sm:col-span-2">{% include 'components/form_field.html' with field=outside_agreement_form.reason %}</div>
+            <div class="sm:col-span-2"><button type="submit" class="btn btn-secondary btn-sm">Record agreement for review</button></div>
+          </form>
+          <p class="field-hint mt-2">Recording an agreement never rewrites the saved commission calculation or posted payments. Additional releases stay blocked while the commission is underfunded.</p>
+          {% endif %}
+        </details>
+      </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if not read_only and outside_form %}
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=trust" aria-labelledby="outside-dialog-title">
+      <div class="app-dialog-panel">
+        <div class="app-dialog-head">
+          <div>
+            <h2 id="outside-dialog-title" class="section-title">{% if outside_brokerage %}Edit outside brokerage record{% else %}Add outside brokerage record{% endif %}</h2>
+            <p class="section-hint">Cheque details only. This record never posts a trust debit; the actual payment is recorded in Commission Payout.</p>
+          </div>
+          <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+        <div class="app-dialog-body">
+          {% for error in outside_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}
+          <form id="outside-brokerage-form" method="post" action="{% url 'trust_outside_brokerage_save' pk=file.pk %}" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+            {% csrf_token %}
+            <div>{% include 'components/form_field.html' with field=outside_form.brokerage_contact %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_form.brokerage_name %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_form.amount %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_form.status %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_form.reference %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_form.cheque_date_sent %}</div>
+            <div>{% include 'components/form_field.html' with field=outside_form.cheque_date_deposited %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=outside_form.notes %}</div>
+          </form>
+        </div>
+        <div class="app-dialog-foot">
+          <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+          <button type="submit" form="outside-brokerage-form" class="btn btn-primary" data-submit-button><span data-submit-label>Save Outside Brokerage</span></button>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}
+
+  {# ---------- 6. Pay Agent (review only) ---------- #}
+  <section class="card overflow-hidden" aria-label="Pay agent review">
+    <div class="card-head">
+      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">Expected and saved commission pay for review. New agent payouts are recorded from the brokerage chequing account using the payout Push workflow, never directly from trust. Historical direct-trust agent payout records remain visible.</p></div>
+    </div>
+    <div class="card-body grid sm:grid-cols-3 gap-x-6 gap-y-4">
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent</p>
+        <p class="text-sm font-semibold mt-0.5">{{ file.assigned_agents_label }}</p>
+      </div>
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Expected agent payout</p>
+        <p class="text-sm font-semibold num mt-0.5">{{ file.expected_agent_payout_cents|cad_cents }}</p>
+      </div>
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Commission final pay (saved)</p>
+        {% for record in payout_records %}
+          <p class="text-sm mt-0.5"><span class="font-semibold">{{ record.agent }}:</span> <span class="num">{{ record.final_pay_cents|money }}</span></p>
+        {% empty %}
+          <p class="text-sm text-ink-3 mt-0.5">Not saved yet</p>
+        {% endfor %}
+      </div>
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent payout recorded</p>
+        <p class="text-sm font-semibold num mt-0.5">{{ commission_payout.agent_paid_cents|money }}</p>
+      </div>
+      <div class="sm:col-span-3">
+        <div class="notice notice-warn" role="note">
+          <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+          <span class="text-xs">No money is sent by this system and no agent is marked paid automatically. Agent commissions are paid from brokerage chequing via the audited <a href="{% url 'file_payout_push' pk=file.pk %}" class="font-semibold underline">Payout Push</a> record; direct agent payments from trust are disabled. The applicable commission collection/trust-to-chequing transfer must be recorded before the payout Push is available.</span>
+        </div>
+      </div>
+      {% if not read_only and payout_preview.blockers %}
+        <div class="sm:col-span-3">
+          <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Agent payout prerequisites</p>
+          <ul class="mt-1 text-xs text-amber-800 list-disc ml-4 space-y-1">{% for blocker in payout_preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if not read_only and agent_payout_form %}
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=trust" aria-labelledby="agent-payout-dialog-title">
+      <div class="app-dialog-panel">
+        <div class="app-dialog-head">
+          <div>
+            <h2 id="agent-payout-dialog-title" class="section-title">Record Agent Payout</h2>
+            <p class="section-hint">Records the actual amount paid to the agent from trust and posts one trust debit. It never sends money or creates a cheque.</p>
+          </div>
+          <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+        <div class="app-dialog-body space-y-4">
+          {% include 'transactions/partials/paid_to_breakdown.html' %}
+          {% for error in agent_payout_form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+          <form id="agent-payout-form" method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="payment_type" value="agent_payout">
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.amount %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.paid_to %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.method %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.date_paid %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.date_cleared %}</div>
+            <div>{% include 'components/form_field.html' with field=agent_payout_form.reference %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=agent_payout_form.notes %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=agent_payout_form.scan %}</div>
+          </form>
+        </div>
+        <div class="app-dialog-foot">
+          <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+          <button type="submit" form="agent-payout-form" class="btn btn-primary" data-submit-button><span data-submit-label>Record Agent Payout</span></button>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}

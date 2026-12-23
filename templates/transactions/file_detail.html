@@ -636,39 +636,82 @@
   {% include 'components/billing_summary.html' %}
 
   {% if not read_only and clear_trust_account and clear_trust_account.visible %}
-    <section class="card overflow-hidden" id="clear-trust-account" aria-label="Clear your trust account">
+    <section class="card overflow-hidden" id="clear-trust-account" aria-label="Clear Your Trust Account">
       <div class="card-head">
         <div>
-          <h2 class="section-title">Clear your trust account</h2>
-          <p class="section-hint">Eligible buyer new-home commission held in trust. This records an actual transfer to brokerage chequing in the trust ledger; it never sends money and is separate from Mark Cleared on a cheque.</p>
+          <h2 class="section-title">Clear Your Trust Account</h2>
+          <p class="section-hint">Transfer eligible cleared builder commission from Trust to brokerage chequing. This records the transfer in the trust ledger and never sends money.</p>
         </div>
-        <span class="badge badge-pending">Trust held {{ clear_trust_account.summary.current_cents|money }}</span>
       </div>
       <div class="card-body space-y-4">
-        <div class="grid sm:grid-cols-3 gap-3 text-xs">
-          <div class="border border-line rounded-md p-3"><p class="text-ink-3">Amount currently in Trust</p><p class="num font-semibold">{{ clear_trust_account.summary.current_cents|money_signed }}</p></div>
-          <div class="border border-line rounded-md p-3"><p class="text-ink-3">Cleared / available to transfer</p><p class="num font-semibold">{{ clear_trust_account.summary.cleared_available_cents|money_signed }}</p></div>
-          <div class="border border-line rounded-md p-3"><p class="text-ink-3">Destination</p><p class="font-semibold">{{ clear_trust_account.destination }} — brokerage chequing</p></div>
+        <dl class="space-y-1.5 text-sm sm:max-w-md">
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-ink-3">Commission including GST</dt>
+            <dd class="num font-semibold">{{ clear_trust_account.summary.expected_cents|money }}</dd>
+          </div>
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-ink-3">Commission received in Trust</dt>
+            <dd class="num font-semibold">{{ clear_trust_account.summary.commission_received_cents|money }}</dd>
+          </div>
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-ink-3">Available to transfer</dt>
+            <dd class="num font-semibold">{{ clear_trust_account.eligible_transfer_cents|money }}</dd>
+          </div>
+        </dl>
+        {% if clear_trust_account.can_clear %}
+          <div class="flex flex-wrap items-center gap-2">
+            <a href="?tab=billing&amp;clear_trust=1" data-modal-link class="btn btn-primary">Clear Your Trust Account</a>
+          </div>
+        {% else %}
+          <div class="notice notice-warn" role="status">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
+            <div>
+              <p class="text-xs font-semibold">Clear Your Trust Account is not available yet.</p>
+              <p class="text-xs mt-1">{{ clear_trust_account.reason }}</p>
+              {% if not file.is_completed %}<p class="text-xs mt-2"><a href="?tab=trust" class="font-semibold text-accent underline">Open Trust</a></p>{% endif %}
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+
+  {% if not read_only and clear_trust_form %}
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=billing" aria-labelledby="clear-trust-dialog-title">
+      <div class="app-dialog-panel">
+        <div class="app-dialog-head">
+          <div>
+            <h2 id="clear-trust-dialog-title" class="section-title">Clear Your Trust Account</h2>
+            <p class="section-hint">Record the actual transfer from Trust to brokerage chequing. It never initiates a bank transfer.</p>
+          </div>
+          <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span></button>
         </div>
-        {% if clear_trust_account.can_clear and clear_trust_form %}
+        <div class="app-dialog-body">
           {% include 'components/error_summary.html' with form=clear_trust_form %}
-          <form method="post" action="{% url 'billing_clear_trust_account' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4" data-submit-once>
+          <form id="clear-trust-form" method="post" action="{% url 'billing_clear_trust_account' pk=file.pk %}" enctype="multipart/form-data" class="grid md:grid-cols-2 gap-x-5 gap-y-4" data-submit-once>
             {% csrf_token %}
+            <div class="rounded-md border border-line bg-inset px-3 py-2.5">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">From</p>
+              <p class="text-sm font-semibold text-ink">Trust Account</p>
+            </div>
+            <div class="rounded-md border border-line bg-inset px-3 py-2.5">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">To</p>
+              <p class="text-sm font-semibold text-ink">Brokerage Chequing Account{% if clear_trust_account %} — {{ clear_trust_account.destination }}{% endif %}</p>
+            </div>
             <div>{% include 'components/form_field.html' with field=clear_trust_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=clear_trust_form.date_paid %}</div>
             <div>{% include 'components/form_field.html' with field=clear_trust_form.method %}</div>
             <div>{% include 'components/form_field.html' with field=clear_trust_form.reference %}</div>
+            <div class="md:col-span-2">{% include 'components/form_field.html' with field=clear_trust_form.scan %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=clear_trust_form.notes %}</div>
-            <div class="md:col-span-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-              <p class="field-hint">Recorded as “Transfer to chequing” (brokerage_account) in the Trust ledger. Payee: {{ clear_trust_account.destination }}. After the ledger reaches zero, Agent Payout appears below.</p>
-              <button type="submit" class="btn btn-primary" data-submit-label="Record Transfer to Chequing"><span data-submit-label>Record Transfer to Chequing</span></button>
-            </div>
           </form>
-        {% else %}
-          <div class="notice notice-warn" role="status"><span class="material-symbols-outlined text-[18px] mt-0.5">lock</span><div><p class="text-xs font-semibold">Clear your trust account is not available yet.</p><p class="text-xs mt-1">{{ clear_trust_account.reason }}</p>{% if not file.is_completed %}<p class="text-xs mt-2"><a href="?tab=trust" class="font-semibold text-accent underline">Open Trust</a></p>{% endif %}</div></div>
-        {% endif %}
+        </div>
+        <div class="app-dialog-foot">
+          <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+          <button type="submit" form="clear-trust-form" class="btn btn-primary" data-submit-button><span data-submit-label>Confirm Transfer</span></button>
+        </div>
       </div>
-    </section>
+    </dialog>
   {% endif %}
 
   {% if not read_only and office_earnings_rows %}

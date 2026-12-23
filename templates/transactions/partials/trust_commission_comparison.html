@@ -1,0 +1,46 @@
+{% load portal_tags %}
+  {# ---------- 2. Comparison status ---------- #}
+  {% if commission_payout.applies %}
+    <section class="card p-5" aria-label="Commission comparison">
+      {% if commission_payout.started %}
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Commission Payout Progress</p>
+            <p class="text-lg font-semibold {% if commission_payout.stale_reason %}text-amber-800{% else %}text-emerald-700{% endif %} mt-1">
+              {% if commission_payout.stale_reason %}Payout started — flagged for review{% else %}Payout started — snapshot recorded{% endif %}
+            </p>
+            <p class="text-xs text-ink-2 mt-1">Current Trust is no longer compared with the original expected total. The expected total and outside-brokerage amount recorded when the payout started drive the remaining steps.</p>
+          </div>
+        </div>
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-3 mt-4 border-t border-line pt-4">
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Expected at start</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.snapshot_expected_cents|money }}</p></div>
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Trust at start</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.trust_at_start_cents|money }}</p></div>
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Outside brokerage required</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.snapshot_outside_cents|money }}</p></div>
+          <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Started</p><p class="text-sm font-semibold mt-0.5">{{ commission_payout.state.started_at|date:'M j, Y g:i a' }}</p></div>
+        </div>
+      {% else %}
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">{% if commission_payout.is_new_home %}Builder Commission Comparison{% else %}Commission Payout Comparison{% endif %}</p>
+            {% if not commission_payout.complete %}
+              <p class="text-lg font-semibold text-amber-800 mt-1">Billing incomplete — {% if commission_payout.is_new_home %}settlement{% else %}payout{% endif %} locked</p>
+              <p class="text-xs text-ink-2 mt-1">{% if commission_payout.is_new_home %}Enter and save the applicable builder commission calculation before settlement.{% else %}{% if billing_gaps %}{{ billing_gaps|join:' ' }}{% else %}Enter and save the Billing commission.{% endif %}{% endif %} The comparison updates from the saved Billing figures and the posted trust entries.</p>
+            {% elif commission_payout.status == 'matched' %}
+              <p class="text-lg font-semibold text-emerald-700 mt-1">Matched — Ready for payout review.</p>
+              <p class="text-xs text-ink-2 mt-1">Current Trust equals the expected {% if commission_payout.is_new_home %}builder commission{% else %}total commission{% endif %} including GST.</p>
+            {% elif commission_payout.status == 'shortfall' %}
+              <p class="text-lg font-semibold text-amber-800 mt-1">{% if commission_payout.is_new_home %}Outstanding builder balance {{ commission_payout.shortfall_cents|money }}{% else %}Shortfall {{ commission_payout.shortfall_cents|money }}{% endif %}</p>
+              <p class="text-xs text-ink-2 mt-1">Record the additional {% if commission_payout.is_new_home %}builder commission{% else %}trust{% endif %} payment when it is actually received and deposited, or correct Billing if the expected commission was entered incorrectly. Money is never added automatically.</p>
+            {% elif commission_payout.status == 'excess' %}
+              <p class="text-lg font-semibold text-amber-800 mt-1">Excess {{ commission_payout.excess_cents|money }}</p>
+              <p class="text-xs text-ink-2 mt-1">Current Trust is more than the expected total. {% if commission_payout.is_new_home %}Return only the authorized excess to the builder's lawyer before settlement.{% else %}Resolve the difference before the ordinary commission payout can begin.{% endif %}</p>
+            {% endif %}
+          </div>
+          <div class="text-right">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Difference (expected − current)</p>
+            <p class="text-xl font-semibold num {% if commission_payout.difference_cents > 0 %}text-amber-800{% elif commission_payout.difference_cents < 0 %}text-rose-700{% else %}text-emerald-700{% endif %}">{{ commission_payout.difference_cents|money_signed }}</p>
+          </div>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}

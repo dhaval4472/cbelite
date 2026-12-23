@@ -494,7 +494,11 @@ def _payout_particulars(payout, transaction_file=None) -> str:
         else:
             particulars = f"Seller's lawyer payment to {payee}"
     elif payout.payment_type == 'brokerage_account':
-        particulars = f'Transfer to brokerage account — {payee}'
+        if (source_file is not None
+                and transaction_workflow(source_file) == WORKFLOW_BUYER_NEW_HOME):
+            particulars = f'Transfer to Chequing — {payee}'
+        else:
+            particulars = f'Transfer to brokerage account — {payee}'
     elif payout.payment_type == 'agent_payout':
         particulars = f'Agent payout to {payee}'
     elif payout.payment_type == 'trust_return':
@@ -1180,6 +1184,16 @@ def commission_payout_summary(transaction_file) -> dict:
         brokerage_transfer_status = 'Ready to transfer to chequing'
     else:
         brokerage_transfer_status = 'Transferred / ledger zero'
+    outstanding_commission_cents = (
+        max(0, expected_cents - received_cents)
+        if workflow_kind == WORKFLOW_BUYER_NEW_HOME
+        else max(0, expected_cents - current_cents)
+    )
+    commission_received_cents = (
+        min(received_cents, expected_cents)
+        if workflow_kind == WORKFLOW_BUYER_NEW_HOME and expected_cents > 0
+        else received_cents
+    )
     return {
         'applies': applies,
         'cancelled': cancelled,
@@ -1195,6 +1209,8 @@ def commission_payout_summary(transaction_file) -> dict:
         'gst_cents': totals['gst_cents'],
         'current_cents': current_cents,
         'received_cents': received_cents,
+        'commission_received_cents': commission_received_cents,
+        'outstanding_commission_cents': outstanding_commission_cents,
         'pending_clearance_cents': pending_clearance_cents,
         'agent_payment_status': agent_payment_status,
         'brokerage_transfer_status': brokerage_transfer_status,

@@ -93,7 +93,7 @@ from transactions.operations import (
     save_agent_allocation, sync_file_assignments, void_agent_draft_file,
 )
 from transactions.services import (
-    NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_RESALE,
+    NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
     allocate_file_number, apply_task_template,
     buyer_commission_collection_summary, commission_payout_summary,
     duplicate_address_matches, file_calendar_date_events, files_for_user,
@@ -2554,7 +2554,10 @@ def trust_balance_save(request, pk):
             'refund/return workflow for remaining trust funds.',
         )
         return redirect(f"{file.get_absolute_url()}?tab=trust")
-    form = TrustBalancePaymentForm(request.POST, request.FILES or None, instance=instance)
+    form = TrustBalancePaymentForm(
+        request.POST, request.FILES or None, instance=instance,
+        transaction_file=file,
+    )
     legacy_cleared_raw = (request.POST.get('date_cleared') or '').strip()
     legacy_cleared = parse_date(legacy_cleared_raw) if legacy_cleared_raw else None
     if legacy_cleared_raw and legacy_cleared is None:
@@ -4086,7 +4089,8 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                               financial_shortfall=None, payout_preview=None,
                               broker_payout_approval=None,
                               completion_blockers=None,
-                              posted_agent_payouts=None):
+                              posted_agent_payouts=None,
+                              clear_trust_account=None):
     shortfall = financial_shortfall or {}
     if shortfall.get('shortfall_cents', 0) > 0:
         return {
@@ -4218,6 +4222,111 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             file, payout_preview, broker_payout_approval,
             completion_blockers, posted_agent_payouts,
         )
+    if workflow_kind == WORKFLOW_BUYER_NEW_HOME:
+        if not payout_summary.get('complete'):
+            return _guided_trust_action(
+                'warn', 'Complete the saved Billing calculation',
+                'Save the applicable Billing commission before clearing trust.',
+                action_label='Open Billing',
+                action_url='?tab=billing',
+                show_acceptance_link=False,
+            )
+        received_cents = payout_summary.get('received_cents') or 0
+        outstanding_cents = payout_summary.get('outstanding_commission_cents')
+        if outstanding_cents is None:
+            outstanding_cents = max(
+                0,
+                (payout_summary.get('expected_cents') or 0) - received_cents,
+            )
+        pending_clearance = payout_summary.get('pending_clearance_cents') or 0
+        if received_cents <= 0:
+            return _guided_trust_action(
+                'info', 'Awaiting builder commission',
+                'Record the builder commission received into Trust.',
+                action_label='Add Balance',
+                action_url='?tab=trust&balance=add',
+                action_modal=True,
+                show_acceptance_link=False,
+            )
+        if outstanding_cents > 0 and not payout_summary.get('started'):
+            return _guided_trust_action(
+                'warn', 'Awaiting remaining builder commission',
+                f'{_plain_money(outstanding_cents)} is outstanding.',
+                action_label='Add Balance',
+                action_url='?tab=trust&balance=add',
+                action_modal=True,
+                show_acceptance_link=False,
+            )
+        if (not payout_summary.get('started')
+                and payout_summary.get('status') == 'excess'):
+            return _guided_trust_action(
+                'warn', 'Excess builder payment requires resolution',
+                f"{_plain_money(payout_summary.get('excess_cents') or 0)} exceeds the expected commission. "
+                'Return the authorized excess in Trust.',
+                action_label='Review builder settlement',
+                action_url='#builder-settlement-controls',
+                show_acceptance_link=False,
+            )
+        if pending_clearance > 0:
+            return _guided_trust_action(
+                'warn', 'Awaiting payment clearance',
+                f'{_plain_money(pending_clearance)} is awaiting bank clearance.',
+                show_acceptance_link=False,
+            )
+        outside_remaining = payout_summary.get('outside_remaining_cents') or 0
+        outside_required = payout_summary.get('outside_required_cents') or 0
+        if outside_remaining > 0 or (
+            not payout_summary.get('started') and outside_required > 0
+        ):
+            amount = outside_remaining if payout_summary.get('started') else outside_required
+            return _guided_trust_action(
+                'warn', 'Pay outside brokerage',
+                f'{_plain_money(amount)} remains payable to the outside brokerage.',
+                action_label='Review builder settlement',
+                action_url='#builder-settlement-controls',
+                show_acceptance_link=False,
+            )
+        if current_cents > 0 and (payout_summary.get('cleared_available_cents') or 0) > 0:
+            clear_state = clear_trust_account
+            if clear_state is None:
+                from billing.services import clear_trust_account_state
+                clear_state = clear_trust_account_state(file)
+            if clear_state.get('can_clear'):
+                transferable = (
+                    clear_state.get('eligible_transfer_cents')
+                    or min(
+                        current_cents,
+                        max(0, payout_summary.get('cleared_available_cents') or 0),
+                    )
+                )
+                return _guided_trust_action(
+                    'success', 'Transfer commission to chequing',
+                    f'{_plain_money(transferable)} is available to transfer.',
+                    action_label='Clear Your Trust Account',
+                    action_url='?tab=billing&clear_trust=1',
+                    show_acceptance_link=False,
+                )
+            if clear_state.get('reason'):
+                return _guided_trust_action(
+                    'warn', 'Resolve trust before transfer',
+                    clear_state['reason'],
+                    action_label='Open Billing',
+                    action_url='?tab=billing#clear-trust-account',
+                    show_acceptance_link=False,
+                )
+        if current_cents <= 0 and (
+            (payout_summary.get('transfer_paid_cents') or 0) > 0
+            or payout_summary.get('started')
+        ):
+            return _payout_ready_guidance(
+                file, payout_preview, broker_payout_approval,
+                completion_blockers, posted_agent_payouts,
+            )
+        return _guided_trust_action(
+            'info', 'Review outstanding trust items',
+            'Resolve any remaining trust items before closing.',
+            show_acceptance_link=False,
+        )
     if not trust_rows:
         if workflow_kind in NEW_HOME_WORKFLOWS:
             return {'tone': 'info', 'title': 'Awaiting builder commission payment',
@@ -4271,6 +4380,10 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
 
 
 def _detail_context(request, file, read_only):
+    workflow_kind = transaction_workflow(file)
+    is_buyer_new_home = workflow_kind == WORKFLOW_BUYER_NEW_HOME
+    is_buyer_resale = workflow_kind == WORKFLOW_BUYER_RESALE
+    is_simplified_buyer_trust = is_buyer_resale or is_buyer_new_home
     sides = billing_sides_summary(file)
     billing_open = billing_accessible(file)
     is_void = file.status == 'void'
@@ -4434,12 +4547,28 @@ def _detail_context(request, file, read_only):
                 deposit_editing = str(existing.pk)
     if not read_only and balance_raw:
         if balance_raw == 'add':
-            balance_form = TrustBalancePaymentForm()
+            balance_initial = {}
+            if is_buyer_new_home:
+                new_home_summary = commission_payout_summary(file)
+                outstanding = new_home_summary.get('outstanding_commission_cents')
+                if outstanding is None:
+                    outstanding = max(
+                        0,
+                        (new_home_summary.get('expected_cents') or 0)
+                        - (new_home_summary.get('received_cents') or 0),
+                    )
+                if outstanding > 0:
+                    balance_initial['amount'] = from_cents(outstanding)
+            balance_form = TrustBalancePaymentForm(
+                initial=balance_initial, transaction_file=file,
+            )
             balance_editing = 'add'
         elif balance_raw.isdigit():
             existing = next((item for item in balance_payments if item.pk == int(balance_raw)), None)
             if existing is not None and not existing.is_posted:
-                balance_form = TrustBalancePaymentForm(instance=existing)
+                balance_form = TrustBalancePaymentForm(
+                    instance=existing, transaction_file=file,
+                )
                 balance_editing = str(existing.pk)
     if not read_only and payout_raw:
         if payout_raw == 'add':
@@ -4790,11 +4919,15 @@ def _detail_context(request, file, read_only):
             }
     clear_trust_account = None
     clear_trust_form = None
-    if not read_only and tab == 'billing' and file.status != 'sold':
+    if not read_only and file.status != 'sold' and (
+        tab == 'billing' or is_buyer_new_home
+    ):
         from billing.forms import ClearTrustAccountForm
         from billing.services import clear_trust_account_state
         clear_trust_account = clear_trust_account_state(file)
-        if clear_trust_account.get('visible') and clear_trust_account.get('can_clear'):
+        if (tab == 'billing' and request.GET.get('clear_trust') == '1'
+                and clear_trust_account.get('visible')
+                and clear_trust_account.get('can_clear')):
             clear_trust_form = ClearTrustAccountForm(initial={
                 'amount': clear_trust_account.get('amount'),
                 'date_paid': timezone.localdate(),
@@ -4930,7 +5063,10 @@ def _detail_context(request, file, read_only):
         'collection_open': collection_open,
         'is_void': is_void,
         'is_cancelled': is_cancelled,
-        'is_buyer_resale': bool(file.representation == 'buyer' and (file.deal_type or 'resale') == 'resale'),
+        'is_buyer_resale': is_buyer_resale,
+        'is_buyer_new_home': is_buyer_new_home,
+        'is_simplified_buyer_trust': is_simplified_buyer_trust,
+        'trust_receiving_brokerage_name': RECEIVING_BROKERAGE_NAME,
         'trust_visible': trust_visible,
         'billing_visible': billing_visible,
         'can_add_contacts': True,
@@ -4988,6 +5124,7 @@ def _detail_context(request, file, read_only):
                 broker_payout_approval=broker_payout_approval,
                 completion_blockers=completion_blockers,
                 posted_agent_payouts=posted_agent_payouts,
+                clear_trust_account=clear_trust_account,
             )
         ),
         'non_trust_receipts': (

@@ -993,6 +993,7 @@ def clear_trust_account_state(transaction_file):
         'reason': '',
         'summary': None,
         'is_new_home': False,
+        'eligible_transfer_cents': 0,
     }
     if transaction_workflow(transaction_file) != WORKFLOW_BUYER_NEW_HOME:
         return state
@@ -1050,6 +1051,7 @@ def clear_trust_account_state(transaction_file):
         else:
             reason = 'Resolve the Trust prerequisites before transferring.'
     state['can_clear'] = can_clear
+    state['eligible_transfer_cents'] = state['amount_cents'] if can_clear else 0
     state['reason'] = reason
     return state
 

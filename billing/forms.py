@@ -55,10 +55,24 @@ class ClearTrustAccountForm(forms.Form):
         label='Transfer reference', max_length=100,
         widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
     )
+    scan = forms.FileField(
+        label='Supporting document', required=False,
+        widget=forms.ClearableFileInput(attrs={
+            'class': 'block w-full text-xs text-ink-2 file:mr-3 file:rounded-full file:border-0 file:bg-inset file:px-3 file:py-1.5 file:text-xs file:font-semibold',
+            'accept': '.pdf,.jpg,.jpeg,.png',
+        }),
+    )
     notes = forms.CharField(
-        label='Note (optional)', max_length=500, required=False,
+        label='Description (optional)', max_length=500, required=False,
         widget=forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
     )
+
+    def clean_scan(self):
+        scan = self.cleaned_data.get('scan')
+        if not scan:
+            return scan
+        from transactions.forms import clean_trust_scan
+        return clean_trust_scan(scan)
 
     def clean_date_paid(self):
         from django.utils import timezone

@@ -1923,6 +1923,16 @@ def listing_brokerage_transfer_recipients(transaction_file, profile=None):
     return _unique_names(_brokerage_contact_display(link) for link in links)
 
 
+def builder_contact_recipients(transaction_file):
+    """Builder contacts currently linked to a file (snapshot-effective names)."""
+    from contacts.models import FileContact
+
+    links = FileContact.objects.filter(
+        file=transaction_file, role='builder',
+    ).select_related('contact').order_by('-pk')
+    return _unique_names(_brokerage_contact_display(link) for link in links)
+
+
 def seller_lawyer_transfer_recipients(transaction_file):
     """Eligible Seller's Lawyer recipients already linked to the file."""
     from contacts.models import FileContact
@@ -3452,6 +3462,13 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
                 if payout.payment_type == 'listing_brokerage'
                 else "Deposit transferred to Seller's Lawyer"
             )
+        elif (
+            payout.payment_type == 'brokerage_account'
+            and payout.file.representation == 'buyer'
+            and (payout.file.deal_type or 'resale') == 'new_home'
+            and not payout.is_credit_reversal
+        ):
+            purpose_label = 'Transfer to Chequing'
         else:
             purpose_label = payout.entry_type
         rows.append({

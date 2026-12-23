@@ -138,44 +138,77 @@ def billing_clear_trust_account(request, pk):
     if file.is_completed:
         messages.error(request, 'This file is completed and locked. Reopen completion with a reason first.')
         return redirect(f'{file.get_absolute_url()}?tab=billing')
-    form = ClearTrustAccountForm(request.POST)
+    form = ClearTrustAccountForm(request.POST, request.FILES or None)
     if form.is_valid():
         data = form.cleaned_data
         from transactions.services import (
             record_trust_payout, start_commission_payout,
         )
-        try:
-            with transaction.atomic():
-                summary = state['summary']
-                if not summary.get('started'):
-                    start_commission_payout(file, actor=request.user)
-                payout = record_trust_payout(
-                    file,
-                    payment_type='brokerage_account',
-                    amount_cents=to_cents(data['amount']),
-                    date_paid=data['date_paid'],
-                    method=data['method'],
-                    reference=data['reference'],
-                    notes=data['notes'],
-                    paid_to=state['destination'],
-                    actor=request.user,
-                    side='buyer' if file.representation == 'buyer' else '',
+        from transactions.trust_workflow import cleared_available_cents
+        amount_cents = to_cents(data['amount'])
+        if amount_cents > cleared_available_cents(file, as_of=data['date_paid']):
+            from transactions.trust_workflow import (
+                balance_payment_reversed_as_of, deposit_reversed_as_of,
+            )
+            later_clearance_dates = []
+            for entry in file.trust_deposits.all():
+                if (entry.is_posted and not entry.is_void
+                        and (entry.amount_cents or 0) > 0
+                        and entry.date_cleared
+                        and entry.date_cleared > data['date_paid']
+                        and not deposit_reversed_as_of(entry)):
+                    later_clearance_dates.append(entry.date_cleared)
+            for entry in file.trust_balance_payments.all():
+                if (entry.is_posted and not entry.is_void
+                        and (entry.amount_cents or 0) > 0
+                        and entry.date_cleared
+                        and entry.date_cleared > data['date_paid']
+                        and not balance_payment_reversed_as_of(entry)):
+                    later_clearance_dates.append(entry.date_cleared)
+            if (later_clearance_dates
+                    and cleared_available_cents(
+                        file, as_of=max(later_clearance_dates),
+                    ) >= amount_cents):
+                form.add_error(
+                    None,
+                    'Transfer date cannot be earlier than the payment clearance date.',
                 )
-        except (ValueError, PermissionError, ValidationError) as exc:
-            form.add_error(None, str(exc))
-        else:
-            AuditLog.record(
-                request.user, 'Trust account cleared to chequing',
-                'TrustPayout', payout.pk,
-                f'{file.file_number}: transfer to chequing recorded for '
-                f'{payout.amount_cents} cents; no bank instruction was sent.',
-            )
-            messages.success(
-                request,
-                'Transfer to chequing recorded in the trust ledger. '
-                'Agent Payout is available once Broker Review Done is set for the current figures.',
-            )
-            return redirect(f'{file.get_absolute_url()}?tab=billing#clear-trust-account')
+        if not form.errors:
+            try:
+                with transaction.atomic():
+                    summary = state['summary']
+                    if not summary.get('started'):
+                        start_commission_payout(file, actor=request.user)
+                    payout = record_trust_payout(
+                        file,
+                        payment_type='brokerage_account',
+                        amount_cents=amount_cents,
+                        date_paid=data['date_paid'],
+                        method=data['method'],
+                        reference=data['reference'],
+                        notes=data['notes'],
+                        scan=data.get('scan') or (
+                            request.FILES.get('scan') if request.FILES else None
+                        ),
+                        paid_to=state['destination'],
+                        actor=request.user,
+                        side='buyer' if file.representation == 'buyer' else '',
+                    )
+            except (ValueError, PermissionError, ValidationError) as exc:
+                form.add_error(None, str(exc))
+            else:
+                AuditLog.record(
+                    request.user, 'Transfer to Chequing recorded',
+                    'TrustPayout', payout.pk,
+                    f'{file.file_number}: Transfer to Chequing recorded for '
+                    f'{payout.amount_cents} cents; no bank instruction was sent.',
+                )
+                messages.success(
+                    request,
+                    'Transfer to Chequing recorded in the trust ledger. '
+                    'Agent Payout is available once Broker Review Done is set for the current figures.',
+                )
+                return redirect(f'{file.get_absolute_url()}?tab=billing#clear-trust-account')
     messages.error(request, 'Please correct the trust transfer errors below.')
     from transactions.views import _detail_context
     context = _detail_context(request, file, False)
