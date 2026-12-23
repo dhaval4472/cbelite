@@ -40,15 +40,19 @@
       <p class="sr-only">Fixed commission plan — annual cap progress does not apply.</p>
     </div>
   {% elif dashboard.cap_progress %}
-    <a href="?metric=cap_contributions&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="cap_contributions" id="commission-cap" class="card block p-5 transition-colors hover:border-accent/40">
-      <p class="text-sm font-semibold text-ink">Annual Cap Progress</p>
-      <span class="sr-only">Commission cap progress</span>
-      {% with cap=dashboard.cap_progress %}
-        <p class="num mt-2 text-[22px] font-bold text-ink" tabindex="0" title="Contribution to date {{ cap.accumulated_cents|cad_amount }} of {{ cap.annual_cap_cents|cad_amount }}; remaining cap {{ cap.remaining_cents|cad_amount }}" aria-label="Annual cap progress {{ cap.progress_percent }} percent. Contribution to date {{ cap.accumulated_cents|cad_amount }} of {{ cap.annual_cap_cents|cad_amount }}. Remaining cap {{ cap.remaining_cents|cad_amount }}.">{{ cap.progress_percent }}%</p>
-        <p class="sr-only">Annual cap: {{ cap.annual_cap_cents|cad_amount }}. Contribution to date: {{ cap.accumulated_cents|cad_amount }}. Remaining cap: {{ cap.remaining_cents|cad_amount }}. Progress: {{ cap.progress_percent }}%. Period {{ cap.period_start|date:'M j, Y' }} – {{ cap.period_end|date:'M j, Y' }}.</p>
-        <p class="mt-2 text-[11px] text-ink-2" data-cap-projection>Posted <span class="num font-semibold">{{ cap.accumulated_cents|cad_amount }}</span>{% if cap.draft_charges_cents %} · Projected from Finalized Billing +<span class="num font-semibold">{{ cap.draft_charges_cents|cad_amount }}</span> → <span class="num font-semibold">{{ cap.projected_cents|cad_amount }}</span>{% else %} · No posted/unposted projection gap from Finalized Billing{% endif %}</p>
-      {% endwith %}
-    </a>
+    <div id="commission-cap" class="card p-5 transition-colors hover:border-accent/40">
+      <a href="?metric=cap_contributions&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="cap_contributions" class="block">
+        <p class="text-sm font-semibold text-ink">Annual Cap Progress</p>
+        <span class="sr-only">Commission cap progress</span>
+        {% with cap=dashboard.cap_progress %}
+          <p class="num mt-2 text-[22px] font-bold text-ink" tabindex="0" title="Contribution to date {{ cap.accumulated_cents|cad_amount }} of {{ cap.annual_cap_cents|cad_amount }}; remaining cap {{ cap.remaining_cents|cad_amount }}" aria-label="Annual cap progress {{ cap.progress_percent }} percent. Contribution to date {{ cap.accumulated_cents|cad_amount }} of {{ cap.annual_cap_cents|cad_amount }}. Remaining cap {{ cap.remaining_cents|cad_amount }}.">{{ cap.progress_percent }}%</p>
+          <p class="sr-only">Annual cap: {{ cap.annual_cap_cents|cad_amount }}. Contribution to date: {{ cap.accumulated_cents|cad_amount }}. Remaining cap: {{ cap.remaining_cents|cad_amount }}. Progress: {{ cap.progress_percent }}%. Period {{ cap.period_start|date:'M j, Y' }} – {{ cap.period_end|date:'M j, Y' }}.</p>
+          <p class="mt-2 text-[11px] text-ink-2" data-cap-projection>Posted <span class="num font-semibold">{{ cap.accumulated_cents|cad_amount }}</span>{% if cap.draft_charges_cents %} · Projected from Finalized Billing +<span class="num font-semibold">{{ cap.draft_charges_cents|cad_amount }}</span> → <span class="num font-semibold">{{ cap.projected_cents|cad_amount }}</span>{% endif %}</p>
+          <p class="text-xs mt-1 text-ink-2">{{ cap.remaining_cents|cad_amount }} left of {{ cap.annual_cap_cents|cad_amount }}</p>
+        {% endwith %}
+      </a>
+      <a href="{% url 'agent_commission_report' %}#cap-history" class="inline-block mt-2 text-sm font-semibold text-accent hover:underline">View cap history by file</a>
+    </div>
   {% else %}
     <div class="card p-5" id="commission-cap">
       <p class="text-sm font-semibold text-ink">Annual Cap Progress</p>

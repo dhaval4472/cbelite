@@ -8,10 +8,10 @@ brokerage confirms the conflicting dates in the source documents.
 from datetime import date, datetime
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
-from agents.models import CapContribution, CapLedgerEntry
+from agents.models import CapContribution, CapLedgerEntry, CapPayoutReceipt, FileCapPosting
 from agents.cap_engine import calculate_targets, plan_for_date, preview_charge
 from agents.services import cap_snapshot
 from billing.models import BillingSide
@@ -459,6 +459,69 @@ def _cap_preview_rows(rows, agent, cap_year, date_field, date_label):
     }
 
 
+def _posted_cap_history(agent, year, contributions, files):
+    """Use each posting's opening balance, including resets between files."""
+    visible = {file.pk: file for file in files}
+    postings = {
+        entry.file_id: entry for entry in FileCapPosting.objects.filter(
+            agent=agent, file_id__in=visible, posted_at__year=year,
+        )
+    }
+    plans = list(agent.plan_history.all())
+    rows = []
+
+    def append(file_id, posted, amount, before):
+        day = timezone.localdate(posted)
+        plan = next((p for p in plans if p.effective_from <= day and p.created_at <= posted), None)
+        if not amount and (not plan or plan.plan != 'split'):
+            return
+        limit = plan.annual_cap_cents if plan and plan.plan == 'split' else None
+        after = before + amount if before is not None else None
+        rows.append({
+            'posted': posted, 'file': visible.get(file_id), 'limit': limit,
+            'before': before, 'amount': amount, 'after': after,
+            'remaining': max(0, limit - after) if limit and after is not None else None,
+        })
+
+    for entry in contributions:
+        posting = postings.get(entry.transaction_id)
+        before = None
+        if posting and not entry.reversal_of_id:
+            postings.pop(entry.transaction_id)
+            if posting.amount_cents == entry.amount_cents:
+                before = posting.cap_before_cents
+        append(entry.transaction_id, entry.created_at, entry.amount_cents, before)
+    for posting in postings.values():
+        # Older backfilled markers have no opening balance and a placeholder zero.
+        if posting.amount_cents == 0 and posting.cap_before_cents is not None:
+            append(posting.file_id, posting.posted_at, 0, posting.cap_before_cents)
+    return sorted(rows, key=lambda row: row['posted'])
+
+
+def _receipt_cap_history(agent, year):
+    """Original payout snapshots stay separate from later ledger adjustments."""
+    receipts = CapPayoutReceipt.objects.filter(
+        agent=agent, cap_period_start__year=year,
+        file__in=files_for_agent(agent).filter(review_status='approved').exclude(status__in=['void', 'cancelled']),
+    ).select_related('file').order_by('created_at', 'pk')
+    rows = []
+    for receipt in receipts:
+        plan = receipt.receipt_data.get('period_snapshot') or {}
+        target = receipt.receipt_data.get('target_row') or {}
+        if plan.get('plan') != 'split':
+            continue
+        limit = plan.get('annual_cap_cents')
+        before = target.get('remaining_before_cents')
+        after = target.get('remaining_after_cents')
+        rows.append({
+            'posted': receipt.created_at, 'file': receipt.file, 'limit': limit,
+            'amount': target.get('toward_cap_cents'), 'remaining': after,
+            'before': limit - before if limit is not None and before is not None else None,
+            'after': limit - after if limit is not None and after is not None else None,
+        })
+    return rows
+
+
 def agent_upcoming_commission_report(agent, year):
     """Year-selected upcoming commission, GST and cap period views."""
     from agents.cap_engine import cap_spec_enabled
@@ -547,7 +610,8 @@ def _legacy_agent_upcoming_commission_report(agent, year):
     legacy_posted = list(
         CapContribution.objects.filter(
             agent=agent, created_at__year=year,
-        ).select_related('transaction').order_by('created_at', 'pk')
+        ).filter(Q(transaction_id__in=[file.pk for file in files]) | Q(transaction__isnull=True))
+        .order_by('created_at', 'pk')
     )
     # Existing posted/commission records are shown separately from forecasts.
     recorded_rows = []
@@ -578,6 +642,7 @@ def _legacy_agent_upcoming_commission_report(agent, year):
         'cap_trigger_mode': _cap_trigger_mode(),
         'posted_cap_ledger': posted_ledger,
         'posted_cap_ledger_total_cents': sum(entry.amount_cents for entry in posted_ledger),
+        'cap_history': _posted_cap_history(agent, year, legacy_posted, files),
         'legacy_posted_cap': legacy_posted,
         'legacy_posted_cap_total_cents': sum(item.amount_cents for item in legacy_posted),
         'year_options': agent_report_years(agent, year),
@@ -593,6 +658,8 @@ def agent_report_years(agent, selected_year=None):
     years = set()
     current_year = timezone.localdate().year
     years.update(range(current_year - 3, current_year + 3))
+    years.update(day.year for day in agent.cap_contributions.dates('created_at', 'year'))
+    years.update(day.year for day in agent.cap_payout_receipts.dates('cap_period_start', 'year'))
     for transaction_file in _agent_files(agent):
         for value in (
             transaction_file.billing_pushed_on,
@@ -1377,6 +1444,7 @@ def _spec_agent_upcoming_commission_report(agent, year):
         'posted_cap_ledger_total_cents': sum(
             entry.amount_cents for entry in posted_cap_ledger
         ),
+        'cap_history': _receipt_cap_history(agent, year),
         'legacy_posted_cap': [],
         'legacy_posted_cap_total_cents': 0,
         'open_obligations': [

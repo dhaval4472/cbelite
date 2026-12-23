@@ -1141,5 +1141,6 @@ class AgentViewAndDashboardVideo2Tests(Video2Base):
         )
         self.assertContains(page, 'Finalized estimate')
         self.assertContains(page, 'Projected from Finalized Billing')
+        self.assertContains(page, '/my-reports/commission/#cap-history')
         self.assertContains(page, '571 Finalized Estimate Road')
         self.assertNotContains(page, 'Secret Unrelated')

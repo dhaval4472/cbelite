@@ -1,0 +1,34 @@
+{% load portal_tags %}
+{% if cap_history or cap_applies or cap_spec_mode %}
+<section id="cap-history" class="card overflow-hidden mb-5" aria-label="Posted cap contributions">
+  <div class="card-head">
+    <div>
+      <h2 class="section-title">{{ year }} cap history by file</h2>
+      <p class="section-hint">{% if cap_spec_mode %}Original payout figures for this cap year. Later adjustments appear in the ledger below.{% else %}By posting date. Each balance shows the cap used when the file was posted.{% endif %}</p>
+    </div>
+    {% if legacy_posted_cap %}<span class="badge badge-neutral">Contributed in {{ year }} · {{ legacy_posted_cap_total_cents|money }}</span>{% endif %}
+  </div>
+  {% for row in cap_history %}
+    <article class="card-body border-t border-line flex flex-wrap items-center justify-between gap-4">
+      <div class="min-w-0">
+        <p class="text-xs text-ink-2">Posted {{ row.posted|date:"M j, Y" }}</p>
+        {% if row.file %}
+          <a href="{% url 'agent_file_detail' pk=row.file.pk %}" class="text-sm font-semibold text-accent hover:underline break-words">{{ row.file.display_file_number }} · {{ row.file.address }}</a>
+        {% else %}
+          <p class="text-sm font-semibold">Cap adjustment</p>
+        {% endif %}
+      </div>
+      <dl class="grid grid-cols-2 lg:grid-cols-5 gap-4 text-sm">
+        <div><dt class="text-xs text-ink-2">Annual cap</dt><dd class="num">{{ row.limit|money }}</dd></div>
+        <div><dt class="text-xs text-ink-2">Used before</dt><dd class="num">{{ row.before|money }}</dd></div>
+        <div><dt class="text-xs text-ink-2">Contribution</dt><dd class="num font-semibold">{{ row.amount|money }}</dd></div>
+        <div><dt class="text-xs text-ink-2">Used after</dt><dd class="num font-semibold">{{ row.after|money }}</dd></div>
+        <div><dt class="text-xs text-ink-2">Remaining</dt><dd class="num font-semibold">{{ row.remaining|money }}</dd></div>
+      </dl>
+    </article>
+  {% empty %}
+    <p class="card-body field-hint">No posted cap history for {{ year }}.</p>
+  {% endfor %}
+  {% if cap_history %}<p class="card-body field-hint">A dash means the historical figure was unavailable.</p>{% endif %}
+</section>
+{% endif %}

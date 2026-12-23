@@ -1160,6 +1160,11 @@ class AdditionalAcceptanceTests(CapSpecBase):
         receipt = result['receipts'][0]
         self.assertEqual(receipt.cap_period_start, date(2025, 1, 1))
         self.assertEqual(receipt.cap_period_end, date(2025, 12, 31))
+        history = agent_upcoming_commission_report(self.agent, 2025)['cap_history']
+        self.assertEqual(history[0]['file'], file)
+        self.assertEqual(history[0]['amount'], to_cents('1000'))
+        self.assertEqual(history[0]['after'], history[0]['before'] + to_cents('1000'))
+        self.assertFalse(agent_upcoming_commission_report(self.agent, 2026)['cap_history'])
         jan_report = agent_period_report(
             self.agent, date(2026, 1, 1), date(2026, 1, 31),
         )

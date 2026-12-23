@@ -149,6 +149,61 @@ class AgentReportTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn('/agent-login/', response['Location'])
 
+    def test_cap_history_uses_posted_balances_and_original_plan(self):
+        from agents.models import CapContribution, FileCapPosting
+        from agents.services import record_plan_change, plan_terms_snapshot
+
+        year = timezone.localdate().year
+        self.agent.plan_history.update(effective_from=date(year, 1, 1))
+        for file, before, amount in [
+            (self.example, 800000, 150000), (self.closed, 950000, 50000),
+            (self.other_file, 123, 456),
+        ]:
+            CapContribution.objects.create(
+                agent=self.agent, transaction=file, amount_cents=amount,
+                idempotency_key=f'file-cap-{file.pk}-{self.agent.pk}',
+            )
+            FileCapPosting.objects.create(
+                agent=self.agent, file=file, cap_before_cents=before, amount_cents=amount,
+            )
+        old_plan = plan_terms_snapshot(self.agent)
+        self.agent.annual_cap_cents = 2000000
+        self.agent.save(update_fields=['annual_cap_cents'])
+        record_plan_change(self.agent, old_plan)
+        page = self.client.get('/my-reports/commission/', {'year': year})
+        self.assertContains(page, 'cap history by file')
+        self.assertNotContains(page, '99 Other Secret Lane')
+        rows = page.context['cap_history']
+        self.assertEqual([row['file'] for row in rows], [self.example, self.closed])
+        self.assertEqual(rows[0]['before'], 800000)
+        self.assertEqual(rows[0]['after'], 950000)
+        self.assertEqual(rows[0]['remaining'], 50000)
+        self.assertEqual(rows[1]['remaining'], 0)
+        self.assertEqual(page.context['legacy_posted_cap_total_cents'], 200000)
+        self.assertFalse(agent_upcoming_commission_report(self.agent, year - 1)['cap_history'])
+        FileCapPosting.objects.filter(file=self.example).update(cap_before_cents=None)
+        old = agent_upcoming_commission_report(self.agent, year)['cap_history'][0]
+        self.assertIsNone(old['after'])
+        self.assertIsNone(old['remaining'])
+        self.assertEqual(old['amount'], 150000)
+
+    def test_cap_history_includes_zero_after_cap_but_skips_backfill_markers(self):
+        from agents.models import CapContribution, FileCapPosting
+
+        year = timezone.localdate().year
+        self.agent.plan_history.update(effective_from=date(year, 1, 1))
+        FileCapPosting.objects.create(agent=self.agent, file=self.example)
+        CapContribution.objects.create(
+            agent=self.agent, transaction=self.example, amount_cents=1000000,
+            idempotency_key='older-contribution',
+        )
+        FileCapPosting.objects.create(agent=self.agent, file=self.closed, cap_before_cents=1000000)
+        rows = agent_upcoming_commission_report(self.agent, year)['cap_history']
+        self.assertEqual([row['amount'] for row in rows], [1000000, 0])
+        self.assertIsNone(rows[0]['before'])
+        self.assertEqual(rows[1]['after'], 1000000)
+        self.assertEqual(rows[1]['remaining'], 0)
+
     def test_report_row_handles_incomplete_billing_without_guessing(self):
         incomplete_file = create_file(
             self.agent, '30 Incomplete Road', representation='seller',

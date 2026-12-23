@@ -17,6 +17,7 @@
 </header>
 {% if year_error %}<div class="notice notice-warn mb-4" role="alert"><span>{{ year_error }}</span></div>{% endif %}
 
+{% include 'reports/partials/cap_history.html' %}
 {% if not cap_views %}
   <div class="notice notice-warn mb-5" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">warning</span><div><p class="font-semibold">No effective-dated cap period is recorded for {{ year }}.</p><p class="text-xs mt-1">Forecast cap figures are withheld rather than guessed from current profile terms. Ask the office to confirm/schedule the applicable plan period.</p></div></div>
 {% endif %}
@@ -113,7 +114,7 @@
   <div>
     <p class="dashboard-eyebrow">Private to {{ agent.full_name }}</p>
     <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Upcoming commission &amp; cap</h1>
-    <p class="text-sm text-ink-2 mt-1.5">Forecast only. Not received or paid.</p>
+    <p class="text-sm text-ink-2 mt-1.5">Upcoming commissions are forecasts. Cap history shows posted amounts.</p>
   </div>
   <form method="get" class="flex items-end gap-2">
     <div>
@@ -179,14 +180,14 @@
 {% endif %}
 
 <section class="card overflow-hidden mb-5" aria-label="Commission cap">
-  <div class="card-head"><div><h2 class="section-title">{{ year }} commission cap</h2></div></div>
+  <div class="card-head"><div><h2 class="section-title">Current commission cap</h2>{% if cap_summary %}<p class="section-hint">{{ cap_summary.period_start|date:"M j, Y" }} – {{ cap_summary.period_end|date:"M j, Y" }}</p>{% endif %}</div></div>
   <div class="card-body">
     {% if cap_applies and cap_summary %}
       <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
         <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">Annual cap</p><p class="num font-semibold">{{ cap_summary.annual_cap_cents|money }}</p></div>
         <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">Contributed to date</p><p class="num font-semibold">{{ cap_summary.accumulated_cents|money }}</p></div>
         <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">Remaining</p><p class="num font-semibold">{{ cap_summary.remaining_cents|money }}</p></div>
-        <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">Forecast toward cap</p><p class="num font-semibold">{{ cap_condition.totals.toward_cap_cents|money }}</p></div>
+        <div class="border border-line rounded-md p-3"><p class="text-xs text-ink-2">{{ year }} forecast toward cap</p><p class="num font-semibold">{{ cap_condition.totals.toward_cap_cents|money }}</p></div>
       </div>
     {% elif not cap_applies %}
       <p class="field-hint">Fixed commission plan — annual cap does not apply.</p>
@@ -196,6 +197,7 @@
   </div>
 </section>
 
+{% include 'reports/partials/cap_history.html' %}
 <section class="card overflow-hidden mb-5" aria-label="Sold files for year">
   <div class="card-head"><div><h2 class="section-title">{{ year }} Sold files</h2><p class="section-hint">Sold files with a {{ year }} close date, recorded at their saved Billing values. Not confirmed paid.</p></div></div>
   {% if closed_rows %}
@@ -205,13 +207,5 @@
   {% else %}<div class="card-body"><p class="field-hint">No Sold files with a {{ year }} close date.</p></div>{% endif %}
 </section>
 
-{% if legacy_posted_cap %}
-<section class="card overflow-hidden" aria-label="Posted cap contributions">
-  <div class="card-head"><div><h2 class="section-title">{{ year }} posted cap contributions</h2></div></div>
-  <div class="card-body">
-    <p class="text-sm num font-semibold">Total: {{ legacy_posted_cap_total_cents|money }}</p>
-  </div>
-</section>
-{% endif %}
 {% endif %}
 {% endblock %}
