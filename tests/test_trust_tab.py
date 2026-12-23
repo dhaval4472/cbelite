@@ -657,6 +657,11 @@ class TrustPayoutTests(TestCase):
         from transactions.trust_workflow import trust_profile_for
         profile = trust_profile_for(self.file)
         profile.acceptance_date = date(2026, 5, 1)
+        from contacts.models import Contact, FileContact
+        link = FileContact(file=self.file, contact=Contact.objects.create(company='Pay Agent'),
+                           role='opposite_brokerage')
+        link.apply_snapshot()
+        link.save()
         profile.other_brokerage = 'Pay Agent'
         profile.save(update_fields=['acceptance_date', 'other_brokerage'])
         self.client.force_login(self.admin)
@@ -699,18 +704,23 @@ class TrustPayoutTests(TestCase):
         debit_row = next(row for row in rows if row['type_label'] == 'Listing brokerage')
         self.assertEqual(debit_row['debit_cents'], to_cents('1500'))
         self.assertIsNone(debit_row['credit_cents'])
-        self.assertIn('Deposit to listing brokerage', debit_row['particulars'])
+        self.assertIn('Deposit transferred to Listing Brokerage', debit_row['particulars'])
         self.assertEqual(page.context['trust_debit_cents'], to_cents('1500'))
 
-    def test_an_undated_payout_is_saved_but_not_counted(self):
+    def test_transfer_requires_date_and_undated_refund_is_not_counted(self):
         self._deposit('5000', '2026-05-02')
         response = self._payout(amount='1500', paid_to='Pay Agent')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Transfer Deposit')
+        self.assertIn('date_paid', response.context['trust_payout_form'].errors)
+        self.assertFalse(self.file.trust_payouts.exists())
+        response = self._payout(payment_type='deposit_refund', amount='1500', paid_to='Test Depositor')
         self.assertEqual(response.status_code, 302)
         payout = self.file.trust_payouts.get()
         self.assertFalse(payout.is_posted)
         page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
         self.assertEqual(page.context['trust_current_cents'], to_cents('5000'))
-        self.assertContains(page, 'Not counted yet')
+        self.assertContains(page, 'Deposit refund to Test Depositor')
 
     def test_a_zero_or_negative_payout_is_rejected(self):
         for amount in ('0', '-100'):
@@ -749,15 +759,15 @@ class TrustPayoutTests(TestCase):
         self.assertTrue(self.file.trust_payouts.filter(pk=payout.pk).exists())
 
     def test_an_unposted_payout_can_be_edited_and_voided_never_deleted(self):
-        self._payout(amount='1500', paid_to='Pay Agent')
+        self._payout(payment_type='deposit_refund', amount='1500', paid_to='Test Depositor')
         payout = self.file.trust_payouts.get()
         edit_page = self.client.get(f'/files/{self.file.pk}/?tab=trust&payout={payout.pk}')
         self.assertIsNotNone(edit_page.context['trust_payout_form'])
 
         self.client.post(f'/files/{self.file.pk}/trust/payout/', {
-            'payout': payout.pk, 'payment_type': 'listing_brokerage',
+            'payout': payout.pk, 'payment_type': 'deposit_refund',
             'method': 'cheque',
-            'amount': '1750', 'paid_to': 'Pay Agent',
+            'amount': '1750', 'paid_to': 'Test Depositor',
             'date_paid': '', 'reference': '', 'notes': '',
         })
         payout.refresh_from_db()
@@ -779,7 +789,7 @@ class TrustPayoutTests(TestCase):
         self._deposit('5000', '2026-05-02')
         self._payout(amount='1500', paid_to='Pay Agent', date_paid='2026-05-05')
         page = self.client.get('/reports/trust-account/')
-        self.assertContains(page, 'Deposit to listing brokerage')
+        self.assertContains(page, 'Deposit transferred to Listing Brokerage')
         group = next(g for g in page.context['groups'] if g['file'].pk == self.file.pk)
         debit_row = next(row for row in group['rows'] if row['type_label'] == 'Listing brokerage')
         self.assertEqual(debit_row['debit_cents'], to_cents('1500'))

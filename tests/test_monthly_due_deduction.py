@@ -1,6 +1,6 @@
 """Admin-only monthly due deduction withheld from an agent's final pay.
 
-The deduction is a free amount plus a required comment. It is snapshotted on
+The deduction is a free amount plus an optional comment. It is snapshotted on
 the agent's commission record so agent-wide totals stay correct, and the
 comment is shown to the agent on the file's Billing tab.
 """
@@ -65,7 +65,7 @@ class MonthlyDueDeductionTests(TestCase):
         self.assertEqual(record.deduction_comment, 'November desk fee')
 
         page = self.client.get(f'/files/{self.file.pk}/?tab=billing')
-        self.assertContains(page, 'Monthly Due Deduction')
+        self.assertContains(page, 'Deducted from this file:')
         self.assertContains(page, '-$500.00 CAD')
         self.assertContains(page, 'November desk fee')
         self.assertContains(page, '$4,041.25 CAD')
@@ -105,12 +105,26 @@ class MonthlyDueDeductionTests(TestCase):
             self._deduction_url(),
             {'amount': '9999.00', 'comment': 'Too much'}, follow=True,
         )
-        self.assertRedirects(
-            response,
-            f'/files/{self.file.pk}/?tab=billing&deduction_edit={self.agent.pk}',
-        )
+        self.assertContains(response, 'value="9999.00"')
+        self.assertIn('amount', response.context['deduction_form'].errors)
         self.assertFalse(FileMonthlyDueDeduction.objects.exists())
         self.assertContains(response, 'cannot exceed the final pay of $4,541.25 CAD')
+
+    def test_completed_file_blocks_deduction_changes_and_cap_overrides(self):
+        from django.utils import timezone
+        from agents.models import CapDealOverride
+        self._post_deduction('100')
+        self.file.completed_at = timezone.now()
+        self.file.save(update_fields=['completed_at'])
+        for action in ('save', 'clear'):
+            self._post_deduction('500', action=action)
+            self.assertEqual(FileMonthlyDueDeduction.objects.get().amount_cents, 10000)
+        response = self.client.post(
+            f'/files/{self.file.pk}/billing/cap-deal/{self.agent.pk}/',
+            {'expected_commission': '2500'},
+        )
+        self.assertRedirects(response, f'/files/{self.file.pk}/?tab=billing')
+        self.assertFalse(CapDealOverride.objects.filter(file=self.file).exists())
 
     def test_a_comment_is_optional_routine_explanation(self):
         response = self.client.post(
@@ -129,10 +143,8 @@ class MonthlyDueDeductionTests(TestCase):
             f'/files/{file.pk}/billing/deduction/{self.agent.pk}/',
             {'amount': '100.00', 'comment': 'No figures yet'}, follow=True,
         )
-        self.assertRedirects(
-            response,
-            f'/files/{file.pk}/?tab=billing&deduction_edit={self.agent.pk}',
-        )
+        self.assertContains(response, 'value="100.00"')
+        self.assertIn('amount', response.context['deduction_form'].errors)
         self.assertFalse(FileMonthlyDueDeduction.objects.exists())
         self.assertContains(response, 'before deducting a monthly due')
 

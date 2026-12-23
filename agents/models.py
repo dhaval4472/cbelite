@@ -374,6 +374,7 @@ class FileCapPosting(models.Model):
         AgentProfile, on_delete=models.PROTECT, related_name='file_cap_postings',
     )
     amount_cents = models.BigIntegerField(default=0)
+    cap_before_cents = models.PositiveBigIntegerField(null=True, blank=True)
     posted_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -161,7 +161,7 @@ class TrustAcceptanceFormsTests(TestCase):
         self.post_deposit(short, '10000', cleared=self.base)
         page = self.client.get(f'/files/{short.pk}/?tab=trust')
         self.assertEqual(page.context['commission_payout']['shortfall_cents'], to_cents('5000'))
-        self.assertContains(page, 'Request $5,000.00 from lawyer')
+        self.assertContains(page, 'Shortfall $5,000.00')
 
         excess = self.make_file('2 Excess Road')
         self.add_commission_15000(excess)
@@ -170,7 +170,7 @@ class TrustAcceptanceFormsTests(TestCase):
         self.assertEqual(page.context['commission_payout']['excess_cents'], to_cents('5000'))
         self.assertEqual(
             page.context['guided_next_action']['title'],
-            "Return $5,000.00 excess to seller's lawyer",
+            "Pay $5,000.00 to the seller's lawyer",
         )
 
         matched = self.make_file('3 Matched Road')
@@ -312,7 +312,7 @@ class TrustAcceptanceFormsTests(TestCase):
             date_paid=self.base + timedelta(days=5), reference='CHQ-BACK',
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'negative')
+        self.assertContains(response, 'available cleared funds below zero')
         self.assertEqual(back.trust_payouts.count(), 1)
 
     # -- scenarios 14-17: holds, locked periods, future dates -----------
@@ -544,8 +544,10 @@ class TrustAcceptanceFormsTests(TestCase):
         trial = trust_ledger_trial_balance(as_of=self.today, include_zero=True)
         self.assertEqual(trial['all_total_cents'], 0)
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
-        self.assertContains(page, 'Commission received into chequing')
-        self.assertContains(page, '$5,000.00')
+        self.assertNotContains(page, 'COM-27')
+        billing = self.client.get(f'/files/{file.pk}/?tab=billing')
+        self.assertContains(billing, 'Buyer commission received into chequing')
+        self.assertContains(billing, '$5,000.00')
         summary = self.client.get(f'/files/{file.pk}/financial-summary/')
         self.assertEqual(summary.status_code, 200)
         self.assertContains(summary, 'Commission received into chequing')

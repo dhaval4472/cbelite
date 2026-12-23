@@ -267,6 +267,7 @@
         </button>
       </div>
       <div class="app-dialog-body">
+        {% include 'components/error_summary.html' with form=deduction_form %}
         <form id="deduction-form-{{ office_breakdown.agent.pk }}" method="post" action="{% url 'billing_deduction_update' pk=file.pk agent_pk=office_breakdown.agent.pk %}" class="grid sm:grid-cols-2 gap-4" data-dirty-form>
           {% csrf_token %}
           <div>{% include 'components/form_field.html' with field=deduction_form.amount %}</div>

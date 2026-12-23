@@ -34,6 +34,7 @@
     <article class="message">
       <span class="author">{{ comment.author_label }}</span>
       <time class="time" datetime="{{ comment.created_at|date:'c' }}">{{ comment.created_at|date:'M j, Y g:i a' }}</time>
+      {% if comment.priority != 'general' %}<strong>{{ comment.get_priority_display }}</strong>{% endif %}
       <div class="body">{{ comment.body }}</div>
     </article>
   {% empty %}

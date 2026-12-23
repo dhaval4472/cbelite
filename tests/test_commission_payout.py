@@ -353,6 +353,7 @@ class CommissionPayoutTests(TestCase):
 
     def test_an_explicit_zero_outside_amount_differs_from_a_missing_amount(self):
         self._set_billing(buyer='0', seller='10000')
+        self.assertEqual(self.file.billing_sides.get(side='buyer').total_cents, 0)
         summary = self._summary()
         self.assertTrue(summary['complete'])
         row = next(r for r in summary['outside_rows'] if r['side'] == 'buyer')
@@ -371,6 +372,7 @@ class CommissionPayoutTests(TestCase):
 
         # A missing amount is not treated as zero.
         self._set_billing(buyer='', seller='10000')
+        self.assertEqual(self.file.billing_sides.get(side='buyer').total_cents, None)
         summary = self._summary()
         row = next(r for r in summary['outside_rows'] if r['side'] == 'buyer')
         self.assertEqual(row['state'], 'not_entered')

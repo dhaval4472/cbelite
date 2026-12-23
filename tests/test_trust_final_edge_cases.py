@@ -831,7 +831,8 @@ class GroupDRegressionProtectionTests(FinalEdgeCaseBase):
             'Edge D7 Builder Lawyer Road', representation='buyer', deal_type='new_home',
         )
         add_billing_side(file, 'buyer', '14285.71')
-        self._deposit(file, '20000', payer='Builder Corp', cleared=NOV10, reference='D7-DEP')
+        self.post_builder_balance(file, '20000', received=NOV10, deposited=NOV10,
+                                  cleared=NOV10, reference='D7-DEP')
         response = self.client.post(
             f'/files/{file.pk}/trust/commission-payout/payment/', {
                 'payment_type': 'seller_lawyer', 'amount': '5000',

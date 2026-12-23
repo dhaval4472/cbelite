@@ -819,7 +819,7 @@ def set_monthly_due_deduction(transaction_file, agent, amount_cents, comment, ac
     """Create or replace one agent's monthly due deduction.
 
     Validation lives here so the view cannot bypass it: the amount must be
-    positive, a comment is required (the agent reads it), the billing figures
+    positive, comments are optional and agent-visible, the billing figures
     must be complete, and the deduction cannot exceed the final pay before it.
     """
     comment = (comment or '').strip()
@@ -882,6 +882,23 @@ def side_completion_reason() -> str:
     return ''
 
 
+def legacy_cap_before_file(transaction_file, agent):
+    """The current balance already includes this file once Billing has posted."""
+    posting = FileCapPosting.objects.filter(file_id=transaction_file.pk, agent=agent).first()
+    if posting and posting.cap_before_cents is not None:
+        return posting.cap_before_cents
+    current = effective_cap_accumulated(agent)
+    if not posting:
+        return current
+    # Older postings have no opening snapshot. Exclude this and later postings
+    # from the current period without changing any historical ledger row.
+    from django.db.models import Sum
+    later = FileCapPosting.objects.filter(
+        agent=agent, pk__gte=posting.pk,
+    ).aggregate(total=Sum('amount_cents'))['total']
+    return max(0, current - (later or 0))
+
+
 def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -> dict:
     """One combined draft breakdown for one represented agent's side(s).
 
@@ -924,7 +941,7 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
         else:
             incomplete_sides.append(side_name)
 
-    accumulated = effective_cap_accumulated(agent)
+    accumulated = legacy_cap_before_file(transaction_file, agent)
     annual_cap = agent.annual_cap_cents
     after_cap = agent.fee_after_cap_cents
     represented_waived = bool(represented) and represented.issubset(waived_sides)
@@ -1362,7 +1379,10 @@ def apply_file_cap_charge(transaction_file, breakdown=None, actor=None) -> dict:
                 posted_labels.append(f'{agent.full_name} (fixed plan, no cap charge)')
             FileCapPosting.objects.get_or_create(
                 file=transaction_file, agent=agent,
-                defaults={'amount_cents': to_cents(contribution)},
+                defaults={
+                    'amount_cents': to_cents(contribution),
+                    'cap_before_cents': item['cap_before_cents'],
+                },
             )
             AuditLog.record(
                 actor, 'Cap contribution posted', 'TransactionFile', transaction_file.pk,

@@ -192,6 +192,17 @@ class InternalConversationTests(TestCase):
         )
         self.client.force_login(self.admin)
 
+    def test_priority_is_visible_in_office_history_and_print_only(self):
+        url = f'/files/{self.file.pk}/internal-comments/'
+        response = self.client.post(url, {'body': 'Check figures', 'priority': 'urgent'},
+                                    HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertIn('Urgent', response.json()['html'])
+        self.assertContains(self.client.get(url + 'print/'), 'Urgent')
+        self.assertEqual(self.client.post(url, {'body': 'Invalid', 'priority': 'bad'}).status_code, 400)
+        self.client.force_login(self.agent.user)
+        self.assertNotContains(self.client.get(f'/my-files/{self.file.pk}/'), 'Check figures')
+        self.assertEqual(self.file.internal_comments.count(), 1)
+
     def test_admins_have_chronological_conversation_print_and_legacy_note_preserved(self):
         response = self.client.post(
             f'/files/{self.file.pk}/internal-comments/',

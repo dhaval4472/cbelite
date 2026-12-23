@@ -78,6 +78,15 @@ class SixFixesTestBase(TestCase):
         payload.update(extra)
         return self.client.post(f'/files/{file.pk}/trust/deposit/', payload)
 
+    def post_builder_balance(self, file, amount, *, cleared, reference,
+                             received=None, deposited=None):
+        response = self.client.post(f'/files/{file.pk}/trust/balance/', {
+            'amount': amount, 'received_from': 'Builder Corp', 'source_type': 'builder',
+            'date_received': received or self.base, 'date_deposited': deposited or self.base,
+            'date_cleared': cleared or '', 'method': 'cheque', 'reference': reference,
+        })
+        self.assertEqual(response.status_code, 302)
+
     def post_payout(self, file, payment_type='deposit_refund', amount='100',
                     paid_to='Depositor', date_paid=None, reference='CHQ-1',
                     method='cheque', notes='', **extra):
@@ -425,7 +434,7 @@ class ListingBrokerageFixTests(SixFixesTestBase):
             paid_to='Unrelated Brokerage',
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'authorized listing brokerage')
+        self.assertContains(response, 'authorized Listing Brokerage')
         self.assertFalse(file.trust_payouts.exists())
 
         no_contact_file = self.make_file(
@@ -438,7 +447,7 @@ class ListingBrokerageFixTests(SixFixesTestBase):
             paid_to='Anyone',
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Please add the listing brokerage')
+        self.assertContains(response, 'Please add the Listing Brokerage in Contacts')
         self.assertFalse(no_contact_file.trust_payouts.exists())
 
     def test_unrelated_balance_payments_do_not_increase_transferable_deposit(self):
@@ -501,8 +510,8 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
         self.assertEqual(summary['outside_required_cents'], 0)
 
         # Received but uncleared: deposited increases trust, not available.
-        self.post_deposit(
-            file, '10000', cleared=None, payer='Builder Corp',
+        self.post_builder_balance(
+            file, '10000', cleared=None,
             reference='BUILDER-1',
         )
         summary = commission_payout_summary(file)
@@ -512,9 +521,9 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
         self.assertEqual(summary['pending_clearance_cents'], to_cents('10000'))
         self.assertFalse(summary['can_start'])
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
-        self.assertContains(page, 'Expected builder commission')
-        self.assertContains(page, 'Outstanding builder balance')
-        self.assertContains(page, 'Pending clearance')
+        self.assertContains(page, 'Expected commission')
+        self.assertContains(page, 'Outstanding commission')
+        self.assertContains(page, 'Awaiting clearance')
 
         # A commission payout attempt against uncleared money is blocked.
         response = self.client.post(
@@ -524,9 +533,9 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
         self.assertFalse(hasattr(file, 'payout_state'))
 
         # Clear the builder payment: still short $5,000.
-        deposit = file.trust_deposits.get()
+        deposit = file.trust_balance_payments.get()
         self.client.post(
-            f'/files/{file.pk}/trust/deposit/{deposit.pk}/clear/', {
+            f'/files/{file.pk}/trust/balance/{deposit.pk}/clear/', {
                 'cleared_date': self.base.isoformat(),
             },
         )
@@ -534,14 +543,14 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
         self.assertEqual(summary['cleared_available_cents'], to_cents('10000'))
         self.assertEqual(summary['shortfall_cents'], to_cents('5000'))
         page = self.client.get(f'/files/{file.pk}/?tab=trust')
-        self.assertContains(page, 'Request $5,000.00 from builder')
+        self.assertContains(page, 'Outstanding commission')
 
         # Add excess so total cleared is 20,000 -> excess 5,000.
-        self.post_deposit(
+        self.post_builder_balance(
             file, '10000', received=self.base,
             deposited=self.base + timedelta(days=1),
             cleared=self.base + timedelta(days=1),
-            payer='Builder Corp', reference='BUILDER-2',
+            reference='BUILDER-2',
         )
         summary = commission_payout_summary(file)
         self.assertEqual(summary['current_cents'], to_cents('20000'))
@@ -557,7 +566,7 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
                 f'/files/{file.pk}/trust/commission-payout/payment/', {
                     'payment_type': 'seller_lawyer', 'amount': '5000',
                     'paid_to': payee, 'method': 'cheque',
-                    'date_paid': self.base.isoformat(), 'reference': 'EX-1',
+                    'date_paid': (self.base + timedelta(days=1)).isoformat(), 'reference': 'EX-1',
                 },
             )
             self.assertEqual(response.status_code, 200)
@@ -571,16 +580,16 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
             f'/files/{file.pk}/trust/commission-payout/payment/', {
                 'payment_type': 'seller_lawyer', 'amount': '5000',
                 'paid_to': 'Someone Else', 'method': 'cheque',
-                'date_paid': self.base.isoformat(), 'reference': 'EX-1',
+                'date_paid': (self.base + timedelta(days=1)).isoformat(), 'reference': 'EX-1',
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "builder's lawyer")
+        self.assertContains(response, "authorized builder&#x27;s lawyer")
         response = self.client.post(
             f'/files/{file.pk}/trust/commission-payout/payment/', {
                 'payment_type': 'seller_lawyer', 'amount': '5000',
                 'paid_to': 'Builder Lawyer LLP', 'method': 'cheque',
-                'date_paid': self.base.isoformat(), 'reference': 'EX-1',
+                'date_paid': (self.base + timedelta(days=1)).isoformat(), 'reference': 'EX-1',
             },
         )
         self.assertEqual(response.status_code, 302)
@@ -604,8 +613,8 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
 
     def test_buyer_new_home_agent_payout_from_chequing_no_trust_debit(self):
         file = self._new_home_file('Buyer New Home Agent Road')
-        self.post_deposit(
-            file, '15000', cleared=self.base, payer='Builder Corp',
+        self.post_builder_balance(
+            file, '15000', cleared=self.base,
             reference='BUILDER-AGENT',
         )
         sync_file_assignments(file, actor=self.admin)

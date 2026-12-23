@@ -607,7 +607,7 @@ class FileConditionTests(TestCase):
         sync_file_assignments(draft, buyer_agents=[self.agent], seller_agents=[], actor=None)
         client = Client()
         client.force_login(self.agent.user)
-        page = client.get(f'/my-files/{draft.pk}/')
+        page = client.get(f'/my-files/{draft.pk}/edit/')
         self.assertContains(page, 'Add condition')
         response = client.post(f'/files/{draft.pk}/conditions/add/', {
             'condition_type': 'other', 'custom_label': 'Condo document review',

@@ -862,7 +862,7 @@ class FileDateFieldsTests(TestCase):
             self.assertContains(page, field_id)
         detail = self.client.get(f'/files/{self.file.pk}/?tab=details')
         self.assertContains(detail, 'Mortgage approval condition')
-        self.assertContains(detail, 'General condition removal (existing)')
+        self.assertContains(detail, 'Condition removal date')
         self.assertEqual(self.file.condition_removal_date, date(2026, 12, 1))
 
         agent_client = Client()
@@ -909,7 +909,10 @@ class FileDateFieldsTests(TestCase):
             'mortgage_condition_date': '2026-12-01',
             'inspection_condition_date': '2026-12-02',
             'lawyer_condition_date': '2026-12-03',
-            'other_condition_date': '2026-12-04',
+            'other_condition_date': '2026-12-04', 'other_condition_text': 'Survey',
+            'conditions_status': 'yes', 'conditions-TOTAL_FORMS': '1',
+            'conditions-INITIAL_FORMS': '0', 'conditions-0-condition_type': 'mortgage',
+            'conditions-0-deadline': '2026-12-01',
             'possession_date': '2026-12-15', 'list_date': '',
         })
         self.assertEqual(response.status_code, 302)

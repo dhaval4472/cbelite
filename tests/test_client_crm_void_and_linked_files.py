@@ -453,7 +453,7 @@ class AgentFileVoidTests(TestCase):
         self.assertEqual(customer_two.database_level, 'A')
 
     def test_submitted_finalized_and_posted_files_are_protected_from_agent_void(self):
-        submitted = self._draft('25 Submitted Void Road')
+        submitted = self._draft('25 Submitted Void Road', conditions_status='no')
         submit = self.client.post(f'/my-files/{submitted.pk}/submit/')
         self.assertEqual(submit.status_code, 302)
         blocked = self.client.post(f'/my-files/{submitted.pk}/void/', {'reason': 'Try'})

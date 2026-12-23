@@ -347,13 +347,13 @@ def _agent_side_names_for(transaction_file, agent):
     return [side for side in ('buyer', 'seller') if agent in lists.get(side, [])]
 
 
-def _breakdown_for_amounts(agent, gross_before_cents, gst_cents, waived=False):
+def _breakdown_for_amounts(transaction_file, agent, gross_before_cents, gst_cents, waived=False):
     """Deterministic existing-calculator preview for one agent share.
 
     Shows pre-GST/GST/total and the legacy office split/net calculation. It
     does not post anything; cap treatment stays separately displayed.
     """
-    from agents.services import effective_cap_accumulated
+    from billing.services import legacy_cap_before_file
     total_cents = gross_before_cents + gst_cents
     if waived:
         office_split = 0
@@ -363,7 +363,7 @@ def _breakdown_for_amounts(agent, gross_before_cents, gst_cents, waived=False):
         cap_status = 'fixed'
     else:
         charge = to_cents(apply_percentage(from_cents(total_cents), agent.split_percentage))
-        room = max(0, agent.annual_cap_cents - effective_cap_accumulated(agent))
+        room = max(0, agent.annual_cap_cents - legacy_cap_before_file(transaction_file, agent))
         if agent.annual_cap_cents and room <= 0:
             office_split = min(agent.fee_after_cap_cents, total_cents) if total_cents else 0
             cap_status = 'after_cap'
@@ -1875,9 +1875,11 @@ def _legacy_payout_push_preview(transaction_file, *, actor=None):
                 gst_total += values.get('gst_cents') or 0
                 total_total += values.get('total_cents') or 0
         waived = bool(side_names) and all((name, agent.pk) in waivers for name in side_names)
-        office_split, net_after_split, cap_status = _breakdown_for_amounts(
-            agent, gross_before, gst_total, waived=waived,
-        )
+        # Use the same per-file calculation as Billing, including the cap
+        # position before this file and any side-specific split waivers.
+        office_split = min(total_total, breakdown['office_split_cents'])
+        net_after_split = total_total - office_split
+        cap_status = breakdown['cap_status']
         # Keep legacy agent-specific monthly-due deduction visible separately.
         deductions = breakdown.get('deduction_cents', 0)
         net_payout = max(0, net_after_split - deductions)
@@ -1902,7 +1904,7 @@ def _legacy_payout_push_preview(transaction_file, *, actor=None):
             agent = item['agent']
             side_waived = (side_name, agent.pk) in waivers
             office_split, net_after_split, cap_status = _breakdown_for_amounts(
-                agent, item['gross_before_gst_cents'], item['gst_cents'],
+                transaction_file, agent, item['gross_before_gst_cents'], item['gst_cents'],
                 waived=side_waived,
             )
             co_rows.append({

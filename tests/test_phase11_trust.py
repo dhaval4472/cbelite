@@ -593,8 +593,8 @@ class TrustReportTests(TestCase):
             f'/files/{self.file.pk}/trust/payout/{self.p1.pk}/reverse/',
             {'reversal_date': '2026-06-07', 'reason': 'Wrong payee'},
         )
-        self.assertRedirects(response, f'/files/{self.file.pk}/?tab=trust')
-        self.assertTrue(TrustDeposit.objects.filter(reverses_payout=self.p1).exists())
+        reversal = TrustDeposit.objects.get(reverses_payout=self.p1)
+        self.assertRedirects(response, f'/files/{self.file.pk}/?tab=trust#trust-row-deposit-{reversal.pk}')
 
         agent_client = Client()
         agent_client.force_login(self.agent.user)

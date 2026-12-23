@@ -187,9 +187,8 @@ class AgentPayoutPrerequisiteTests(SixFixesTestBase):
     def _new_home(self, address='Agent New Home Road'):
         file = self.make_file(address, representation='buyer', deal_type='new_home')
         add_billing_side(file, 'buyer', '14285.71')
-        self.post_deposit(
-            file, '15000', cleared=self.base, payer='Builder Corp',
-            reference='BUILDER-PAY',
+        self.post_builder_balance(
+            file, '15000', cleared=self.base, reference='BUILDER-PAY',
         )
         sync_file_assignments(file, actor=self.admin)
         return file

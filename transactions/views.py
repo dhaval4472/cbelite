@@ -1602,8 +1602,12 @@ def file_internal_comment_post(request, pk):
             return JsonResponse({'error': 'Write a comment before posting.'}, status=400)
         messages.error(request, 'Write a comment before posting.')
         return redirect(f'{file.get_absolute_url()}?tab=details#internal-notes')
+    priority = request.POST.get('priority', 'general')
+    if priority not in dict(FileInternalComment.PRIORITIES):
+        return JsonResponse({'error': 'Choose a valid comment priority.'}, status=400)
     comment = FileInternalComment.objects.create(
         file=file,
+        priority=priority,
         author=request.user,
         author_name=(
             request.user.get_full_name()
@@ -2752,6 +2756,8 @@ def trust_payout_save(request, pk):
             'Agent commissions must be paid from the brokerage chequing account, '
             'not directly from trust.',
         )
+    elif payment_type == 'listing_brokerage' and payment_type not in allowed_direct_purposes:
+        form.add_error(None, 'Deposit transfer is only available for eligible Buyer Resale files.')
     elif payment_type not in allowed_direct_purposes:
         form.add_error(
             None,
@@ -2935,6 +2941,11 @@ def trust_payout_save(request, pk):
         )
     return _render_trust_with_errors(
         request, file, trust_payout_form=form, trust_payout_editing=payout_raw or 'add',
+        trust_payout_transfer_mode=(
+            payment_type in {'listing_brokerage', 'seller_lawyer'}
+            and listing_brokerage_transfer_applies(file)
+        ),
+        trust_payout_transfer_purpose=payment_type,
         trust_payout_form_purpose=(
             payment_type if payment_type in {'deposit_refund', 'trust_return'}
             else 'deposit_refund'
@@ -4236,7 +4247,9 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 f"Current Trust is {_plain_money(shortfall['posted_balance_cents'])}; "
                 f"available cleared funds are "
                 f"{_plain_money(shortfall['cleared_available_cents'])}. "
-                'This file is on financial hold. Ordinary payments are blocked '
+                + (f"Current Trust includes {_plain_money(shortfall['pending_clearance_cents'])} "
+                   'awaiting bank clearance. ' if shortfall.get('pending_clearance_cents') else '')
+                + 'This file is on financial hold. Ordinary payments are blocked '
                 'until the shortfall is resolved and reviewed.'
             ),
         }
@@ -4245,9 +4258,8 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             'tone': 'warn',
             'title': 'Financial shortfall resolved — review required',
             'detail': (
-                'Current Trust and available cleared funds are no longer short. '
-                'Administrator review is required before releasing the hold with '
-                'a documented reason.'
+                'Financial shortfall resolved. Administrator review is required before '
+                'releasing the hold. Record the reason for release.'
             ),
         }
     if profile is not None and profile.status == 'on_hold':

@@ -38,7 +38,12 @@
                 class="internal-composer w-full resize-none"
                 placeholder="Write a comment…"></textarea>
       <p class="field-error" data-internal-comment-error role="alert" hidden></p>
-      <div class="mt-4 flex justify-end">
+      <div class="mt-4 flex items-center justify-between gap-2">
+        <select name="priority" aria-label="Comment priority" class="rounded-md border border-line text-sm">
+          <option value="general">General</option>
+          <option value="attention">Needs attention</option>
+          <option value="urgent">Urgent</option>
+        </select>
         <button type="submit" class="btn btn-primary btn-sm" data-submit-button><span data-submit-label>Post</span></button>
       </div>
     </form>

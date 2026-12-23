@@ -707,6 +707,47 @@ class BrokerApprovalPayoutChequeTests(Video2Base):
         settle_trust_commission(file, self.admin, total, self.today, self.today)
         return file
 
+    def test_posted_cap_is_not_charged_again_in_billing_or_payout(self):
+        from billing.services import apply_file_cap_charge, refresh_file_commission
+        self.agent.annual_cap_cents = 141750
+        self.agent.save(update_fields=['annual_cap_cents'])
+        file = self._ready_seller()
+        refresh_file_commission(file)
+        self.assertTrue(apply_file_cap_charge(file)['posted'])
+        self.agent.refresh_from_db()
+        file.refresh_from_db()
+        self.assertEqual(self.agent.cap_accumulated_cents, 141750)
+        for _ in range(2):
+            breakdown, record = refresh_file_commission(file)
+            self.assertEqual(breakdown['cap_before_cents'], 0)
+            self.assertEqual(breakdown['cap_after_cents'], 141750)
+            self.assertEqual(record.office_split_cents, 141750)
+            self.assertEqual(record.final_pay_cents, 908250)
+            self.assertEqual(payout_push_preview(file)['rows'][0]['net_payout_cents'], 908250)
+        push_file_payout_with_preview(file, actor=self.admin, payout_date=self.today,
+                                      reference='CAP-EXACT')
+        self.assertEqual(file.agent_payouts.get().net_payout_cents, 908250)
+        second = self._seller_file(address='After Cap Street')
+        second.refresh_from_db()
+        self.assertEqual(payout_push_preview(second)['rows'][0]['office_split_cents'], 25000)
+        self.assertEqual(file.cap_postings.count(), 1)
+
+    def test_crossing_file_keeps_opening_cap_after_posting(self):
+        from billing.services import apply_file_cap_charge, office_breakdown_summary
+        self.agent.cap_accumulated_cents = 900000
+        self.agent.save(update_fields=['cap_accumulated_cents'])
+        file = self._seller_file()
+        self.assertTrue(apply_file_cap_charge(file)['posted'])
+        file.refresh_from_db()
+        for legacy in (False, True):
+            if legacy:
+                file.cap_postings.update(cap_before_cents=None)
+            breakdown = office_breakdown_summary(file)
+            self.assertEqual(breakdown['cap_before_cents'], 900000)
+            self.assertEqual(breakdown['cap_after_cents'], 1000000)
+            self.assertEqual(breakdown['office_split_cents'], 125000)
+            self.assertEqual(payout_push_preview(file)['rows'][0]['net_payout_cents'], 925000)
+
     def test_only_broker_can_approve_and_stale_approval_blocks_payout(self):
         file = self._ready_seller()
         # Ordinary admin POST is rejected.

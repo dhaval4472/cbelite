@@ -34,6 +34,7 @@ from core.money import format_cad_cents, from_cents, to_cents
 from transactions.models import TransactionFile
 
 
+@transaction.atomic
 def billing_edit(request, pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
@@ -76,9 +77,9 @@ def billing_edit(request, pk):
         for side_name, form in forms.items():
             instance = form.save(commit=False)
             values = calculate_side_values(instance, file)
-            instance.commission_amount_cents = values['commission_cents'] if values.get('commission_cents') else None
-            instance.gst_cents = values['gst_cents'] if values.get('gst_cents') else None
-            instance.total_cents = values['total_cents'] if values.get('total_cents') else None
+            instance.commission_amount_cents = values.get('commission_cents')
+            instance.gst_cents = values.get('gst_cents')
+            instance.total_cents = values.get('total_cents')
             instance.calculation_state = values['state']
             instance.incomplete_reason = values.get('reason', '')
             instance.updated_by = request.user
@@ -260,6 +261,9 @@ def billing_deduction_update(request, pk, agent_pk):
     if not billing_accessible(file):
         messages.error(request, 'Billing opens after this file is finalized.')
         return redirect(f'{file.get_absolute_url()}?tab=details')
+    if file.is_completed:
+        messages.error(request, 'Reopen the completed file with a reason before changing Billing.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
     agent = get_object_or_404(AgentProfile, pk=agent_pk)
     if agent.pk not in {represented.pk for represented in agent_sides(file)}:
         raise Http404('This agent does not represent a side of this file.')
@@ -279,17 +283,20 @@ def billing_deduction_update(request, pk, agent_pk):
                 form.cleaned_data['comment'], actor=request.user,
             )
         except ValidationError as error:
-            messages.error(request, error.messages[0])
+            form.add_error('amount', error)
         else:
             messages.success(
                 request,
                 f'Monthly due deduction saved for {agent.full_name}. Final pay updated.',
             )
             return redirect(f'{file.get_absolute_url()}?tab=billing')
-    else:
-        messages.error(request, 'Enter a valid deduction amount and a comment.')
 
-    return redirect(f'{file.get_absolute_url()}?tab=billing&deduction_edit={agent.pk}')
+    from transactions.views import _detail_context
+    context = _detail_context(request, file, False)
+    context.update({
+        'tab': 'billing', 'deduction_form': form, 'deduction_editing_agent_id': agent.pk,
+    })
+    return render(request, 'transactions/file_detail.html', context)
 
 
 @require_POST
@@ -380,6 +387,9 @@ def billing_cap_deal_save(request, pk, agent_pk):
     if not billing_accessible(file):
         messages.error(request, 'Billing opens after this file is finalized.')
         return redirect(f'{file.get_absolute_url()}?tab=details')
+    if file.is_completed:
+        messages.error(request, 'Reopen the completed file with a reason before changing Billing.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
     agent = get_object_or_404(AgentProfile, pk=agent_pk)
     from agents.models import CapDealOverride
     override = CapDealOverride.objects.filter(file=file, agent=agent).first()

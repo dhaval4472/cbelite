@@ -1856,7 +1856,7 @@
             if (holder.firstElementChild) list.appendChild(holder.firstElementChild);
             list.scrollTop = list.scrollHeight;
           }
-          textarea.value = '';
+          form.reset();
           textarea.focus();
         }).catch(function () {
           if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }

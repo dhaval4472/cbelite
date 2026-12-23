@@ -56,6 +56,7 @@ Migration `core.0003_broker_confirmed_defaults_and_finalized_label` seeded broke
 
 - Office breakdown cards are per represented agent (`office_breakdown_summary`/`office_breakdowns`), covering that agent's represented side(s) (Buyer, Seller, or merged both for Dual same/co-agent allocations).
 - Fixed plan: fixed fee per file; Split plan: configured percentage of represented commission including GST, constrained by the annual cap and after-cap fee — legacy calculation below. In cap-spec mode the breakdown is a read-only forecast from `agents/cap_engine.py` (actual charge settles on Payout Push or collapse).
+- Legacy Billing records the opening cap balance in `FileCapPosting.cap_before_cents` when it posts the charge. Billing and payout calculations use that opening position so reaching the cap does not trigger the after-cap fee on the same file. For older rows without a snapshot the portal subtracts this and subsequent file postings from the effective balance, floored at zero. This cannot reconstruct prior resets or unrelated manual adjustments. Review older files with those changes before relying on historical projections. Existing posted payouts and cap entries are unchanged.
 - Legacy cap preview:
   - accumulated cap tracks brokerage percentage charges, not sale value, total commission or transaction count;
   - below/at cap: percentage charge applies; crossing file is prorated to remaining cap plus the after-cap fee; after cap: flat after-cap fee per file;

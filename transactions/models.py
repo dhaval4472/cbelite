@@ -589,6 +589,8 @@ class FileInternalComment(models.Model):
         related_name='+',
     )
     author_name = models.CharField(max_length=150, blank=True)
+    PRIORITIES = [('general', 'General'), ('attention', 'Needs attention'), ('urgent', 'Urgent')]
+    priority = models.CharField(max_length=10, choices=PRIORITIES, default='general')
     body = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
