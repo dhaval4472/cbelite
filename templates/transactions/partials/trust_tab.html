@@ -297,10 +297,10 @@
             <dd class="num font-semibold">{{ clear_trust_account.eligible_transfer_cents|money }}</dd>
           </div>
         {% endif %}
-        {% if commission_payout.pending_clearance_cents > 0 %}
+        {% if commission_payout.builder_commission_pending_clearance_cents > 0 %}
           <div class="flex items-baseline justify-between gap-3">
             <dt class="text-ink-3">Awaiting clearance</dt>
-            <dd class="num font-semibold">{{ commission_payout.pending_clearance_cents|money }}</dd>
+            <dd class="num font-semibold">{{ commission_payout.builder_commission_pending_clearance_cents|money }}</dd>
           </div>
         {% endif %}
         {% if commission_payout.transfer_paid_cents > 0 %}
@@ -337,7 +337,6 @@
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Builder commission received</dt><dd class="num font-semibold">{{ commission_payout.commission_received_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Outstanding commission</dt><dd class="num font-semibold">{{ commission_payout.outstanding_commission_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Cleared available funds</dt><dd class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</dd></div>
-        <div class="flex justify-between gap-3"><dt class="text-ink-3">Awaiting clearance</dt><dd class="num font-semibold">{{ commission_payout.pending_clearance_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Builder commission awaiting clearance</dt><dd class="num font-semibold">{{ commission_payout.builder_commission_pending_clearance_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Transferred to chequing</dt><dd class="num font-semibold">{{ commission_payout.transfer_paid_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Deposited when the file was created</dt><dd class="num font-semibold">{{ trust_breakdown.opening_cents|money }}</dd></div>
@@ -461,9 +460,6 @@
           {% endif %}
         </p>
       {% endif %}
-      {% if trust_current_cents != trust_cleared_available_cents and trust_cleared_available_cents >= 0 %}
-        <p class="text-[11px] text-ink-3 mt-1">Available cleared funds exclude deposits that have not yet cleared and already reflect posted negative adjustments and issued withdrawals.</p>
-      {% endif %}
     </div>
     <div class="card p-5">
       {% if file.representation == 'buyer' and file.deal_type == 'resale' %}
@@ -488,8 +484,8 @@
           {% endif %}
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Transfer status</dt><dd class="num font-semibold">{{ buyer_trust_summary.listing_transfer_status }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Refund outstanding</dt><dd class="num font-semibold">{{ buyer_trust_summary.refund_outstanding_cents|money }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission received into chequing (eligible buyer commission)</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_received_cents|money }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-ink-3">Other non-trust receipts (not commission)</dt><dd class="num font-semibold">{{ buyer_trust_summary.other_non_trust_receipts_cents|money }}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission received in chequing</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_received_cents|money }}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-ink-3">Other receipts (not commission)</dt><dd class="num font-semibold">{{ buyer_trust_summary.other_non_trust_receipts_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission outstanding</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_outstanding_cents|money }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission collection status</dt><dd class="num font-semibold">{{ buyer_trust_summary.commission_collection_status|default:'—' }}{% if buyer_trust_summary.commission_collection_date %} · {{ buyer_trust_summary.commission_collection_date|date:'M j, Y' }}{% endif %}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Agent payment status</dt><dd class="num font-semibold">{{ buyer_trust_summary.agent_payment_status }}</dd></div>
@@ -500,7 +496,7 @@
         {% if buyer_trust_summary.listing_transfer_block_reason %}
           <p class="mt-2 text-xs {% if buyer_trust_summary.listing_transfer_ready %}text-ink-2{% else %}font-semibold text-amber-800{% endif %}">{{ buyer_trust_summary.listing_transfer_block_reason }}</p>
         {% endif %}
-        <p class="text-[11px] text-ink-3 mt-2">Buyer-side commission is received directly into chequing and is not a trust receipt. Total commission is not shown as money required from a lawyer or builder.</p>
+        <p class="text-[11px] text-ink-3 mt-2">Buyer-side commission is received directly into chequing and is not a trust receipt.</p>
         {% if collection_open %}
           <div class="mt-3 flex flex-wrap gap-2">
             <a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission</a>

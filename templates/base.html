@@ -237,6 +237,18 @@
       </button>
     </div>
   {% endfor %}
+  {% for notification in agent_payout_toasts %}
+    <div class="toast-item toast-success" data-toast role="status">
+      <span class="material-symbols-outlined text-[18px] mt-0.5" aria-hidden="true">check_circle</span>
+      <span class="min-w-0 flex-1">
+        {{ notification.message }}
+        {% if notification.url %}<a href="{{ notification.url }}" class="block mt-1 font-semibold underline">{{ notification.label|default:'Open' }}</a>{% endif %}
+      </span>
+      <button type="button" class="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100" data-toast-close aria-label="Dismiss notification">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+      </button>
+    </div>
+  {% endfor %}
 </div>
 
 <div id="htmx-toast" class="htmx-toast border-red-200 text-red-800" role="alert" aria-live="assertive" hidden>

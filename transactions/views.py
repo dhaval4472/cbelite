@@ -3788,7 +3788,8 @@ def _buyer_trust_summary(file, billing_totals):
         unsettled = max(0, cleared_cents - listing_paid - refund_paid)
     expected = billing_totals.get('total_cents') or 0
     commission_collection = buyer_commission_collection_summary(
-        file, expected_cents=expected,
+        file,
+        expected_cents=None if workflow_kind == WORKFLOW_BUYER_RESALE else expected,
     )
     commission_received = commission_collection['eligible_received_cents']
     other_non_trust_receipts = commission_collection['other_receipts_cents']
@@ -3946,7 +3947,10 @@ def _buyer_trust_summary(file, billing_totals):
         'transferred_cents': listing_paid,
         'refund_paid_cents': refund_paid,
         'refund_outstanding_cents': refund_outstanding,
-        'commission_expected_cents': expected,
+        'commission_expected_cents': (
+            commission_collection['expected_cents']
+            if workflow_kind == WORKFLOW_BUYER_RESALE else expected
+        ),
         'commission_received_cents': commission_received,
         'commission_outstanding_cents': commission_collection['outstanding_cents'],
         'other_non_trust_receipts_cents': other_non_trust_receipts,
@@ -4053,13 +4057,13 @@ def _payout_ready_guidance(file, payout_preview, broker_payout_approval,
         completion = file_completion_blockers(file)
     if file.is_completed:
         return _guided_trust_action(
-            'success', 'File closed',
+            'success', 'Agent payout recorded — file closed',
             'All trust, payout and closing requirements are complete.',
             show_acceptance_link=False,
         )
     if not completion:
         return _guided_trust_action(
-            'success', 'Ready to close',
+            'success', 'Agent payout recorded — ready to close',
             'All payout and closing requirements are complete.',
             action_label='Open Billing',
             action_url='?tab=billing#payout-closing',
@@ -4072,12 +4076,12 @@ def _payout_ready_guidance(file, payout_preview, broker_payout_approval,
         for blocker in completion
     ):
         return _guided_trust_action(
-            'warn', 'Resolve remaining trust',
+            'warn', 'Agent payout recorded — resolve remaining trust',
             'Current Trust must be $0.00 before closing.',
             show_acceptance_link=False,
         )
     return _guided_trust_action(
-        'warn', 'Outstanding closing items', first_blocker,
+        'warn', 'Agent payout recorded — closing items remain', first_blocker,
         action_label='Open Billing',
         action_url='?tab=billing#payout-closing',
         show_acceptance_link=False,
@@ -4267,12 +4271,6 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 action_url='#builder-settlement-controls',
                 show_acceptance_link=False,
             )
-        if pending_clearance > 0:
-            return _guided_trust_action(
-                'warn', 'Awaiting payment clearance',
-                f'{_plain_money(pending_clearance)} is awaiting bank clearance.',
-                show_acceptance_link=False,
-            )
         outside_remaining = payout_summary.get('outside_remaining_cents') or 0
         outside_required = payout_summary.get('outside_required_cents') or 0
         if outside_remaining > 0 or (
@@ -4294,34 +4292,33 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 file, payout_preview, broker_payout_approval,
                 completion_blockers, posted_agent_payouts,
             )
-        if current_cents > 0 and (payout_summary.get('cleared_available_cents') or 0) > 0:
-            clear_state = clear_trust_account
-            if clear_state is None:
-                from billing.services import clear_trust_account_state
-                clear_state = clear_trust_account_state(file)
-            if clear_state.get('can_clear'):
-                transferable = (
-                    clear_state.get('eligible_transfer_cents')
-                    or min(
-                        current_cents,
-                        max(0, payout_summary.get('cleared_available_cents') or 0),
-                    )
-                )
-                return _guided_trust_action(
-                    'success', 'Transfer commission to chequing',
-                    f'{_plain_money(transferable)} is available to transfer.',
-                    action_label='Clear Your Trust Account',
-                    action_url='?tab=billing&clear_trust=1',
-                    show_acceptance_link=False,
-                )
-            if clear_state.get('reason'):
-                return _guided_trust_action(
-                    'warn', 'Resolve trust before transfer',
-                    clear_state['reason'],
-                    action_label='Open Billing',
-                    action_url='?tab=billing#clear-trust-account',
-                    show_acceptance_link=False,
-                )
+        clear_state = clear_trust_account
+        if clear_state is None:
+            from billing.services import clear_trust_account_state
+            clear_state = clear_trust_account_state(file)
+        if clear_state.get('can_clear'):
+            transferable = clear_state.get('eligible_transfer_cents') or 0
+            return _guided_trust_action(
+                'success', 'Ready to transfer to chequing',
+                f'{_plain_money(transferable)} is available to transfer.',
+                action_label='Clear Your Trust Account',
+                action_url='?tab=billing&clear_trust=1',
+                show_acceptance_link=False,
+            )
+        if pending_clearance > 0:
+            return _guided_trust_action(
+                'warn', 'Waiting for funds to clear',
+                f'{_plain_money(pending_clearance)} is awaiting bank clearance.',
+                show_acceptance_link=False,
+            )
+        if clear_state.get('reason'):
+            return _guided_trust_action(
+                'warn', 'Resolve trust before transfer',
+                clear_state['reason'],
+                action_label='Open Billing',
+                action_url='?tab=billing#clear-trust-account',
+                show_acceptance_link=False,
+            )
         if current_cents <= 0 and (
             (payout_summary.get('transferred_to_chequing_cents') or 0) > 0
             or payout_summary.get('started')
@@ -4337,54 +4334,108 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
         )
     if not trust_rows:
         if workflow_kind in NEW_HOME_WORKFLOWS:
-            return {'tone': 'info', 'title': 'Awaiting builder commission payment',
-                    'detail': 'Record the builder commission payment received, deposit it into trust, and mark it cleared.'}
+            return _guided_trust_action(
+                'info', 'Waiting for builder commission',
+                'Record the builder commission received.',
+                action_label='Add Deposit', action_url='?tab=trust&deposit=add',
+                action_modal=True, show_acceptance_link=False,
+            )
         if profile is not None and profile.initial_deposit_held_by_builder:
-            return {'tone': 'info', 'title': 'Initial deposit held by builder',
-                    'detail': 'Builder-held funds are excluded from brokerage trust. Record only money received by the brokerage.'}
-        return {'tone': 'info', 'title': 'Awaiting initial deposit',
-                'detail': 'Record the trust deposit when money is received and deposited.'}
+            return _guided_trust_action(
+                'info', 'Initial deposit held by builder',
+                'Builder-held funds are excluded from brokerage trust.',
+                show_acceptance_link=False,
+            )
+        return _guided_trust_action(
+            'info', 'Waiting for the initial deposit',
+            'Record the trust deposit when the money is received and deposited.',
+            action_label='Add Deposit', action_url='?tab=trust&deposit=add',
+            action_modal=True, show_acceptance_link=False,
+        )
     if cleared_cents < current_cents:
         if workflow_kind in NEW_HOME_WORKFLOWS:
-            return {'tone': 'warn', 'title': 'Awaiting builder payment clearance',
-                    'detail': f'{_plain_money(max(0, current_cents - cleared_cents))} is deposited but not cleared yet. Buyer builder commission distribution cannot use uncleared funds.'}
-        return {'tone': 'warn', 'title': 'Awaiting cheque clearance',
-                'detail': f'{_plain_money(max(0, current_cents - cleared_cents))} is deposited but not cleared yet.'}
+            return _guided_trust_action(
+                'warn', 'Waiting for funds to clear',
+                f'{_plain_money(max(0, current_cents - cleared_cents))} is awaiting bank clearance.',
+                show_acceptance_link=False,
+            )
+        return _guided_trust_action(
+            'warn', 'Waiting for funds to clear',
+            f'{_plain_money(max(0, current_cents - cleared_cents))} is awaiting bank clearance.',
+            show_acceptance_link=False,
+        )
     if payout_summary.get('applies'):
         if not payout_summary['complete']:
-            return {'tone': 'warn', 'title': 'Complete the saved Billing calculation',
-                    'detail': 'The applicable Billing commission calculation must be saved before trust distribution.'}
+            return _guided_trust_action(
+                'warn', 'Complete the saved Billing calculation',
+                'Save the applicable Billing commission before trust distribution.',
+                action_label='Open Billing', action_url='?tab=billing',
+                show_acceptance_link=False,
+            )
         if payout_summary['status'] == 'shortfall':
             recipient = 'builder' if file.deal_type in {'new_home', 'shay_homes'} else 'lawyer'
-            return {'tone': 'warn',
-                    'title': f"Request {_plain_money(payout_summary['shortfall_cents'])} from {recipient}",
-                    'detail': 'Additional cleared funds are required before commission distribution.'}
+            return _guided_trust_action(
+                'warn',
+                f"Request {_plain_money(payout_summary['shortfall_cents'])} from {recipient}",
+                f"Waiting for {_plain_money(payout_summary['shortfall_cents'])} before settlement.",
+                action_label='Add Deposit', action_url='?tab=trust&deposit=add',
+                action_modal=True, show_acceptance_link=False,
+            )
         if payout_summary['status'] == 'excess':
             recipient = "builder's lawyer" if file.deal_type in {'new_home', 'shay_homes'} else "seller's lawyer"
-            return {'tone': 'warn',
-                    'title': f"Return {_plain_money(payout_summary['excess_cents'])} excess to {recipient}",
-                    'detail': 'Return only the authorized excess, then complete the payout comparison.'}
+            payment_label = (
+                "Record Builder's Lawyer Payment"
+                if file.deal_type in {'new_home', 'shay_homes'}
+                else "Record Seller's Lawyer Payment"
+            )
+            return _guided_trust_action(
+                'warn',
+                f"Return {_plain_money(payout_summary['excess_cents'])} excess to {recipient}",
+                'Return only the authorized excess.',
+                action_label=payment_label,
+                action_url='?tab=trust#commission-payout',
+                show_acceptance_link=False,
+            )
         if not payout_summary['started'] and payout_summary['can_start']:
-            return {'tone': 'success', 'title': 'Ready for payout review — begin payout',
-                    'detail': ('Trust is matched and cleared; pay any genuine outside brokerage share first, '
-                               'then transfer the remainder to chequing.')
-                    if not payout_summary.get('is_new_home')
-                    else 'Builder commission is matched and cleared; begin settlement and transfer the applicable brokerage commission to chequing.'}
+            return _guided_trust_action(
+                'success', 'Ready for payout review — begin payout',
+                'Trust is matched and cleared. Begin payout, then pay the outside brokerage first.',
+                action_label='Begin Payout',
+                action_url='?tab=trust#commission-payout',
+                show_acceptance_link=False,
+            )
         if payout_summary['started'] and payout_summary['outside_remaining_cents'] > 0:
-            return {'tone': 'warn', 'title': 'Pay outside brokerage',
-                    'detail': f"{_plain_money(payout_summary['outside_remaining_cents'])} remains payable to the outside brokerage."}
+            return _guided_trust_action(
+                'warn', 'Pay outside brokerage',
+                f"{_plain_money(payout_summary['outside_remaining_cents'])} remains payable.",
+                action_label='Record Outside Brokerage Payment',
+                action_url='?tab=trust#commission-payout',
+                show_acceptance_link=False,
+            )
         if payout_summary['started'] and payout_summary['current_cents'] > 0:
-            return {'tone': 'info', 'title': 'Transfer remaining commission to chequing',
-                    'detail': 'Record the brokerage transfer from cleared funds.'}
+            return _guided_trust_action(
+                'info', 'Ready to transfer to chequing',
+                'Transfer the remaining commission from cleared funds.',
+                action_label='Record Transfer',
+                action_url='?tab=trust#commission-payout',
+                show_acceptance_link=False,
+            )
         return _payout_ready_guidance(
             file, payout_preview, broker_payout_approval,
             completion_blockers, posted_agent_payouts,
         )
     if current_cents == 0:
-        return {'tone': 'success', 'title': 'Ready to complete',
-                'detail': 'Trust ledger is zero. Confirm agent payout from chequing and file completion requirements.'}
-    return {'tone': 'info', 'title': 'Review outstanding trust items',
-            'detail': 'Settle any remaining authorized trust transaction before closing.'}
+        return _guided_trust_action(
+            'success', 'Ready to complete',
+            'Trust ledger is zero. Confirm agent payout and file completion requirements.',
+            action_label='Open Billing', action_url='?tab=billing#payout-closing',
+            show_acceptance_link=False,
+        )
+    return _guided_trust_action(
+        'info', 'Review outstanding trust items',
+        'Settle any remaining authorized trust transaction before closing.',
+        show_acceptance_link=False,
+    )
 
 
 def _detail_context(request, file, read_only):
@@ -4943,6 +4994,11 @@ def _detail_context(request, file, read_only):
                 'date_paid': timezone.localdate(),
                 'method': 'direct_transfer',
             })
+            eligible_transfer = clear_trust_account.get('eligible_transfer_cents') or 0
+            if eligible_transfer > 0:
+                clear_trust_form.fields['amount'].widget.attrs['max'] = (
+                    f'{from_cents(eligible_transfer):.2f}'
+                )
     payout_recorded = any(
         payout.kind == 'payout' for payout in posted_agent_payouts
     )

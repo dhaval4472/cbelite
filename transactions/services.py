@@ -931,11 +931,21 @@ def outside_brokerage_required_cents(transaction_file) -> int:
     )
 
 
+def _active_posted_payouts(transaction_file):
+    """Posted payouts that still count after voids, reversals and returns."""
+    from transactions.trust_workflow import payout_reversed_as_of
+
+    for payout in transaction_file.trust_payouts.all():
+        if payout.is_void or not payout.is_posted or payout.is_credit_reversal:
+            continue
+        if payout_reversed_as_of(payout):
+            continue
+        yield payout
+
+
 def _posted_payout_cents(transaction_file, payment_type=None) -> int:
     total = 0
-    for payout in transaction_file.trust_payouts.all():
-        if not payout.is_posted:
-            continue
+    for payout in _active_posted_payouts(transaction_file):
         if payment_type is not None and payout.payment_type != payment_type:
             continue
         total += payout.amount_cents or 0
@@ -943,7 +953,7 @@ def _posted_payout_cents(transaction_file, payment_type=None) -> int:
 
 
 def _posted_payout_cents_since(transaction_file, since) -> int:
-    """Payments recorded or brought into the posted history after ``since``.
+    """Active payments recorded after ``since``.
 
     A seller's-lawyer excess payment can be recorded *before* the payout
     starts. It is already reflected in ``trust_at_start_cents`` and must not be
@@ -951,9 +961,7 @@ def _posted_payout_cents_since(transaction_file, since) -> int:
     should remain.
     """
     total = 0
-    for payout in transaction_file.trust_payouts.all():
-        if not payout.is_posted:
-            continue
+    for payout in _active_posted_payouts(transaction_file):
         if payout.updated_at is None or payout.updated_at < since:
             continue
         total += payout.amount_cents or 0
@@ -969,13 +977,24 @@ def buyer_commission_collection_summary(transaction_file, expected_cents=None) -
     collection. The collection date is the date on which cumulative eligible
     receipts first reached the expected commission including GST.
     """
-    from billing.services import billing_sides_summary, billing_totals_summary
+    from billing.services import (
+        billing_sides_summary, billing_totals_summary, represented_sides,
+    )
     from transactions.models import NonTrustReceipt
 
     if expected_cents is None:
         sides = billing_sides_summary(transaction_file)
         totals = billing_totals_summary(transaction_file, sides)
-        expected_cents = totals.get('total_cents') or 0
+        if transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE:
+            # Buyer-side commission collection is the represented buyer side only;
+            # any optional opposite-side Billing entry belongs to another brokerage.
+            expected_cents = 0
+            for side_name in represented_sides(transaction_file):
+                values = sides.get(side_name, {}).get('values', {})
+                if values.get('state') == 'draft' and values.get('total_cents') is not None:
+                    expected_cents += values.get('total_cents') or 0
+        else:
+            expected_cents = totals.get('total_cents') or 0
     expected_cents = max(0, int(expected_cents or 0))
     receipts = list(
         NonTrustReceipt.objects.filter(file=transaction_file).order_by(
@@ -1105,7 +1124,7 @@ def buyer_new_home_commission_figures(transaction_file, *, expected_cents=None,
         if (payout.is_void or not payout.is_posted
                 or payout.is_credit_reversal):
             continue
-        if payout_reversed_as_of(payout):
+        if payout_reversed_as_of(payout, as_of):
             continue
         if payout.payment_type == 'brokerage_account':
             transferred_to_chequing += abs(payout.amount_cents or 0)
@@ -1284,12 +1303,14 @@ def commission_payout_summary(transaction_file) -> dict:
         entry for entry in transaction_file.trust_deposits.all()
         if entry.is_posted and not entry.is_void
         and (entry.amount_cents or 0) > 0
+        and not getattr(entry, 'reverses_payout_id', None)
         and not deposit_reversed_as_of(entry)
     ]
     active_balance_payments = [
         entry for entry in transaction_file.trust_balance_payments.all()
         if entry.is_posted and not entry.is_void
         and (entry.amount_cents or 0) > 0
+        and not getattr(entry, 'reverses_payout_id', None)
         and not balance_payment_reversed_as_of(entry)
     ]
     received_cents = sum(
@@ -1646,79 +1667,105 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
         refund_primary_fields, validate_trust_payout_fields,
     )
 
+    from transactions.models import TrustFileProfile
+
     if amount_cents is None or amount_cents <= 0:
         raise ValueError('The payment amount must be greater than zero.')
     if not date_paid:
         raise ValueError('Enter the date the payment was made.')
     if not (paid_to or '').strip():
         raise ValueError('Enter who the payment was made to.')
-    validate_trust_payout_fields(
-        transaction_file,
-        payment_type=payment_type,
-        amount_cents=amount_cents,
-        date_paid=date_paid,
-        date_cleared=date_cleared,
-        paid_to=paid_to,
-        method=method,
-        reference=reference,
-        notes=notes,
-        scan=scan,
-        cheque_date=cheque_date,
-        migrated=migrated,
-    )
-    is_buyer_resale_deposit_transfer = bool(
-        payment_type in {'listing_brokerage', 'seller_lawyer'}
-        and transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE
-    )
-    summary = commission_payout_summary(transaction_file)
-    if is_buyer_resale_deposit_transfer:
-        pass
-    elif payment_type == 'outside_brokerage':
-        if not summary['started']:
-            raise ValueError(
-                'Start the commission payout before recording the outside '
-                'brokerage payment.'
-            )
-        if summary['stale_reason']:
-            raise ValueError(
-                'The payout is flagged for review. Recalculate it before recording '
-                'another payment.'
-            )
-        if amount_cents > summary['outside_remaining_cents']:
-            raise ValueError(
-                'The outside brokerage payment cannot be more than the remaining '
-                'amount payable.'
-            )
-    elif payment_type == 'brokerage_account':
-        if not summary['started']:
-            raise ValueError('Start the commission payout before transferring funds.')
-        if summary['stale_reason']:
-            raise ValueError(
-                'The payout is flagged for review. Recalculate it before recording '
-                'another payment.'
-            )
-        if summary['outside_remaining_cents'] > 0:
-            raise ValueError(
-                'Record the outside brokerage payment in full before transferring '
-                'the remainder to the brokerage account.'
-            )
-    elif payment_type == 'seller_lawyer':
-        if not summary['applies']:
-            raise ValueError(
-                'An excess return payment is only available on an applicable '
-                'commission settlement file.'
-            )
-        if summary['started']:
-            raise ValueError(
-                'The commission payout has already started. Record any further '
-                'payment as a reviewed correction instead.'
-            )
-        if summary['status'] != 'excess':
-            raise ValueError(
-                "The excess return payment is only offered while Current Trust is "
-                'more than the expected total.'
-            )
     with transaction.atomic():
+        # Serialize writes on SQLite before re-reading balances and duplicates.
+        TrustFileProfile.objects.get_or_create(
+            file=transaction_file,
+            defaults={
+                'side': transaction_file.representation,
+                'deal_type': transaction_file.deal_type or 'resale',
+            },
+        )
+        TrustFileProfile.objects.filter(file=transaction_file).update(
+            updated_at=timezone.now(),
+        )
+        validate_trust_payout_fields(
+            transaction_file,
+            payment_type=payment_type,
+            amount_cents=amount_cents,
+            date_paid=date_paid,
+            date_cleared=date_cleared,
+            paid_to=paid_to,
+            method=method,
+            reference=reference,
+            notes=notes,
+            scan=scan,
+            cheque_date=cheque_date,
+            migrated=migrated,
+        )
+        is_buyer_resale_deposit_transfer = bool(
+            payment_type in {'listing_brokerage', 'seller_lawyer'}
+            and transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE
+        )
+        summary = commission_payout_summary(transaction_file)
+        if is_buyer_resale_deposit_transfer:
+            pass
+        elif payment_type == 'outside_brokerage':
+            if not summary['started']:
+                raise ValueError(
+                    'Start the commission payout before recording the outside '
+                    'brokerage payment.'
+                )
+            if summary['stale_reason']:
+                raise ValueError(
+                    'The payout is flagged for review. Recalculate it before recording '
+                    'another payment.'
+                )
+            if amount_cents > summary['outside_remaining_cents']:
+                raise ValueError(
+                    'The outside brokerage payment cannot be more than the remaining '
+                    'amount payable.'
+                )
+        elif payment_type == 'brokerage_account':
+            if not summary['started']:
+                raise ValueError('Start the commission payout before transferring funds.')
+            if summary['stale_reason']:
+                raise ValueError(
+                    'The payout is flagged for review. Recalculate it before recording '
+                    'another payment.'
+                )
+            if summary['outside_remaining_cents'] > 0:
+                raise ValueError(
+                    'Record the outside brokerage payment in full before transferring '
+                    'the remainder to the brokerage account.'
+                )
+            if transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME:
+                figures = buyer_new_home_commission_figures(
+                    transaction_file,
+                    expected_cents=summary['expected_cents'],
+                    outside_required_cents=summary['outside_required_cents'],
+                    as_of=date_paid,
+                )
+                if amount_cents > figures['eligible_cleared_remaining_cents']:
+                    raise ValueError(
+                        'Only eligible cleared builder commission can be transferred. '
+                        'Available to transfer: '
+                        f"{format_cad_cents(figures['eligible_cleared_remaining_cents'])}."
+                    )
+        elif payment_type == 'seller_lawyer':
+            if not summary['applies']:
+                raise ValueError(
+                    'An excess return payment is only available on an applicable '
+                    'commission settlement file.'
+                )
+            if summary['started']:
+                raise ValueError(
+                    'The commission payout has already started. Record any further '
+                    'payment as a reviewed correction instead.'
+                )
+            if summary['status'] != 'excess':
+                raise ValueError(
+                    "The excess return payment is only offered while Current Trust is "
+                    'more than the expected total.'
+                )
         plan = refund_plan_for_payment(
             transaction_file, payment_type=payment_type, payee=paid_to,
             amount_cents=amount_cents, date_paid=date_paid, scan=scan,
@@ -1863,6 +1910,7 @@ def trust_opening_breakdown(transaction_file) -> dict:
     valid_deposits = [
         item for item in deposits
         if item.is_posted and not item.is_void
+        and not getattr(item, 'reverses_payout_id', None)
         and not deposit_reversed_as_of(item)
     ]
     opening = next((item for item in valid_deposits if item.is_opening), None)
@@ -1889,6 +1937,7 @@ def trust_opening_breakdown(transaction_file) -> dict:
     valid_balance_payments = [
         payment for payment in transaction_file.trust_balance_payments.all()
         if payment.is_posted and not payment.is_void
+        and not getattr(payment, 'reverses_payout_id', None)
         and not balance_payment_reversed_as_of(payment)
     ]
     payments_cents = sum(

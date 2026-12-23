@@ -10,14 +10,10 @@
       <span class="badge badge-neutral">{{ buyer_trust_summary.commission_collection_status|default:'No receipts yet' }}</span>
     </div>
     <div class="card-body space-y-4">
-      <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      <div class="grid sm:grid-cols-3 gap-3 text-xs">
         <div class="border border-line rounded-md p-3">
           <p class="text-ink-3">Represented side — Buyer commission (incl. GST)</p>
           <p class="num font-semibold mt-1">{% with buyer_side=billing_sides|get_item:'buyer' %}{% if buyer_side.values.state == 'draft' %}{{ buyer_side.values.total|cad_amount }}{% else %}Not calculated{% endif %}{% endwith %}</p>
-        </div>
-        <div class="border border-line rounded-md p-3">
-          <p class="text-ink-3">Combined bill incl. GST</p>
-          <p class="num font-semibold mt-1">{{ billing_totals.total|cad_amount }}</p>
         </div>
         <div class="border border-line rounded-md p-3">
           <p class="text-ink-3">Buyer commission received into chequing (eligible)</p>
@@ -28,10 +24,6 @@
           <p class="num font-semibold mt-1 {% if buyer_trust_summary.commission_outstanding_cents %}text-amber-800{% else %}text-emerald-700{% endif %}">{{ buyer_trust_summary.commission_outstanding_cents|money }}</p>
         </div>
       </div>
-      <details class="text-[11px] text-ink-3">
-        <summary class="cursor-pointer font-semibold text-accent">How collection is checked</summary>
-        <p class="mt-2">The check uses the saved combined bill ({{ billing_totals.total|cad_amount }}). Only “Commission received into chequing” receipts count toward collection; other receipts stay separate. No balancing charge is created automatically.</p>
-      </details>
       {% if buyer_trust_summary.commission_collection_date %}
         <p class="text-xs text-ink-2">Collection completed on <span class="num font-semibold">{{ buyer_trust_summary.commission_collection_date|date:'M j, Y' }}</span>. Next step: Broker Review Done, then record the agent payout.</p>
       {% elif buyer_trust_summary.commission_received_cents %}
@@ -57,8 +49,7 @@
         </div>
       {% endif %}
       {% if collection_open %}
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="field-hint">Receipts recorded here never create a trust deposit or change Current Trust.</p>
+        <div class="flex flex-wrap items-center justify-end gap-2">
           <a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission</a>
         </div>
       {% endif %}

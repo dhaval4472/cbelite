@@ -1,8 +1,8 @@
 {% load portal_tags %}
   {# ---------- 4. Commission payout workflow ---------- #}
-  <section class="card overflow-hidden" aria-label="Commission payout">
+  <section class="card overflow-hidden" id="commission-payout" aria-label="Commission payout">
     <div class="card-head">
-      <div><h2 class="section-title">{% if commission_payout.is_new_home %}Builder Commission Settlement{% else %}Commission Payout{% endif %}</h2><p class="section-hint">Start only from a matched position, pay any genuine outside brokerage share first, then transfer the remainder to the brokerage account. The site records payments; it never sends money or issues a cheque.{% if commission_payout.is_new_home %} Agent payments are recorded separately from chequing.{% endif %}</p></div>
+      <div><h2 class="section-title">{% if commission_payout.is_new_home %}Builder Commission Settlement{% else %}Commission Payout{% endif %}</h2><p class="section-hint">Pay any outside brokerage share first, then transfer the remainder to chequing. Payments recorded here never send money.</p></div>
       <div class="flex flex-wrap items-center gap-2">
         {% if not read_only and commission_payout.applies and not commission_payout.started and commission_payout.can_start %}
           <form method="post" action="{% url 'commission_payout_start' pk=file.pk %}" class="inline">
@@ -53,7 +53,7 @@
         {% elif commission_payout.status == 'shortfall' %}
           <div class="notice notice-warn" role="note">
             <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
-            <span class="text-xs">Shortfall {{ commission_payout.shortfall_cents|money }}. Record additional trust when it is actually received, or correct Billing. The payout stays locked until Current Trust equals the expected total of {{ commission_payout.expected_cents|money }}.</span>
+            <span class="text-xs">Shortfall {{ commission_payout.shortfall_cents|money }}. Record additional trust when received or correct Billing. Payout stays locked until Current Trust reaches {{ commission_payout.expected_cents|money }}.</span>
           </div>
         {% elif commission_payout.status == 'excess' %}
           <div class="notice notice-warn" role="note">
@@ -124,7 +124,7 @@
           {% if commission_payout.workflow == 'completed' %}
             <div class="notice notice-success mt-4" role="note">
               <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
-              <span class="text-xs">All trust steps are recorded and the commission has been transferred to brokerage chequing. Record the office-confirmed agent payout from chequing using Payout Push; this system never creates an agent trust debit.</span>
+              <span class="text-xs">All trust steps are recorded. Record the agent payout from brokerage chequing using Payout Push.</span>
             </div>
           {% endif %}
 

@@ -26,7 +26,7 @@ from transactions.operations import (
 )
 from transactions.services import side_agent_lists
 from core.models import AuditLog
-from core.money import format_cad_cents, to_cents
+from core.money import format_cad_cents, from_cents, to_cents
 from transactions.models import TransactionFile
 
 
@@ -139,47 +139,40 @@ def billing_clear_trust_account(request, pk):
         messages.error(request, 'This file is completed and locked. Reopen completion with a reason first.')
         return redirect(f'{file.get_absolute_url()}?tab=billing')
     form = ClearTrustAccountForm(request.POST, request.FILES or None)
+    eligible_transfer_cents = state.get('eligible_transfer_cents') or 0
+    if eligible_transfer_cents > 0:
+        form.fields['amount'].widget.attrs['max'] = (
+            f'{from_cents(eligible_transfer_cents):.2f}'
+        )
     if form.is_valid():
         data = form.cleaned_data
         from transactions.services import (
-            record_trust_payout, start_commission_payout,
+            buyer_new_home_commission_figures, record_trust_payout,
+            start_commission_payout,
         )
         from transactions.trust_workflow import cleared_available_cents
         amount_cents = to_cents(data['amount'])
-        eligible_transfer_cents = state.get('eligible_transfer_cents') or 0
         if amount_cents > eligible_transfer_cents:
             form.add_error(
                 'amount',
                 'Amount cannot exceed the eligible cleared builder commission '
                 f'({format_cad_cents(eligible_transfer_cents)} available).',
             )
-        if amount_cents > cleared_available_cents(file, as_of=data['date_paid']):
-            from transactions.trust_workflow import (
-                balance_payment_reversed_as_of, deposit_reversed_as_of,
+        elif amount_cents > buyer_new_home_commission_figures(
+            file,
+            expected_cents=state['summary']['expected_cents'],
+            outside_required_cents=state['summary']['outside_required_cents'],
+            as_of=data['date_paid'],
+        )['eligible_cleared_remaining_cents']:
+            form.add_error(
+                None,
+                'Transfer date cannot be earlier than the payment clearance date.',
             )
-            later_clearance_dates = []
-            for entry in file.trust_deposits.all():
-                if (entry.is_posted and not entry.is_void
-                        and (entry.amount_cents or 0) > 0
-                        and entry.date_cleared
-                        and entry.date_cleared > data['date_paid']
-                        and not deposit_reversed_as_of(entry)):
-                    later_clearance_dates.append(entry.date_cleared)
-            for entry in file.trust_balance_payments.all():
-                if (entry.is_posted and not entry.is_void
-                        and (entry.amount_cents or 0) > 0
-                        and entry.date_cleared
-                        and entry.date_cleared > data['date_paid']
-                        and not balance_payment_reversed_as_of(entry)):
-                    later_clearance_dates.append(entry.date_cleared)
-            if (later_clearance_dates
-                    and cleared_available_cents(
-                        file, as_of=max(later_clearance_dates),
-                    ) >= amount_cents):
-                form.add_error(
-                    None,
-                    'Transfer date cannot be earlier than the payment clearance date.',
-                )
+        if amount_cents > cleared_available_cents(file, as_of=data['date_paid']):
+            form.add_error(
+                None,
+                'Transfer date cannot be earlier than the payment clearance date.',
+            )
         if not form.errors:
             try:
                 with transaction.atomic():

@@ -412,9 +412,7 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
         prerequisite_status = 'Trust financial hold active'
 
     if workflow == WORKFLOW_BUYER_RESALE:
-        collection_summary = buyer_commission_collection_summary(
-            transaction_file, expected_cents=expected_cents,
-        )
+        collection_summary = buyer_commission_collection_summary(transaction_file)
         commission_collection = collection_summary
         required_date = collection_summary['collection_date']
         if expected_cents > 0 and not collection_summary['has_eligible_receipt']:
@@ -1856,8 +1854,13 @@ def _legacy_payout_push_preview(transaction_file, *, actor=None):
             allocated_rows_by_side[side_name] = rows_for_side
 
     # Build single/primary agent rows from existing BillingSide values.
+    breakdowns = office_breakdowns(transaction_file)
+    deductions_by_agent = {
+        breakdown['agent'].pk: breakdown.get('deduction_cents', 0) or 0
+        for breakdown in breakdowns
+    }
     existing_primary_by_agent = {}
-    for breakdown in office_breakdowns(transaction_file):
+    for breakdown in breakdowns:
         agent = breakdown['agent']
         agent_side_names = _agent_side_names_for(transaction_file, agent)
         if any(side_name in allocated_rows_by_side for side_name in agent_side_names):
@@ -1935,6 +1938,17 @@ def _legacy_payout_push_preview(transaction_file, *, actor=None):
         existing_row['net_payout_cents'] = existing_row.get('net_payout_cents', 0) + row.get('net_payout_cents', 0)
     rows = list(merged.values())
     for row in rows:
+        # Apply an explicitly saved monthly-due deduction once per agent,
+        # including co-agent allocation rows that were not primary rows.
+        if row['agent'].pk not in existing_primary_by_agent:
+            deduction_cents = deductions_by_agent.get(row['agent'].pk, 0)
+            if deduction_cents:
+                row['other_deductions_cents'] = (
+                    row.get('other_deductions_cents', 0) + deduction_cents
+                )
+                row['net_payout_cents'] = max(
+                    0, row.get('net_payout_cents', 0) - deduction_cents,
+                )
         posted = [
             payout for payout in existing_payouts
             if payout.agent_id == row['agent'].pk
@@ -2668,9 +2682,7 @@ def file_completion_blockers(transaction_file):
     # Office collection proof: only eligible buyer commission receipts for
     # Buyer Resale count; an "other" non-trust receipt never satisfies it.
     workflow_kind = transaction_workflow(transaction_file)
-    collection_summary = buyer_commission_collection_summary(
-        transaction_file, expected_cents=totals.get('total_cents') or 0,
-    )
+    collection_summary = buyer_commission_collection_summary(transaction_file)
     has_eligible_commission = bool(
         workflow_kind == WORKFLOW_BUYER_RESALE
         and collection_summary['eligible_received_cents'] > 0

@@ -44,6 +44,37 @@ def portal(request):
     notifications = []
     notification_count = 0
     pending_agent_review_count = 0
+    agent_payout_toasts = []
+    if user and user.is_authenticated and role == 'agent' and profile is not None:
+        # One-time bottom-right toast per posted agent payout. Existing toast
+        # rendering, dismissal and deduplication are reused unchanged.
+        from transactions.models import AgentPayout
+
+        seen = request.session.get('seen_agent_payout_notifications', [])
+        try:
+            seen_ids = {int(value) for value in seen}
+        except (TypeError, ValueError):
+            seen_ids = set()
+        unseen = list(
+            AgentPayout.objects.filter(
+                agent=profile, kind='payout',
+            ).exclude(
+                file__status__in=['void', 'cancelled'],
+            ).select_related('file').order_by('created_at', 'pk')[:20]
+        )
+        unseen = [payout for payout in unseen if payout.pk not in seen_ids]
+        if unseen:
+            seen_ids.update(payout.pk for payout in unseen)
+            request.session['seen_agent_payout_notifications'] = sorted(seen_ids)[-200:]
+            for payout in unseen:
+                agent_payout_toasts.append({
+                    'kind': 'success',
+                    'message': (
+                        f'Agent payout recorded for {payout.file.address}.'
+                    ),
+                    'url': reverse('agent_file_detail', kwargs={'pk': payout.file_id}),
+                    'label': 'View file',
+                })
     if user and user.is_authenticated:
         if role == 'agent' and profile is not None:
             # Reuse the real Today's Actions/reminder engine for the sidebar
@@ -95,6 +126,7 @@ def portal(request):
         'portal_greeting_name': greeting_name,
         'sidebar_notifications': notifications,
         'sidebar_notification_count': notification_count,
+        'agent_payout_toasts': agent_payout_toasts,
         'pending_agent_review_count': pending_agent_review_count,
         'can_add_agents': role == 'admin',
         'can_manage_administrators': can_manage_admins,

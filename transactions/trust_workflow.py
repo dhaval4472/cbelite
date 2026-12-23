@@ -3823,10 +3823,16 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
                 'entry': entry,
             })
     pending_overdue = []
-    for entry in TrustDeposit.objects.select_related('file').filter(
+    pending_sources = list(TrustDeposit.objects.select_related('file').filter(
         date_received__isnull=False, date_deposited__isnull=True,
         amount_cents__gt=0, reverses_payout__isnull=True,
-    ).order_by('date_received', 'pk'):
+    ).order_by('date_received', 'pk'))
+    pending_sources += list(TrustBalancePayment.objects.select_related('file').filter(
+        date_received__isnull=False, date_deposited__isnull=True,
+        amount_cents__gt=0, reverses_payout__isnull=True,
+    ).order_by('date_received', 'pk'))
+    pending_sources.sort(key=lambda entry: (entry.date_received, entry.pk))
+    for entry in pending_sources:
         if entry_voided_as_of(entry, as_of):
             continue
         deadline_info = entry_deadline_info(entry)

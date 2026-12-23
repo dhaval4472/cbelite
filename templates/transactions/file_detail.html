@@ -640,7 +640,7 @@
       <div class="card-head">
         <div>
           <h2 class="section-title">Clear Your Trust Account</h2>
-          <p class="section-hint">Transfer eligible cleared builder commission from Trust to brokerage chequing. This records the transfer in the trust ledger and never sends money.</p>
+          <p class="section-hint">Transfer eligible cleared builder commission to brokerage chequing.</p>
         </div>
       </div>
       <div class="card-body space-y-4">
@@ -650,7 +650,7 @@
             <dd class="num font-semibold">{{ clear_trust_account.summary.expected_cents|money }}</dd>
           </div>
           <div class="flex items-baseline justify-between gap-3">
-            <dt class="text-ink-3">Commission received in Trust</dt>
+            <dt class="text-ink-3">Builder commission received</dt>
             <dd class="num font-semibold">{{ clear_trust_account.summary.commission_received_cents|money }}</dd>
           </div>
           {% if clear_trust_account.summary.regular_deposits_cents > 0 %}
@@ -669,12 +669,12 @@
             <a href="?tab=billing&amp;clear_trust=1" data-modal-link class="btn btn-primary">Clear Your Trust Account</a>
           </div>
         {% else %}
-          <div class="notice notice-warn" role="status">
-            <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
+          <div class="notice {% if clear_trust_account.summary.eligible_commission_remaining_cents <= 0 and clear_trust_account.summary.transferred_to_chequing_cents > 0 %}notice-info{% else %}notice-warn{% endif %}" role="status">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">{% if clear_trust_account.summary.eligible_commission_remaining_cents <= 0 and clear_trust_account.summary.transferred_to_chequing_cents > 0 %}check_circle{% else %}lock{% endif %}</span>
             <div>
-              <p class="text-xs font-semibold">Clear Your Trust Account is not available yet.</p>
+              <p class="text-xs font-semibold">{% if clear_trust_account.summary.eligible_commission_remaining_cents <= 0 and clear_trust_account.summary.transferred_to_chequing_cents > 0 %}Builder commission transferred{% else %}Clear Your Trust Account is not available yet.{% endif %}</p>
               <p class="text-xs mt-1">{{ clear_trust_account.reason }}</p>
-              {% if not file.is_completed %}<p class="text-xs mt-2"><a href="?tab=trust" class="font-semibold text-accent underline">Open Trust</a></p>{% endif %}
+              {% if not file.is_completed and clear_trust_account.summary.eligible_commission_remaining_cents > 0 %}<p class="text-xs mt-2"><a href="?tab=trust" class="font-semibold text-accent underline">Open Trust</a></p>{% endif %}
             </div>
           </div>
         {% endif %}
@@ -688,7 +688,7 @@
         <div class="app-dialog-head">
           <div>
             <h2 id="clear-trust-dialog-title" class="section-title">Clear Your Trust Account</h2>
-            <p class="section-hint">Record the actual transfer from Trust to brokerage chequing. It never initiates a bank transfer.</p>
+            <p class="section-hint">Record the actual transfer to brokerage chequing.</p>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span></button>
         </div>
@@ -814,8 +814,10 @@
                   <span class="btn btn-secondary btn-sm opacity-70 pointer-events-none" aria-disabled="true">File closed</span>
                 {% elif payout_recorded %}
                   <span class="badge badge-active">Payout recorded</span>
-                {% elif approval.approved %}
+                {% elif approval.approved and payout_preview.can_push and payout_preview.rows %}
                   <a href="{% url 'file_payout_push' pk=file.pk %}" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">payments</span>Record payout</a>
+                {% elif approval.approved %}
+                  <span class="btn btn-secondary btn-sm opacity-60 pointer-events-none" aria-disabled="true" title="Resolve the payout blockers first">Record payout</span>
                 {% else %}
                   <span class="btn btn-secondary btn-sm opacity-60 pointer-events-none" aria-disabled="true" title="Set Broker Review Done: Yes for the current figures first">Record payout</span>
                 {% endif %}
