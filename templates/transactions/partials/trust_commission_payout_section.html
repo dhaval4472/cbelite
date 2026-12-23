@@ -48,7 +48,7 @@
         {% if commission_payout.status == 'matched' %}
           <div class="notice notice-success" role="note">
             <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
-            <span class="text-xs">Matched — Ready for payout review. Use <span class="font-semibold">Begin Payout</span> above to start. Nothing is paid automatically.</span>
+            <span class="text-xs">Matched — Ready for payout review. Use <span class="font-semibold">Begin Payout</span> to start.</span>
           </div>
         {% elif commission_payout.status == 'shortfall' %}
           <div class="notice notice-warn" role="note">
@@ -58,7 +58,7 @@
         {% elif commission_payout.status == 'excess' %}
           <div class="notice notice-warn" role="note">
             <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
-            <span class="text-xs">Excess {{ commission_payout.excess_cents|money }}. The ordinary payout is locked until the difference is resolved. If a payment to the {% if commission_payout.is_new_home %}builder's lawyer{% else %}seller's lawyer{% endif %} is appropriate, record it below when it is actually made. This suggestion is not a legal determination.</span>
+            <span class="text-xs">Excess {{ commission_payout.excess_cents|money }}. Record the authorized payment to the {% if commission_payout.is_new_home %}builder's lawyer{% else %}seller's lawyer{% endif %} below. This suggestion is not a legal determination.</span>
           </div>
           {% if commission_payout.is_new_home and not builder_lawyer_configured %}
             <div class="notice notice-warn mt-4" role="alert">
@@ -95,7 +95,7 @@
             <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
             <span class="text-xs">
               <span class="font-semibold">Payout flagged for review:</span> {{ commission_payout.stale_reason }}
-              Billing or trust entries changed after the payout started. Correct the difference in Billing or the trust entries, then recalculate the payout figures before recording another payment.
+              Correct the changed figures, then recalculate before recording another payment.
             </span>
           </div>
           {% if not read_only %}

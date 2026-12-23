@@ -2210,6 +2210,30 @@ class AgentPayout(PostedFinancialRecordMixin, models.Model):
         return f'{self.file.file_number} · {self.agent.full_name} · {self.get_kind_display()}'
 
 
+class AgentPayoutNotification(models.Model):
+    """Persistent per-agent payment notification with read/dismiss state."""
+
+    agent = models.ForeignKey(
+        'agents.AgentProfile', on_delete=models.PROTECT,
+        related_name='payout_notifications',
+    )
+    payout = models.OneToOneField(
+        AgentPayout, on_delete=models.CASCADE, related_name='agent_notification',
+    )
+    payout_reference = models.CharField(max_length=120, unique=True)
+    amount_cents = models.BigIntegerField(default=0)
+    address = models.CharField(max_length=255, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    dismissed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+
+    def __str__(self):
+        return f'{self.agent.full_name} · payout notification #{self.pk}'
+
+
 @receiver(pre_delete, sender=TrustDeposit)
 @receiver(pre_delete, sender=TrustBalancePayment)
 @receiver(pre_delete, sender=TrustPayout)

@@ -239,7 +239,9 @@
       </div>
       {% if not read_only %}
       <div class="flex flex-wrap items-center gap-2">
-        <a href="?tab=trust&amp;balance=add" data-modal-link class="btn btn-primary btn-sm" aria-label="Add a balance entry - Add Balance"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>Add Balance</a>
+        {% if guided_next_action.action_label != 'Add Balance' %}
+          <a href="?tab=trust&amp;balance=add" data-modal-link class="btn btn-primary btn-sm" aria-label="Add a balance entry - Add Balance"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>Add Balance</a>
+        {% endif %}
         <details class="relative" data-close-on-outside>
           <summary class="grid h-9 w-9 cursor-pointer list-none place-items-center rounded-full border border-line bg-white text-ink hover:bg-inset" title="More actions" aria-label="More trust actions">
             <span class="material-symbols-outlined text-[18px] leading-none">more_horiz</span>
@@ -358,17 +360,15 @@
         <div class="flex items-center gap-2">
           {% if trust_current_cents < 0 %}<span class="badge badge-void">DR — needs review</span>{% elif trust_rows %}<span class="badge badge-active">Recorded</span>{% else %}<span class="badge badge-neutral">No transactions</span>{% endif %}
           {% if not read_only %}
-            <a href="?tab=trust&amp;deposit=add" data-modal-link class="btn btn-primary btn-sm" aria-label="Add a trust entry - Add Deposit"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>Add Deposit</a>
+            {% if guided_next_action.action_label != 'Add Deposit' %}
+              <a href="?tab=trust&amp;deposit=add" data-modal-link class="btn btn-primary btn-sm" aria-label="Add a trust entry - Add Deposit"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>Add Deposit</a>
+            {% endif %}
             <span class="sr-only">Add a trust entry</span>
             <details class="relative" data-close-on-outside>
               <summary class="grid h-9 w-9 cursor-pointer list-none place-items-center rounded-full border border-line bg-white text-ink hover:bg-inset" title="More trust entries" aria-label="More trust entries">
                 <span class="material-symbols-outlined text-[18px] leading-none">more_horiz</span>
               </summary>
               <div class="absolute right-0 mt-1 z-20 w-56 card p-1 shadow-panel" role="menu">
-                <a href="?tab=trust&amp;deposit=add" data-modal-link class="flex items-center gap-2 px-3 py-2 rounded text-sm hover:bg-inset" role="menuitem">
-                  <span class="material-symbols-outlined text-[18px] text-accent">payments</span>
-                  <span><span class="font-semibold block">Deposit</span><span class="text-[11px] text-ink-3">A cheque or transfer received for this file</span></span>
-                </a>
                 <a href="?tab=trust&amp;balance=add" data-modal-link class="flex items-center gap-2 px-3 py-2 rounded text-sm hover:bg-inset" role="menuitem">
                   <span class="material-symbols-outlined text-[18px] text-accent">account_balance_wallet</span>
                   <span><span class="font-semibold block">Balance</span><span class="text-[11px] text-ink-3">Money received for commission, e.g. builder</span></span>
@@ -379,75 +379,69 @@
         </div>
       </div>
       <p class="text-2xl font-semibold num mt-2 {% if trust_current_cents < 0 %}text-rose-700{% endif %}">{{ trust_current_cents|money_signed }}</p>
-      <p class="text-xs text-ink-2 mt-1">
-        Confirmed credits {{ trust_credit_cents|money }}{% if trust_debit_cents %} minus recorded debits {{ trust_debit_cents|money }}{% endif %}.
-      </p>
-
       <dl class="mt-3 pt-3 border-t border-line space-y-1.5">
-        <div class="flex items-baseline justify-between gap-3">
-          <dt class="text-[11px] text-ink-3">Deposited when the file was created</dt>
-          <dd class="text-xs font-semibold num">{{ trust_breakdown.opening_cents|money }}</dd>
-        </div>
-        {% if trust_breakdown.opening %}
-          <div class="flex items-baseline justify-between gap-3">
-            <dt class="text-[11px] text-ink-3">Received {{ trust_breakdown.opening.date_received|date:'M j, Y'|default:'—' }} · deposited {{ trust_breakdown.opening.date_deposited|date:'M j, Y'|default:'not deposited' }}</dt>
-            <dd></dd>
-          </div>
-        {% endif %}
-        <div class="flex items-baseline justify-between gap-3">
-          <dt class="text-[11px] text-ink-3">Trust received since{% if trust_breakdown.additional_count %} ({{ trust_breakdown.additional_count }} entr{{ trust_breakdown.additional_count|pluralize:"y,ies" }}){% endif %}</dt>
-          <dd class="text-xs font-semibold num">{{ trust_breakdown.additional_cents|money }}</dd>
-        </div>
-        {% if trust_breakdown.balance_payments_cents %}
-          <div class="flex items-baseline justify-between gap-3">
-            <dt class="text-[11px] text-ink-3">Balance received payments</dt>
-            <dd class="text-xs font-semibold num">{{ trust_breakdown.balance_payments_cents|money }}</dd>
-          </div>
-        {% endif %}
-        {% if buyer_trust_summary.listing_transfer_eligible %}
-          <div class="flex items-baseline justify-between gap-3">
-            <dt class="text-[11px] text-ink-3">Remaining deposit to transfer</dt>
-            <dd class="text-xs font-semibold num">{{ buyer_trust_summary.listing_transfer_outstanding_cents|money }}</dd>
-          </div>
-        {% endif %}
-        <div class="flex items-baseline justify-between gap-3">
-          <dt class="text-[11px] text-ink-3">Deposits received (cleared or pending clear)</dt>
-          <dd class="text-xs font-semibold num">{{ trust_deposits_received_cents|money }}</dd>
-        </div>
         <div class="flex items-baseline justify-between gap-3">
           <dt class="text-[11px] text-ink-3">Available cleared funds</dt>
           <dd class="text-xs font-semibold num">{{ trust_cleared_available_cents|money_signed }}</dd>
         </div>
         {% if trust_awaiting_clearance_cents %}
           <div class="flex items-baseline justify-between gap-3">
-            <dt class="text-[11px] text-ink-3">Awaiting bank clearance</dt>
+            <dt class="text-[11px] text-ink-3">Waiting for bank clearance</dt>
             <dd class="text-xs font-semibold num">{{ trust_awaiting_clearance_cents|money_signed }}</dd>
           </div>
         {% endif %}
-        <div class="flex items-baseline justify-between gap-3">
-          <dt class="text-[11px] text-ink-3">Paid out (issued)</dt>
-          <dd class="text-xs font-semibold num">{{ trust_paid_out_cents|money }}</dd>
-        </div>
-        <div class="flex items-baseline justify-between gap-3">
-          <dt class="text-[11px] text-ink-3">Funds on hold / awaiting clearance</dt>
-          <dd class="text-xs font-semibold num {% if financial_shortfall.on_hold %}text-rose-700{% endif %}">{% if financial_shortfall.on_hold %}On hold{% else %}{{ trust_awaiting_clearance_cents|money_signed }}{% endif %}</dd>
-        </div>
         {% if file.representation != 'buyer' %}
         <div class="flex items-baseline justify-between gap-3">
-          <dt class="text-[11px] text-ink-3">{% if trust_net_cents >= 0 %}{% if commission_payout.is_new_home %}Outstanding builder balance{% else %}Required balance from lawyer / builder{% endif %}{% else %}Potential excess — needs reviewed recipient and authority{% endif %}</dt>
-          <dd class="text-xs font-semibold num">{{ trust_net_cents|money_signed }}</dd>
+          <dt class="text-[11px] text-ink-3">{% if trust_net_cents >= 0 %}Outstanding{% else %}Excess{% endif %}</dt>
+          <dd class="text-xs font-semibold num">{% if trust_net_cents < 0 %}{{ trust_net_cents|money_abs }}{% else %}{{ trust_net_cents|money_signed }}{% endif %}</dd>
         </div>
         {% endif %}
       </dl>
 
-      {% if not read_only %}
-        <p class="text-[11px] text-ink-3 mt-3">
-          Use the <span class="material-symbols-outlined text-[13px] align-middle">add</span> button to record a Deposit or a Balance. Enter the deposit date to count the entry in Current Trust; for a negative adjustment, enter the transaction date and a reason.
-        </p>
-      {% endif %}
-      <p class="text-[11px] text-ink-3 mt-2">
-        This is the balance recorded in this system from dated trust entries and confirmed payments. It is <span class="font-semibold">not a verified bank balance</span>.
-      </p>
+      <details class="mt-4 border-t border-line pt-3">
+        <summary class="cursor-pointer text-xs font-semibold text-accent">View breakdown</summary>
+        <dl class="mt-3 space-y-1.5">
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-[11px] text-ink-3">Confirmed credits</dt>
+            <dd class="text-xs font-semibold num">{{ trust_credit_cents|money }}</dd>
+          </div>
+          {% if trust_debit_cents %}
+            <div class="flex items-baseline justify-between gap-3">
+              <dt class="text-[11px] text-ink-3">Recorded debits</dt>
+              <dd class="text-xs font-semibold num">{{ trust_debit_cents|money }}</dd>
+            </div>
+          {% endif %}
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-[11px] text-ink-3">Deposited when the file was created</dt>
+            <dd class="text-xs font-semibold num">{{ trust_breakdown.opening_cents|money }}</dd>
+          </div>
+          {% if trust_breakdown.opening %}
+            <div class="flex items-baseline justify-between gap-3">
+              <dt class="text-[11px] text-ink-3">Received {{ trust_breakdown.opening.date_received|date:'M j, Y'|default:'—' }} · deposited {{ trust_breakdown.opening.date_deposited|date:'M j, Y'|default:'not deposited' }}</dt>
+              <dd></dd>
+            </div>
+          {% endif %}
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-[11px] text-ink-3">Trust received since{% if trust_breakdown.additional_count %} ({{ trust_breakdown.additional_count }} entr{{ trust_breakdown.additional_count|pluralize:"y,ies" }}){% endif %}</dt>
+            <dd class="text-xs font-semibold num">{{ trust_breakdown.additional_cents|money }}</dd>
+          </div>
+          {% if trust_breakdown.balance_payments_cents %}
+            <div class="flex items-baseline justify-between gap-3">
+              <dt class="text-[11px] text-ink-3">Balance received payments</dt>
+              <dd class="text-xs font-semibold num">{{ trust_breakdown.balance_payments_cents|money }}</dd>
+            </div>
+          {% endif %}
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-[11px] text-ink-3">Deposits received</dt>
+            <dd class="text-xs font-semibold num">{{ trust_deposits_received_cents|money }}</dd>
+          </div>
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="text-[11px] text-ink-3">Paid out (issued)</dt>
+            <dd class="text-xs font-semibold num">{{ trust_paid_out_cents|money }}</dd>
+          </div>
+        </dl>
+        <p class="text-[11px] text-ink-3 mt-3">Recorded balance — <span class="font-semibold">not a verified bank balance</span>.</p>
+      </details>
       {% if trust_current_cents < 0 %}
         <p class="text-[11px] font-semibold text-rose-700 mt-2">An overdrawn balance is preserved and shown for review; it has not been corrected automatically.</p>
       {% endif %}
@@ -542,7 +536,7 @@
   {% endif %}
 
   {% if not commission_payout.is_new_home %}
-  {% if not is_buyer_resale %}
+  {% if not is_buyer_resale and file.representation == 'buyer' %}
   <section class="card overflow-hidden" aria-label="Commission received into chequing">
     <div class="card-head">
       <div><h2 class="section-title">Commission received into chequing</h2><p class="section-hint">Only receipts classified as Buyer-side commission count toward commission collection and agent payout eligibility. Other non-trust receipts remain visible here but never satisfy commission collection. Neither creates a trust ledger credit or trial-balance item.</p></div>
@@ -587,7 +581,17 @@
   {% endif %}
 
   {% if not is_buyer_new_home %}
-  {% include 'transactions/partials/trust_commission_comparison.html' %}
+    {% if is_buyer_resale %}
+      {% include 'transactions/partials/trust_commission_comparison.html' %}
+    {% else %}
+      <details class="card overflow-hidden" aria-label="Commission comparison details">
+        <summary class="card-head bg-inset cursor-pointer select-none">
+          <div><h2 class="section-title">Commission payout comparison</h2><p class="section-hint">Detailed settlement status.</p></div>
+          <span class="material-symbols-outlined text-[20px] text-ink-3" data-details-chevron aria-hidden="true">expand_more</span>
+        </summary>
+        <div class="card-body !p-0">{% include 'transactions/partials/trust_commission_comparison.html' %}</div>
+      </details>
+    {% endif %}
   {% endif %}
 
   {% if not is_simplified_buyer_trust %}
@@ -952,7 +956,13 @@
   {% endif %}
 
   {% if not is_buyer_resale and not is_buyer_new_home %}
-  {% include 'transactions/partials/trust_outside_and_pay_agent.html' %}
+  <details class="card overflow-hidden" id="outside-pay-agent-details" aria-label="Outside brokerage and pay agent details">
+    <summary class="card-head bg-inset cursor-pointer select-none">
+      <div><h2 class="section-title">Outside brokerage &amp; pay agent details</h2><p class="section-hint">Cheque record and payout review.</p></div>
+      <span class="material-symbols-outlined text-[20px] text-ink-3" data-details-chevron aria-hidden="true">expand_more</span>
+    </summary>
+    <div class="p-4 space-y-4">{% include 'transactions/partials/trust_outside_and_pay_agent.html' %}</div>
+  </details>
   {% endif %}
 
   {% if not read_only and return_trust_form %}
@@ -1059,7 +1069,7 @@
   {# ---------- 7. Trust History ---------- #}
   <section class="card overflow-hidden" aria-label="Trust transaction history">
     <div class="card-head">
-      <div><h2 class="section-title">Trust History</h2>{% if is_simplified_buyer_trust %}<p class="section-hint">{% if is_buyer_new_home %}Builder commission receipts and transfers for this file.{% else %}Deposits, transfers and adjustments for this file.{% endif %}</p>{% else %}<p class="section-hint">Every trust entry for this file, oldest first. An entry is counted in Current Trust once it has a date and an amount; a negative amount is an adjustment and a payout is a debit, so both reduce the balance. This is the same source used by the Trust Ledger reports. Filters only change this history list, never authoritative totals.</p>{% endif %}
+      <div><h2 class="section-title">Trust History</h2>{% if is_simplified_buyer_trust %}<p class="section-hint">{% if is_buyer_new_home %}Builder commission receipts and transfers for this file.{% else %}Deposits, transfers and adjustments for this file.{% endif %}</p>{% else %}<p class="section-hint">Trust entries for this file, oldest first.</p>{% endif %}
         {% if not read_only %}<div class="mt-2 flex flex-wrap gap-1 text-[11px]" aria-label="Trust history filters">
           <a href="?tab=trust&amp;history=active" class="btn btn-ghost btn-sm {% if trust_history_filter == 'active' %}font-bold{% endif %}">Active entries</a>
           <a href="?tab=trust&amp;history=all" class="btn btn-ghost btn-sm {% if trust_history_filter == 'all' %}font-bold{% endif %}">All history</a>

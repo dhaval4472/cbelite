@@ -29,6 +29,28 @@ def pending_agent_review_count() -> int:
     return pending_agent_review_queryset().count()
 
 
+def create_agent_payout_notification(payout):
+    """Create one persistent successful-payment notification for the agent."""
+    from transactions.models import AgentPayoutNotification
+
+    if payout is None or payout.kind != 'payout':
+        return None
+    if payout.file.status not in {'active', 'sold'}:
+        return None
+    if (payout.net_payout_cents or 0) <= 0:
+        return None
+    notification, _ = AgentPayoutNotification.objects.get_or_create(
+        payout_reference=f'agent-payout:{payout.pk}',
+        defaults={
+            'agent': payout.agent,
+            'payout': payout,
+            'amount_cents': payout.net_payout_cents,
+            'address': payout.file.address,
+        },
+    )
+    return notification
+
+
 EDITABLE_FILE_STATUS_KEYS = {'active', 'pending', 'sold'}
 
 

@@ -3978,20 +3978,47 @@ def _guided_trust_action(
     }
 
 
+def _billing_next_action(file, detail='Complete the saved Billing figures before settlement.'):
+    """One clear next action for a file whose Billing is incomplete."""
+    if not billing_accessible(file):
+        if file.status == 'pending' and file.review_status == 'approved':
+            return _guided_trust_action(
+                'warn', 'Finalize for billing.',
+                'Finalize the file to open Billing.',
+                action_label='Finalize for Billing',
+                action_url='?tab=details',
+                show_acceptance_link=False,
+            )
+        return _guided_trust_action(
+            'warn', 'Complete billing.',
+            'Finish file review and finalization before Billing.',
+            action_label='Open Details',
+            action_url='?tab=details',
+            show_acceptance_link=False,
+        )
+    return _guided_trust_action(
+        'warn', 'Complete billing.', detail,
+        action_label='Edit Billing',
+        action_url=reverse('billing_edit', kwargs={'pk': file.pk}),
+        show_acceptance_link=False,
+    )
+
+
 def _payout_ready_guidance(file, payout_preview, broker_payout_approval,
                            completion_blockers, posted_agent_payouts):
     """Next action from the existing authoritative payout and closing gates."""
+    from transactions.deal_sheet import payout_approval_state
+    from transactions.operations import file_completion_blockers, payout_push_preview
+
     payout_recorded = bool(
         any(payout.kind == 'payout' for payout in (posted_agent_payouts or []))
         if posted_agent_payouts is not None
         else file.agent_payouts.filter(kind='payout').exists()
     )
+    preview = payout_preview
+    if preview is None:
+        preview = payout_push_preview(file)
     if not payout_recorded:
-        from transactions.deal_sheet import payout_approval_state
-        from transactions.operations import payout_push_preview
-        preview = payout_preview
-        if preview is None:
-            preview = payout_push_preview(file)
         approval = broker_payout_approval
         if approval is None:
             approval = payout_approval_state(file)
@@ -4000,36 +4027,40 @@ def _payout_ready_guidance(file, payout_preview, broker_payout_approval,
             joined = ' '.join(blockers).lower()
             if ('review must be approved' in joined
                     or 'finalize the file' in joined):
-                title = 'Finalize file for billing'
-                detail = 'Finalize the file for billing before agent payout.'
-            elif 'billing' in joined or 'allocation' in joined:
-                title = 'Complete saved Billing calculation'
-                detail = 'Complete the saved Billing figures before agent payout.'
-            elif 'commission' in joined and (
+                return _billing_next_action(file, 'Finalize the file before agent payout.')
+            if 'billing' in joined or 'allocation' in joined:
+                return _billing_next_action(file, 'Complete the saved Billing figures before agent payout.')
+            if 'commission' in joined and (
                 'collect' in joined or 'received into brokerage' in joined
             ):
-                title = 'Awaiting commission'
-                detail = blockers[0]
-            elif 'outside brokerage' in joined:
-                title = 'Pay outside brokerage'
-                detail = blockers[0]
-            elif 'trust' in joined or 'transfer' in joined:
-                title = 'Complete trust transfer'
-                detail = blockers[0]
-            else:
-                title = 'Outstanding payout requirements'
-                detail = blockers[0]
+                return _guided_trust_action(
+                    'warn', 'Buyer commission outstanding', blockers[0],
+                    action_label='Open Billing',
+                    action_url='?tab=billing#buyer-commission-summary',
+                    show_acceptance_link=False,
+                )
+            if 'outside brokerage' in joined:
+                return _guided_trust_action(
+                    'warn', 'Pay outside brokerage', blockers[0],
+                    action_label='Open Trust', action_url='?tab=trust',
+                    show_acceptance_link=False,
+                )
+            if 'trust' in joined or 'transfer' in joined:
+                return _guided_trust_action(
+                    'warn', 'Complete trust transfer', blockers[0],
+                    action_label='Open Trust', action_url='?tab=trust',
+                    show_acceptance_link=False,
+                )
             return _guided_trust_action(
-                'warn', title, detail,
+                'warn', 'Outstanding payout requirements', blockers[0],
                 action_label='Open Billing',
                 action_url='?tab=billing#payout-closing',
                 show_acceptance_link=False,
             )
         if not approval.get('approved'):
             return _guided_trust_action(
-                'warn', 'Awaiting broker review',
-                'Commission has been received. Broker approval is required '
-                'before agent payout.',
+                'warn', 'Waiting for broker approval',
+                'Broker approval is required before agent payout.',
                 action_label='Open Billing',
                 action_url='?tab=billing#payout-closing',
                 show_acceptance_link=False,
@@ -4037,8 +4068,7 @@ def _payout_ready_guidance(file, payout_preview, broker_payout_approval,
         if preview.get('can_push') and preview.get('rows'):
             return _guided_trust_action(
                 'success', 'Ready for agent payout',
-                'Commission has been received. Record the office-confirmed '
-                'agent payout from chequing.',
+                'Record the office-confirmed agent payout from chequing.',
                 action_label='Record payout',
                 action_url=reverse('file_payout_push', kwargs={'pk': file.pk}),
                 show_acceptance_link=False,
@@ -4051,7 +4081,27 @@ def _payout_ready_guidance(file, payout_preview, broker_payout_approval,
             show_acceptance_link=False,
         )
 
-    from transactions.operations import file_completion_blockers
+    rows = preview.get('rows') or []
+    expected_total_cents = sum(
+        row.get('net_payout_cents') or 0 for row in rows
+    )
+    posted_rows = (
+        posted_agent_payouts
+        if posted_agent_payouts is not None
+        else list(file.agent_payouts.all())
+    )
+    posted_total_cents = sum(
+        payout.net_payout_cents or 0 for payout in posted_rows
+    )
+    remaining_payout_cents = max(0, expected_total_cents - posted_total_cents)
+    if remaining_payout_cents > 0:
+        return _guided_trust_action(
+            'warn', 'Remaining payout payable',
+            f'{_plain_money(remaining_payout_cents)} remains payable to the agent.',
+            action_label='Open Billing',
+            action_url='?tab=billing#payout-closing',
+            show_acceptance_link=False,
+        )
     completion = completion_blockers
     if completion is None:
         completion = file_completion_blockers(file)
@@ -4141,10 +4191,19 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
     workflow_kind = transaction_workflow(file)
     if workflow_kind == WORKFLOW_BUYER_RESALE:
         if not trust_rows and not buyer_summary['has_eligible_commission_receipt']:
+            if (buyer_summary['commission_expected_cents'] > 0
+                    and buyer_summary['commission_outstanding_cents'] > 0):
+                return _guided_trust_action(
+                    'info', 'Buyer commission outstanding',
+                    f"{_plain_money(buyer_summary['commission_outstanding_cents'])} remains to be collected.",
+                    action_label='Record buyer commission',
+                    action_url='?tab=trust&commission=1',
+                    action_modal=True,
+                    show_acceptance_link=False,
+                )
             return _guided_trust_action(
-                'info', 'Awaiting buyer deposit or commission receipt',
-                'Record any buyer trust deposit or eligible Buyer-side commission '
-                'received directly into chequing.',
+                'info', 'Record buyer deposit or commission receipt',
+                'Record any buyer trust deposit or buyer commission received.',
                 show_acceptance_link=False,
             )
         transfer_eligible = buyer_summary['listing_transfer_eligible']
@@ -4207,16 +4266,15 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             )
         if pending_clearance > 0:
             return _guided_trust_action(
-                'warn', 'Awaiting deposit clearance',
+                'warn', 'Waiting for bank clearance',
                 f'{_plain_money(pending_clearance)} is awaiting bank clearance.',
                 show_acceptance_link=False,
             )
         if (buyer_summary['commission_expected_cents'] > 0
                 and buyer_summary['commission_outstanding_cents'] > 0):
             return _guided_trust_action(
-                'info', 'Awaiting commission',
-                f"{_plain_money(buyer_summary['commission_outstanding_cents'])} is outstanding. "
-                'Record the buyer commission received into chequing.',
+                'info', 'Buyer commission outstanding',
+                f"{_plain_money(buyer_summary['commission_outstanding_cents'])} remains to be collected.",
                 action_label='Record buyer commission',
                 action_url='?tab=trust&commission=1',
                 action_modal=True,
@@ -4228,12 +4286,8 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
         )
     if workflow_kind == WORKFLOW_BUYER_NEW_HOME:
         if not payout_summary.get('complete'):
-            return _guided_trust_action(
-                'warn', 'Complete the saved Billing calculation',
-                'Save the applicable Billing commission before clearing trust.',
-                action_label='Open Billing',
-                action_url='?tab=billing',
-                show_acceptance_link=False,
+            return _billing_next_action(
+                file, 'Complete the saved Billing commission before clearing trust.',
             )
         received_cents = payout_summary.get('received_cents') or 0
         outstanding_cents = payout_summary.get('outstanding_commission_cents')
@@ -4243,19 +4297,11 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 (payout_summary.get('expected_cents') or 0) - received_cents,
             )
         pending_clearance = payout_summary.get('builder_commission_pending_clearance_cents') or 0
-        if received_cents <= 0:
-            return _guided_trust_action(
-                'info', 'Awaiting builder commission',
-                'Record the builder commission received into Trust.',
-                action_label='Add Balance',
-                action_url='?tab=trust&balance=add',
-                action_modal=True,
-                show_acceptance_link=False,
-            )
         if outstanding_cents > 0 and not payout_summary.get('started'):
             return _guided_trust_action(
-                'warn', 'Awaiting remaining builder commission',
-                f'{_plain_money(outstanding_cents)} is outstanding.',
+                'warn',
+                f'Waiting for {_plain_money(outstanding_cents)} from the builder',
+                'Record the remaining builder commission.',
                 action_label='Add Balance',
                 action_url='?tab=trust&balance=add',
                 action_modal=True,
@@ -4264,9 +4310,9 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
         if (not payout_summary.get('started')
                 and payout_summary.get('status') == 'excess'):
             return _guided_trust_action(
-                'warn', 'Excess builder payment requires resolution',
-                f"{_plain_money(payout_summary.get('excess_cents') or 0)} exceeds the expected commission. "
-                'Return the authorized excess in Trust.',
+                'warn',
+                f"Pay {_plain_money(payout_summary.get('excess_cents') or 0)} to the builder's lawyer",
+                'Return only the authorized excess.',
                 action_label='Review builder settlement',
                 action_url='#builder-settlement-controls',
                 show_acceptance_link=False,
@@ -4307,7 +4353,7 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             )
         if pending_clearance > 0:
             return _guided_trust_action(
-                'warn', 'Waiting for funds to clear',
+                'warn', 'Waiting for bank clearance',
                 f'{_plain_money(pending_clearance)} is awaiting bank clearance.',
                 show_acceptance_link=False,
             )
@@ -4333,10 +4379,12 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             show_acceptance_link=False,
         )
     if not trust_rows:
-        if workflow_kind in NEW_HOME_WORKFLOWS:
+        if workflow_kind in NEW_HOME_WORKFLOWS and not (
+            profile is not None and profile.initial_deposit_held_by_builder
+        ):
             return _guided_trust_action(
-                'info', 'Waiting for builder commission',
-                'Record the builder commission received.',
+                'info', 'Record initial deposit',
+                'Record the initial trust deposit.',
                 action_label='Add Deposit', action_url='?tab=trust&deposit=add',
                 action_modal=True, show_acceptance_link=False,
             )
@@ -4347,38 +4395,28 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 show_acceptance_link=False,
             )
         return _guided_trust_action(
-            'info', 'Waiting for the initial deposit',
-            'Record the trust deposit when the money is received and deposited.',
+            'info', 'Record initial deposit',
+            'Record the initial trust deposit.',
             action_label='Add Deposit', action_url='?tab=trust&deposit=add',
             action_modal=True, show_acceptance_link=False,
         )
     if cleared_cents < current_cents:
-        if workflow_kind in NEW_HOME_WORKFLOWS:
-            return _guided_trust_action(
-                'warn', 'Waiting for funds to clear',
-                f'{_plain_money(max(0, current_cents - cleared_cents))} is awaiting bank clearance.',
-                show_acceptance_link=False,
-            )
         return _guided_trust_action(
-            'warn', 'Waiting for funds to clear',
+            'warn', 'Waiting for bank clearance',
             f'{_plain_money(max(0, current_cents - cleared_cents))} is awaiting bank clearance.',
             show_acceptance_link=False,
         )
     if payout_summary.get('applies'):
         if not payout_summary['complete']:
-            return _guided_trust_action(
-                'warn', 'Complete the saved Billing calculation',
-                'Save the applicable Billing commission before trust distribution.',
-                action_label='Open Billing', action_url='?tab=billing',
-                show_acceptance_link=False,
+            return _billing_next_action(
+                file, 'Complete the saved Billing commission before settlement.',
             )
         if payout_summary['status'] == 'shortfall':
-            recipient = 'builder' if file.deal_type in {'new_home', 'shay_homes'} else 'lawyer'
+            shortfall_money = _plain_money(payout_summary['shortfall_cents'])
             return _guided_trust_action(
-                'warn',
-                f"Request {_plain_money(payout_summary['shortfall_cents'])} from {recipient}",
-                f"Waiting for {_plain_money(payout_summary['shortfall_cents'])} before settlement.",
-                action_label='Add Deposit', action_url='?tab=trust&deposit=add',
+                'warn', f'Waiting for {shortfall_money}',
+                'Record the additional trust received.',
+                action_label='Add Balance', action_url='?tab=trust&balance=add',
                 action_modal=True, show_acceptance_link=False,
             )
         if payout_summary['status'] == 'excess':
@@ -4390,32 +4428,43 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             )
             return _guided_trust_action(
                 'warn',
-                f"Return {_plain_money(payout_summary['excess_cents'])} excess to {recipient}",
-                'Return only the authorized excess.',
+                f"Pay {_plain_money(payout_summary['excess_cents'])} to the {recipient}",
+                'Record the authorized excess payment.',
                 action_label=payment_label,
                 action_url='?tab=trust#commission-payout',
                 show_acceptance_link=False,
             )
         if not payout_summary['started'] and payout_summary['can_start']:
+            outside_required = payout_summary.get('outside_required_cents') or 0
+            if outside_required > 0:
+                return _guided_trust_action(
+                    'warn',
+                    f'Pay {_plain_money(outside_required)} to the outside brokerage',
+                    'Begin payout, then record the outside brokerage payment.',
+                    action_label='Begin Payout',
+                    action_url='?tab=trust#commission-payout',
+                    show_acceptance_link=False,
+                )
             return _guided_trust_action(
                 'success', 'Ready for payout review — begin payout',
-                'Trust is matched and cleared. Begin payout, then pay the outside brokerage first.',
+                'Trust is matched and cleared. Begin payout to continue.',
                 action_label='Begin Payout',
                 action_url='?tab=trust#commission-payout',
                 show_acceptance_link=False,
             )
         if payout_summary['started'] and payout_summary['outside_remaining_cents'] > 0:
             return _guided_trust_action(
-                'warn', 'Pay outside brokerage',
-                f"{_plain_money(payout_summary['outside_remaining_cents'])} remains payable.",
+                'warn',
+                f"Pay {_plain_money(payout_summary['outside_remaining_cents'])} to the outside brokerage",
+                'Record the outside brokerage payment.',
                 action_label='Record Outside Brokerage Payment',
                 action_url='?tab=trust#commission-payout',
                 show_acceptance_link=False,
             )
         if payout_summary['started'] and payout_summary['current_cents'] > 0:
             return _guided_trust_action(
-                'info', 'Ready to transfer to chequing',
-                'Transfer the remaining commission from cleared funds.',
+                'info', 'Transfer remaining balance to chequing',
+                'Ready to transfer to chequing.',
                 action_label='Record Transfer',
                 action_url='?tab=trust#commission-payout',
                 show_acceptance_link=False,
@@ -4793,6 +4842,7 @@ def _detail_context(request, file, read_only):
     allocation_plan = None
     payout_preview = None
     completion_blockers = []
+    closing_blockers = []
     posted_agent_payouts = []
     cap_payout_receipts = []
     split_waivers = []
@@ -4805,6 +4855,11 @@ def _detail_context(request, file, read_only):
         allocation_plan = agent_allocations_plan(file)
         payout_preview = payout_push_preview(file)
         completion_blockers = file_completion_blockers(file)
+        payout_blockers = set(payout_preview.get('blockers') or [])
+        closing_blockers = [
+            blocker for blocker in completion_blockers
+            if blocker not in payout_blockers
+        ]
         posted_agent_payouts = list(
             file.agent_payouts.select_related('agent', 'created_by', 'adjusts').order_by(
                 '-payout_date', '-pk',
@@ -5321,6 +5376,7 @@ def _detail_context(request, file, read_only):
         'cap_payout_receipts': cap_payout_receipts,
         'payout_correction_form': PayoutCorrectionForm() if not read_only else None,
         'completion_blockers': completion_blockers,
+        'closing_blockers': closing_blockers,
         'split_waivers': split_waivers,
         'can_reply_review': read_only and not is_void and not is_cancelled,
         'agent_can_void_file': (

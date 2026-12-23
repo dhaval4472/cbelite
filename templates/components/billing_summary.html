@@ -1,7 +1,7 @@
 {% comment %}Read-only billing summary used on the file detail Billing tab.{% endcomment %}
 {% load portal_tags %}
 {% if not read_only and file.representation == 'buyer' and file.deal_type == 'resale' %}
-  <section class="card overflow-hidden mb-5" aria-label="Buyer commission receivable and collection" data-buyer-commission-summary>
+  <section class="card overflow-hidden mb-5" id="buyer-commission-summary" aria-label="Buyer commission receivable and collection" data-buyer-commission-summary>
     <div class="card-head">
       <div>
         <h2 class="section-title">Buyer commission receivable</h2>

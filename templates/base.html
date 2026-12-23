@@ -175,7 +175,7 @@
   <div class="flex items-center justify-between border-b border-line px-5 py-4">
     <div>
       <h2 id="notifications-title" class="text-base font-semibold tracking-tight text-ink">Notifications</h2>
-      <p class="mt-0.5 text-xs text-ink-3">{% if is_agent_user %}Due and overdue follow-ups{% else %}Items needing attention{% endif %}</p>
+      <p class="mt-0.5 text-xs text-ink-3">{% if is_agent_user %}Payment updates and follow-ups{% else %}Items needing attention{% endif %}</p>
     </div>
     <button type="button" class="icon-btn" data-panel-close aria-label="Close notifications">
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
@@ -185,17 +185,40 @@
     {% if sidebar_notifications %}
       <ul class="space-y-2.5">
         {% for item in sidebar_notifications %}
-          <li>
-            <a href="{{ item.url }}" class="block rounded-xl border border-line p-4 transition-colors hover:border-accent/40 hover:bg-accent-soft/40">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
-                {% if item.overdue %}<span class="text-[11px] font-semibold text-rose-700">Overdue</span>{% endif %}
-                {% if item.due_date %}<span class="num text-[11px] text-ink-3">{{ item.due_date|date:'M j, Y' }}</span>{% endif %}
+          {% if item.is_payment_notification %}
+            <li class="rounded-xl border border-line bg-white p-4 {% if item.unread %}border-accent/40{% endif %}">
+              <div class="flex items-start justify-between gap-2">
+                <a href="{{ item.url }}" class="block min-w-0 flex-1 rounded-lg transition-colors hover:text-accent">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="badge {% if item.unread %}badge-active{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
+                    {% if item.unread %}<span class="text-[11px] font-semibold text-accent">New</span>{% endif %}
+                    <span class="num text-[11px] text-ink-3">{{ item.created_at|date:'M j, Y g:i a' }}</span>
+                  </div>
+                  <p class="mt-2 text-sm font-semibold text-ink">{{ item.title }}</p>
+                  {% if item.detail %}<p class="mt-1 text-xs leading-5 text-ink-2">{{ item.detail }}</p>{% endif %}
+                  <span class="mt-2 inline-block text-[11px] font-semibold text-accent underline">View File</span>
+                </a>
+                <form method="post" action="{{ item.dismiss_url }}" class="shrink-0">
+                  {% csrf_token %}
+                  <button type="submit" class="rounded p-1 text-ink-3 hover:bg-inset hover:text-ink" aria-label="Dismiss notification" title="Dismiss">
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+                  </button>
+                </form>
               </div>
-              <p class="mt-2 text-sm font-semibold text-ink">{{ item.title }}</p>
-              {% if item.detail %}<p class="mt-1 text-xs leading-5 text-ink-2">{{ item.detail }}</p>{% endif %}
-            </a>
-          </li>
+            </li>
+          {% else %}
+            <li>
+              <a href="{{ item.url }}" class="block rounded-xl border border-line p-4 transition-colors hover:border-accent/40 hover:bg-accent-soft/40">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
+                  {% if item.overdue %}<span class="text-[11px] font-semibold text-rose-700">Overdue</span>{% endif %}
+                  {% if item.due_date %}<span class="num text-[11px] text-ink-3">{{ item.due_date|date:'M j, Y' }}</span>{% endif %}
+                </div>
+                <p class="mt-2 text-sm font-semibold text-ink">{{ item.title }}</p>
+                {% if item.detail %}<p class="mt-1 text-xs leading-5 text-ink-2">{{ item.detail }}</p>{% endif %}
+              </a>
+            </li>
+          {% endif %}
         {% endfor %}
       </ul>
     {% else %}
@@ -228,18 +251,6 @@
   {% for notification in toast_notifications %}
     <div class="toast-item {% if notification.kind == 'error' %}toast-error{% elif notification.kind == 'success' %}toast-success{% else %}toast-info{% endif %}" data-toast role="{% if notification.kind == 'error' %}alert{% else %}status{% endif %}">
       <span class="material-symbols-outlined text-[18px] mt-0.5" aria-hidden="true">{% if notification.kind == 'error' %}error{% elif notification.kind == 'success' %}check_circle{% elif notification.kind == 'warning' %}warning{% else %}notifications{% endif %}</span>
-      <span class="min-w-0 flex-1">
-        {{ notification.message }}
-        {% if notification.url %}<a href="{{ notification.url }}" class="block mt-1 font-semibold underline">{{ notification.label|default:'Open' }}</a>{% endif %}
-      </span>
-      <button type="button" class="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100" data-toast-close aria-label="Dismiss notification">
-        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
-      </button>
-    </div>
-  {% endfor %}
-  {% for notification in agent_payout_toasts %}
-    <div class="toast-item toast-success" data-toast role="status">
-      <span class="material-symbols-outlined text-[18px] mt-0.5" aria-hidden="true">check_circle</span>
       <span class="min-w-0 flex-1">
         {{ notification.message }}
         {% if notification.url %}<a href="{{ notification.url }}" class="block mt-1 font-semibold underline">{{ notification.label|default:'Open' }}</a>{% endif %}

@@ -163,15 +163,9 @@
       <div class="sm:col-span-3">
         <div class="notice notice-warn" role="note">
           <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
-          <span class="text-xs">No money is sent automatically. Record the payout from brokerage chequing using <a href="{% url 'file_payout_push' pk=file.pk %}" class="font-semibold underline">Payout Push</a> once the commission has been transferred to chequing.</span>
+          <span class="text-xs">No money is sent automatically. Use <a href="{% url 'file_payout_push' pk=file.pk %}" class="font-semibold underline">Payout Push</a> once funds are in chequing.</span>
         </div>
       </div>
-      {% if not read_only and payout_preview.blockers %}
-        <div class="sm:col-span-3">
-          <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">Agent payout prerequisites</p>
-          <ul class="mt-1 text-xs text-amber-800 list-disc ml-4 space-y-1">{% for blocker in payout_preview.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
-        </div>
-      {% endif %}
     </div>
   </section>
 

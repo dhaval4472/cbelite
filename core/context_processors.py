@@ -44,37 +44,55 @@ def portal(request):
     notifications = []
     notification_count = 0
     pending_agent_review_count = 0
-    agent_payout_toasts = []
+    payment_notifications = []
     if user and user.is_authenticated and role == 'agent' and profile is not None:
-        # One-time bottom-right toast per posted agent payout. Existing toast
-        # rendering, dismissal and deduplication are reused unchanged.
-        from transactions.models import AgentPayout
+        from core.money import format_cad_cents
+        from transactions.models import AgentPayoutNotification
 
-        seen = request.session.get('seen_agent_payout_notifications', [])
-        try:
-            seen_ids = {int(value) for value in seen}
-        except (TypeError, ValueError):
-            seen_ids = set()
-        unseen = list(
-            AgentPayout.objects.filter(
-                agent=profile, kind='payout',
-            ).exclude(
-                file__status__in=['void', 'cancelled'],
-            ).select_related('file').order_by('created_at', 'pk')[:20]
+        payment_notifications = list(
+            AgentPayoutNotification.objects.filter(
+                agent=profile,
+                dismissed_at__isnull=True,
+                payout__kind='payout',
+                payout__file__status__in=['active', 'sold'],
+            ).select_related('payout__file').prefetch_related(
+                'payout__adjustments',
+            ).order_by('-created_at', '-pk')
         )
-        unseen = [payout for payout in unseen if payout.pk not in seen_ids]
-        if unseen:
-            seen_ids.update(payout.pk for payout in unseen)
-            request.session['seen_agent_payout_notifications'] = sorted(seen_ids)[-200:]
-            for payout in unseen:
-                agent_payout_toasts.append({
-                    'kind': 'success',
-                    'message': (
-                        f'Agent payout recorded for {payout.file.address}.'
-                    ),
-                    'url': reverse('agent_file_detail', kwargs={'pk': payout.file_id}),
-                    'label': 'View file',
-                })
+        payment_notifications = [
+            notification for notification in payment_notifications
+            if (notification.payout.net_payout_cents or 0) + sum(
+                adjustment.net_payout_cents or 0
+                for adjustment in notification.payout.adjustments.all()
+            ) > 0
+        ]
+        for notification in payment_notifications:
+            notifications.append({
+                'kind_label': 'Payment',
+                'title': 'Commission payment recorded',
+                'detail': (
+                    f'Your commission payment of '
+                    f'{format_cad_cents(notification.amount_cents)} for '
+                    f'{notification.address or notification.payout.file.address} '
+                    'has been recorded.'
+                ),
+                'url': reverse(
+                    'agent_payout_notification_open',
+                    kwargs={'pk': notification.pk},
+                ),
+                'dismiss_url': reverse(
+                    'agent_payout_notification_dismiss',
+                    kwargs={'pk': notification.pk},
+                ),
+                'due_date': None,
+                'overdue': False,
+                'unread': notification.read_at is None,
+                'is_payment_notification': True,
+                'created_at': notification.created_at,
+            })
+        notification_count = sum(
+            1 for item in payment_notifications if item.read_at is None
+        )
     if user and user.is_authenticated:
         if role == 'agent' and profile is not None:
             # Reuse the real Today's Actions/reminder engine for the sidebar
@@ -84,15 +102,15 @@ def portal(request):
             today = timezone.localdate()
             items = agent_action_items(profile, today=today, horizon_days=0)
             due = [item for item in items if item['due_date'] <= today]
-            notification_count = len(due)
-            notifications = [{
+            notification_count += len(due)
+            notifications.extend({
                 'kind_label': item['kind_label'],
                 'title': item['title'],
                 'detail': item['detail'],
                 'url': item['url'],
                 'due_date': item['due_date'],
                 'overdue': item['overdue'],
-            } for item in due[:12]]
+            } for item in due[:12])
         elif role == 'admin':
             # Badge, dashboard list and notification panel all use the same
             # central submission-review queryset.
@@ -126,7 +144,6 @@ def portal(request):
         'portal_greeting_name': greeting_name,
         'sidebar_notifications': notifications,
         'sidebar_notification_count': notification_count,
-        'agent_payout_toasts': agent_payout_toasts,
         'pending_agent_review_count': pending_agent_review_count,
         'can_add_agents': role == 'admin',
         'can_manage_administrators': can_manage_admins,

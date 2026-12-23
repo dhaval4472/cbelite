@@ -2292,6 +2292,9 @@ def _push_file_payout_cap_spec(transaction_file, *, actor, payout_date,
                 created_by=actor,
             )
             created_receipts.append(receipt)
+        from transactions.services import create_agent_payout_notification
+        for payout in created_payouts:
+            create_agent_payout_notification(payout)
         transaction_file.payout_date = payout_date
         transaction_file.save(update_fields=['payout_date', 'updated_at'])
         AuditLog.record(
@@ -2429,6 +2432,9 @@ def _legacy_push_file_payout(transaction_file, *, actor, payout_date,
                 idempotency_key=f'{key_base}:{row["agent"].pk}',
                 created_by=actor,
             ))
+        from transactions.services import create_agent_payout_notification
+        for payout in created:
+            create_agent_payout_notification(payout)
         update_fields = ['updated_at']
         transaction_file.payout_date = payout_date
         update_fields.append('payout_date')

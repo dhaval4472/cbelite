@@ -944,6 +944,42 @@ def notification_preferences(request):
     })
 
 
+@require_POST
+def agent_payout_notification_dismiss(request, pk):
+    """Persistently dismiss one of the signed-in agent's payout notifications."""
+    if not request.user.is_authenticated or request.user.role != 'agent':
+        return redirect('agent_login')
+    from transactions.models import AgentPayoutNotification
+    profile = request.user.agent_profile
+    notification = get_object_or_404(
+        AgentPayoutNotification, pk=pk, agent=profile,
+    )
+    if notification.dismissed_at is None:
+        now = timezone.now()
+        notification.dismissed_at = now
+        if notification.read_at is None:
+            notification.read_at = now
+        notification.save(update_fields=['dismissed_at', 'read_at'])
+    return redirect('agent_home')
+
+
+def agent_payout_notification_open(request, pk):
+    """Mark the agent's payout notification read and open the authorized file."""
+    if not request.user.is_authenticated or request.user.role != 'agent':
+        return redirect('agent_login')
+    from transactions.models import AgentPayoutNotification
+    profile = request.user.agent_profile
+    visible_ids = files_for_user(request.user).values_list('pk', flat=True)
+    notification = get_object_or_404(
+        AgentPayoutNotification.objects.select_related('payout'),
+        pk=pk, agent=profile, payout__file_id__in=visible_ids,
+    )
+    if notification.read_at is None:
+        notification.read_at = timezone.now()
+        notification.save(update_fields=['read_at'])
+    return redirect('agent_file_detail', pk=notification.payout.file_id)
+
+
 def _admin_login_redirect(request):
     """Return a redirect unless the user is an active authorized Broker."""
     if not request.user.is_authenticated or request.user.role != 'admin':
