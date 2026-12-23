@@ -1517,6 +1517,14 @@
       var details = summary.parentElement;
       window.setTimeout(function () { syncRowActionMenu(details); }, 0);
     });
+    document.addEventListener('click', function (event) {
+      var closer = event.target.closest && event.target.closest('[data-close-row-actions]');
+      if (!closer) return;
+      var details = closer.closest('details[data-row-actions]');
+      if (!details) return;
+      event.preventDefault();
+      closeRowActionMenu(details, true);
+    });
     window.addEventListener('scroll', function () {
       document.querySelectorAll('details[data-row-actions][open]').forEach(positionRowActionMenu);
     }, true);

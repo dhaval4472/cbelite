@@ -4198,14 +4198,9 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 show_acceptance_link=False,
             )
         if pending_clearance > 0:
-            detail = f'{_plain_money(pending_clearance)} is awaiting bank clearance.'
-            if transfer_eligible:
-                detail += (
-                    f" Transferred {_plain_money(buyer_summary['transferred_cents'])}"
-                    f" · Available to transfer {_plain_money(buyer_summary['remaining_transferable_cents'])}."
-                )
             return _guided_trust_action(
-                'warn', 'Awaiting deposit clearance', detail,
+                'warn', 'Awaiting deposit clearance',
+                f'{_plain_money(pending_clearance)} is awaiting bank clearance.',
                 show_acceptance_link=False,
             )
         if (buyer_summary['commission_expected_cents'] > 0

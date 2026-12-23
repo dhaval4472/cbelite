@@ -1456,7 +1456,16 @@
     {% if trust_history_rows %}
       {% if is_buyer_resale %}
       <div class="hidden overflow-x-auto md:block">
-        <table class="data-table min-w-[760px]">
+        <table class="data-table buyer-trust-history-table">
+          <colgroup>
+            <col style="width: 9%;">
+            <col style="width: 14%;">
+            <col style="width: 12%;">
+            <col style="width: 12%;">
+            <col style="width: 13%;">
+            <col style="width: 18%;">
+            <col style="width: 22%;">
+          </colgroup>
           <thead>
             <tr>
               <th>Date</th>
@@ -1472,13 +1481,13 @@
             {% for row in trust_history_rows %}
               <tr id="trust-row-{{ row.kind }}-{{ row.entry.pk }}" tabindex="-1">
                 <td class="num whitespace-nowrap">
-                  {% if row.date_paid %}{{ row.date_paid|date:'M j, Y' }}
-                  {% elif row.date_deposited %}{{ row.date_deposited|date:'M j, Y' }}
-                  {% elif row.date_received %}{{ row.date_received|date:'M j, Y' }}
+                  {% if row.date_paid %}{{ row.date_paid|date:'M j' }}<span class="block text-[10px] text-ink-3">{{ row.date_paid|date:'Y' }}</span>
+                  {% elif row.date_deposited %}{{ row.date_deposited|date:'M j' }}<span class="block text-[10px] text-ink-3">{{ row.date_deposited|date:'Y' }}</span>
+                  {% elif row.date_received %}{{ row.date_received|date:'M j' }}<span class="block text-[10px] text-ink-3">{{ row.date_received|date:'Y' }}</span>
                   {% else %}—{% endif %}
                   {% if row.entry.is_opening %}<span class="block text-[10px] font-bold uppercase tracking-wide text-accent">Opening</span>{% endif %}
                 </td>
-                <td class="text-ink-2">
+                <td class="text-ink-2 buyer-trust-desc">
                   <span class="font-medium text-ink">
                     {% if row.kind == 'payout' %}{{ row|trust_particulars_display }}
                     {% elif row.description %}{{ row.description }}
@@ -1516,29 +1525,34 @@
                 </td>
                 <td class="text-right whitespace-nowrap">
                   {% if not read_only %}
-                    {% if row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
-                      {% if row.kind == 'deposit' %}
-                        <form method="post" action="{% url 'trust_deposit_clear' pk=file.pk deposit_pk=row.entry.pk %}" class="inline-flex items-center gap-1 mr-1">
-                          {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm">Mark cleared</button>
-                        </form>
-                      {% elif row.kind == 'balance' %}
-                        <form method="post" action="{% url 'trust_balance_clear' pk=file.pk payment_pk=row.entry.pk %}" class="inline-flex items-center gap-1 mr-1">
-                          {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm">Mark cleared</button>
-                        </form>
-                      {% elif row.kind == 'payout' %}
-                        <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}" class="inline-flex items-center gap-1 mr-1">
-                          {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm">Mark bank cleared</button>
-                        </form>
+                    <div class="buyer-trust-actions">
+                      {% if row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
+                        {% if row.kind == 'deposit' or row.kind == 'balance' or row.kind == 'payout' %}
+                          <details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
+                            <summary class="buyer-trust-clear-btn" aria-label="{% if row.kind == 'payout' %}Mark bank cleared{% else %}Mark cleared{% endif %}" title="{% if row.kind == 'payout' %}Mark bank cleared{% else %}Mark cleared{% endif %}" aria-haspopup="dialog">{% if row.kind == 'payout' %}Mark bank cleared{% else %}Mark cleared{% endif %}</summary>
+                            <div class="row-actions-menu buyer-trust-clear-popover" role="dialog" aria-label="{% if row.kind == 'payout' %}Mark bank cleared{% else %}Mark cleared{% endif %}">
+                              <form method="post" action="{% if row.kind == 'deposit' %}{% url 'trust_deposit_clear' pk=file.pk deposit_pk=row.entry.pk %}{% elif row.kind == 'balance' %}{% url 'trust_balance_clear' pk=file.pk payment_pk=row.entry.pk %}{% else %}{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}{% endif %}">
+                                {% csrf_token %}
+                                <label for="clearance-date-{{ row.kind }}-{{ row.entry.pk }}">Clearance date</label>
+                                <input type="date" id="clearance-date-{{ row.kind }}-{{ row.entry.pk }}" name="cleared_date" value="{% now 'Y-m-d' %}" required>
+                                <div class="buyer-trust-popover-actions">
+                                  <button type="button" class="buyer-trust-clear-cancel" data-close-row-actions>Cancel</button>
+                                  <button type="submit" class="buyer-trust-clear-confirm">Confirm</button>
+                                </div>
+                              </form>
+                            </div>
+                          </details>
+                        {% endif %}
                       {% endif %}
-                    {% endif %}
-                    <details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
-                      <summary class="row-actions-trigger" aria-label="Actions for {{ row.type_label }}" title="Actions" aria-haspopup="menu">
-                        <span class="material-symbols-outlined text-[20px] leading-none" aria-hidden="true">more_horiz</span>
-                      </summary>
-                      <div class="row-actions-menu" role="menu" style="width: 18rem;">
-                        {% include 'transactions/partials/trust_buyer_entry_menu.html' with row=row file=file read_only=read_only %}
-                      </div>
-                    </details>
+                      <details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
+                        <summary class="row-actions-trigger" aria-label="Actions for {{ row.type_label }}" title="Actions" aria-haspopup="menu">
+                          <span class="material-symbols-outlined text-[20px] leading-none" aria-hidden="true">more_horiz</span>
+                        </summary>
+                        <div class="row-actions-menu" role="menu" style="width: 18rem;">
+                          {% include 'transactions/partials/trust_buyer_entry_menu.html' with row=row file=file read_only=read_only %}
+                        </div>
+                      </details>
+                    </div>
                   {% endif %}
                 </td>
               </tr>
