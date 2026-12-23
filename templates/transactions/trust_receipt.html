@@ -53,7 +53,6 @@
         <div class="detail-row"><dt>Date received</dt><dd class="detail-value">{{ date_received|date:'M j, Y'|default:'—' }}</dd></div>
         <div class="detail-row"><dt>Date deposited</dt><dd class="detail-value">{{ date_deposited|date:'M j, Y'|default:'Not deposited yet' }}</dd></div>
         <div class="detail-row"><dt>Date cleared</dt><dd class="detail-value">{{ date_cleared|date:'M j, Y'|default:'Not cleared yet' }}</dd></div>
-        <div class="detail-row"><dt>Administrator</dt><dd class="detail-value">{% if recorded_by %}{{ recorded_by.get_full_name|default:recorded_by.username }}{% else %}—{% endif %}</dd></div>
         {% if entry.cheque_date %}<div class="detail-row"><dt>Cheque date</dt><dd class="detail-value">{{ entry.cheque_date|date:'M j, Y' }}</dd></div>{% endif %}
         {% if is_reversal %}<div class="detail-row md:col-span-2"><dt>Reversal information</dt><dd class="detail-value">Reversal credit for payout #{{ entry.reverses_payout_id }}</dd></div>{% endif %}
       </dl>

@@ -388,8 +388,7 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
     from transactions.models import TrustPayout
     from transactions.services import (
         WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
-        WORKFLOW_BUYER_SHAY_RESTRICTED, WORKFLOW_DUAL_RESALE,
-        WORKFLOW_SELLER_RESALE, WORKFLOW_SHAY_DUAL, WORKFLOW_SHAY_SELLER,
+        WORKFLOW_BUYER_SHAY_RESTRICTED, WORKFLOW_PAYOUT_APPLIES,
         buyer_commission_collection_summary, commission_payout_summary,
         transaction_workflow,
     )
@@ -432,10 +431,7 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
         else:
             prerequisite_status = 'Commission collected into chequing'
 
-    elif workflow in {
-        WORKFLOW_BUYER_NEW_HOME, WORKFLOW_SELLER_RESALE, WORKFLOW_DUAL_RESALE,
-        WORKFLOW_SHAY_SELLER, WORKFLOW_SHAY_DUAL,
-    }:
+    elif workflow in WORKFLOW_PAYOUT_APPLIES:
         summary = commission_payout_summary(transaction_file)
         transfers = [
             payout for payout in TrustPayout.objects.filter(

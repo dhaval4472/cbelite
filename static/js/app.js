@@ -272,6 +272,12 @@
       try { sessionStorage.removeItem(scrollKey); } catch (error) { /* ignore */ }
     });
 
+    document.querySelectorAll('[data-edit-commission]').forEach(function (row) {
+      row.addEventListener('dblclick', function () {
+        openDialog(document.getElementById(row.dataset.editCommission));
+      });
+    });
+
     // Explicit dialog triggers (for example the contact-row quick actions menu).
     document.querySelectorAll('[data-open-dialog]').forEach(function (trigger) {
       trigger.addEventListener('click', function (event) {
@@ -939,6 +945,50 @@
       }
       methodSelect.addEventListener('change', syncTrustMethod);
       syncTrustMethod();
+
+      // Keep the selected cheque in this form while correcting validation errors.
+      form.addEventListener('submit', async function (event) {
+        var scan = form.querySelector('[data-cheque-scan]');
+        if (!scan || scan.disabled || !scan.files.length || !window.fetch) return;
+        event.preventDefault();
+        if (form.dataset.saving) return;
+        form.dataset.saving = 'true';
+        var body = new FormData(form);
+        var dialog = form.closest('dialog');
+        dialog.querySelectorAll('.field-error').forEach(function (node) { node.remove(); });
+        function errorAt(field, message) {
+          var error = document.createElement('p');
+          error.className = 'field-error';
+          error.setAttribute('role', 'alert');
+          error.textContent = message;
+          if (field && field.type !== 'hidden') field.after(error);
+          else form.prepend(error);
+        }
+        try {
+          var response = await fetch(form.action, {
+            method: 'POST', body: body, headers: {'X-Trust-Upload': '1'}
+          });
+          if (response.redirected) {
+            window.location.assign(response.url);
+            return;
+          }
+          var result = await response.json();
+          if (response.ok && result.redirect) {
+            window.location.assign(result.redirect);
+            return;
+          }
+          if (response.status !== 422 || !result.errors) throw new Error();
+          Object.keys(result.errors).forEach(function (name) {
+            errorAt(form.elements.namedItem(name), result.errors[name].join(' '));
+          });
+          form.querySelector('.field-error').scrollIntoView({block: 'center'});
+        } catch (error) {
+          errorAt(null, 'Could not confirm the save. Check trust history before retrying.');
+        } finally {
+          delete form.dataset.saving;
+          form.dispatchEvent(new Event('trust:finished'));
+        }
+      });
     });
 
     var roleSelect = document.querySelector('[data-contact-role-select]');
@@ -1303,6 +1353,7 @@
         else button.textContent = 'Saving…';
       });
       form.addEventListener('htmx:afterRequest', restore);
+      form.addEventListener('trust:finished', restore);
     });
 
     // HTMX request feedback: busy regions, inline preview errors and a toast.

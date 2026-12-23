@@ -79,8 +79,12 @@
           <span class="text-ink-2">{% if data.represented %}Represented Agent{% else %}Opposite Brokerage Agent{% endif %}</span>
           <span class="font-medium">{{ data.agent_name }}</span>
         </div>
-        <div class="calculation-row px-5">
-          <span class="text-ink-2">Entered commission value</span>
+        <div class="calculation-row px-5"{% if data.commission_form %} data-edit-commission="commission-{{ side_name }}"{% endif %}>
+          <span class="text-ink-2">Entered commission value
+            {% if data.commission_form %}
+              <button type="button" class="icon-btn" data-open-dialog="commission-{{ side_name }}" aria-label="Edit {{ side_name }} commission"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">edit</span></button>
+            {% endif %}
+          </span>
           <span class="num font-medium">
             {% if data.side and data.side.entered_value is not None %}
               {% if data.side.commission_mode == '$' %}
@@ -93,6 +97,23 @@
             {% endif %}
           </span>
         </div>
+        {% if data.commission_form %}
+          <dialog id="commission-{{ side_name }}" class="app-dialog is-compact" aria-labelledby="commission-title-{{ side_name }}"{% if data.commission_form.errors %} data-auto-open{% endif %}>
+            <form class="app-dialog-panel" method="post" action="{% url 'billing_edit' pk=file.pk %}?tab=billing">
+              {% csrf_token %}
+              <input type="hidden" name="quick_side" value="{{ side_name }}">
+              <div class="app-dialog-head"><h2 class="section-title" id="commission-title-{{ side_name }}">Edit {{ side_name }} commission</h2></div>
+              <div class="app-dialog-body space-y-4">
+                {% if data.commission_form.errors %}<p class="field-error" role="alert">Check the commission fields below.</p>{% endif %}
+                {% for field in data.commission_form %}{% include 'components/form_field.html' with field=field %}{% endfor %}
+              </div>
+              <div class="app-dialog-foot">
+                <button type="button" data-dialog-close class="btn btn-secondary">Cancel</button>
+                <button type="submit" data-submit-button class="btn btn-primary">Save commission</button>
+              </div>
+            </form>
+          </dialog>
+        {% endif %}
         <div class="calculation-row calculation-output">
           <div class="flex items-center justify-between gap-4 py-2.5">
             <span class="text-ink-2">Commission Amount</span>

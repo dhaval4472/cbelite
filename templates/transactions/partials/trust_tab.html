@@ -680,11 +680,6 @@
             <div>
               <label class="field-label" for="{{ trust_deposit_form.payer.id_for_label }}">Payer</label>
               {{ trust_deposit_form.payer }}
-              {% if deposit_payer_options %}
-                <datalist id="deposit-payer-suggestions">
-                  {% for name in deposit_payer_options %}<option value="{{ name }}"></option>{% endfor %}
-                </datalist>
-              {% endif %}
               {% for error in trust_deposit_form.payer.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
             </div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.method %}</div>
@@ -704,10 +699,6 @@
                 <span class="text-xs">Deposited after the next-business-day deadline. Enter the reason for the delay.</span>
               </div>
               <div>{% include 'components/form_field.html' with field=trust_deposit_form.notes label_override='Reason for delay' %}</div>
-              <div class="md:col-span-2">
-                {% include 'components/form_field.html' with field=trust_deposit_form.late_proof label_override='Supporting document (optional)' %}
-                {% if trust_deposit_form.remove_late_proof %}<label class="mt-2 flex items-center gap-2 text-xs cursor-pointer">{{ trust_deposit_form.remove_late_proof }}<span>{{ trust_deposit_form.remove_late_proof.label }}</span></label>{% endif %}
-              </div>
             {% else %}
               <div>{% include 'components/form_field.html' with field=trust_deposit_form.notes label_override='Description (optional)' %}</div>
             {% endif %}
@@ -764,10 +755,6 @@
                 <span class="text-xs">Deposited after the next-business-day deadline. Enter the reason for the delay.</span>
               </div>
               <div>{% include 'components/form_field.html' with field=trust_balance_form.notes label_override='Reason for delay' %}</div>
-              <div class="md:col-span-2">
-                {% include 'components/form_field.html' with field=trust_balance_form.late_proof label_override='Supporting document (optional)' %}
-                {% if trust_balance_form.remove_late_proof %}<label class="mt-2 flex items-center gap-2 text-xs cursor-pointer">{{ trust_balance_form.remove_late_proof }}<span>{{ trust_balance_form.remove_late_proof.label }}</span></label>{% endif %}
-              </div>
             {% else %}
               <div>{% include 'components/form_field.html' with field=trust_balance_form.notes label_override='Description (optional)' %}</div>
             {% endif %}

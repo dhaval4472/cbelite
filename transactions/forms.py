@@ -970,10 +970,10 @@ class TrustDepositForm(forms.ModelForm):
         model = TrustDeposit
         fields = [
             'amount', 'payer', 'method', 'cheque_date', 'date_received',
-            'date_deposited', 'reference', 'notes', 'scan', 'late_proof',
+            'date_deposited', 'reference', 'notes', 'scan',
         ]
         widgets = {
-            'payer': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'list': 'deposit-payer-suggestions', 'placeholder': 'Enter payer name'}),
+            'payer': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'Enter payer name'}),
             'method': forms.Select(attrs={'class': SELECT, 'data-trust-method': 'true'}),
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'date_deposited': forms.DateInput(
@@ -983,7 +983,6 @@ class TrustDepositForm(forms.ModelForm):
             'reference': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
             'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png', 'data-cheque-scan': 'true'}),
-            'late_proof': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
             'date_received': 'Date received',
@@ -992,7 +991,6 @@ class TrustDepositForm(forms.ModelForm):
             'reference': 'Cheque number / reference',
             'notes': 'Description',
             'scan': 'Cheque photo or PDF',
-            'late_proof': 'Supporting document (optional)',
         }
 
     def __init__(self, *args, **kwargs):
@@ -1018,16 +1016,9 @@ class TrustDepositForm(forms.ModelForm):
                 label='Remove saved cheque photo / PDF', required=False,
                 widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
             )
-        if self.instance.pk and self.instance.late_proof:
-            self.fields['remove_late_proof'] = forms.BooleanField(
-                label='Remove saved supporting document', required=False,
-                widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
-            )
+
     def clean_scan(self):
         return clean_trust_scan(self.cleaned_data.get('scan'))
-
-    def clean_late_proof(self):
-        return clean_trust_scan(self.cleaned_data.get('late_proof'))
 
     def clean(self):
         cleaned = super().clean()
@@ -1112,7 +1103,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
         fields = [
             'amount', 'received_from', 'payer', 'source_type', 'method',
             'cheque_date', 'date_received', 'date_deposited', 'reference',
-            'notes', 'scan', 'late_proof',
+            'notes', 'scan',
         ]
         widgets = {
             'received_from': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'Enter payer or issuer name'}),
@@ -1127,7 +1118,6 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'reference': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
             'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png', 'data-cheque-scan': 'true'}),
-            'late_proof': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
             'received_from': 'Received from (payer / issuer)',
@@ -1138,7 +1128,6 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'reference': 'Cheque number / reference',
             'notes': 'Description',
             'scan': 'Cheque photo or PDF',
-            'late_proof': 'Supporting document (optional)',
         }
 
     def __init__(self, *args, **kwargs):
@@ -1147,24 +1136,8 @@ class TrustBalancePaymentForm(forms.ModelForm):
         if transaction_file is not None and not self.instance.pk:
             from transactions.services import WORKFLOW_BUYER_NEW_HOME, transaction_workflow
             if transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME:
-                from transactions.trust_workflow import builder_contact_recipients
                 if not self.is_bound:
                     self.initial.setdefault('source_type', 'builder')
-                builder_names = builder_contact_recipients(transaction_file)
-                if len(builder_names) > 1:
-                    choices = [('', 'Choose builder')] + [
-                        (name, name) for name in builder_names
-                    ]
-                    self.fields['received_from'] = forms.ChoiceField(
-                        label='Received from (payer / issuer)',
-                        required=False,
-                        choices=choices,
-                        widget=forms.Select(attrs={'class': SELECT}),
-                    )
-                    if not self.is_bound:
-                        self.initial['received_from'] = builder_names[0]
-                elif builder_names and not self.is_bound:
-                    self.initial['received_from'] = builder_names[0]
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
         if self.instance.pk and not self.initial.get('received_from'):
@@ -1190,16 +1163,9 @@ class TrustBalancePaymentForm(forms.ModelForm):
                 label='Remove saved cheque photo / PDF', required=False,
                 widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
             )
-        if self.instance.pk and self.instance.late_proof:
-            self.fields['remove_late_proof'] = forms.BooleanField(
-                label='Remove saved supporting document', required=False,
-                widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
-            )
+
     def clean_scan(self):
         return clean_trust_scan(self.cleaned_data.get('scan'))
-
-    def clean_late_proof(self):
-        return clean_trust_scan(self.cleaned_data.get('late_proof'))
 
     def clean(self):
         cleaned = super().clean()

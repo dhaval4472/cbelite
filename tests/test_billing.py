@@ -107,7 +107,7 @@ class BrokerDefaultPolicyTests(TestCase):
         self.admin = create_admin()
         self.agent = create_agent('gate@cbelite.ca')
         self.client.force_login(self.admin)
-        self.file = create_file(self.agent, '500 Policy Way')
+        self.file = create_file(self.agent, '500 Policy Way', representation='seller')
 
     def test_broker_defaults_are_ready_without_a_separate_policies_page(self):
         config = BusinessConfig.get_singleton()
@@ -126,19 +126,19 @@ class BrokerDefaultPolicyTests(TestCase):
 
     def test_opposite_side_percentage_calculates_from_sale_price(self):
         file = create_file(
-            self.agent, '501 Sale Price Way', sale_price_cents=to_cents('200000')
+            self.agent, '501 Sale Price Way', representation='seller', sale_price_cents=to_cents('200000')
         )
         response = self.client.post(f'/files/{file.pk}/billing/edit/', {
-            'buyer-commission_mode': '$',
-            'buyer-entered_value': '',
-            'seller-commission_mode': '%',
-            'seller-entered_value': '2.5',
-            'seller-brokerage_contact': '',
-            'seller-percentage_base': '',
+            'seller-commission_mode': '$',
+            'seller-entered_value': '',
+            'buyer-commission_mode': '%',
+            'buyer-entered_value': '2.5',
+            'buyer-brokerage_contact': '',
+            'buyer-percentage_base': '',
         })
         self.assertRedirects(response, f'/files/{file.pk}/?tab=billing')
 
-        side = BillingSide.objects.get(file=file, side='seller')
+        side = BillingSide.objects.get(file=file, side='buyer')
         self.assertEqual(side.calculation_state, 'draft')
         self.assertEqual(side.commission_amount_cents, 500_000)
         self.assertEqual(side.gst_cents, 25_000)
@@ -158,21 +158,21 @@ class BrokerDefaultPolicyTests(TestCase):
         self.assertIn('no amount entered', values['reason'])
 
     def test_opposite_side_only_billing_draft_does_not_touch_cap(self):
-        # This file is Buyer-represented; filling only the opposite (seller)
+        # This file is Seller-represented; filling only the opposite (buyer)
         # side records that side's display values but not a cap charge.
         before = self.agent.cap_accumulated_cents
         response = self.client.post(f'/files/{self.file.pk}/billing/edit/', {
-            'buyer-commission_mode': '$',
-            'buyer-entered_value': '',
-            'buyer-brokerage_contact': '',
-            'buyer-percentage_base': '',
             'seller-commission_mode': '$',
-            'seller-entered_value': '25000',
+            'seller-entered_value': '',
             'seller-brokerage_contact': '',
             'seller-percentage_base': '',
+            'buyer-commission_mode': '$',
+            'buyer-entered_value': '25000',
+            'buyer-brokerage_contact': '',
+            'buyer-percentage_base': '',
         })
         self.assertRedirects(response, f'/files/{self.file.pk}/?tab=billing')
-        side = BillingSide.objects.get(file=self.file, side='seller')
+        side = BillingSide.objects.get(file=self.file, side='buyer')
         self.assertEqual(side.commission_amount_cents, 2_500_000)
         self.assertEqual(side.calculation_state, 'draft')
         self.agent.refresh_from_db()
@@ -184,7 +184,7 @@ class BrokerDefaultPolicyTests(TestCase):
         page = self.client.get(f'/files/{self.file.pk}/?tab=billing')
         self.assertContains(page, '$25,000.00 CAD')
         self.assertContains(page, '$26,250.00 CAD')
-        self.assertContains(page, 'Waiting for a complete billing draft.')
+        self.assertContains(page, 'Enter Seller commission.')
 
 
 class PostingLedgerTests(TestCase):
@@ -857,7 +857,7 @@ class FinalizationAndCapPostingTests(TestCase):
         self.assertFalse(CapContribution.objects.exists())
 
         page = self.client.get(f'/files/{self.file.pk}/?tab=billing')
-        self.assertContains(page, 'Waiting for a complete billing draft.')
+        self.assertContains(page, 'Enter Seller commission.')
 
         # The represented seller side alone is enough; the empty opposite side
         # is still shown in combined totals but does not block the cap.

@@ -36,86 +36,28 @@ class CreationRequirementTests(TestCase):
         )
         return self.client.post('/files/add/', payload)
 
-    def test_buyer_resale_creates_one_file_without_seller_keys(self):
-        response = self._post(
-            '600 Buyer Resale Road', 'buyer', deal_type='resale',
-            buyer_commission_mode='%', buyer_commission_value='2.5',
-        )
-        self.assertEqual(response.status_code, 302, self._errors(response))
-        file = TransactionFile.objects.get(address='600 Buyer Resale Road')
-        self.assertEqual(file.representation, 'buyer')
-        self.assertTrue(FileContact.objects.filter(file=file, role='buyer').exists())
-        self.assertFalse(FileContact.objects.filter(file=file, role='seller').exists())
-        side = BillingSide.objects.get(file=file, side='buyer')
-        self.assertEqual(side.entered_value, Decimal('2.5'))
-        self.assertEqual(TransactionFile.objects.filter(address='600 Buyer Resale Road').count(), 1)
-
-    def test_new_home_buyer_creates_one_file_without_seller_keys(self):
-        response = self._post(
-            '601 New Home Road', 'buyer', deal_type='new_home',
-            buyer_commission_mode='$', buyer_commission_value='12000',
-        )
-        self.assertEqual(response.status_code, 302, self._errors(response))
-        file = TransactionFile.objects.get(address='601 New Home Road')
-        self.assertEqual(file.deal_type, 'new_home')
-        self.assertEqual(
-            BillingSide.objects.get(file=file, side='buyer').commission_amount_cents,
-            to_cents('12000'),
-        )
-
-    def test_seller_creates_one_file_without_buyer_keys(self):
-        response = self._post(
-            '602 Seller Road', 'seller', deal_type='resale',
-            seller_commission_mode='%', seller_commission_value='2.5',
-        )
-        self.assertEqual(response.status_code, 302, self._errors(response))
-        file = TransactionFile.objects.get(address='602 Seller Road')
-        self.assertTrue(FileContact.objects.filter(file=file, role='seller').exists())
-        self.assertFalse(FileContact.objects.filter(file=file, role='buyer').exists())
-
-    def test_dual_same_agent_collects_both_parties(self):
-        payload = file_form_payload_for_side(
-            self.agent, address='603 Dual Road', representation='dual',
-            dual_agent_mode='same', deal_type='resale',
-            buyer_commission_mode='%', buyer_commission_value='2.5',
-            seller_commission_mode='%', seller_commission_value='2.5',
-        )
-        payload.pop('buyer_agent', None)
-        payload.pop('seller_agent', None)
-        response = self.client.post('/files/add/', payload)
-        self.assertEqual(response.status_code, 302, self._errors(response))
-        file = TransactionFile.objects.get(address='603 Dual Road')
-        self.assertTrue(FileContact.objects.filter(file=file, role='buyer').exists())
-        self.assertTrue(FileContact.objects.filter(file=file, role='seller').exists())
-
-    def test_dual_rejects_missing_seller_party_once(self):
-        payload = file_form_payload_for_side(
-            self.agent, address='604 Dual Missing Road', representation='dual',
-            deal_type='resale', seller_name='', seller_commission_value='2.5',
-            seller_commission_mode='%', buyer_commission_value='2.5',
-            buyer_commission_mode='%',
-        )
-        payload.pop('buyer_agent', None)
-        payload.pop('seller_agent', None)
-        response = self.client.post('/files/add/', payload)
-        self.assertEqual(response.status_code, 200)
-        errors = response.context['form'].errors
-        self.assertEqual(errors.get('seller_name'), ['Enter the seller name.'])
-        self.assertEqual(len(errors.get('seller_name', [])), 1)
-        self.assertFalse(TransactionFile.objects.filter(address='604 Dual Missing Road').exists())
-
-    def test_buyer_without_buyer_name_reports_one_error(self):
-        response = self._post('605 Missing Buyer Road', 'buyer', buyer_name='')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.context['form'].errors.get('buyer_name'),
-            ["Enter the buyer name."],
-        )
-        self.assertFalse(TransactionFile.objects.filter(address='605 Missing Buyer Road').exists())
+    def test_creation_uses_contacts_and_billing_for_all_sides(self):
+        page = self.client.get('/files/add/')
+        for side in ('buyer', 'seller'):
+            for field in ('name', 'address', 'contact', 'commission_value', 'commission_mode'):
+                self.assertNotContains(page, f'name="{side}_{field}"')
+        for index, (side, deal) in enumerate((
+            ('buyer', 'resale'), ('buyer', 'new_home'), ('seller', 'resale'), ('dual', 'resale'),
+        )):
+            with self.subTest(side=side, deal=deal):
+                address = f'60{index} Creation Road'
+                response = self._post(address, side, deal_type=deal, buyer_name='', seller_name='')
+                self.assertEqual(response.status_code, 302, self._errors(response))
+                file = TransactionFile.objects.get(address=address)
+                self.assertEqual(file.representation, side)
+                self.assertEqual(file.deal_type, deal)
+                self.assertFalse(file.file_contacts.filter(role__in=['buyer', 'seller']).exists())
+                self.assertEqual(file.billing_sides.filter(entered_value=None).count(), 2)
+                self.assertFalse(file.cap_postings.exists())
 
     def test_switching_sides_before_submit_keeps_one_file(self):
         """A seller POST after a buyer attempt must create exactly one file."""
-        first = self._post('606 Switch Road', 'buyer', buyer_name='')
+        first = self._post('606 Switch Road', 'buyer', sale_price='')
         self.assertEqual(first.status_code, 200)
         second = self._post('606 Switch Road', 'seller')
         self.assertEqual(second.status_code, 302, self._errors(second))

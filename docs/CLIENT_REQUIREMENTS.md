@@ -39,7 +39,7 @@ Status labels used here:
 
 ## Billing and commission — approved and implemented
 
-- Buyer/Seller sides, commission `%` or `$`, server-calculated 5% GST and total. Dollar entries normalized to cents. Percentage base configured in `BusinessConfig` (broker-confirmed default Sale Price; migration `core.0003` seeded policies and `posting_enabled=True`).
+- Buyer/Seller sides, commission `%` or `$` (percentage first for empty entries), direct single-side editing from Billing, server-calculated 5% GST and total. Dollar entries normalized to cents. Percentage base configured in `BusinessConfig` (broker-confirmed default Sale Price; migration `core.0003` seeded policies and `posting_enabled=True`).
 - One combined Office Breakdown per represented agent: plan Fixed or Split; Split charges percentage of represented total including GST, annual cap, $250 after-cap fee, crossing prorate; monthly due deduction admin-only with comment/audit; split waiver admin-only with reason/audit (pauses automatic cap posting pending confirmation).
 - AgentCommissionRecord upserted per file/agent on finalization/billing save; re-save does not double count. Draft preview/save does not post a cap charge. Agent payout projection and reports are service-owned.
 - Commission cap specification implemented end to end in opt-in mode (`BusinessConfig.cap_trigger_mode == 'condition_or_offer'`): effective-dated plan periods, Jan–Dec cap, pre-GST cap calculation, capping deal `max(remaining, fee)`, GST per line, positions/ledger/obligations/credits/invoices, readiness/activation/reconciliation/import commands. **Live mode is not activated by migration and is currently `unconfirmed` on the live server as observed during handover.**

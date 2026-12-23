@@ -160,7 +160,7 @@ class SharedForecastTests(ForecastBase):
 
 
 class BuyerOnlyBillingMessageTests(ForecastBase):
-    def test_buyer_only_resale_names_only_the_missing_seller_side(self):
+    def test_buyer_only_resale_does_not_require_seller_commission(self):
         file = create_file(
             self.agent, '77 Buyer Only Road', representation='buyer', deal_type='resale',
             status='active', review_status='approved', sale_price_cents=to_cents('500000'),
@@ -172,13 +172,8 @@ class BuyerOnlyBillingMessageTests(ForecastBase):
             total_cents=to_cents('1050'), calculation_state='draft',
         )
         totals = billing_totals_summary(file, billing_sides_summary(file))
-        messages = billing_completion_messages(file, totals)
-        self.assertEqual(messages, [
-            'Enter the Seller-side outside brokerage amount, or $0 if none is payable.',
-        ])
-        joined = ' '.join(messages)
-        self.assertNotIn('both', joined.lower())
-        self.assertNotIn('Buyer commission', joined)
+        self.assertTrue(totals['complete'])
+        self.assertEqual(billing_completion_messages(file, totals), [])
 
     def test_no_message_when_every_side_is_entered(self):
         file = create_file(

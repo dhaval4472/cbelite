@@ -167,13 +167,15 @@ class BillingSideForm(forms.ModelForm):
             }),
         }
 
-    def __init__(self, *args, file=None, side=None, represented=False, **kwargs):
+    def __init__(self, *args, file=None, side=None, represented=False, commission_only=False, **kwargs):
         from core.models import BusinessConfig
 
         super().__init__(*args, **kwargs)
         self.side_name = side
         self.represented = represented
-        if represented:
+        if not self.is_bound and self.instance.entered_value is None and self.instance.calculation_state == 'empty':
+            self.initial['commission_mode'] = '%'
+        if represented or commission_only:
             self.fields.pop('brokerage_contact', None)
         else:
             self.fields['brokerage_contact'].queryset = Contact.objects.filter(

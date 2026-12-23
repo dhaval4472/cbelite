@@ -742,7 +742,13 @@ class GroupDHistoricalReversalStatusTests(FinalIntegrityBase):
 class GroupEBuilderLawyerAuthorizationTests(FinalIntegrityBase):
     def _excess_new_home(self, address):
         file = self._make_buyer_new_home(address)
-        self._deposit(file, '20000', payer='Builder Corp', cleared=NOV10)
+        TrustBalancePayment.objects.create(
+            file=file, amount_cents=to_cents('20000'), source_type='builder',
+            received_from='Builder Corp', payer='Builder Corp', method='cheque',
+            reference='BLD-EXCESS', date_received=NOV10, date_deposited=NOV10,
+            date_cleared=NOV10, created_by=self.admin,
+        )
+        self.assertEqual(commission_payout_summary(file)['excess_cents'], to_cents('5000'))
         return file
 
     def test_e1_new_home_excess_return_without_builder_lawyer_is_blocked(self):

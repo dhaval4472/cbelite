@@ -83,7 +83,7 @@ class Video2Base(TestCase):
 
 
 class DealSheetCreationTests(Video2Base):
-    def test_creation_requires_usable_deal_sheet_and_carries_commission_to_draft(self):
+    def test_creation_ignores_removed_party_and_commission_fields(self):
         payload = file_form_payload(
             self.agent, address='510 Required Deal Road', representation='buyer',
             buyer_commission_mode='$', buyer_commission_value='12000',
@@ -104,14 +104,12 @@ class DealSheetCreationTests(Video2Base):
         self.assertEqual(file.multiple_offers, 'yes')
         self.assertEqual(file.conditions_status, 'yes')
         self.assertEqual(file.conditions.count(), 1)
-        # Deal-sheet parties reused in Contacts without retyping.
-        self.assertTrue(FileContact.objects.filter(file=file, role='buyer').exists())
-        self.assertFalse(FileContact.objects.filter(file=file, role='seller').exists())
-        # Commission carried once to the represented draft side only.
+        # Contacts and Billing are the only entry points, even for legacy POSTs.
+        self.assertFalse(file.file_contacts.filter(role__in=['buyer', 'seller']).exists())
         side = BillingSide.objects.get(file=file, side='buyer')
-        self.assertEqual(side.entered_value, Decimal('12000'))
-        self.assertEqual(side.commission_amount_cents, to_cents('12000'))
-        self.assertEqual(side.state if hasattr(side, 'state') else side.calculation_state, 'draft')
+        self.assertIsNone(side.entered_value)
+        self.assertIsNone(side.commission_amount_cents)
+        self.assertEqual(side.calculation_state, 'empty')
         # No financial posting happened on draft creation.
         self.assertFalse(file.trust_deposits.exists())
         self.assertFalse(file.agent_payouts.exists())
@@ -123,10 +121,6 @@ class DealSheetCreationTests(Video2Base):
             {'possession_date': ''},
             {'multiple_offers': ''},
             {'conditions_status': ''},
-            {'buyer_name': ''},
-            {'buyer_address': ''},
-            {'buyer_contact': ''},
-            {'buyer_commission_value': ''},
         ]
         for index, override in enumerate(required_cases):
             with self.subTest(override=override):
@@ -510,6 +504,9 @@ class TrustVideo2Tests(Video2Base):
         receipt = self.client.get(
             f'/files/{file.pk}/trust/receipt/deposit/{deposit.pk}/'
         )
+        self.assertNotContains(receipt, '<dt>Administrator</dt>')
+        self.assertNotIn('recorded_by', receipt.context)
+        self.assertEqual(deposit.created_by, self.admin)
         self.assertContains(receipt, 'Receipt number')
         self.assertContains(receipt, '>1<')
         self.assertContains(receipt, '1234')
@@ -568,9 +565,8 @@ class TrustVideo2Tests(Video2Base):
         self.assertNotIn('Outside Brokerage', html)
         self.assertNotIn('Pay Agent', html)
         # Missing acceptance date blocks and explains the next step.
-        self.assertContains(page, 'Transfer to listing brokerage')
-        self.assertContains(page, 'Acceptance date') if False else None
-        self.assertContains(page, 'acceptance')
+        self.assertContains(page, 'Record the offer acceptance date')
+        self.assertFalse(page.context['buyer_trust_summary']['listing_transfer_ready'])
         # Acceptance date enables transfer, prefilled payee and amount.
         self.client.post(f'/files/{file.pk}/acceptance-date/', {
             'acceptance_date': self.today.isoformat(), 'next_tab': 'trust',
@@ -670,14 +666,14 @@ class BuyerCommissionAndClearTrustTests(Video2Base):
         )
         ensure_billing_sides(file)
         self._set_side(file, 'buyer', '14000', other_zero=False)
-        post_trust_deposit(
-            file, amount_cents=to_cents('14700'), date_received=self.today,
-            date_deposited=self.today, date_cleared=self.today,
-            payer='Shay Builder', method='cheque', reference='BLD-551',
-            actor=self.admin,
-        )
-        billing = self.client.get(f'/files/{file.pk}/?tab=billing')
-        self.assertContains(billing, 'Clear your trust account')
+        received = self.client.post(f'/files/{file.pk}/trust/balance/', {
+            'amount': '14700', 'received_from': 'Shay Builder', 'source_type': 'builder',
+            'date_received': self.today, 'date_deposited': self.today, 'date_cleared': self.today,
+            'method': 'cheque', 'reference': 'BLD-551',
+        })
+        self.assertEqual(received.status_code, 302)
+        billing = self.client.get(f'/files/{file.pk}/?tab=billing&clear_trust=1')
+        self.assertContains(billing, 'Clear Your Trust Account')
         self.assertContains(billing, 'Amount to transfer')
         self.assertContains(billing, '14700')
         self.assertContains(billing, 'Coldwell Banker Elite Realty')
@@ -697,7 +693,7 @@ class BuyerCommissionAndClearTrustTests(Video2Base):
         self.assertEqual(payout.paid_to, 'Coldwell Banker Elite Realty')
         self.assertEqual(trust_current_balance_cents(file), 0)
         after = self.client.get(f'/files/{file.pk}/?tab=billing')
-        self.assertNotContains(after, 'Clear your trust account')
+        self.assertNotContains(after, 'Clear Your Trust Account')
         # Payout collection prerequisite is now satisfied; approval still required.
         preview = payout_push_preview(file)
         self.assertNotIn('record the transfer', ' '.join(preview['blockers']).lower())

@@ -85,15 +85,28 @@ class TrustTransferPathTests(FinancialFixtureBase):
             TrustPayout.objects.filter(file=file, reference='FWD-REPEAT').count(), 0,
         )
 
-    def test_builder_commission_through_trust_clears_to_zero(self):
+    def test_builder_commission_clears_without_using_regular_deposits(self):
         file = self._resale('901 Builder Road', deal_type='new_home')
         self._deposit(file, '10500', 'Builder Homes Ltd.', 'BLD-DEP')
         self.assertEqual(trust_current_balance_cents(file), to_cents('10500'))
-        self._transfer(
-            file, '10500', 'Coldwell Banker Elite Realty', 'BLD-OUT',
-            payment_type='brokerage_account',
-        )
-        self.assertEqual(trust_current_balance_cents(file), 0)
+        # An ordinary deposit stays protected even when the payer is a builder.
+        with self.assertRaisesMessage(ValueError, 'Only eligible cleared builder commission'):
+            self._transfer(file, '10500', 'Coldwell Banker Elite Realty', 'BLD-OUT',
+                           payment_type='brokerage_account')
+        self.client.force_login(self.admin)
+        received = self.client.post(f'/files/{file.pk}/trust/balance/', {
+            'amount': '10500', 'received_from': 'Builder Homes Ltd.', 'source_type': 'builder',
+            'method': 'cheque', 'reference': 'BLD-BAL', 'date_received': NOV10,
+            'date_deposited': NOV10, 'date_cleared': NOV10,
+        })
+        self.assertEqual(received.status_code, 302)
+        cleared = self.client.post(f'/files/{file.pk}/billing/clear-trust/', {
+            'amount': '10500', 'date_paid': NOV12, 'reference': 'BLD-OUT',
+            'method': 'direct_transfer',
+        })
+        self.assertEqual(cleared.status_code, 302)
+        self.assertEqual(file.trust_payouts.get().amount_cents, to_cents('10500'))
+        self.assertEqual(trust_current_balance_cents(file), to_cents('10500'))
         self.assertEqual(file.trust_deposits.count(), 1)
 
     def test_file_without_deposit_has_no_trust_blocker_and_no_trust_money(self):

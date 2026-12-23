@@ -1,6 +1,6 @@
 # Buyer Workflow
 
-This document describes the buyer-facing transaction workflows implemented at the handover commit `4e420f2`. The central workflow selector is `transactions.services.transaction_workflow()`, which uses **both** representation and `deal_type`; do not infer financial behaviour from representation alone.
+This document describes the buyer-facing transaction workflows implemented after the Video 1 and Video 2 corrections. The central workflow selector is `transactions.services.transaction_workflow()`, which uses **both** representation and `deal_type`; do not infer financial behaviour from representation alone.
 
 ## Workflow matrix
 
@@ -24,16 +24,9 @@ The admin form is a connected deal sheet. Before a new file is accepted it requi
 - representation and assigned agent(s);
 - possession date;
 - explicit **Multiple Offers?** answer (`yes`/`no`, not blank);
-- explicit **Conditions?** answer (`yes`/`no`) with at least one condition row when Yes and no rows when No;
-- buyer/seller party details appropriate to representation (name, address, contact, commission);
-- for Dual files, both sides' party details as applicable.
+- explicit **Conditions?** answer (`yes`/`no`) with at least one condition row when Yes and no rows when No.
 
-On a valid creation the server:
-
-1. Saves the deal-sheet parties once as shared `Contact` + `FileContact` snapshots (`transactions/deal_sheet.py: save_deal_sheet_parties`), so the Contacts tab does not require retyping. Private CRM notes are never copied.
-2. Carries the initial commission value into the represented `BillingSide` as a **draft calculation only** (`save_initial_commission`). It creates no trust entry, payout, cap charge/post or commission settlement.
-3. Creates the file as approved (`review_status='approved'`), sets status from the form (or keeps Pending), and records audit history.
-4. Synchronizes trust profile deal type, agent assignments, auto agent office contacts and opening trust deposit (if supplied).
+The office saves the approved file, assignments, automatic office contacts, conditions, trust profile and any supplied opening deposit. The office enters transaction parties once in Contacts and commission once in Billing after finalization. Removed party and commission inputs in legacy creation requests are ignored. Creating a file initializes empty Billing sides without posting commission, cap charges or payouts.
 
 Existing files with a matching normalized address show a duplicate warning that requires explicit confirmation. Admin sees matching file links; agent gets a generic warning without unrelated file details. Docket/API duplicate lookup is deferred.
 
@@ -44,7 +37,7 @@ Agents create an unnumbered **Draft** assigned to themselves and can save incomp
 - is not in the main admin Files list or overview;
 - can be edited and deleted by its creator before submission;
 - can optionally link one of the creator's private CRM contacts as `primary_crm_contact` with Buyer/Seller role; server rejects another agent's CRM contact;
-- can save conditions, contacts and draft Billing sides;
+- can save conditions and add contacts within the assigned-file rules;
 - when submitted, becomes **Need Review** (`under_review`), read-only, and cannot be deleted by the agent. The admin **Agent-Created Files** queue receives it. Approval changes only `review_status` and may assign an official file number.
 
 Admin review conversation (`FileReviewComment`) supports append-only messages, correction requests, replies, resolution and resubmission. A combined **Review & Finalize for Billing** action approves and finalizes a submitted Pending file atomically; legacy review/finalize endpoints remain for compatibility.
@@ -62,7 +55,9 @@ Admin review conversation (`FileReviewComment`) supports append-only messages, c
 - Buyer side is a represented side. Buyer-only Resale does not require a Seller-side entry; an empty Seller side is treated as zero and hidden in the simplified buyer billing UI. Buyer New Home likewise does not require the opposite side, and includes an opposite-brokerage amount only when a positive saved draft commission genuinely exists for it (outside-brokerage share).
 - GST is 5% (`GST_RATE`), calculated server-side in `billing.services.calculate_side_values`; totals are integer cents. Percentage mode uses `BusinessConfig.percentage_base_mode` (broker-confirmed default Sale Price) and requires sale price.
 - Buyer Resale expected buyer-side commission collection is the represented buyer side total including GST (not the optional opposite side).
-- In the simplified buyer UI:
+- On the Billing tab, an administrator can double-click the entered commission row or use its pencil to edit just that side. Both entry paths use the Billing form and server calculations. Blank commissions start in percentage mode. Saved dollar values retain their mode.
+
+In the simplified buyer UI:
   - Billing terms can be edited only while the file is Finalized (`active`) and not completed/locked; Sold keeps collection open but refuses billing-term changes/waiver removals.
   - Buyer Resale shows **Record buyer commission** on Billing and opens the Trust commission receipt flow in the Trust tab (`?tab=trust&commission=1`).
   - Buyer New Home shows **Clear your trust account** on Billing once eligible cleared builder commission exists.
@@ -77,6 +72,7 @@ Buyer Resale uses a simplified Trust interface without seller-side Outside Broke
 - Forms show blank plain-text payer and received-from inputs (no contact dropdown suggestions), one cheque/proof upload field (PDF/JPG/PNG up to 10 MB) and specific field errors for amount, payer, date, upload size/type and late deposit.
 - A deposit requires a date received; `date_deposited` is the date it counts towards Current Trust (per existing trust ledger rule). Late deposits require an explanatory note.
 - Buyer trust deposits can be subject to the `BusinessConfig.buyer_trust_deposit_start_date` activation gate when set; leave blank only if buyer trust deposits are not activated.
+- The private original is available beside the receipt. HTML and PDF receipts omit the recording administrator. Internal attribution remains available for audit. With JavaScript enabled, a validation error keeps the selected cheque in the open form.
 - Clearing records the actual `date_cleared`; it never changes posted amount. Existing scans can be removed on unposted/draft records where allowed.
 
 ### Deposit transfer to listing brokerage or seller lawyer

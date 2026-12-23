@@ -496,7 +496,9 @@ def ensure_billing_sides(transaction_file) -> list:
     opposite_contact = latest_opposite_brokerage(transaction_file)
     changed = []
     for side_name in ('buyer', 'seller'):
-        side, _ = BillingSide.objects.get_or_create(file=transaction_file, side=side_name)
+        side, _ = BillingSide.objects.get_or_create(
+            file=transaction_file, side=side_name, defaults={'commission_mode': '%'},
+        )
         updates = {}
         if side_name in represented:
             target = assigned.get(side_name)

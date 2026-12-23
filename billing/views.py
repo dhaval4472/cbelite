@@ -55,14 +55,21 @@ def billing_edit(request, pk):
         and not summary.get('seller', {}).get('has_saved_commission_info')
     )
 
+    quick_side = request.POST.get('quick_side')
+    if quick_side is not None and (
+        quick_side not in ('buyer', 'seller') or (quick_side == 'seller' and not show_seller_side)
+    ):
+        raise Http404
     forms = {}
     for side_name in ('buyer', 'seller'):
+        if quick_side and quick_side != side_name:
+            continue
         if side_name == 'seller' and not show_seller_side:
             continue
         instance, _ = BillingSide.objects.get_or_create(file=file, side=side_name)
         forms[side_name] = BillingSideForm(
             request.POST or None, instance=instance, prefix=side_name, file=file,
-            side=side_name, represented=side_name in represented,
+            side=side_name, represented=side_name in represented, commission_only=bool(quick_side),
         )
 
     if request.method == 'POST' and all(form.is_valid() for form in forms.values()):
@@ -89,6 +96,13 @@ def billing_edit(request, pk):
             'Billing saved. Agent commission updated.' + cap_result['message'],
         )
         return redirect(f'{file.get_absolute_url()}?tab=billing')
+
+    if quick_side:
+        from transactions.views import _detail_context
+        context = _detail_context(request, file, False)
+        context['tab'] = 'billing'
+        context['billing_sides'][quick_side]['commission_form'] = forms[quick_side]
+        return render(request, 'transactions/file_detail.html', context)
 
     spec_mode = cap_spec_mode()
     reconciliation = None

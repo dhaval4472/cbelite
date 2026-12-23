@@ -14,7 +14,7 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import ListView
 
-from billing.forms import MonthlyDueDeductionForm
+from billing.forms import BillingSideForm, MonthlyDueDeductionForm
 from billing.models import FileMonthlyDueDeduction
 from billing.services import (
     apply_file_cap_charge, billing_accessible, billing_completion_messages,
@@ -2419,6 +2419,10 @@ def _duplicate_credit_exists(model, file, record, exclude_pk=None):
 
 
 def _render_trust_with_errors(request, file, **extra):
+    if request.headers.get('X-Trust-Upload'):
+        for name in ('trust_deposit_form', 'trust_balance_form'):
+            if name in extra:
+                return JsonResponse({'errors': extra[name].errors}, status=422)
     context = _detail_context(request, file, False)
     context['tab'] = 'trust'
     context.update(extra)
@@ -2504,10 +2508,6 @@ def trust_deposit_save(request, pk):
             record.date_cleared = legacy_cleared
         if form.cleaned_data.get('remove_scan'):
             record.scan = None
-        if form.cleaned_data.get('remove_late_proof'):
-            record.late_proof = None
-        elif instance is not None and not request.FILES.get('late_proof'):
-            record.late_proof = instance.late_proof
         if not record.method:
             record.method = 'cheque'
         try:
@@ -2576,7 +2576,10 @@ def trust_deposit_save(request, pk):
                     'Trust entry recorded. It is not counted in Current Trust until a '
                     'deposit date is entered.',
                 )
-            return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-deposit-{record.pk}")
+            target = f"{file.get_absolute_url()}?tab=trust#trust-row-deposit-{record.pk}"
+            if request.headers.get('X-Trust-Upload'):
+                return JsonResponse({'redirect': target})
+            return redirect(target)
     return _render_trust_with_errors(
         request, file, trust_deposit_form=form, trust_deposit_editing=deposit_raw or 'add',
     )
@@ -2627,10 +2630,6 @@ def trust_balance_save(request, pk):
             record.date_cleared = legacy_cleared
         if form.cleaned_data.get('remove_scan'):
             record.scan = None
-        if form.cleaned_data.get('remove_late_proof'):
-            record.late_proof = None
-        elif instance is not None and not request.FILES.get('late_proof'):
-            record.late_proof = instance.late_proof
         if not record.method:
             record.method = 'cheque'
         if not (record.payer or '').strip():
@@ -2701,7 +2700,10 @@ def trust_balance_save(request, pk):
                     'Balance entry recorded. It is not counted in Current Trust until a '
                     'deposit date is entered.',
                 )
-            return redirect(f"{file.get_absolute_url()}?tab=trust#trust-row-balance-{record.pk}")
+            target = f"{file.get_absolute_url()}?tab=trust#trust-row-balance-{record.pk}"
+            if request.headers.get('X-Trust-Upload'):
+                return JsonResponse({'redirect': target})
+            return redirect(target)
     return _render_trust_with_errors(
         request, file, trust_balance_form=form, trust_balance_editing=payment_raw or 'add',
     )
@@ -3403,7 +3405,6 @@ def _receipt_display_rows(file, kind, entry):
         'date_received': entry.date_received,
         'date_deposited': entry.date_deposited,
         'date_cleared': entry.date_cleared,
-        'recorded_by': entry.created_by,
         'is_reversal': bool(entry.reverses_payout_id),
     }
 
@@ -3455,10 +3456,6 @@ def trust_receipt_pdf(request, pk, kind, entry_pk):
         ['Reference number', data['reference']],
         ['Date received', data['date_received'].isoformat() if data['date_received'] else ''],
         ['Date deposited', data['date_deposited'].isoformat() if data['date_deposited'] else ''],
-        ['Recorded by', (
-            data['recorded_by'].get_full_name() or data['recorded_by'].username
-            if data['recorded_by'] else ''
-        )],
         ['Reversal information', (
             f"Reversal credit for payout #{entry.reverses_payout_id}" if data['is_reversal'] else ''
         )],
@@ -4406,7 +4403,7 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             return _guided_trust_action(
                 'warn',
                 f"Pay {_plain_money(payout_summary.get('excess_cents') or 0)} to the builder's lawyer",
-                'Return only the authorized excess.',
+                'Confirm authorization before returning the excess. This prompt is not a legal determination.',
                 action_label='Review builder settlement',
                 action_url='#builder-settlement-controls',
                 show_acceptance_link=False,
@@ -4529,7 +4526,7 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             return _guided_trust_action(
                 'warn',
                 f"Pay {_plain_money(payout_summary['excess_cents'])} to the {recipient}",
-                'Record the authorized excess payment.',
+                'Confirm authorization before recording payment. This prompt is not a legal determination.',
                 action_label=payment_label,
                 action_url='?tab=trust#commission-payout',
                 show_acceptance_link=False,
@@ -4587,35 +4584,6 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
     )
 
 
-def _linked_buyer_payer_names(transaction_file):
-    """Linked Buyer contact names for a Buyer-side trust deposit payer field."""
-    if (transaction_file.representation or '').strip() != 'buyer':
-        return []
-    names = []
-    seen = set()
-    links = transaction_file.file_contacts.filter(role='buyer').select_related(
-        'contact',
-    ).order_by('pk')
-    for link in links:
-        has_snapshot = any(
-            (getattr(link, field_name, '') or '').strip()
-            for field_name in (
-                'snapshot_first_name', 'snapshot_last_name', 'snapshot_company',
-            )
-        )
-        if has_snapshot:
-            name = link.snapshot_display_name
-        else:
-            contact = getattr(link, 'contact', None)
-            name = getattr(contact, 'display_name', '') if contact else ''
-        name = (name or '').strip()
-        key = name.casefold()
-        if name and key not in seen:
-            seen.add(key)
-            names.append(name)
-    return names
-
-
 def _trust_form_is_late(form):
     """Whether the existing late-date rule applies to the bound deposit/balance."""
     if form is None:
@@ -4652,6 +4620,12 @@ def _detail_context(request, file, read_only):
     billing_terms_open = bool(not read_only and financial_state['billing_terms_open'])
     collection_open = bool(not read_only and financial_state['collection_open'])
     tab = request.GET.get('tab', 'details')
+    if tab == 'billing' and billing_terms_open:
+        for name, data in sides.items():
+            data['commission_form'] = BillingSideForm(
+                instance=data['side'], prefix=name, file=file, side=name,
+                represented=data['represented'], commission_only=True,
+            )
     # New client instruction: Trust tab and trust data are admin-only.
     trust_visible = (not read_only) and not is_void
     if is_void and tab != 'history':
@@ -4793,15 +4767,9 @@ def _detail_context(request, file, read_only):
     balance_editing = ''
     payout_form = None
     payout_editing = ''
-    buyer_payer_options = (
-        [] if read_only else _linked_buyer_payer_names(file)
-    )
     if not read_only and deposit_raw:
         if deposit_raw == 'add':
-            deposit_initial = {}
-            if len(buyer_payer_options) == 1:
-                deposit_initial['payer'] = buyer_payer_options[0]
-            deposit_form = TrustDepositForm(initial=deposit_initial)
+            deposit_form = TrustDepositForm()
             deposit_editing = 'add'
         elif deposit_raw.isdigit():
             existing = next((item for item in deposits if item.pk == int(deposit_raw)), None)
@@ -5369,7 +5337,6 @@ def _detail_context(request, file, read_only):
         'read_only': read_only,
         'trust_deposit_late': _trust_form_is_late(deposit_form),
         'trust_balance_late': _trust_form_is_late(balance_form),
-        'deposit_payer_options': buyer_payer_options,
         'billing_terms_open': billing_terms_open,
         'collection_open': collection_open,
         'billing_is_draft': billing_is_draft,
