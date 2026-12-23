@@ -256,6 +256,16 @@ class TransactionFileForm(forms.ModelForm):
     def __init__(self, *args, allow_file_number_assignment=False, **kwargs):
         self.allow_file_number_assignment = allow_file_number_assignment
         super().__init__(*args, **kwargs)
+        if type(self) is TransactionFileForm and not self.instance.pk:
+            self.fields['opening_payer'] = forms.CharField(
+                label='Received from', required=False, max_length=150, widget=forms.TextInput(attrs={'class': INPUT}),
+            )
+            self.fields['opening_cheque_date'] = forms.DateField(
+                label='Cheque date', required=False, widget=forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
+            )
+            self.fields['opening_scan'] = forms.FileField(
+                label='Cheque copy', required=False, validators=[clean_trust_scan],
+            )
         if 'dual_agent_mode' in self.fields:
             self.fields['dual_agent_mode'].required = False
             self.fields['dual_agent_mode'].choices = [
@@ -405,10 +415,8 @@ class TransactionFileForm(forms.ModelForm):
                 cleaned['multiple_offers'] = ''
         if not self.instance.pk and self.enforce_creation_requirements:
             sale = cleaned.get('sale_price')
-            if sale is None or sale <= 0:
-                self.add_error('sale_price', 'Enter a sale price greater than zero.')
-            if not cleaned.get('possession_date'):
-                self.add_error('possession_date', 'Enter the possession date.')
+            if sale is not None and sale <= 0:
+                self.add_error('sale_price', 'Enter a sale price greater than zero or leave it blank.')
             if cleaned.get('multiple_offers') not in {'yes', 'no'}:
                 self.add_error('multiple_offers', 'Choose Yes or No for Multiple Offers.')
             if cleaned.get('conditions_status') not in {'yes', 'no'}:
@@ -431,6 +439,16 @@ class TransactionFileForm(forms.ModelForm):
                 'deal_type',
                 'Shay Homes is only available for Seller or Dual representation.',
             )
+        if self.instance.pk and 'status' in cleaned and cleaned['status'] != self.instance.status:
+            from transactions.services import pending_payout_issue
+            if pending_payout_issue(self.instance):
+                self.add_error('status', 'Resolve the outstanding file issue before changing status.')
+        if cleaned.get('opening_cheque_date') and cleaned.get('date_cheque_deposited'):
+            if cleaned['opening_cheque_date'] > cleaned['date_cheque_deposited']:
+                self.add_error('date_cheque_deposited', 'Deposit cannot precede the cheque date.')
+        if any(cleaned.get(key) for key in ('opening_cheque_date', 'opening_scan', 'opening_payer')):
+            if (cleaned.get('cheque_amount') or 0) <= 0:
+                self.add_error('cheque_amount', 'Enter the opening cheque amount.')
         # Opening trust dates must be actual, non-future, and not posted into a locked period.
         from transactions.trust_workflow import (
             _check_not_future, _check_period_unlocked,
@@ -952,6 +970,32 @@ class TrustBalanceRecordForm(forms.ModelForm):
         return cleaned
 
 
+class PostedDepositForm(forms.Form):
+    amount = forms.DecimalField(
+        max_digits=14, decimal_places=2, min_value=Decimal('0.01'),
+        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01'}),
+    )
+    scan = forms.FileField(
+        label='Photo or PDF', required=False, validators=[clean_trust_scan],
+        widget=forms.FileInput(attrs={
+            'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png', 'data-cheque-scan': 'true',
+        }),
+    )
+
+    def __init__(self, *args, deposit, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.deposit = deposit
+        self.fields['amount'].initial = from_cents(deposit.amount_cents)
+        if deposit.scan:
+            self.fields.pop('scan')
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.deposit.scan and 'scan' in self.files:
+            raise ValidationError('A copy is already saved for this deposit.')
+        return cleaned
+
+
 class TrustDepositForm(forms.ModelForm):
     """One trust entry: a cheque received, or an adjustment.
 
@@ -1007,6 +1051,9 @@ class TrustDepositForm(forms.ModelForm):
         )
         self.fields['notes'].help_text = ''
         self.fields['reference'].help_text = ''
+        if self.is_bound and self.data.get('method') == 'e_transfer' and 'reference' not in self.data:
+            if self.instance.pk and self.instance.method == 'e_transfer':
+                self.fields['reference'].disabled = True
         for legacy_field in ('date_cleared', 'receipt_no', 'receipt_sent_offeror_on',
                              'receipt_sent_offeree_on', 'migrated'):
             if legacy_field in self.fields:
@@ -1066,9 +1113,10 @@ class TrustDepositForm(forms.ModelForm):
                 self.add_error('payer', 'Enter the payer for the trust deposit.')
             if not received:
                 self.add_error('date_received', 'Enter the date the payment was received.')
-            has_scan = bool(cleaned.get('scan') or (self.instance and self.instance.scan))
+            has_scan = bool(cleaned.get('scan') and not cleaned.get('remove_scan'))
             method = cleaned.get('method') or 'cheque'
-            if not (cleaned.get('reference') or '').strip() and method == 'cheque' and not has_scan:
+            if (method == 'cheque' and not (cleaned.get('reference') or '').strip()
+                    and not has_scan and 'scan' not in self.errors):
                 self.add_error('reference', 'Enter the cheque number or transaction reference, attach a scan, or use another method.')
             if is_late_deposit_values(received, deposited) and not (cleaned.get('notes') or '').strip():
                 self.add_error('notes', 'A late deposit needs a note or explanation before saving.')
@@ -1125,7 +1173,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'date_received': 'Date received',
             'date_deposited': 'Date deposited',
             'cheque_date': 'Cheque date',
-            'reference': 'Cheque number / reference',
+            'reference': 'Cheque number / reference (optional)',
             'notes': 'Description',
             'scan': 'Cheque photo or PDF',
         }
@@ -1133,6 +1181,12 @@ class TrustBalancePaymentForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         transaction_file = kwargs.pop('transaction_file', None)
         super().__init__(*args, **kwargs)
+        from transactions.services import resale_settlement
+        self.resale = transaction_file is not None and resale_settlement(transaction_file)
+        if self.instance.planned_received:
+            self.initial['date_received'] = self.instance.planned_received
+        if self.instance.planned_deposit:
+            self.initial['date_deposited'] = self.instance.planned_deposit
         if transaction_file is not None and not self.instance.pk:
             from transactions.services import WORKFLOW_BUYER_NEW_HOME, transaction_workflow
             if transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME:
@@ -1188,6 +1242,16 @@ class TrustBalancePaymentForm(forms.ModelForm):
             cleaned['cheque_date'] = None
             cheque_date = None
         today = timezone.localdate()
+        self.instance.planned_received = self.instance.planned_deposit = None
+        if self.resale and amount and amount > 0 and cleaned['method'] == 'cheque':
+            if received and deposited and deposited < received:
+                self.add_error('date_deposited', 'Date deposited cannot be earlier than date received.')
+            if received and received > today:
+                self.instance.planned_received = received
+                received = cleaned['date_received'] = None
+            if deposited and (deposited > today or (cheque_date and deposited < cheque_date)):
+                self.instance.planned_deposit = max(deposited, cheque_date or deposited)
+                deposited = cleaned['date_deposited'] = None
         if received and received > today:
             self.add_error('date_received', 'Date received cannot be in the future.')
         if deposited and deposited > today:
@@ -1217,12 +1281,6 @@ class TrustBalancePaymentForm(forms.ModelForm):
                 self.add_error('received_from', 'Enter the payer / issuer who sent the money.')
             if not received:
                 self.add_error('date_received', 'Enter the date the payment was received.')
-            has_scan = bool(cleaned.get('scan') or (self.instance and self.instance.scan))
-            method = cleaned.get('method') or 'cheque'
-            if not (cleaned.get('reference') or '').strip() and method == 'cheque' and not has_scan:
-                self.add_error('reference', 'Enter the cheque number or transaction reference, attach a scan, or use another method.')
-            if is_late_deposit_values(received, deposited) and not (cleaned.get('notes') or '').strip():
-                self.add_error('notes', 'A late deposit needs a note or explanation before saving.')
         return cleaned
 
     def save(self, commit=True):
@@ -1361,6 +1419,9 @@ class CommissionPayoutPaymentForm(TrustPayoutForm):
     def __init__(self, *args, payment_type='other', **kwargs):
         self.payment_type = payment_type
         super().__init__(*args, **kwargs)
+        if payment_type in {'outside_brokerage', 'seller_lawyer'}:
+            self.fields['date_cleared'].label = 'Recipient deposit confirmed on'
+            self.fields['date_cleared'].help_text = 'Leave blank until confirmed in bank records.'
 
     def save(self, commit=True):
         record = super().save(commit=False)

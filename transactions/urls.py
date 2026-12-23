@@ -32,6 +32,8 @@ urlpatterns = [
         '<int:pk>/request-corrections/', views.file_request_corrections,
         name='file_request_corrections',
     ),
+    path('<int:pk>/trust/<str:kind>/<int:entry_pk>/copy/', views.trust_attach_copy, name='trust_attach_copy'),
+    path('<int:pk>/payout-issue/', views.flag_payout_issue, name='flag_payout_issue'),
     path('<int:pk>/review-comment/', views.file_review_comment, name='file_review_comment'),
     path(
         '<int:pk>/review-finalize/', views.file_review_finalize,
@@ -70,6 +72,7 @@ urlpatterns = [
     ),
     path('<int:pk>/details/', views.file_details_update, name='file_details_update'),
     path('<int:pk>/trust-record/', views.trust_record_update, name='trust_record_update'),
+    path('<int:pk>/trust/deposit/<int:deposit_pk>/correct/', views.trust_deposit_correct, name='trust_deposit_correct'),
     path('<int:pk>/trust/deposit/', views.trust_deposit_save, name='trust_deposit_save'),
     path(
         '<int:pk>/trust/deposit/<int:deposit_pk>/delete/',

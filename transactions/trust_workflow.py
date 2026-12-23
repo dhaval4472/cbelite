@@ -425,8 +425,12 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
                                  date_cleared=None, cheque_date=None,
                                  payer='', method='', reference='', notes='',
                                  migrated=False, exclude_pk=None, scan=None,
-                                 late_proof=None):
+                                 late_proof=None, balance_payment=False):
     """Shared server-side validation for incoming trust credit/adjustment rows."""
+    from transactions.services import commission_payout_summary, resale_settlement
+    if amount_cents and amount_cents > 0 and resale_settlement(transaction_file):
+        if commission_payout_summary(transaction_file)['income_locked']:
+            raise ValueError('Trust already matches Billing. No additional receipt is needed.')
     if amount_cents is None or amount_cents == 0:
         raise ValueError('Enter a trust amount greater than zero (or a negative adjustment).')
     if transaction_file_completed(transaction_file):
@@ -473,7 +477,7 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
                     'Buyer trust deposits are not active until '
                     f'{activation:%B} {activation.day}, {activation.year}.'
                 )
-        if is_late_deposit_values(date_received, date_deposited) and not (notes or '').strip():
+        if not balance_payment and is_late_deposit_values(date_received, date_deposited) and not (notes or '').strip():
             raise ValueError('A late deposit needs a note or explanation before saving.')
         if amount_cents > 0 and not migrated:
             allowed_methods = {
@@ -499,7 +503,7 @@ def validate_trust_credit_fields(transaction_file, *, amount_cents,
             if date_received is None:
                 raise ValueError('Enter the date the payment was received.')
             has_scan = bool(scan)
-            if not (reference or '').strip() and method == 'cheque' and not has_scan:
+            if not balance_payment and not (reference or '').strip() and method == 'cheque' and not has_scan:
                 raise ValueError(
                     'Enter the cheque number, attach a cheque scan, or use another method.'
                 )
@@ -558,6 +562,8 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
     if date_cleared is not None:
         _check_not_future(date_cleared, 'Date cleared')
         _check_clearance_period(date_cleared)
+        if cheque_date and date_cleared < cheque_date:
+            raise ValueError('The recipient deposit cannot precede the cheque date.')
         if date_paid is not None and date_cleared < date_paid:
             raise ValueError('Date cleared cannot be earlier than the date issued.')
     if date_paid is not None:
@@ -733,7 +739,20 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
                 and not deposit_transfer:
             from transactions.services import commission_payout_summary
             summary = commission_payout_summary(transaction_file)
+            if summary['resale'] and payment_type in {'outside_brokerage', 'brokerage_account'}:
+                if not summary['started']:
+                    raise ValueError('Start the commission payout from matched, cleared trust first.')
+                from transactions.services import _active_posted_payouts
+                if any(row.date_cleared and row.date_cleared > date_paid
+                       for row in _active_posted_payouts(transaction_file)
+                       if row.method == 'cheque' and row.payment_type in {'seller_lawyer', 'outside_brokerage'}):
+                    raise ValueError('Payment cannot precede confirmation of the previous cheque deposit.')
+            if summary['waiting_cheque']:
+                raise ValueError('Confirm the recipient deposited the outstanding cheque first.')
             if payment_type == 'outside_brokerage':
+                if (summary['resale'] and summary['started'] and (method or 'cheque') == 'cheque'
+                        and amount_cents < summary['outside_remaining_cents']):
+                    raise ValueError('Enter the exact remaining outside brokerage amount including GST.')
                 if summary['started'] and summary['stale_reason']:
                     raise ValueError(
                         'The payout is flagged for review. Recalculate it before '
@@ -2658,6 +2677,8 @@ def mark_payout_cleared(payout, cleared_date, actor=None):
             raise ValueError('A reversed payout cannot be marked cleared.')
         if payout.date_cleared is not None:
             raise ValueError('This payment is already marked cleared; posted dates cannot be rewritten.')
+        if payout.cheque_date and cleared_date and cleared_date < payout.cheque_date:
+            raise ValueError('The recipient deposit cannot precede the cheque date.')
         if cleared_date is None or cleared_date < payout.date_paid:
             raise ValueError('Date cleared must be on or after the payment issue date.')
         _check_not_future(cleared_date, 'Date cleared')
@@ -2817,7 +2838,8 @@ def _post_trust_payout_locked(transaction_file, *, payment_type, amount_cents,
                 WORKFLOW_BUYER_NEW_HOME, notify_brokerage_commission_received,
                 transaction_workflow,
             )
-            if transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME:
+            from transactions.services import resale_settlement
+            if resale_settlement(transaction_file) or transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME:
                 notify_brokerage_commission_received(
                     transaction_file,
                     event_reference=f'commission-received:trust-payout:{payout.pk}',
@@ -3016,6 +3038,63 @@ def reverse_deposit_nsf(deposit, reversal_date=None, actor=None, reason='',
             f'{payout.amount_cents} cents. Reason: {reason}',
         )
         return payout, False
+
+
+@transaction.atomic
+def correct_trust_deposit(deposit, *, amount_cents, scan, actor):
+    """Keep the original credit and offset it only when its amount changes."""
+    from transactions.models import CommissionPayoutState
+
+    _require_admin_actor(actor)
+    deposit = TrustDeposit.objects.select_for_update().get(pk=deposit.pk)
+    file = deposit.file
+    if not deposit.can_correct_deposit or file.status == 'void' or file.is_completed:
+        raise ValueError('This deposit is no longer available for editing.')
+    if scan and deposit.scan:
+        raise ValueError('A copy is already saved for this deposit.')
+    if amount_cents == deposit.amount_cents:
+        if not scan:
+            raise ValueError('Change the amount or select a missing copy.')
+        deposit.scan = scan
+        deposit.save(update_fields=['scan'])
+        AuditLog.record(actor, 'Deposit copy attached', 'TrustDeposit', deposit.pk,
+                        f'{file.file_number} — supporting document added.')
+        return deposit
+
+    if amount_cents <= 0:
+        raise ValueError('Enter a positive deposit amount.')
+    _check_profile_open(trust_profile_for(file), action='deposit correction')
+    withdrawals = TrustPayout.objects.filter(file=file, is_void=False, date_paid__isnull=False)
+    if (file.status == 'cancelled' or file.agent_payouts.exists()
+            or CommissionPayoutState.objects.filter(file=file).exists()
+            or withdrawals.exclude(payment_type__in=['correction_reversal', 'nsf_reversal']).exists()):
+        raise ValueError('The deposit amount is locked after cancellation or payout activity.')
+    reason = (f'Deposit #{deposit.pk} amount corrected from '
+              f'{_plain_money(deposit.amount_cents)} to {_plain_money(amount_cents)}.')
+    offset, already = reverse_deposit_nsf(
+        deposit, reversal_date=deposit.date_deposited, actor=actor,
+        reason=reason, reversal_type='correction',
+    )
+    if already:
+        raise ValueError('This deposit has already been reversed.')
+    # Roll back both the debit and any resulting shortfall hold.
+    _check_profile_open(trust_profile_for(file), action='deposit correction')
+    preserved = (
+        'payer', 'method', 'reference', 'date_received', 'date_deposited',
+        'cheque_date', 'notes', 'is_opening', 'migrated', 'deadline_date',
+        'deadline_source_date', 'deadline_holiday_revision', 'deadline_calculated_at',
+        'deadline_corrected_date', 'deadline_correction_reason', 'deadline_corrected_by_id',
+        'deadline_corrected_at',
+    )
+    replacement = TrustDeposit.objects.create(
+        file=file, amount_cents=amount_cents, deposited=True,
+        scan=scan or deposit.scan.name, late_proof=deposit.late_proof.name,
+        receipt_no=allocate_receipt_number(), created_by=actor,
+        **{name: getattr(deposit, name) for name in preserved},
+    )
+    AuditLog.record(actor, 'Trust deposit corrected', 'TrustDeposit', replacement.pk,
+                    f'{file.file_number} — {reason} Offset #{offset.pk}.')
+    return replacement
 
 
 def reverse_balance_payment(payment, reversal_date=None, actor=None, reason='',
@@ -3352,6 +3431,9 @@ def receipts_journal(date_from=None, date_to=None, as_of=None):
         if is_reversal:
             classification = 'payout_reversal_credit'
             status = 'Payout reversal credit'
+        elif returned and entry.reversal_payout.reversal_kind == 'correction':
+            classification = 'corrected_receipt'
+            status = 'Corrected'
         elif returned:
             classification = 'returned_cheque'
             status = 'Returned / NSF'

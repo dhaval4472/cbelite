@@ -116,7 +116,7 @@
       <span class="font-semibold">Total including GST</span>
       <span class="num font-semibold">{{ billing_totals.total|cad_amount }}</span>
     </div>
-    {% if billing_totals.deposit_applies %}
+    {% if billing_totals.deposit_applies and billing_totals.complete and billing_totals.total_cents %}
       <div class="calculation-row px-5">
         <span class="text-ink-2">Minus Deposit</span>
         <span class="num font-medium">{{ billing_totals.deposit|cad_amount }}</span>

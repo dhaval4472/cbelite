@@ -339,6 +339,16 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
         context.update(trust_account_report(
             search, date_from=date_from, date_to=date_to,
         ))
+        # The trade ledger and its exports share the client's deposit wording.
+        for group in context['groups']:
+            for row in group['rows']:
+                if row.get('kind') != 'deposit' or not row['credit_cents']:
+                    continue
+                deposit = row['entry']
+                payer = trust_entry_payer_display(deposit)
+                if payer and not deposit.reverses_payout_id:
+                    row['particulars'] = f"Rec'd deposit from {payer}"
+                    row['named_deposit'] = True
         return context
 
     def get(self, request, *args, **kwargs):

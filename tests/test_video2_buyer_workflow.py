@@ -19,7 +19,7 @@ from tests.helpers import (
 )
 from transactions.models import (
     AgentPayout, FileCondition, NonTrustReceipt, TransactionFile,
-    TrustDeposit, TrustPayout,
+    TrustDeposit, TrustFileProfile, TrustPayout,
 )
 from transactions.operations import (
     file_completion_blockers, payout_push_preview, push_file_payout,
@@ -115,10 +115,32 @@ class DealSheetCreationTests(Video2Base):
         self.assertFalse(file.agent_payouts.exists())
         self.assertFalse(file.cap_postings.exists())
 
+    def test_creation_accepts_unknown_price_possession_and_acceptance(self):
+        for side in ('buyer', 'seller', 'dual'):
+            with self.subTest(side=side):
+                data = file_form_payload(
+                    self.agent, address=f'510 {side} Lane', representation=side,
+                    sale_price='', possession_date='', acceptance_date='',
+                )
+                response = self.client.post('/files/add/', data)
+                self.assertEqual(response.status_code, 302)
+                file = TransactionFile.objects.get(address=data['address'])
+                self.assertIsNone(file.sale_price_cents)
+                self.assertIsNone(file.possession_date)
+                self.assertFalse(TrustFileProfile.objects.filter(file=file, acceptance_date__isnull=False).exists())
+
+    def test_only_incorrect_creation_field_is_flagged(self):
+        for field, bad_value in [('sale_price', '0'), ('possession_date', 'bad'),
+                                 ('acceptance_date', 'bad'), ('address', ''), ('agent', '')]:
+            with self.subTest(field=field):
+                data = file_form_payload(self.agent, sale_price='', possession_date='', acceptance_date='')
+                data[field] = bad_value
+                response = self.client.post('/files/add/', data)
+                self.assertEqual(list(response.context['form'].errors), [field])
+                self.assertContains(response, 'aria-invalid="true"')
+
     def test_missing_each_required_creation_item_is_rejected(self):
         required_cases = [
-            {'sale_price': ''},
-            {'possession_date': ''},
             {'multiple_offers': ''},
             {'conditions_status': ''},
         ]

@@ -754,6 +754,19 @@
         </div>
       </div>
       <div class="card-body space-y-5">
+        {% if payout_issue %}
+          <a href="?tab=details#review-conversation" class="btn btn-secondary">Payout pending · Review file issue</a>
+        {% elif can_flag_payout_issue %}
+          <details>
+            <summary class="cursor-pointer text-sm font-semibold">Flag a file issue and hold payout</summary>
+            <form class="mt-3 space-y-2" method="post" action="{% url 'flag_payout_issue' pk=file.pk %}">
+              {% csrf_token %}
+              <label class="field-label" for="payout-issue">What should the assigned agent check in Docket? This message is visible to the agent.</label>
+              <textarea id="payout-issue" name="comment" required rows="2" class="w-full rounded-md border border-line p-2"></textarea>
+              <button class="btn btn-secondary btn-sm">Hold payout and notify agent</button>
+            </form>
+          </details>
+        {% endif %}
         {% with approval=broker_payout_approval %}
           <div class="rounded-xl border border-line p-4" data-broker-review data-broker-review-state="{% if approval.approved %}yes{% elif approval.stale %}stale{% else %}no{% endif %}">
             <div class="flex flex-wrap items-start justify-between gap-3">

@@ -48,7 +48,7 @@ from transactions.forms import (
     PayoutCorrectionForm, PayoutPushForm,
     ReviewFinalizeForm, TaskTemplateForm, TaskTemplateItemForm,
     TransactionFileForm, TrustBalancePaymentForm, TrustBalanceRecordForm,
-    TrustDepositForm, TrustFileProfileForm, TrustPayoutForm,
+    PostedDepositForm, TrustDepositForm, TrustFileProfileForm, TrustPayoutForm,
     WorkspaceDocumentForm, WorkspaceParticipantForm, WorkspaceTaskActionForm,
     WorkspaceTaskCreateForm,
 )
@@ -78,7 +78,7 @@ from transactions.trust_workflow import (
     post_trust_payout, reconcile_to_quickbooks, record_non_trust_receipt,
     refund_deposit_for_payee, refund_plan_for_payment, refund_primary_fields,
     release_trust_hold, reviewed_workflow_enabled, reverse_balance_payment,
-    reverse_deposit_nsf, reverse_payout, set_trust_hold,
+    correct_trust_deposit, reverse_deposit_nsf, reverse_payout, set_trust_hold,
     trust_close_balance_message, trust_profile_for, void_trust_entry,
     _all_refund_sources,
     validate_trust_credit_fields, validate_trust_payout_fields,
@@ -100,7 +100,7 @@ from transactions.services import (
     pending_agent_review_queryset, price_comparison, validate_file_number,
     listing_brokerage_transfer_applies, record_trust_payout,
     recalculate_commission_payout, record_workspace_event, side_agent_lists,
-    start_commission_payout, sync_opening_trust_deposit,
+    pending_payout_issue, resale_settlement, start_commission_payout, sync_opening_trust_deposit,
     RECEIVING_BROKERAGE_NAME, transaction_workflow, trust_debit_balance_error,
     trust_entry_payer_display, trust_history_rows,
     trust_opening_breakdown, trust_payment_balance_error, trust_transactions,
@@ -532,7 +532,7 @@ def _posted_unresolved_condition_count(condition_formset, file):
 def file_create(request):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
-    form = TransactionFileForm(request.POST or None)
+    form = TransactionFileForm(request.POST or None, request.FILES or None)
     condition_formset, has_conditions_data = _make_condition_formset(request)
     matches = []
     if request.method == 'POST':
@@ -589,7 +589,11 @@ def file_create(request):
                         set_acceptance_date(
                             file, form.cleaned_data['acceptance_date'], actor=request.user,
                         )
-                    sync_opening_trust_deposit(file, actor=request.user)
+                    sync_opening_trust_deposit(
+                        file, actor=request.user, payer=form.cleaned_data.get('opening_payer'),
+                        cheque_date=form.cleaned_data.get('opening_cheque_date'),
+                        scan=form.cleaned_data.get('opening_scan'),
+                    )
                     AuditLog.record(request.user, 'File created', 'TransactionFile', file.pk,
                                     f'{file.file_number} — {file.address}')
             except IntegrityError:
@@ -1778,6 +1782,29 @@ def file_review_comment(request, pk):
 
 
 @require_POST
+@transaction.atomic
+def flag_payout_issue(request, pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    if (not resale_settlement(file) or file.status != 'active' or file.review_status != 'approved'
+            or file.agent_payouts.exists() or pending_payout_issue(file)):
+        messages.error(request, 'Cannot flag another issue on this file.')
+        return _file_review_redirect(file)
+    body = request.POST.get('comment', '').strip()
+    if not body:
+        messages.error(request, 'Describe the issue for the assigned agent.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing#payout-closing')
+    comment = FileReviewComment.objects.create(
+        file=file, author=request.user, body=body, is_correction_request=True,
+    )
+    AuditLog.record(request.user, 'Agent payout held for file review', 'FileReviewComment',
+                    comment.pk, file.file_number)
+    messages.success(request, 'Payout held. The assigned agent can see the issue.')
+    return redirect(f'{file.get_absolute_url()}?tab=details#review-conversation')
+
+
+@require_POST
 def file_review_comment_resolve(request, pk, comment_pk):
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
@@ -2389,7 +2416,7 @@ def trust_record_update(request, pk):
 
 def _trust_admin_file(request, pk):
     """Shared admin-only guard for the Trust tab mutations."""
-    if not request.user.is_authenticated or request.user.role != 'admin':
+    if not is_office_user(request.user):
         return None, redirect('admin_login')
     file = get_object_or_404(TransactionFile, pk=pk)
     if file.status == 'void':
@@ -2477,6 +2504,35 @@ def trust_entry_void(request, pk, kind, entry_pk):
 
 
 @require_POST
+@transaction.atomic
+def trust_deposit_correct(request, pk, deposit_pk):
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    deposit = get_object_or_404(TrustDeposit, file=file, pk=deposit_pk, is_void=False)
+    form = PostedDepositForm(request.POST, request.FILES, deposit=deposit)
+    if form.is_valid():
+        try:
+            record = correct_trust_deposit(
+                deposit, amount_cents=to_cents(form.cleaned_data['amount']),
+                scan=form.cleaned_data.get('scan'), actor=request.user,
+            )
+        except ValueError as exc:
+            form.add_error(None, str(exc))
+        else:
+            messages.success(request, 'Deposit copy attached.' if record.pk == deposit.pk
+                             else 'Deposit corrected. Mark it cleared after verification.')
+            target = f'{file.get_absolute_url()}?tab=trust#trust-row-deposit-{record.pk}'
+            if request.headers.get('X-Trust-Upload'):
+                return JsonResponse({'redirect': target})
+            return redirect(target)
+    return _render_trust_with_errors(
+        request, file, trust_deposit_form=form, trust_deposit_editing=str(deposit.pk),
+    )
+
+
+@require_POST
+@transaction.atomic
 def trust_deposit_save(request, pk):
     file, denied = _trust_admin_file(request, pk)
     if denied:
@@ -2657,6 +2713,7 @@ def trust_balance_save(request, pk):
                     date_deposited=record.date_deposited,
                     date_cleared=record.date_cleared,
                     cheque_date=record.cheque_date,
+                    balance_payment=True,
                     payer=record.payer or record.received_from or '',
                     method=record.method or '',
                     reference=record.reference or '',
@@ -2701,6 +2758,8 @@ def trust_balance_save(request, pk):
             else:
                 messages.success(
                     request,
+                    'Cheque saved as pending. Edit and confirm the actual dates when deposited.'
+                    if record.planned_received or record.planned_deposit else
                     'Balance entry recorded. It is not counted in Current Trust until a '
                     'deposit date is entered.',
                 )
@@ -3036,10 +3095,11 @@ def commission_payout_start(request, pk):
         )
         messages.success(
             request,
-            'Commission payout started. Record the outside brokerage payment '
-            'first, then the transfer to the brokerage account.',
+            'Commission payout started. Record the outside brokerage payment first.'
+            if commission_payout_summary(file)['outside_remaining_cents']
+            else 'Commission payout started. Transfer the remaining balance to chequing.',
         )
-    return redirect(f"{file.get_absolute_url()}?tab=trust")
+    return redirect(f"{file.get_absolute_url()}?tab=trust#commission-payout")
 
 
 @require_POST
@@ -3516,6 +3576,34 @@ def trust_receipt_copy(request, pk, kind, entry_pk):
     else:
         messages.error(request, 'Choose offeror or offeree for the receipt copy.')
     return redirect('trust_receipt', pk=file.pk, kind=kind, entry_pk=entry.pk)
+
+
+@require_POST
+@transaction.atomic
+def trust_attach_copy(request, pk, kind, entry_pk):
+    from transactions.forms import clean_trust_scan
+    file, denied = _trust_admin_file(request, pk)
+    if denied:
+        return denied
+    model = {'deposit': TrustDeposit, 'balance': TrustBalancePayment, 'payout': TrustPayout}.get(kind)
+    if not model or not resale_settlement(file):
+        raise Http404
+    entry = get_object_or_404(model, pk=entry_pk, file=file, is_void=False)
+    try:
+        if not entry.is_posted or entry.has_reversal or entry.scan:
+            raise ValidationError('Only a missing copy on an active posted entry can be added.')
+        upload = clean_trust_scan(request.FILES.get('scan'))
+        if not upload:
+            raise ValidationError('Select a cheque copy.')
+        entry.scan = upload
+        # Evidence alone must not invalidate the settlement's financial snapshot.
+        entry.save(update_fields=['scan'])
+        AuditLog.record(request.user, 'Cheque copy attached', model.__name__, entry.pk,
+                        f'{file.file_number} — supporting document added.')
+        messages.success(request, 'Cheque copy attached.')
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+    return redirect(f'{file.get_absolute_url()}?tab=trust#trust-row-{kind}-{entry.pk}')
 
 
 def trust_attachment_download(request, pk, kind, entry_pk):
@@ -4520,7 +4608,15 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 action_url='?tab=trust#commission-payout',
                 show_acceptance_link=False,
             )
-        if payout_summary['status'] == 'shortfall':
+        if payout_summary['waiting_cheque']:
+            cheque = payout_summary['waiting_cheque']
+            return _guided_trust_action(
+                'warn', 'Waiting for cheque deposit',
+                f'Confirm when {cheque.paid_to} deposits the cheque.',
+                action_label='View cheque', action_url=f'?tab=trust#trust-row-payout-{cheque.pk}',
+                show_acceptance_link=False,
+            )
+        if not payout_summary['started'] and payout_summary['status'] == 'shortfall':
             shortfall_money = _plain_money(payout_summary['shortfall_cents'])
             return _guided_trust_action(
                 'warn', f'Waiting for {shortfall_money}',
@@ -4528,7 +4624,7 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 action_label='Add Balance', action_url='?tab=trust&balance=add',
                 action_modal=True, show_acceptance_link=False,
             )
-        if payout_summary['status'] == 'excess':
+        if not payout_summary['started'] and payout_summary['status'] == 'excess':
             recipient = "builder's lawyer" if file.deal_type in {'new_home', 'shay_homes'} else "seller's lawyer"
             payment_label = (
                 "Record Builder's Lawyer Payment"
@@ -4756,6 +4852,7 @@ def _detail_context(request, file, read_only):
     imported_deposit = next((item for item in deposits if item.legacy_imported), None)
 
     deposit_raw = (request.GET.get('deposit') or '').strip()
+    correction_raw = (request.GET.get('correct_deposit') or '').strip()
     balance_raw = (request.GET.get('balance') or '').strip()
     payout_raw = (request.GET.get('payout') or '').strip()
     payout_transfer_mode = False
@@ -4788,9 +4885,18 @@ def _detail_context(request, file, read_only):
             if existing is not None and not existing.is_posted:
                 deposit_form = TrustDepositForm(instance=existing)
                 deposit_editing = str(existing.pk)
+    elif not read_only and correction_raw.isdigit() and not file.is_completed:
+        existing = next((item for item in deposits if item.pk == int(correction_raw)), None)
+        if existing and existing.can_correct_deposit:
+            deposit_form = PostedDepositForm(deposit=existing)
+            deposit_editing = str(existing.pk)
     if not read_only and balance_raw:
         if balance_raw == 'add':
             balance_initial = {}
+            if resale_settlement(file):
+                summary = commission_payout_summary(file)
+                if not summary['started'] and summary['status'] == 'shortfall':
+                    balance_initial['amount'] = from_cents(summary['shortfall_cents'])
             if is_buyer_new_home:
                 new_home_summary = commission_payout_summary(file)
                 outstanding = new_home_summary.get('outstanding_commission_cents')
@@ -4949,12 +5055,20 @@ def _detail_context(request, file, read_only):
         elif payout_summary['can_transfer']:
             commission_payout_form = CommissionPayoutPaymentForm(
                 payment_type='brokerage_account',
-                initial={'amount': from_cents(payout_summary['transfer_cap_cents'])},
+                initial={
+                    'amount': from_cents(payout_summary['transfer_cap_cents']),
+                    **({'method': 'direct_transfer', 'paid_to': 'CB Elite brokerage chequing'}
+                       if payout_summary['resale'] else {}),
+                },
             )
         elif payout_summary['can_record_lawyer']:
             lawyer_initial = {
                 'amount': from_cents(payout_summary['lawyer_suggested_cents']),
             }
+            if payout_summary['resale']:
+                lawyer = file.file_contacts.filter(role__in=['lawyer_seller', 'lawyer_dual']).first()
+                if lawyer:
+                    lawyer_initial['paid_to'] = lawyer.snapshot_company or lawyer.snapshot_display_name
             if payout_summary.get('is_new_home'):
                 builder_lawyer = authorized_builder_lawyer_name(file)
                 if builder_lawyer:
@@ -5260,7 +5374,7 @@ def _detail_context(request, file, read_only):
         )
         payout_recorded = my_payout_cents > 0
         workflow_kind = transaction_workflow(file)
-        if workflow_kind in {WORKFLOW_BUYER_RESALE, WORKFLOW_BUYER_NEW_HOME}:
+        if resale_settlement(file) or workflow_kind in {WORKFLOW_BUYER_RESALE, WORKFLOW_BUYER_NEW_HOME}:
             from transactions.services import commission_received_status
             receipt_status = commission_received_status(file)
             commission_received = bool(receipt_status['received'])
@@ -5280,9 +5394,16 @@ def _detail_context(request, file, read_only):
                 'headline': 'Payout recorded',
                 'detail': 'The office has recorded your payout for this file.',
             }
+        elif resale_settlement(file) and receipt_status.get('issue'):
+            agent_payment_update = {
+                'stage': 'awaiting', 'headline': 'Payout pending — check Docket',
+                'detail': receipt_status['issue'].body,
+            }
         elif commission_received:
             expected_detail = 'Expected to be paid soon.'
-            if file.payout_date:
+            if resale_settlement(file):
+                expected_detail = f"Expected payout by {receipt_status['due_date']:%b %d, %Y}."
+            elif file.payout_date:
                 expected_detail += (
                     f" Expected payout date: {file.payout_date:%b} "
                     f"{file.payout_date.day}, {file.payout_date.year}."
@@ -5342,6 +5463,8 @@ def _detail_context(request, file, read_only):
                 or (
                     getattr(row['entry'], 'has_reversal', False)
                     and not getattr(row['entry'], 'reverses_payout_id', None)
+                    and getattr(getattr(row['entry'], 'reversal_payout', None),
+                                'reversal_kind', '') != 'correction'
                 )
             ]
     context = {
@@ -5505,6 +5628,11 @@ def _detail_context(request, file, read_only):
         'has_calendar_dates': bool(file_calendar_date_events(file)),
         'file_contacts': links,
         'review_comments': review_comments,
+        'payout_issue': pending_payout_issue(file) if not read_only else None,
+        'can_flag_payout_issue': (
+            not read_only and resale_settlement(file) and file.status == 'active'
+            and file.review_status == 'approved' and not file.is_completed and not file.agent_payouts.exists()
+        ),
         'submission_actions': submission_actions,
         'billing_sides': sides,
         'commission_reconciliation': commission_reconciliation,

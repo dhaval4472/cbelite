@@ -25,6 +25,7 @@ class BillingSide(models.Model):
         verbose_name='Opposite Brokerage (from file contacts)',
     )
     brokerage_contact_manual = models.BooleanField(default=False)
+    office_split_rate = models.DecimalField(max_digits=6, decimal_places=3, null=True, blank=True)
     commission_mode = models.CharField(max_length=1, choices=MODE_CHOICES, default='$')
     entered_value = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     percentage_base_cents = models.BigIntegerField(null=True, blank=True)

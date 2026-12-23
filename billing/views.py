@@ -75,7 +75,11 @@ def billing_edit(request, pk):
 
     if request.method == 'POST' and all(form.is_valid() for form in forms.values()):
         for side_name, form in forms.items():
+            old_rate = form.instance.office_split_rate
             instance = form.save(commit=False)
+            if old_rate != instance.office_split_rate:
+                AuditLog.record(request.user, 'File office split changed', 'BillingSide', instance.pk,
+                                f'{file.file_number} — {old_rate} to {instance.office_split_rate}')
             values = calculate_side_values(instance, file)
             instance.commission_amount_cents = values.get('commission_cents')
             instance.gst_cents = values.get('gst_cents')

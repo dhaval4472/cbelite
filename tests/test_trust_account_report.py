@@ -50,6 +50,22 @@ class TrustAccountReportTests(TestCase):
         self.assertIn('/admin-login/', page['Location'])
 
     # -- credits ---------------------------------------------------------
+    def test_deposit_particulars_name_the_payer_and_keep_the_receipt_link(self):
+        deposit = self.file.trust_deposits.create(
+            date_deposited=date(2026, 12, 3), amount_cents=1000000,
+            payer='Alex & Sam', reference='0056', deposited=True,
+        )
+        url = '/reports/trust-account/'
+        page = self.client.get(url, HTTP_HX_REQUEST='true')
+        row, = self._groups_by_trade(page)['311']['rows']
+        self.assertEqual(row['particulars'], "Rec'd deposit from Alex & Sam")
+        self.assertEqual(row['balance_cents'], 1000000)
+        self.assertContains(page, 'Rec&#x27;d deposit from Alex &amp; Sam')
+        self.assertContains(page, f'/files/{self.file.pk}/trust/receipt/deposit/{deposit.pk}/')
+        self.assertContains(page, '0056')
+        export = self.client.get(url, {'export': 'csv'})
+        self.assertIn(b"Rec'd deposit from Alex & Sam", export.content)
+
     def test_deposit_appears_once_as_a_credit(self):
         page = self.client.get('/reports/trust-account/')
         groups = self._groups_by_trade(page)

@@ -57,7 +57,7 @@
             <table class="data-table min-w-[1040px]">
               <thead>
                 <tr>
-                  <th>Date</th><th>Payer / Payee &amp; purpose</th><th>Method</th><th>Reference</th><th>Clearance / dates</th>
+                  <th>Date</th><th>Particulars</th><th>Method</th><th>Reference</th><th>Clearance / dates</th>
                   <th class="cell-amount">DR</th><th class="cell-amount">CR</th>
                   <th class="cell-amount">Trust Balance</th><th>Receipt</th>
                 </tr>
@@ -73,7 +73,7 @@
                     <td class="num whitespace-nowrap">{{ row.date|date:"F j, Y" }}</td>
                     <td class="font-medium">
                       <a href="{{ receipt_url }}" class="hover:text-accent hover:underline">{{ row|trust_particulars_display }}</a>
-                      {% if row.entry %}<span class="block text-[11px] text-ink-3">{{ row.entry.get_method_display }}{% if row.kind == 'deposit' %} · {{ row.entry.payer }}{% elif row.kind == 'balance' %} · {{ row.entry.received_from|default:row.entry.payer }}{% else %} · {{ row.entry.paid_to }}{% endif %}</span>{% endif %}
+                      {% if row.entry and not row.named_deposit %}<span class="block text-[11px] text-ink-3">{{ row.entry.get_method_display }}{% if row.kind == 'deposit' %} · {{ row.entry.payer }}{% elif row.kind == 'balance' %} · {{ row.entry.received_from|default:row.entry.payer }}{% else %} · {{ row.entry.paid_to }}{% endif %}</span>{% endif %}
                     </td>
                     <td class="text-xs">{{ row.entry.get_method_display|default:'—' }}</td>
                     <td class="text-xs">{{ row.entry.reference|default:'—' }}</td>

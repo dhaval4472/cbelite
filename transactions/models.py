@@ -761,13 +761,19 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
         return TrustPayout.objects.filter(reverses_deposit=self).exists()
 
     @property
+    def can_correct_deposit(self):
+        return (self.is_posted and not self.is_void and not self.is_adjustment
+                and not self.reverses_payout_id and not self.has_reversal)
+
+    @property
     def status_label(self):
         if self.is_void:
             return 'Voided'
         if not self.is_posted:
             return 'Received' if self.date_received else 'Entered'
-        if self.has_reversal:
-            return 'Returned / NSF'
+        reversal = TrustPayout.objects.filter(reverses_deposit=self).first()
+        if reversal:
+            return 'Corrected' if reversal.reversal_kind == 'correction' else 'Returned / NSF'
         return 'Cleared' if self.is_cleared else 'Deposited'
 
     @property
@@ -788,6 +794,8 @@ class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
         TransactionFile, on_delete=models.CASCADE, related_name='trust_balance_payments',
     )
     amount_cents = models.BigIntegerField(null=True, blank=True)
+    planned_received = models.DateField(null=True, blank=True)
+    planned_deposit = models.DateField(null=True, blank=True)
     received_from = models.CharField('Received from', max_length=150, blank=True)
     date_received = models.DateField(null=True, blank=True)
     date_deposited = models.DateField(null=True, blank=True)

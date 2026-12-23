@@ -116,6 +116,28 @@ class TrustFormFieldsTests(TrustFormBase):
 
 
 class TrustFormErrorTests(TrustFormBase):
+    def test_balance_cheque_accepts_blank_reference_and_reason_even_when_late(self):
+        response = self._balance(
+            method='cheque', reference='', notes='',
+            date_received=(self.today - timedelta(days=10)).isoformat(),
+        )
+        self.assertEqual(response.status_code, 302)
+        payment = self.file.trust_balance_payments.get()
+        self.assertTrue(payment.is_posted)
+        self.assertEqual(payment.reference, '')
+        self.assertEqual(payment.notes, '')
+
+    def test_only_missing_payer_is_invalid_on_balance_cheque(self):
+        response = self._balance(method='cheque', reference='', received_from='')
+        form = response.context['trust_balance_form']
+        self.assertEqual(list(form.errors), ['received_from'])
+        self.assertIn('aria-invalid="true"', str(form['received_from']))
+        self.assertNotIn('aria-invalid', str(form['amount']))
+
+    def test_negative_adjustment_still_needs_a_reason(self):
+        response = self._balance(method='cheque', amount='-1', reference='')
+        self.assertEqual(list(response.context['trust_balance_form'].errors), ['notes'])
+
     def test_file_up_to_10_mb_is_saved(self):
         size = 10 * 1024 * 1024
         payload = b'%PDF-1.4\n' + b'0' * (size - 9)
@@ -137,6 +159,15 @@ class TrustFormErrorTests(TrustFormBase):
         self.assertNotContains(response, 'Trust scans must be')
         self.assertContains(response, 'value="Depositor"')
         self.assertFalse(TrustDeposit.objects.filter(file=self.file).exists())
+
+    def test_invalid_cheque_copy_only_marks_the_upload(self):
+        response = self._deposit(method='cheque', reference='',
+                                 scan=SimpleUploadedFile('notes.txt', b'hello'))
+        self.assertEqual(list(response.context['trust_deposit_form'].errors), ['scan'])
+        response = self._deposit(method='cheque', reference='',
+                                 scan=SimpleUploadedFile('copy.pdf', b'%PDF-1.4'))
+        self.assertEqual(response.status_code, 302)
+        self.addCleanup(self._cleanup_scan, self.file.trust_deposits.get(), 'scan')
 
     def test_wrong_file_type_shows_specific_error(self):
         scan = SimpleUploadedFile('notes.txt', b'hello', content_type='text/plain')
@@ -177,3 +208,82 @@ class TrustFormErrorTests(TrustFormBase):
         self.assertContains(response, 'Enter the payer / issuer who sent the money.')
         self.assertNotContains(response, 'Please correct the balance payment errors below.')
         self.assertFalse(TrustBalancePayment.objects.filter(file=self.file).exists())
+
+
+class PostedDepositEditTests(TrustFormBase):
+    def setUp(self):
+        super().setUp()
+        self._deposit(reference='', date_cleared=self.today.isoformat())
+        self.deposit = TrustDeposit.objects.get(file=self.file)
+        self.url = f'/files/{self.file.pk}/trust/deposit/{self.deposit.pk}/correct/'
+
+    def test_correction_preserves_history_and_requires_fresh_clearance(self):
+        from transactions.services import trust_current_balance_cents
+        from transactions.models import TrustPayout
+
+        self.assertEqual(self.client.post(self.url, {'amount': '915.12'}).status_code, 302)
+        self.client.post(self.url, {'amount': '915.12'})
+        self.deposit.refresh_from_db()
+        self.assertEqual(self.deposit.amount_cents, 100000)
+        self.assertEqual(self.deposit.status_label, 'Corrected')
+        self.assertEqual(TrustPayout.objects.get(file=self.file).reversal_kind, 'correction')
+        replacement = TrustDeposit.objects.exclude(pk=self.deposit.pk).get(file=self.file)
+        self.assertIsNone(replacement.date_cleared)
+        self.assertEqual(trust_current_balance_cents(self.file), 91512)
+        from transactions.trust_workflow import cleared_available_cents, receipts_journal
+        self.assertEqual(cleared_available_cents(self.file), 0)
+        statuses = {row['entry'].pk: row['status'] for row in receipts_journal()['rows']}
+        self.assertEqual(statuses[self.deposit.pk], 'Corrected')
+        self.assertEqual(statuses[replacement.pk], 'Deposited / uncleared')
+
+    def test_buyer_edit_link_and_repeat_correction_preserve_proof(self):
+        self.file.representation = 'buyer'
+        self.file.save(update_fields=['representation'])
+        page = self.client.get(f'/files/{self.file.pk}/?tab=trust')
+        self.assertContains(page, f'correct_deposit={self.deposit.pk}')
+        modal = self.client.get(f'/files/{self.file.pk}/?tab=trust&correct_deposit={self.deposit.pk}')
+        self.assertContains(modal, self.url)
+        response = self.client.post(self.url, {
+            'amount': '1100', 'scan': SimpleUploadedFile('copy.jpg', b'image'),
+        }, HTTP_X_TRUST_UPLOAD='1')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('redirect', response.json())
+        corrected = self.file.trust_deposits.latest('pk')
+        self.addCleanup(self._cleanup_scan, corrected, 'scan')
+        self.assertTrue(corrected.scan)
+        path = f'/files/{self.file.pk}/trust/deposit/{corrected.pk}/correct/'
+        self.assertEqual(self.client.post(path, {'amount': '1150'}).status_code, 302)
+        self.assertEqual(self.file.trust_deposits.latest('pk').scan.name, corrected.scan.name)
+
+    def test_attach_missing_copy_without_changing_clearance(self):
+        data = {'amount': '1000', 'scan': SimpleUploadedFile('receipt.pdf', b'%PDF-1.4')}
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.deposit.refresh_from_db()
+        self.addCleanup(self._cleanup_scan, self.deposit, 'scan')
+        self.assertTrue(self.deposit.scan)
+        self.assertEqual(self.deposit.date_cleared, self.today)
+        self.assertFalse(self.deposit.has_reversal)
+
+    def test_agent_and_hold_cannot_correct_amount(self):
+        from transactions.models import TrustFileProfile
+        self.client.force_login(self.agent.user)
+        self.client.post(self.url, {'amount': '800'})
+        self.client.force_login(self.admin)
+        TrustFileProfile.objects.filter(file=self.file).update(status='on_hold')
+        self.assertContains(self.client.post(self.url, {'amount': '800'}), 'on hold')
+        self.assertFalse(self.deposit.has_reversal)
+
+    def test_amount_locked_after_payout(self):
+        from transactions.models import TrustPayout
+        TrustPayout.objects.create(file=self.file, amount_cents=500, payment_type='deposit_refund',
+                                   paid_to='Depositor', date_paid=self.today, created_by=self.admin)
+        self.assertContains(self.client.post(self.url, {'amount': '800'}), 'amount is locked')
+        self.assertFalse(self.deposit.has_reversal)
+
+    def test_bad_upload_does_not_post_correction(self):
+        response = self.client.post(self.url, {
+            'amount': '800', 'scan': SimpleUploadedFile('receipt.txt', b'bad'),
+        }, HTTP_X_TRUST_UPLOAD='1')
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(list(response.json()['errors']), ['scan'])
+        self.assertFalse(self.deposit.has_reversal)

@@ -402,6 +402,9 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
     prerequisite_status = 'Not applicable'
     commission_collection = None
     from transactions.trust_workflow import financial_shortfall_state
+    from transactions.services import pending_payout_issue
+    if pending_payout_issue(transaction_file):
+        blockers.append('Resolve the outstanding file issue before recording an agent payout.')
     trust_financial_state = financial_shortfall_state(transaction_file)
     if trust_financial_state['on_hold'] or trust_financial_state['shortfall_cents'] > 0:
         blockers.append(
@@ -458,6 +461,9 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
                 'resolve the changed figures before recording an agent payout.'
             )
             prerequisite_status = 'Commission settlement review required'
+        elif summary.get('waiting_cheque'):
+            blockers.append('Confirm the outstanding cheque deposit before recording an agent payout.')
+            prerequisite_status = 'Cheque deposit pending'
         elif summary['outside_remaining_cents'] > 0:
             blockers.append(
                 'Pay the required outside brokerage share in full before transferring '

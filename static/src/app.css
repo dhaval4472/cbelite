@@ -374,9 +374,7 @@
 }
 
 /* Invalid fields get a visible outline without changing the shared field wrapper. */
-.min-w-0:has(.field-error:not([hidden])) input:not([type='hidden']),
-.min-w-0:has(.field-error:not([hidden])) select,
-.min-w-0:has(.field-error:not([hidden])) textarea {
+:is(input, select, textarea)[aria-invalid='true']:not(:disabled, [data-agent-select]) {
   border-color: #dc2626;
   box-shadow: 0 0 0 1px #dc2626;
 }

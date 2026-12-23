@@ -53,6 +53,16 @@ def create_agent_payout_notification(payout):
     return notification
 
 
+def resale_settlement(file):
+    return transaction_workflow(file) in {WORKFLOW_SELLER_RESALE, WORKFLOW_DUAL_RESALE}
+
+
+def pending_payout_issue(file):
+    if not resale_settlement(file) or file.review_status != 'approved':
+        return None
+    return file.review_comments.filter(is_resolved=False, is_correction_request=True).first()
+
+
 def commission_received_status(transaction_file) -> dict:
     """Whether the brokerage has received the agent commission for this file."""
     workflow_kind = transaction_workflow(transaction_file)
@@ -87,6 +97,24 @@ def commission_received_status(transaction_file) -> dict:
             'received': received,
             'partial': bool(transferred > 0 and not received),
             'amount_cents': expected_cents,
+        }
+    if resale_settlement(transaction_file):
+        summary = commission_payout_summary(transaction_file)
+        transferred = summary['transfer_paid_cents']
+        received = bool(
+            summary['workflow'] == 'completed' and not summary['current_cents']
+            and transferred > 0 and not summary['waiting_cheque']
+            and not summary['trust_hold_blocked']
+        )
+        return {
+            'received': received, 'partial': transferred > 0 and not received,
+            'amount_cents': transferred,
+            'issue': pending_payout_issue(transaction_file),
+            'due_date': transaction_file.payout_date or (
+                max(row.date_paid for row in _active_posted_payouts(transaction_file)
+                    if row.payment_type == 'brokerage_account') + timedelta(days=5)
+                if received else None
+            ),
         }
     return {'received': False, 'partial': False, 'amount_cents': 0}
 
@@ -164,6 +192,8 @@ def file_status_change_blocker(transaction_file, actor):
             'Voided or cancelled files must use the Reactivate File workflow '
             'and cannot be changed here.'
         )
+    if pending_payout_issue(transaction_file):
+        return 'Resolve the outstanding file issue before changing the Finalized status.'
     if transaction_file.is_completed:
         return (
             'Completed / 100% files are locked. Reopen completion with a reason '
@@ -1479,17 +1509,25 @@ def commission_payout_summary(transaction_file) -> dict:
     else:
         workflow = 'completed'
 
+    resale = applies and resale_settlement(transaction_file)
+    waiting_cheque = None
+    if resale:
+        waiting_cheque = next((
+            row for row in _active_posted_payouts(transaction_file)
+            if row.payment_type in {'seller_lawyer', 'outside_brokerage'}
+            and row.method == 'cheque' and not row.date_cleared
+        ), None)
     can_start = (
-        applies and not started and complete and status == 'matched'
+        applies and not waiting_cheque and not started and complete and status == 'matched'
         and settlement_cleared_cents >= expected_cents and not trust_hold_blocked
     )
     can_record_outside = (
-        applies and started and not stale_reason
+        applies and not waiting_cheque and started and not stale_reason
         and outside_remaining > 0 and current_cents > 0 and cleared_cents > 0
         and not trust_hold_blocked
     )
     can_transfer = (
-        applies and started and not stale_reason
+        applies and not waiting_cheque and started and not stale_reason
         and outside_remaining == 0
         and (
             new_home_figures['eligible_commission_remaining_cents'] > 0
@@ -1503,7 +1541,7 @@ def commission_payout_summary(transaction_file) -> dict:
     # Historical direct-trust agent payout records remain readable.
     can_record_agent_payout = False
     can_record_lawyer = (
-        applies and not started and status == 'excess'
+        applies and not waiting_cheque and not started and status == 'excess'
         and current_cents > 0 and cleared_cents > 0 and not trust_hold_blocked
     )
 
@@ -1636,6 +1674,12 @@ def commission_payout_summary(transaction_file) -> dict:
         'available_cents': current_cents,
         'cleared_available_cents': cleared_cents,
         'trust_hold_blocked': trust_hold_blocked,
+        'resale': resale,
+        'waiting_cheque': waiting_cheque,
+        'income_locked': (
+            resale and complete and not trust_hold_blocked
+            and (not stale_reason if started else status == 'matched')
+        ),
         'can_start': can_start,
         'can_record_outside': can_record_outside,
         'can_transfer': can_transfer,
@@ -1727,6 +1771,7 @@ def _billing_gap_message(transaction_file, fallback):
     return ' '.join(gaps) or fallback
 
 
+@transaction.atomic
 def start_commission_payout(transaction_file, actor=None):
     """Explicitly start payout from a matched, complete position."""
     from django.db import IntegrityError, transaction
@@ -1748,6 +1793,8 @@ def start_commission_payout(transaction_file, actor=None):
         raise ValueError(
             _billing_gap_message(transaction_file, 'Enter the Billing commission before starting the payout.')
         )
+    if summary['waiting_cheque']:
+        raise ValueError('Confirm the recipient deposited the outstanding cheque before starting payout.')
     if summary['status'] != 'matched':
         raise ValueError(
             'Current Trust must equal the expected total commission before the '
@@ -2010,7 +2057,8 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
         if plan:
             create_refund_allocations(payout, plan, actor=actor)
         if (payment_type == 'brokerage_account'
-                and transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME):
+                and (resale_settlement(transaction_file)
+                     or transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME)):
             notify_brokerage_commission_received(
                 transaction_file,
                 event_reference=f'commission-received:trust-payout:{payout.pk}',
@@ -2035,7 +2083,7 @@ def pending_trust_amount_cents(transaction_file) -> int:
     return total
 
 
-def sync_opening_trust_deposit(transaction_file, actor=None):
+def sync_opening_trust_deposit(transaction_file, actor=None, *, payer='', cheque_date=None, scan=None):
     """Keep the opening trust deposit in step with the file's trust record.
 
     The amount and the received/deposited dates entered when the file was
@@ -2083,7 +2131,7 @@ def sync_opening_trust_deposit(transaction_file, actor=None):
     opening_reference = f'OPENING-{transaction_file.file_number}'
     opening = transaction_file.trust_deposits.filter(is_opening=True).first()
     if opening is not None:
-        if opening.is_posted:
+        if opening.is_posted or opening.is_void:
             return opening
         opening.amount_cents = amount_cents
         opening.date_received = date_received
@@ -2111,7 +2159,10 @@ def sync_opening_trust_deposit(transaction_file, actor=None):
         date_received=date_received,
         date_deposited=date_deposited,
         deposited=bool(date_deposited),
-        payer=payer_name,
+        payer=payer or payer_name,
+        cheque_date=cheque_date,
+        scan=scan,
+        created_by=actor,
         method='cheque',
         reference=opening_reference,
         receipt_no=allocate_receipt_number() if date_deposited else None,

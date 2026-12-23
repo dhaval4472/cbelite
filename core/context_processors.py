@@ -47,8 +47,8 @@ def portal(request):
     payment_notifications = []
     if user and user.is_authenticated and role == 'agent' and profile is not None:
         from core.money import format_cad_cents
-        from transactions.models import AgentPayoutNotification
-        from transactions.services import commission_received_status
+        from transactions.models import AgentPayoutNotification, FileReviewComment
+        from transactions.services import commission_received_status, files_for_user, resale_settlement
 
         records = list(
             AgentPayoutNotification.objects.filter(
@@ -61,6 +61,22 @@ def portal(request):
         )
         notification_rows = []
         commission_status_cache = {}
+        today = timezone.localdate()
+        assigned = files_for_user(user).filter(review_status='approved', status__in=['active', 'sold'])
+        issues = FileReviewComment.objects.filter(
+            file__in=assigned, is_correction_request=True, is_resolved=False,
+        ).select_related('file')
+        for issue in issues:
+            if not resale_settlement(issue.file):
+                continue
+            due = timezone.localdate(issue.created_at)
+            notification_rows.append({
+                'kind_label': 'Payout pending', 'title': 'Check Docket',
+                'detail': f'{issue.file.address} — {issue.body}',
+                'url': reverse('agent_file_detail', kwargs={'pk': issue.file_id}) + '?tab=details#review-conversation',
+                'due_date': due, 'overdue': due < today, 'unread': True,
+                'created_at': issue.created_at, '_sort_pk': issue.pk,
+            })
         for notification in records:
             if notification.notification_type == 'payout_recorded':
                 payout = notification.payout
@@ -106,7 +122,12 @@ def portal(request):
                 continue
             if file.pk not in commission_status_cache:
                 commission_status_cache[file.pk] = commission_received_status(file)
-            if not commission_status_cache[file.pk]['received']:
+            status = commission_status_cache[file.pk]
+            if not status['received'] or status.get('issue'):
+                continue
+            due = status.get('due_date')
+            if due and (not assigned.filter(pk=file.pk).exists()
+                        or file.agent_payouts.filter(agent=profile, kind='payout').exists()):
                 continue
             address = notification.address or file.address
             notification_rows.append({
@@ -114,7 +135,7 @@ def portal(request):
                 'title': 'Commission received',
                 'detail': (
                     f'The brokerage has received your commission for {address}.\n\n'
-                    'Your payout is expected soon.'
+                    + (f'Expected payout by {due:%b %d, %Y}.' if due else 'Your payout is expected soon.')
                 ),
                 'url': reverse(
                     'agent_payout_notification_open',
@@ -124,8 +145,8 @@ def portal(request):
                     'agent_payout_notification_dismiss',
                     kwargs={'pk': notification.pk},
                 ),
-                'due_date': None,
-                'overdue': False,
+                'due_date': due,
+                'overdue': bool(due and due < today),
                 'unread': notification.read_at is None,
                 'is_payment_notification': True,
                 'created_at': notification.created_at,

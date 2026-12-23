@@ -23,6 +23,7 @@
 <div class="mt-2 border-t border-line pt-1">
   {% if not read_only %}
     {% if row.posted %}
+      {% if row.entry.can_correct_deposit and not file.is_completed %}<a href="?tab=trust&amp;correct_deposit={{ row.entry.pk }}" data-modal-link role="menuitem">Edit deposit</a>{% endif %}
       {% if row.kind == 'deposit' or row.kind == 'balance' %}
         <a role="menuitem" href="{% url 'trust_receipt' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}">View receipt</a>
         <a role="menuitem" href="{% url 'trust_receipt_pdf' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}">Download PDF</a>

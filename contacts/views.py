@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
+from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404, redirect, render
 
 from contacts.forms import (
@@ -319,7 +320,7 @@ def file_contact_add(request, pk):
         saved_valid = False
         saved_contact_form.add_error('crm_source_contact', 'That CRM contact is not available.')
     # C03: a chosen saved person prefills and attaches on Save in one step.
-    linking_existing = source is not None and link_mode != 'new'
+    linking_existing = source is not None and (not is_agent or link_mode != 'new')
     linking_crm = source is None and source_crm is not None and link_mode != 'new'
     contact_valid = (linking_existing or linking_crm) or (
         request.method == 'POST' and contact_form.is_valid()
@@ -506,6 +507,31 @@ def file_contact_add(request, pk):
         'role_value': role_value,
         'suggest_url': '/address-suggestions/',
     })
+
+@require_POST
+@transaction.atomic
+def file_contact_remove(request, pk, fc_pk):
+    if not _require_admin(request):
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile, pk=pk)
+    link = get_object_or_404(FileContact, pk=fc_pk, file=file, source='manual')
+    target = f"{file.get_absolute_url()}?tab=contacts"
+    if file.is_completed or file.status in {'void', 'cancelled'}:
+        messages.error(request, 'Contacts on a closed file cannot be removed.')
+        return redirect(target)
+    if link.role == 'opposite_brokerage' and link.contact_id:
+        sides = file.billing_sides.filter(brokerage_contact=link.contact)
+        if sides.filter(entered_value__isnull=False).exists():
+            messages.error(request, 'Change the brokerage in Billing before removing this contact.')
+            return redirect(target)
+        sides.update(brokerage_contact=None, brokerage_contact_manual=False)
+    AuditLog.record(request.user, 'Contact removed from file', 'TransactionFile', file.pk,
+                    f'{link.role}: file contact #{link.pk}, shared contact #{link.contact_id}')
+    link.delete()
+    ensure_billing_sides(file)
+    messages.success(request, 'Removed from this file. The saved contact is unchanged.')
+    return redirect(target)
+
 
 def file_contact_edit(request, pk, fc_pk):
     if not _require_admin(request):

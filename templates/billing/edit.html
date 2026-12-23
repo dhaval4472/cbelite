@@ -84,6 +84,7 @@
             <div class="grid sm:grid-cols-2 gap-5">
               <div>{% include 'components/form_field.html' with field=side_form.commission_mode %}</div>
               <div>{% include 'components/form_field.html' with field=side_form.entered_value %}</div>
+              {% if side_form.office_split_rate %}<div>{% include 'components/form_field.html' with field=side_form.office_split_rate %}</div>{% endif %}
             </div>
             {% if side_form.percentage_base %}<div>{% include 'components/form_field.html' with field=side_form.percentage_base %}</div>{% endif %}
 
@@ -146,7 +147,8 @@
 </section>
 {% endif %}
 
-<section class="card overflow-hidden mt-5" aria-label="Office split waiver">
+<details class="card overflow-hidden mt-5" aria-label="Office split waiver"{% if waivers %} open{% endif %}>
+  <summary class="p-4 cursor-pointer text-sm font-semibold">Waive the office split</summary>
   <div class="card-head"><div><h2 class="section-title">Office-only split waiver</h2><p class="section-hint">Set a represented side/agent charge to zero with a required reason. GST stays unchanged; cap posting pauses while a waiver exists.</p></div></div>
   <div class="card-body space-y-4">
     {% if waivers %}
@@ -178,6 +180,6 @@
       </div>
     </form>
   </div>
-</section>
+</details>
 {% endblock %}
 

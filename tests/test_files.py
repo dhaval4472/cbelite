@@ -322,7 +322,7 @@ class ConditionalFieldTests(TestCase):
         ]
         self.assertEqual(positions, sorted(positions))
 
-    def test_optional_dates_may_be_blank_but_creation_possession_is_required(self):
+    def test_optional_dates_including_possession_may_be_blank_at_creation(self):
         form = TransactionFileForm(file_form_payload(
             self.agent, representation='buyer', offer_date='',
             condition_removal_date='',
@@ -331,8 +331,8 @@ class ConditionalFieldTests(TestCase):
         missing = TransactionFileForm(file_form_payload(
             self.agent, representation='buyer', possession_date='',
         ))
-        self.assertFalse(missing.is_valid())
-        self.assertIn('possession_date', missing.errors)
+        self.assertTrue(missing.is_valid(), missing.errors)
+        self.assertIsNone(missing.cleaned_data['possession_date'])
 
 
 class FileSearchAndDetailsTests(TestCase):

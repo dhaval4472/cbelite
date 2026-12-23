@@ -32,6 +32,8 @@
       <div class="card-body">
         <p class="text-sm text-ink-3">Billing incomplete.</p>
       </div>
+    {% elif commission_payout.waiting_cheque %}
+      <p class="card-body text-sm">Confirm the cheque deposit by {{ commission_payout.waiting_cheque.paid_to }} in Trust History before continuing.</p>
     {% elif not commission_payout.started %}
       {% if commission_payout.status == 'excess' %}
       <div class="card-body">
@@ -42,7 +44,7 @@
             </div>
           {% endif %}
           {% if commission_payout_form %}
-            <form method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4{% if commission_payout.is_new_home and not builder_lawyer_configured %} mt-4{% endif %}">
+            <form method="post" enctype="multipart/form-data" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4{% if commission_payout.is_new_home and not builder_lawyer_configured %} mt-4{% endif %}">
               {% csrf_token %}
               <input type="hidden" name="payment_type" value="seller_lawyer">
               {% for error in commission_payout_form.non_field_errors %}<p class="field-error md:col-span-3" role="alert">{{ error }}</p>{% endfor %}
@@ -99,13 +101,13 @@
               {% if commission_payout.agent_partially_paid %}
                 <span class="text-xs">Agent payout partially recorded. Remaining agent payable: {{ commission_payout.remaining_agent_payable_cents|money }}.</span>
               {% else %}
-                <span class="text-xs">All trust steps are recorded. Record the agent payout from brokerage chequing.</span>
+                <span class="text-xs">All trust steps are recorded. Record the agent payout from brokerage chequing. {% if commission_payout.resale %}<a class="font-semibold underline" href="?tab=billing#payout-closing">Agent Payout &amp; Closing</a>{% endif %}</span>
               {% endif %}
             </div>
           {% endif %}
 
           {% if commission_payout_form %}
-            <form method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4 mt-4 border-t border-line pt-4">
+            <form method="post" enctype="multipart/form-data" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4 mt-4 border-t border-line pt-4">
               {% csrf_token %}
               <input type="hidden" name="payment_type" value="{{ commission_payout_form.payment_type }}">
               {% if commission_payout_side %}<input type="hidden" name="side" value="{{ commission_payout_side }}">{% endif %}

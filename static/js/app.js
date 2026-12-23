@@ -233,17 +233,30 @@
       window.scrollTo(0, y);
     }
 
+    function firstError(root) {
+      var field = root.querySelector(':is(input, select, textarea)[aria-invalid="true"]:not([disabled]):not([type="hidden"])');
+      var target = field || root.querySelector('.field-error:not([hidden])');
+      if (!target) return null;
+      if (!field) target.tabIndex = -1;
+      for (var parent = target.parentElement; parent; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
+      return target;
+    }
+
+    function focusError(root) {
+      var target = firstError(root);
+      if (!target) return;
+      target.focus();
+      target.scrollIntoView({block: 'center', inline: 'nearest'});
+    }
+
     function openDialog(dialog) {
       if (!dialog || dialog.open) return;
       lockBodyScroll();
       if (typeof dialog.showModal === 'function') dialog.showModal();
       else dialog.setAttribute('open', '');
-      var errorField = null;
-      var error = dialog.querySelector('.field-error');
-      if (error) {
-        var wrapper = error.closest('.min-w-0') || error.parentElement;
-        if (wrapper) errorField = wrapper.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
-      }
+      var errorField = firstError(dialog);
       var target = errorField
         || dialog.querySelector('[data-dialog-autofocus]')
         || dialog.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])')
@@ -928,12 +941,42 @@
       });
     });
 
+    // Clear only the local selection. Saved evidence has its own controls.
+    document.addEventListener('change', function (event) {
+      var input = event.target;
+      if (!(input instanceof HTMLInputElement) || input.type !== 'file') return;
+      if (input.removeSelection) {
+        input.removeSelection.remove();
+        delete input.removeSelection;
+      }
+      if (!input.files.length) return;
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-ghost btn-sm';
+      button.textContent = input.multiple ? 'Remove selected files' : 'Remove selected file';
+      button.addEventListener('click', function () {
+        input.value = '';
+        var error = document.getElementById(input.getAttribute('aria-errormessage'));
+        if (error) error.remove();
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-errormessage');
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.focus();
+      });
+      input.removeSelection = button;
+      input.after(button);
+    });
+
     // Trust deposit/balance forms: show only fields relevant to the chosen
     // method (cheque-only fields for Cheque), keeping saved historical values.
     document.querySelectorAll('[data-trust-deposit-form]').forEach(function (form) {
       var methodSelect = form.querySelector('[data-trust-method]');
-      if (!methodSelect) return;
       function syncTrustMethod() {
+        var reference = form.querySelector('[data-deposit-reference]');
+        if (reference) {
+          reference.hidden = methodSelect.value === 'e_transfer';
+          reference.querySelector('input').disabled = reference.hidden;
+        }
         var isCheque = (methodSelect.value || 'cheque') === 'cheque';
         form.querySelectorAll('[data-cheque-only]').forEach(function (block) {
           block.hidden = !isCheque;
@@ -943,8 +986,10 @@
           });
         });
       }
-      methodSelect.addEventListener('change', syncTrustMethod);
-      syncTrustMethod();
+      if (methodSelect) {
+        methodSelect.addEventListener('change', syncTrustMethod);
+        syncTrustMethod();
+      }
 
       // Keep the selected cheque in this form while correcting validation errors.
       form.addEventListener('submit', async function (event) {
@@ -956,13 +1001,21 @@
         var body = new FormData(form);
         var dialog = form.closest('dialog');
         dialog.querySelectorAll('.field-error').forEach(function (node) { node.remove(); });
+        form.querySelectorAll('[aria-invalid="true"]').forEach(function (field) {
+          field.removeAttribute('aria-invalid');
+          field.removeAttribute('aria-errormessage');
+        });
         function errorAt(field, message) {
           var error = document.createElement('p');
           error.className = 'field-error';
           error.setAttribute('role', 'alert');
           error.textContent = message;
-          if (field && field.type !== 'hidden') field.after(error);
-          else form.prepend(error);
+          if (field && field.type !== 'hidden') {
+            error.id = nextId('upload-error');
+            field.setAttribute('aria-invalid', 'true');
+            field.setAttribute('aria-errormessage', error.id);
+            field.after(error);
+          } else form.prepend(error);
         }
         try {
           var response = await fetch(form.action, {
@@ -981,9 +1034,10 @@
           Object.keys(result.errors).forEach(function (name) {
             errorAt(form.elements.namedItem(name), result.errors[name].join(' '));
           });
-          form.querySelector('.field-error').scrollIntoView({block: 'center'});
+          focusError(form);
         } catch (error) {
           errorAt(null, 'Could not confirm the save. Check trust history before retrying.');
+          focusError(form);
         } finally {
           delete form.dataset.saving;
           form.dispatchEvent(new Event('trust:finished'));
@@ -1112,26 +1166,19 @@
       });
     });
 
-    // Connect hints and field errors to their controls for assistive tech.
-    document.querySelectorAll('.min-w-0').forEach(function (wrapper) {
-      var control = wrapper.querySelector('input:not([type="hidden"]), select, textarea');
-      if (!control) return;
-      var describedBy = control.getAttribute('aria-describedby') || '';
-      var ids = describedBy ? describedBy.split(/\s+/).filter(Boolean) : [];
-      var hint = wrapper.querySelector('.field-hint');
-      if (hint) {
-        if (!hint.id) hint.id = (control.id || nextId('field')) + '-hint';
-        if (ids.indexOf(hint.id) === -1) ids.push(hint.id);
-      }
-      var errors = wrapper.querySelectorAll('.field-error');
-      errors.forEach(function (error, index) {
-        if (!error.id) error.id = (control.id || nextId('field')) + '-error-' + (index + 1);
-        if (ids.indexOf(error.id) === -1) ids.push(error.id);
+    // Django marks invalid controls. Only associate hints in the field's own wrapper.
+    document.querySelectorAll('.min-w-0 > label[for]').forEach(function (label) {
+      var wrapper = label.parentElement;
+      var control = label.control;
+      if (!control || !wrapper.contains(control)) return;
+      var ids = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+      wrapper.querySelectorAll(':scope > .field-hint, :scope > .field-error').forEach(function (message) {
+        if (!message.id) message.id = nextId('field-message');
+        if (ids.indexOf(message.id) === -1) ids.push(message.id);
       });
-      if (errors.length) control.setAttribute('aria-invalid', 'true');
-      else control.removeAttribute('aria-invalid');
       if (ids.length) control.setAttribute('aria-describedby', ids.join(' '));
     });
+    if (!document.querySelector('dialog[open]')) focusError(document);
 
     // Unsaved-change tracking. Only real value changes count; ordinary focus,
     // blur or selecting an agent without changing the saved selection does not.

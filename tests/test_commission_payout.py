@@ -7,6 +7,7 @@ the outside-brokerage step and the transfer to the brokerage account.
 from datetime import date, timedelta
 
 from django.test import Client, TestCase
+from django.urls import reverse
 
 from core.money import to_cents
 from tests.helpers import create_admin, create_agent, create_file
@@ -94,6 +95,14 @@ class CommissionPayoutTests(TestCase):
             f'/files/{self.file.pk}/trust/commission-payout/payment/', payload,
         )
 
+    def _confirm_cheque(self):
+        cheque = self.file.trust_payouts.get(method='cheque', date_cleared=None)
+        response = self.client.post(reverse('trust_payout_clear', args=[self.file.pk, cheque.pk]),
+                                    {'cleared_date': cheque.date_paid.isoformat()})
+        self.assertEqual(response.status_code, 302)
+        cheque.refresh_from_db()
+        self.assertEqual(cheque.date_cleared, cheque.date_paid)
+
     def _recalculate(self):
         return self.client.post(
             f'/files/{self.file.pk}/trust/commission-payout/recalculate/',
@@ -136,6 +145,11 @@ class CommissionPayoutTests(TestCase):
         self.assertEqual(summary['outside_paid_cents'], to_cents('4500'))
         self.assertEqual(summary['outside_remaining_cents'], 0)
         self.assertEqual(summary['current_cents'], to_cents('10500'))
+        self.assertFalse(summary['can_transfer'])
+        self._payment('brokerage_account', '10500', 'CB Elite', method='direct_transfer')
+        self.assertEqual(self.file.trust_payouts.count(), 1)
+        self._confirm_cheque()
+        summary = self._summary()
         self.assertTrue(summary['can_transfer'])
         self.assertFalse(summary['can_record_outside'])
 
@@ -162,6 +176,29 @@ class CommissionPayoutTests(TestCase):
         self.assertIn('Outside brokerage payment to Outside Brokerage Inc.', rows[2]['particulars'])
         self.assertIn('Transfer to brokerage account', rows[3]['particulars'])
 
+    def test_resale_cheque_must_match_and_notification_waits_for_full_transfer(self):
+        from transactions.services import commission_received_status
+        self._matched_entries()
+        self._start()
+        self._payment('outside_brokerage', '4000', 'Outside Brokerage Inc.')
+        self.assertFalse(self.file.trust_payouts.exists())
+        self._payment('outside_brokerage', '4500', 'Outside Brokerage Inc.')
+        self._confirm_cheque()
+        self._payment('brokerage_account', '10000', 'CB Elite', method='direct_transfer')
+        self.assertTrue(commission_received_status(self.file)['partial'])
+        self.assertFalse(self.file.commission_notifications.exists())
+        self._payment('brokerage_account', '500', 'CB Elite', method='direct_transfer')
+        self.assertTrue(commission_received_status(self.file)['received'])
+        self.assertEqual(self.file.commission_notifications.get().agent, self.agent)
+        page = self._tab()
+        self.assertNotContains(page, '?tab=trust&amp;balance=add')
+        self.assertNotContains(page, '?tab=trust&amp;deposit=add')
+        self._balance('500')
+        self.assertEqual(self._summary()['current_cents'], 0)
+        self.client.force_login(self.agent.user)
+        page = self.client.get(reverse('agent_file_detail', args=[self.file.pk]))
+        self.assertContains(page, 'Expected payout by Jun 10, 2026')
+
     def test_outside_payment_cannot_exceed_the_remaining_amount(self):
         self._matched_entries()
         self._start()
@@ -174,6 +211,7 @@ class CommissionPayoutTests(TestCase):
         self._matched_entries()
         self._start()
         self._payment('outside_brokerage', '4500', 'Outside Brokerage Inc.')
+        self._confirm_cheque()
         response = self._payment('outside_brokerage', '1', 'Outside Brokerage Inc.')
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'cannot be more than the remaining')
@@ -207,6 +245,11 @@ class CommissionPayoutTests(TestCase):
         summary = self._summary()
         self.assertEqual(summary['current_cents'], to_cents('15000'))
         self.assertEqual(summary['status'], 'matched')
+        self.assertFalse(summary['can_start'])
+        self._start()
+        self.assertFalse(self._summary()['started'])
+        self._confirm_cheque()
+        summary = self._summary()
         self.assertTrue(summary['can_start'])
         self.assertFalse(summary['started'])
         payout = self.file.trust_payouts.get()

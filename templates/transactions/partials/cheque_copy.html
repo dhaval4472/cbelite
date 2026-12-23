@@ -1,0 +1,10 @@
+{% if not row.entry.can_correct_deposit and commission_payout.resale and not file.is_completed and not row.entry.has_reversal %}
+  <details>
+    <summary class="cursor-pointer text-xs font-semibold text-accent">Attach cheque copy</summary>
+    <form method="post" enctype="multipart/form-data" action="{% url 'trust_attach_copy' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}">
+      {% csrf_token %}
+      <input type="file" name="scan" required accept=".pdf,.jpg,.jpeg,.png" aria-label="Cheque copy" class="w-full text-xs">
+      <button type="submit" class="btn btn-secondary btn-sm">Save copy</button>
+    </form>
+  </details>
+{% endif %}

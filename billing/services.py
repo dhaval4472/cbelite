@@ -381,6 +381,8 @@ def finalization_cap_contribution(transaction_file, breakdown: dict) -> Decimal:
     agent = breakdown['agent']
     if agent.plan != 'split' or active_split_waivers(transaction_file, agent):
         return Decimal('0.00')
+    if breakdown.get('split_percentage') is not None and breakdown['split_percentage'] != agent.split_percentage:
+        return from_cents(max(0, breakdown['cap_after_cents'] - breakdown['cap_before_cents']))
     preview = cap_preview(agent, breakdown['commission'])
     return round_money(preview['contribution'])
 
@@ -612,6 +614,15 @@ def billing_preview_sides(transaction_file, post_data) -> dict:
     summary = {}
     for side_name in ('buyer', 'seller'):
         side = BillingSide(file=transaction_file, side=side_name)
+        if side_name == 'seller' and transaction_file.representation == 'seller':
+            from billing.forms import BillingSideForm
+            saved = transaction_file.billing_sides.filter(side='seller').first()
+            form = BillingSideForm(post_data, prefix='seller', file=transaction_file, side='seller',
+                                   instance=saved, represented=True)
+            side.office_split_rate = saved.office_split_rate if saved else None
+            if 'office_split_rate' in form.fields and 'seller-office_split_rate' in post_data:
+                form.is_valid()
+                side.office_split_rate = form.cleaned_data.get('office_split_rate')
         mode = (post_data.get(f'{side_name}-commission_mode') or '$').strip()
         side.commission_mode = mode if mode in dict(BillingSide.MODE_CHOICES) else '$'
         entered, entered_error = _clean_preview_decimal(
@@ -697,6 +708,9 @@ def billing_totals_summary(transaction_file, sides: dict) -> dict:
             incomplete_sides.append(side_name)
     deposit_applies = transaction_file.representation in {'seller', 'dual'}
     deposit_cents = (transaction_file.trust_balance_cents or 0) if deposit_applies else 0
+    if deposit_applies and transaction_file.pk and transaction_file.trust_deposits.exists():
+        from transactions.services import trust_opening_breakdown
+        deposit_cents = trust_opening_breakdown(transaction_file)['opening_cents']
     net_cents = total_cents - deposit_cents
     return {
         'commission': from_cents(commission_cents),
@@ -963,6 +977,10 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
     else:
         plan_label = 'Split plan'
         split_percentage = agent.split_percentage
+        seller = sides.get('seller', {}).get('side')
+        if (transaction_file.representation == 'seller' and (transaction_file.deal_type or 'resale') == 'resale'
+                and seller and seller.office_split_rate is not None):
+            split_percentage = seller.office_split_rate
         charge_cents = to_cents(apply_percentage(from_cents(chargeable_commission_cents), split_percentage))
         room = max(0, annual_cap - accumulated)
         if accumulated >= annual_cap:

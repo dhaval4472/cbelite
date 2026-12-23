@@ -30,7 +30,7 @@
 {% endif %}
 
 {% include 'components/error_summary.html' with form=form %}
-{% if condition_formset and condition_formset.errors %}
+{% if condition_formset.non_form_errors %}
   <div class="notice notice-error mb-4" role="alert"><span class="material-symbols-outlined text-[18px] mt-0.5">error</span><div>{% for error in condition_formset.non_form_errors %}<p>{{ error }}</p>{% endfor %}</div></div>
 {% endif %}
 {% if duplicate_address_warning %}
@@ -54,7 +54,7 @@
 {% endif %}
 
 <div class="grid xl:grid-cols-[minmax(0,1fr)_440px] gap-5 items-start">
-  <form method="post" data-dirty-form data-next-redirect class="min-w-0" id="deal-sheet-form">
+  <form method="post" enctype="multipart/form-data" data-dirty-form data-next-redirect class="min-w-0" id="deal-sheet-form">
     {% csrf_token %}
     <input type="hidden" name="next" value="">
     {% include 'transactions/partials/file_edit_fields.html' with form=form condition_formset=condition_formset file=file %}

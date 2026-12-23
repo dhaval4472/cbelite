@@ -6,6 +6,7 @@
     <div class="relative min-w-[220px] flex-1" data-agent-search-wrap>
       <input id="{{ search_id }}" type="search" class="w-full h-10 px-3 rounded-md border border-line bg-white text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
              placeholder="Search agent by name or MLS ID" autocomplete="off"
+             {% if field.errors %}aria-invalid="true"{% endif %}
              data-combo-search data-target="{{ field.id_for_label }}" aria-label="Search agents for {{ label|default:'Agent' }}">
       <div class="typeahead-menu hidden" data-typeahead-menu></div>
     </div>

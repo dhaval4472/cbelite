@@ -20,11 +20,12 @@ Deal types are admin/broker-managed `DealType` records with stable keys (`resale
 
 The admin form is a connected deal sheet. Before a new file is accepted it requires the core usable deal-sheet data:
 
-- address, MLS/optional identifiers, sale price;
+- address;
 - representation and assigned agent(s);
-- possession date;
 - explicit **Multiple Offers?** answer (`yes`/`no`, not blank);
 - explicit **Conditions?** answer (`yes`/`no`) with at least one condition row when Yes and no rows when No.
+
+MLS number, sale price, possession date and offer acceptance date may be blank at creation. A supplied sale price must be positive. Later billing and transfer checks still apply.
 
 The office saves the approved file, assignments, automatic office contacts, conditions, trust profile and any supplied opening deposit. The office enters transaction parties once in Contacts and commission once in Billing after finalization. Removed party and commission inputs in legacy creation requests are ignored. Creating a file initializes empty Billing sides without posting commission, cap charges or payouts.
 

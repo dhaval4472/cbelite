@@ -148,6 +148,8 @@ class TrustAcceptanceTests(TestCase):
         profile = trust_profile_for(file)
         profile.condition_status = 'satisfied'
         profile.save(update_fields=['condition_status'])
+        from transactions.services import start_commission_payout
+        start_commission_payout(file, actor=self.admin)
         with self.assertRaisesRegex(ValueError, 'outside brokerage share'):
             post_trust_payout(
                 file, payment_type='brokerage_account',
@@ -161,6 +163,7 @@ class TrustAcceptanceTests(TestCase):
             amount_cents=to_cents('4500'),
             date_paid=self.base + timedelta(days=5),
             paid_to='Other Brokerage', reference='CHQ-OUT-1', actor=self.admin,
+            date_cleared=self.base + timedelta(days=6),
         )
         post_trust_payout(
             file, payment_type='brokerage_account',

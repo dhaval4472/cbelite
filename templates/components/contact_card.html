@@ -21,6 +21,12 @@
         <a href="{% url 'file_detail' pk=file.pk %}?tab=contacts&amp;contact_edit={{ link.pk }}" data-modal-link class="inline-grid h-8 w-8 place-items-center rounded-full border border-line bg-white text-ink-2 hover:bg-inset hover:text-ink" aria-label="Edit {{ link.snapshot_display_name }}" title="Edit {{ link.snapshot_display_name }}">
           <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
         </a>
+        {% if link.source == 'manual' and not file.is_completed and file.status != 'cancelled' and file.status != 'void' %}
+          <form method="post" action="{% url 'file_contact_remove' pk=file.pk fc_pk=link.pk %}">
+            {% csrf_token %}
+            <button class="btn btn-ghost btn-sm" data-confirm="Remove this contact from this file only?" aria-label="Remove {{ link.snapshot_display_name }} from file" title="Remove from file"><span class="material-symbols-outlined text-[16px]">link_off</span></button>
+          </form>
+        {% endif %}
       {% endif %}
     </div>
   </div>

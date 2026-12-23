@@ -464,6 +464,8 @@ class PaidToAndAgentPayoutRequirementTests(TestCase):
         )
         self.assertRedirects(response, f'/files/{self.file.pk}/?tab=trust')
         self.assertFalse(TrustPayout.objects.filter(payment_type='agent_payout').exists())
+        self.client.post(f'/files/{self.file.pk}/trust/payout/{outside.pk}/clear/',
+                         {'cleared_date': '2026-06-05'})
         # Transferring the remainder to chequing completes the trust workflow.
         transfer = self.client.post(
             f'/files/{self.file.pk}/trust/commission-payout/payment/',

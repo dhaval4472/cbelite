@@ -55,25 +55,25 @@
       <div class="min-w-0">
         <span class="block text-sm font-medium text-ink-2 mb-1">Multiple Offers? *</span>
         <div class="flex flex-wrap items-center gap-4 min-h-[40px]" role="radiogroup" aria-label="Multiple Offers?">
-          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="multiple_offers" value="yes" class="accent-accent" {% if form.multiple_offers.value == 'yes' %}checked{% endif %}>Yes</label>
-          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="multiple_offers" value="no" class="accent-accent" {% if form.multiple_offers.value == 'no' %}checked{% endif %}>No</label>
+          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="multiple_offers" value="yes" {% if form.multiple_offers.errors %}aria-invalid="true"{% endif %} class="accent-accent" {% if form.multiple_offers.value == 'yes' %}checked{% endif %}>Yes</label>
+          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="multiple_offers" value="no" {% if form.multiple_offers.errors %}aria-invalid="true"{% endif %} class="accent-accent" {% if form.multiple_offers.value == 'no' %}checked{% endif %}>No</label>
         </div>
         {% for error in form.multiple_offers.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
       </div>
 
       <div>{% include 'components/compact_field.html' with field=form.list_price label='List price (optional)' %}</div>
-      <div>{% include 'components/compact_field.html' with field=form.sale_price label='Sale price' %}</div>
+      <div>{% include 'components/compact_field.html' with field=form.sale_price label='Sale price (optional)' %}</div>
 
       <div>{% include 'components/compact_field.html' with field=form.offer_date label='Offer written date' %}</div>
-      <div>{% include 'components/compact_field.html' with field=form.possession_date label='Possession date' %}</div>
+      <div>{% include 'components/compact_field.html' with field=form.possession_date label='Possession date (optional)' %}</div>
       <div>
-        {% include 'components/compact_field.html' with field=form.acceptance_date label='Offer accepted on' %}
+        {% include 'components/compact_field.html' with field=form.acceptance_date label='Offer accepted on (optional)' %}
       </div>
       <div class="min-w-0">
         <span class="block text-sm font-medium text-ink-2 mb-1">Conditions? *</span>
         <div class="flex flex-wrap items-center gap-4 min-h-[40px]" role="radiogroup" aria-label="Conditions?">
-          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="conditions_status" value="yes" class="accent-accent" {% if form.conditions_status.value == 'yes' %}checked{% endif %}>Yes</label>
-          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="conditions_status" value="no" class="accent-accent" {% if form.conditions_status.value == 'no' %}checked{% endif %}>No</label>
+          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="conditions_status" value="yes" {% if form.conditions_status.errors %}aria-invalid="true"{% endif %} class="accent-accent" {% if form.conditions_status.value == 'yes' %}checked{% endif %}>Yes</label>
+          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="conditions_status" value="no" {% if form.conditions_status.errors %}aria-invalid="true"{% endif %} class="accent-accent" {% if form.conditions_status.value == 'no' %}checked{% endif %}>No</label>
         </div>
         {% for error in form.conditions_status.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
       </div>
@@ -150,6 +150,11 @@
             <div>{% include 'components/compact_field.html' with field=form.date_cheque_received label='Trust date cheque received' %}</div>
             <div>{% include 'components/compact_field.html' with field=form.cheque_amount label='Trust cheque amount' %}</div>
             <div>{% include 'components/compact_field.html' with field=form.date_cheque_deposited label='Trust date cheque deposited' %}</div>
+            {% if form.opening_payer %}
+              <div>{% include 'components/form_field.html' with field=form.opening_payer %}</div>
+              <div>{% include 'components/form_field.html' with field=form.opening_cheque_date %}</div>
+              <div>{% include 'components/form_field.html' with field=form.opening_scan %}</div>
+            {% endif %}
           </div>
         </div>
         {% else %}

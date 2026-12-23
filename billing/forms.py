@@ -171,6 +171,22 @@ class BillingSideForm(forms.ModelForm):
         from core.models import BusinessConfig
 
         super().__init__(*args, **kwargs)
+        from billing.services import active_split_waivers, agent_sides, cap_posted, cap_spec_mode
+        from transactions.services import WORKFLOW_SELLER_RESALE, assigned_agents, transaction_workflow
+
+        if (file and side == 'seller' and represented
+                and transaction_workflow(file) == WORKFLOW_SELLER_RESALE and not cap_spec_mode()):
+            mapping = agent_sides(file)
+            agent = next(iter(mapping), None)
+            if (agent and assigned_agents(file) == [agent] and agent.plan == 'split' and not cap_posted(file)
+                    and not active_split_waivers(file, agent) and not file.agent_payouts.exists()):
+                self.fields['office_split_rate'] = forms.DecimalField(
+                    label='Office split (%) for this file', required=False,
+                    initial=self.instance.office_split_rate, decimal_places=3, max_digits=6,
+                    min_value=Decimal('0.001'), max_value=Decimal('100'),
+                    widget=forms.NumberInput(attrs={'class': INPUT, 'placeholder': str(agent.split_percentage)}),
+                    help_text=f'Leave blank for the agent rate ({agent.split_percentage}%). Use a waiver for zero.',
+                )
         self.side_name = side
         self.represented = represented
         if not self.is_bound and self.instance.entered_value is None and self.instance.calculation_state == 'empty':
@@ -201,6 +217,8 @@ class BillingSideForm(forms.ModelForm):
     def save(self, commit=True):
         from core.money import round_money, to_cents
         side = super().save(commit=False)
+        if 'office_split_rate' in self.fields and self.add_prefix('office_split_rate') in self.data:
+            side.office_split_rate = self.cleaned_data['office_split_rate']
         if side.commission_mode == '$' and side.entered_value is not None:
             side.entered_value = round_money(side.entered_value)
         if 'percentage_base' in self.fields:
