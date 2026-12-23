@@ -45,7 +45,7 @@ from transactions.forms import (
     FileConditionForm, FileDetailsForm, FileStatusReasonForm,
     NonTrustReceiptForm, OutsideBrokerageAgreementForm, OutsideBrokerageForm,
     QuickStatusForm,
-    PayoutCorrectionForm, PayoutPushForm,
+    PayloadFilterForm, PayoutCorrectionForm, PayoutPushForm,
     ReviewFinalizeForm, TaskTemplateForm, TaskTemplateItemForm,
     TransactionFileForm, TrustBalancePaymentForm, TrustBalanceRecordForm,
     PostedDepositForm, TrustDepositForm, TrustFileProfileForm, TrustPayoutForm,
@@ -2115,19 +2115,91 @@ def _payload_ready(file, preview, approval):
     )
 
 
+def _payload_items(user):
+    return PayloadItem.objects.filter(file__in=_payload_files(user)).select_related(
+        'file',
+    ).prefetch_related('file__agent_payouts__agent__user').order_by('-queued_at', '-pk')
+
+
+def _payload_preview(item, actor=None):
+    preview = payout_push_preview(item.file, actor=actor)
+    approval = payout_approval_state(item.file, preview=preview)
+    if item.fingerprint == approval['fingerprint'] and _payload_ready(item.file, preview, approval):
+        return preview
+
+
 @require_GET
 def payload_queue(request):
-    items = PayloadItem.objects.filter(file__in=_payload_files(request.user)).select_related(
-        'file',
-    ).prefetch_related('file__agent_payouts__agent__user').order_by('-queued_at')
-    for item in items:
-        item.payouts = [p for p in item.file.agent_payouts.all() if p.kind == 'payout']
-        if not item.payouts:
-            preview = payout_push_preview(item.file)
-            approval = payout_approval_state(item.file, preview=preview)
-            item.ready = (item.fingerprint == approval['fingerprint']
-                          and _payload_ready(item.file, preview, approval))
-    return render(request, 'transactions/payload.html', {'items': items})
+    queue = _payload_items(request.user)
+    filters = PayloadFilterForm(request.GET)
+    items = []
+    if filters.is_valid():
+        data = filters.cleaned_data
+        if data['date_from']:
+            queue = queue.filter(queued_at__date__gte=data['date_from'])
+        if data['date_to']:
+            queue = queue.filter(queued_at__date__lte=data['date_to'])
+        query = data['q'].casefold()
+        for item in queue:
+            item.payouts = [p for p in item.file.agent_payouts.all() if p.kind == 'payout']
+            if data['status'] and bool(item.payouts) != (data['status'] == 'paid'):
+                continue
+            names = ([p.agent.full_name for p in item.payouts] if item.payouts
+                     else [row['agent_name'] for row in item.rows])
+            if query and not any(query in value.casefold() for value in (
+                item.file.file_number, item.file.address, *names,
+            )):
+                continue
+            item.ready = not item.payouts and bool(_payload_preview(item))
+            items.append(item)
+    return render(request, 'transactions/payload.html', {'items': items, 'filters': filters})
+
+
+@require_POST
+def payload_send(request):
+    queue = _payload_items(request.user)
+    ids = request.POST.getlist('files')
+    if not ids or any(not value.isdecimal() or len(value) > 18 for value in ids):
+        messages.error(request, 'Select at least one pending file.')
+        return redirect('payload_queue')
+    confirming = request.POST.get('action') == 'complete'
+    try:
+        with transaction.atomic():
+            items = list(queue.select_for_update().filter(file_id__in=ids))
+            if len(items) != len(ids):
+                raise Http404
+            for item in items:
+                preview = _payload_preview(item, actor=request.user)
+                if not preview:
+                    raise ValueError(f'{item.file.file_number} is no longer pending or needs review in Billing.')
+                item.form = PayoutPushForm(
+                    request.POST if confirming else None, prefix=f'file-{item.file_id}',
+                    initial={'preview_token': preview['preview_token']},
+                )
+            if confirming and all(item.form.is_valid() for item in items):
+                for item in items:
+                    result = _record_payout(item.file, request.user, item.form, from_payload=True)
+                    if result['already_posted']:
+                        raise ValueError(f'{item.file.file_number} was already paid.')
+                messages.success(request, f'Manual payouts recorded for {len(items)} file(s). No money was sent.')
+                return redirect('payload_queue')
+    except (ValueError, PermissionError) as exc:
+        messages.error(request, f'{exc} No new payouts recorded. Review your selection again.')
+        return redirect('payload_queue')
+    return render(request, 'transactions/payload_review.html', {'items': items})
+
+
+def _record_payout(file, actor, form, *, from_payload):
+    data = form.cleaned_data
+    result = push_file_payout(
+        file, actor=actor, payout_date=data['payout_date'], payment_method=data['payment_method'],
+        reference=data['reference'], notes=data['notes'], confirmed=data['confirm'],
+        preview_token=data['preview_token'],
+    )
+    if from_payload and not result['already_posted']:
+        AuditLog.record(actor, 'Payload completed', 'TransactionFile', file.pk,
+                        f'{file.file_number} — manual payout recorded.')
+    return result
 
 
 @require_POST
@@ -2155,9 +2227,7 @@ def queue_payload(request, pk):
 def complete_payload(request, pk):
     file = get_object_or_404(_payload_files(request.user).select_for_update(), pk=pk)
     item = get_object_or_404(PayloadItem, file=file)
-    preview = payout_push_preview(file)
-    approval = payout_approval_state(file, preview=preview)
-    if not _payload_ready(file, preview, approval) or item.fingerprint != approval['fingerprint']:
+    if not _payload_preview(item):
         messages.error(request, 'This item is no longer pending or needs a new review in Billing.')
         return redirect('payload_queue')
     return file_payout_push(request, pk, from_payload=True)
@@ -2182,15 +2252,7 @@ def file_payout_push(request, pk, *, from_payload=False):
     )
     if request.method == 'POST' and form.is_valid():
         try:
-            result = push_file_payout(
-                file, actor=request.user,
-                payout_date=form.cleaned_data['payout_date'],
-                payment_method=form.cleaned_data['payment_method'],
-                reference=form.cleaned_data.get('reference', ''),
-                notes=form.cleaned_data.get('notes', ''),
-                confirmed=form.cleaned_data.get('confirm', False),
-                preview_token=form.cleaned_data.get('preview_token') or '',
-            )
+            result = _record_payout(file, request.user, form, from_payload=from_payload)
         except (ValueError, PermissionError) as exc:
             error_message = str(exc)
             # Show the authoritative updated preview and require fresh explicit
@@ -2221,8 +2283,6 @@ def file_payout_push(request, pk, *, from_payload=False):
                     'no bank transfer or trust entry was created.',
                 )
             if from_payload:
-                AuditLog.record(request.user, 'Payload completed', 'TransactionFile', file.pk,
-                                f'{file.file_number} — manual payout recorded.')
                 return redirect('payload_queue')
             if spec_mode:
                 return redirect(f'/files/{file.pk}/payout-push/?recorded=1')
@@ -2299,7 +2359,10 @@ def file_cheque_preview(request, pk):
     vouchers = [voucher_from_payout(file, payout) for payout in selected_payouts]
     preview = payout_push_preview(file)
     forecast_rows = preview.get('rows') or []
+    sample_agent = request.GET.get('agent')
     if sample_requested and not vouchers:
+        if sample_agent is not None:
+            forecast_rows = [row for row in forecast_rows if str(getattr(row.get('agent'), 'pk', None)) == sample_agent]
         vouchers = [
             voucher_from_preview_row(file, row) for row in forecast_rows
         ]
@@ -2316,6 +2379,8 @@ def file_cheque_preview(request, pk):
     selected_query = [('payout', str(payout.pk)) for payout in selected_payouts]
     if sample_requested and not selected_payouts:
         selected_query.append(('sample', '1'))
+        if sample_agent is not None:
+            selected_query.append(('agent', sample_agent))
     if date_from:
         selected_query.append(('date_from', date_from.isoformat()))
     if date_to:

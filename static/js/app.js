@@ -17,6 +17,28 @@
   }
 
   ready(function () {
+    const selection = document.querySelector('[data-payload-selection]');
+    if (selection && selection.querySelector('[data-select-all]')) {
+      const all = selection.querySelector('[data-select-all]');
+      const files = Array.from(selection.querySelectorAll('input[name="files"]'));
+      const send = selection.querySelector('button[type="submit"]');
+      selection.querySelector('[data-select-label]').hidden = false;
+      function updateSelection() {
+        const count = files.filter(file => file.checked).length;
+        all.disabled = !files.length;
+        all.checked = count > 0 && count === files.length;
+        all.indeterminate = count > 0 && count < files.length;
+        send.disabled = !count;
+        send.textContent = count ? 'Send to Payload (' + count + ')' : 'Send to Payload';
+      }
+      selection.addEventListener('change', event => {
+        if (event.target === all) files.forEach(file => { file.checked = all.checked; });
+        updateSelection();
+      });
+      window.addEventListener('pageshow', updateSelection);
+      updateSelection();
+    }
+
     // Touch devices cannot hover reliably, so keep filename actions visible.
     if ((navigator.maxTouchPoints || 0) > 0
         && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {

@@ -1,0 +1,34 @@
+{% extends 'base.html' %}
+{% block title %}Review payouts — CB Elite{% endblock %}
+{% block breadcrumb %}<a href="{% url 'payload_queue' %}">Payload</a> / Review payouts{% endblock %}
+{% block content %}
+<header class="mb-5">
+  <h1 class="text-2xl font-semibold tracking-tight">Review payouts</h1>
+  <p class="section-hint">Completed records payments already made outside the portal for all listed agents on each file. No money is sent.</p>
+</header>
+<form method="post" class="space-y-4" data-submit-once>
+  {% csrf_token %}
+  <input type="hidden" name="action" value="complete">
+  {% for item in items %}
+    <section class="card card-body space-y-3">
+      <h2 class="section-title">{{ item.file.file_number }} · {{ item.file.address }}</h2>
+      {% include 'transactions/partials/payload_agents.html' %}
+      <input type="hidden" name="files" value="{{ item.file_id }}">
+      {{ item.form.preview_token }}
+      {% if item.form.errors %}<p class="field-error" role="alert">Check the highlighted fields. No payouts have been recorded.</p>{% endif %}
+      <div class="grid gap-3 md:grid-cols-2">
+        {% include 'components/form_field.html' with field=item.form.payout_date %}
+        {% include 'components/form_field.html' with field=item.form.payment_method %}
+        {% include 'components/form_field.html' with field=item.form.reference %}
+        {% include 'components/form_field.html' with field=item.form.notes %}
+      </div>
+      <label class="flex items-start gap-2 text-sm">{{ item.form.confirm }} <span>{{ item.form.confirm.label }}</span></label>
+      {% for error in item.form.confirm.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+    </section>
+  {% endfor %}
+  <div class="flex items-center gap-3">
+    <button class="btn btn-primary" type="submit">Completed</button>
+    <a class="btn btn-secondary" href="{% url 'payload_queue' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

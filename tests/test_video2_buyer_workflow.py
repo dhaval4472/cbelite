@@ -800,6 +800,62 @@ class BrokerApprovalPayoutChequeTests(Video2Base):
         self.assertNotContains(listing, complete)
         self.assertContains(listing, '>Completed</span>')
 
+    def test_payload_search_batch_and_cheque(self):
+        self.client.force_login(self.broker)
+        files = [self._ready_seller(address) for address in ('1 Oak St', '2 Maple St')]
+        for file in files:
+            ensure_broker_payout_approval(file, actor=self.broker)
+            self.client.post(f'/files/{file.pk}/payload/', {
+                'fingerprint': payout_approval_state(file)['fingerprint'],
+            })
+        queue = '/files/payload/'
+        send = queue + 'send/'
+        ids = [file.pk for file in files]
+
+        def matches(**params):
+            return {item.file_id for item in self.client.get(queue, params).context['items']}
+
+        self.assertEqual(matches(q='OAK'), {ids[0]})
+        self.assertEqual(matches(q=files[1].file_number.lower()), {ids[1]})
+        self.assertEqual(matches(q=self.agent.full_name, status='unpaid'), set(ids))
+        self.assertEqual(matches(date_from=self.today, date_to=self.today), set(ids))
+        self.assertFalse(matches(date_to=self.today - timedelta(days=1)))
+        self.assertFalse(matches(status='paid'))
+        self.assertEqual(self.client.post(send, {'files': ids * 2}).status_code, 404)
+        review = self.client.post(send, {'files': ids})
+        self.assertContains(review, 'Print sample cheque')
+        sample = self.client.get(f'/files/{ids[0]}/cheque-preview/?sample=1&agent={self.agent.pk}')
+        self.assertEqual(len(sample.context['vouchers']), 1)
+        self.assertIn(f'agent={self.agent.pk}', sample.context['pdf_query'])
+        other = self.client.get(f'/files/{ids[0]}/cheque-preview/?sample=1&agent=0')
+        self.assertFalse(other.context['vouchers'])
+        self.assertFalse(any(file.agent_payouts.exists() for file in files))
+        data = {'files': ids, 'action': 'complete'}
+        for item in review.context['items']:
+            prefix = item.form.prefix
+            data.update({
+                f'{prefix}-payout_date': self.today,
+                f'{prefix}-payment_method': 'cheque',
+                f'{prefix}-reference': f'CH-{item.file_id}',
+                f'{prefix}-preview_token': item.form['preview_token'].value(),
+                f'{prefix}-confirm': 'on',
+            })
+        missing = {**data, f'file-{ids[0]}-confirm': ''}
+        self.assertContains(self.client.post(send, missing), 'Check the highlighted fields')
+        self.assertFalse(any(file.agent_payouts.exists() for file in files))
+        self.client.post(send, {**data, f'file-{ids[0]}-preview_token': 'invalid'})
+        self.assertFalse(any(file.agent_payouts.exists() for file in files))
+        for _ in range(2):
+            self.assertRedirects(self.client.post(send, data), queue, fetch_redirect_response=False)
+        self.assertEqual(matches(status='paid'), set(ids))
+        self.assertFalse(matches(status='unpaid'))
+        for file in files:
+            self.assertEqual(file.agent_payouts.get().reference, f'CH-{file.pk}')
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(send, {'files': ids}).status_code, 403)
+        self.client.force_login(self.agent.user)
+        self.assertEqual(self.client.post(send, {'files': ids}).status_code, 403)
+
     def test_payload_review_does_not_bypass_collection_or_revocation(self):
         from transactions.models import PayloadItem
         self.client.force_login(self.broker)

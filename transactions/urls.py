@@ -7,6 +7,7 @@ urlpatterns = [
     path('agent-created/', views.AgentCreatedFileListView.as_view(), name='agent_created_files'),
     path('add/', views.file_create, name='file_add'),
     path('payload/', views.payload_queue, name='payload_queue'),
+    path('payload/send/', views.payload_send, name='payload_send'),
     path('<int:pk>/payload/', views.queue_payload, name='queue_payload'),
     path('payload/<int:pk>/complete/', views.complete_payload, name='complete_payload'),
     path('<int:pk>/', views.file_detail, name='file_detail'),

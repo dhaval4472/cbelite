@@ -2029,6 +2029,24 @@ class ReviewFinalizeForm(forms.ModelForm):
         return cleaned
 
 
+class PayloadFilterForm(forms.Form):
+    q = forms.CharField(label='File number, address or agent', required=False,
+                        widget=forms.TextInput(attrs={'class': INPUT, 'type': 'search'}))
+    date_from = forms.DateField(label='Queued from', required=False,
+                                widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}))
+    date_to = forms.DateField(label='Queued to', required=False,
+                              widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}))
+    status = forms.ChoiceField(label='Payment status', required=False,
+                               choices=[('', 'All'), ('paid', 'Paid'), ('unpaid', 'Not paid')],
+                               widget=forms.Select(attrs={'class': SELECT}))
+
+    def clean(self):
+        data = super().clean()
+        if data.get('date_from') and data.get('date_to') and data['date_to'] < data['date_from']:
+            self.add_error('date_to', 'Choose an end date on or after the start date.')
+        return data
+
+
 class PayoutPushForm(forms.Form):
     payout_date = forms.DateField(
         label='Actual payout date', required=True,

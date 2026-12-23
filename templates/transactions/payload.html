@@ -5,11 +5,34 @@
 {% block content %}
 <header class="mb-5">
   <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Payload</h1>
-  <p class="section-hint">Choose Completed to record a manual payout after paying the listed agents. No money is sent from this page.</p>
+  <p class="section-hint">Send to Payload opens a manual review. No money is sent. Choose Completed only after paying the agents.</p>
 </header>
+<form method="get" class="card card-body mb-5 flex flex-wrap items-end gap-3">
+  {% for field in filters %}
+    <div class="min-w-0 {% if field.name == 'q' %}w-full{% endif %}">
+      <label class="block text-sm font-semibold mb-1" for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}{{ field.errors }}
+    </div>
+  {% endfor %}
+  <button class="btn btn-secondary" type="submit">Search</button>
+  <a class="btn btn-ghost" href="{% url 'payload_queue' %}">Reset</a>
+</form>
+<form method="post" action="{% url 'payload_send' %}" data-payload-selection>
+{% csrf_token %}
 <section class="card overflow-hidden" aria-label="Agent payouts">
+  {% if items %}
+    <div class="card-body flex flex-wrap items-center justify-between gap-3 border-b border-line">
+      <label class="flex items-center gap-2 text-sm" hidden data-select-label>
+        <input type="checkbox" class="h-4 w-4 accent-accent" data-select-all> Select all eligible files
+      </label>
+      <button type="submit" class="btn btn-primary">Send to Payload</button>
+    </div>
+  {% endif %}
   {% for item in items %}
     <article class="card-body flex flex-wrap items-center justify-between gap-4 border-b border-line">
+      {% if item.ready %}
+        <input type="checkbox" name="files" value="{{ item.file_id }}" class="h-4 w-4 accent-accent" aria-label="Select {{ item.file.file_number }}">
+      {% endif %}
       <div class="min-w-0 flex-1">
         <a href="{{ item.file.get_absolute_url }}?tab=billing" class="font-semibold text-accent hover:underline">{{ item.file.file_number }}</a>
         <p class="text-sm break-words">{{ item.file.address }}</p>
@@ -18,18 +41,16 @@
       <div class="space-y-2">
         {% if item.payouts %}
           {% for payout in item.payouts %}
-            <p class="text-sm">{{ payout.agent.full_name }} · <span class="num font-semibold">{{ payout.net_payout_cents|money }}</span></p>
+            <p class="text-sm">{{ payout.agent.full_name }} · <span class="num font-semibold">{{ payout.net_payout_cents|money }}</span>{% if payout.reference %} · {{ payout.reference }}{% endif %}</p>
           {% endfor %}
         {% else %}
-          {% for row in item.rows %}
-            <p class="text-sm">{{ row.agent_name }} · <span class="num font-semibold">{{ row.net_payout_cents|money }}</span></p>
-          {% endfor %}
+          {% include 'transactions/partials/payload_agents.html' %}
         {% endif %}
       </div>
       <div class="flex flex-wrap items-center gap-3">
         {% if item.payouts %}
           <span class="badge badge-active">Completed</span>
-          <span class="field-hint">{{ item.payouts.0.payout_date|date:"M j, Y" }}</span>
+          <span class="field-hint">Paid {{ item.payouts.0.payout_date|date:"M j, Y" }}</span>
         {% elif item.ready %}
           <span class="badge badge-pending">Pending</span>
           <a href="{% url 'complete_payload' pk=item.file_id %}" class="btn btn-primary btn-sm">Completed</a>
@@ -40,7 +61,8 @@
       </div>
     </article>
   {% empty %}
-    <p class="card-body text-sm text-ink-2">No files queued. After Broker Review, use Push to Payload in Billing.</p>
+    <p class="card-body text-sm text-ink-2">{% if request.GET %}No matching files.{% else %}No files queued. After Broker Review, use Push to Payload in Billing.{% endif %}</p>
   {% endfor %}
 </section>
+</form>
 {% endblock %}

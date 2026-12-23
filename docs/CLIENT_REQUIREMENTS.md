@@ -63,7 +63,7 @@ Status labels used here:
   - Requires collection/transfer prerequisites, current signed payout preview token (15-minute default), and **Broker Review Done** tied to a fingerprint of current payout figures; ordinary admins cannot set Broker approval.
   - Sample cheque voucher HTML/PDF is watermarked SAMPLE and records no payment. **Physical cheque stock/layout approval is pending.**
 - Strict expanded trust workflow services (`transactions/trust_workflow.py`) implement cleared-funds gates, deadlines, holidays, period locks, reconciliation records, reversals/NSF, year-end exports, migration review, etc. The expanded reversal UI is gated by `BusinessConfig.trust_reviewed_workflow_enabled` default `false` pending accountant/lawyer review. Core safety controls remain enforced.
-- **Payload** is a broker-only manual queue. Use Push to Payload on eligible, reviewed files. Completed opens the existing payout confirmation for all agents on the file. External payments remain deferred.
+- **Payload** is a broker-only manual queue. Use Push to Payload on eligible, reviewed files. Search by file number, address or agent and filter by queue date and Paid or Not paid. Send to Payload reviews one or more selected files. Completed records confirmed manual payments for all agents on each file. Cheque previews are agent-specific samples. External payments remain deferred.
 
 ## Reports, CRM, reminders and Google — approved and implemented
 

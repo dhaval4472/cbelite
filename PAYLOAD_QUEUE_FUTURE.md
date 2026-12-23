@@ -4,7 +4,11 @@
 
 Brokers can select **Push to Payload** in Billing after Broker Review Done and payout checks pass. The queue shows one entry per file with each agent’s approved net amount. Queueing records no payment.
 
-**Completed** opens the existing signed payout preview. The broker confirms the actual payment details for the listed agents. The resulting AgentPayout records determine completion. A change to the figures requires a fresh review and queue update. No money is sent from the portal.
+Search queued files by file number, property address or agent. Filter by inclusive queue dates and Paid or Not paid. Select all applies only to eligible files in the results.
+
+**Send to Payload** opens a manual review of selected files. Enter the actual payment details and confirm each file before choosing **Completed**. The batch is recorded together or rolled back together. Print sample cheque opens the selected agent’s sample voucher and records no payment.
+
+On one file, **Completed** opens the existing signed payout preview. The broker confirms the actual payment details for the listed agents. The resulting AgentPayout records determine completion. A change to the figures requires a fresh review and queue update. No money is sent from the portal.
 
 ## External payments
 

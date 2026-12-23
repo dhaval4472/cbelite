@@ -1,0 +1,11 @@
+{% load portal_tags %}
+{% for row in item.rows %}
+  <p class="text-sm break-words">
+    {{ row.agent_name }} · <span class="num font-semibold">{{ row.net_payout_cents|money }}</span>
+    {% if item.ready or item.form %}
+      {% if row.net_payout_cents > 0 %}
+        <a class="text-accent hover:underline" href="{% url 'file_cheque_preview' pk=item.file_id %}?sample=1&amp;agent={{ row.agent_id }}" target="_blank" rel="noopener">Print sample cheque</a>
+      {% endif %}
+    {% endif %}
+  </p>
+{% endfor %}
