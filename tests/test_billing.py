@@ -155,7 +155,45 @@ class BrokerDefaultPolicyTests(TestCase):
         )
         values = calculate_side_values(side, self.file)
         self.assertEqual(values['state'], 'incomplete')
-        self.assertIn('no amount entered', values['reason'])
+        self.assertTrue(values['needs_sale_price'])
+        self.assertIn('Enter the sale price', values['reason'])
+
+    def test_missing_price_prompt_and_return_to_billing(self):
+        self.agent.plan = 'fixed'
+        self.agent.fixed_fee_cents = 149999
+        self.agent.save()
+        file = create_file(self.agent, '41 Missing Price Road', sale_price_cents=None)
+        side = BillingSide.objects.create(file=file, side='buyer', commission_mode='%',
+                                          entered_value=Decimal('2.000'))
+        url = f'/files/{file.pk}/?tab=billing'
+        page = self.client.get(url)
+        self.assertContains(page, 'Enter the sale price first')
+        self.assertNotContains(page, '-$1,499.99')
+        self.assertNotContains(page, 'Office Split (inc GST)')
+        edit = self.client.get(f'/files/{file.pk}/?tab=details&file_edit=1&from=billing')
+        self.assertContains(edit, 'data-dialog-autofocus="true"')
+        self.assertContains(edit, f'name="next" value="{url}"')
+        payload = file_form_payload(self.agent, address=file.address, sale_price='400000', next=url)
+        saved = self.client.post(f'/files/{file.pk}/edit/?from=detail', payload)
+        self.assertRedirects(saved, url)
+        side.refresh_from_db()
+        self.assertEqual(side.total_cents, 840000)
+        page = self.client.get(url)
+        self.assertNotContains(page, 'Enter the sale price first')
+        self.assertContains(page, '$6,900.01 CAD')
+        self.assertFalse(FileCapPosting.objects.filter(file=file).exists())
+
+    def test_missing_price_prompt_excludes_fixed_amount_and_manual_base(self):
+        side = BillingSide.objects.create(file=self.file, side='seller', commission_mode='$',
+                                          entered_value=Decimal('2000'))
+        url = f'/files/{self.file.pk}/?tab=billing'
+        self.assertNotContains(self.client.get(url), 'Enter the sale price first')
+        side.commission_mode = '%'
+        side.save()
+        config = BusinessConfig.get_singleton()
+        config.percentage_base_mode = 'manual'
+        config.save()
+        self.assertNotContains(self.client.get(url), 'Enter the sale price first')
 
     def test_opposite_side_only_billing_draft_does_not_touch_cap(self):
         # This file is Seller-represented; filling only the opposite (buyer)

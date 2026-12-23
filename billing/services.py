@@ -431,7 +431,10 @@ def calculate_side_values(side: BillingSide, transaction_file) -> dict:
         if base is None:
             return {
                 'state': 'incomplete', 'commission': None, 'gst': None, 'total': None,
-                'reason': 'The configured percentage base has no amount entered on this file.',
+                'needs_sale_price': config.percentage_base_mode == 'sale_price',
+                'reason': ('Enter the sale price to calculate percentage commission.'
+                           if config.percentage_base_mode == 'sale_price'
+                           else 'The configured percentage base has no amount entered on this file.'),
             }
         amount = apply_percentage(base, entered)
     else:
@@ -456,6 +459,29 @@ def represented_sides(transaction_file) -> set:
     if transaction_file.representation in {'buyer', 'seller'}:
         return {transaction_file.representation}
     return set()
+
+
+def save_billing_side_draft(instance, file, actor):
+    """Store the calculated draft without posting a cap charge or a payout."""
+    values = calculate_side_values(instance, file)
+    instance.commission_amount_cents = values.get('commission_cents')
+    instance.gst_cents = values.get('gst_cents')
+    instance.total_cents = values.get('total_cents')
+    instance.calculation_state = values['state']
+    instance.incomplete_reason = values.get('reason', '')
+    instance.updated_by = actor
+    instance.save()
+
+
+def refresh_sale_price_drafts(file, actor):
+    if BusinessConfig.get_singleton().percentage_base_mode != 'sale_price':
+        return False
+    drafts = list(file.billing_sides.filter(commission_mode='%', entered_value__isnull=False))
+    if not drafts or not billing_is_draft_state(file):
+        return False
+    for side in drafts:
+        save_billing_side_draft(side, file, actor)
+    return True
 
 
 def buyer_resale_seller_optional(transaction_file) -> bool:
@@ -724,6 +750,10 @@ def billing_totals_summary(transaction_file, sides: dict) -> dict:
         'deposit_applies': deposit_applies,
         'deposit_cents': deposit_cents,
         'net_cents': net_cents,
+        'needs_sale_price': any(
+            sides[name]['values'].get('needs_sale_price') for name in incomplete_sides
+            if name in sides
+        ),
         'incomplete_sides': incomplete_sides,
         'complete': not incomplete_sides,
     }

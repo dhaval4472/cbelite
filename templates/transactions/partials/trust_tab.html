@@ -1188,22 +1188,8 @@
                   {% elif not row.posted %}
                     <span class="badge badge-neutral">{{ row.entry.status_label }}{% if row.date_received %} · not deposited{% endif %}</span>
                     {% if row.cheque_date and row.date_received and row.cheque_date > row.date_received %}<span class="block mt-1 text-[10px] font-semibold text-amber-800">Post-dated cheque — pending</span>{% endif %}
-                  {% elif row.kind == 'payout' %}
-                    {% if row.entry.is_credit_reversal %}<span class="badge badge-void">{{ row.entry.status_label }}</span>
-                    {% elif row.entry.has_reversal %}<span class="badge badge-void">Reversed</span>
-                    {% elif row.entry.is_cleared %}<span class="badge badge-active">Cleared</span>
-                    {% else %}<span class="badge badge-pending">Issued</span>{% endif %}
-                  {% elif row.entry.reverses_payout_id %}
-                    <span class="badge badge-neutral">Reversal</span>
-                  {% elif row.entry.has_reversal %}
-                    <span class="badge badge-void">{{ row.entry.status_label }}</span>
-                  {% elif row.entry.is_adjustment %}
-                    <span class="badge badge-void">Adjustment</span>
-                    {% if row.entry.is_cleared %}<span class="badge badge-active">Cleared</span>{% endif %}
-                  {% elif row.entry.is_cleared %}
-                    <span class="badge badge-active">Cleared</span>
                   {% else %}
-                    <span class="badge badge-pending">Awaiting clearance</span>
+                    {% include 'transactions/partials/trust_posted_status.html' %}
                   {% endif %}
                 </td>
                 <td class="text-right whitespace-nowrap">
@@ -1293,21 +1279,8 @@
                     <span class="badge badge-void">Voided</span>
                   {% elif not row.posted %}
                     <span class="badge badge-neutral">{{ row.entry.status_label }}{% if row.date_received %} · not deposited{% endif %}</span>
-                  {% elif row.kind == 'payout' %}
-                    {% if row.entry.is_credit_reversal %}<span class="badge badge-void">{{ row.entry.status_label }}</span>
-                    {% elif row.entry.has_reversal %}<span class="badge badge-void">Reversed</span>
-                    {% elif row.entry.is_cleared %}<span class="badge badge-active">Cleared</span>
-                    {% else %}<span class="badge badge-pending">Issued</span>{% endif %}
-                  {% elif row.entry.reverses_payout_id %}
-                    <span class="badge badge-neutral">Reversal</span>
-                  {% elif row.entry.has_reversal %}
-                    <span class="badge badge-void">{{ row.entry.status_label }}</span>
-                  {% elif row.entry.is_adjustment %}
-                    <span class="badge badge-void">Adjustment</span>
-                  {% elif row.entry.is_cleared %}
-                    <span class="badge badge-active">Cleared</span>
                   {% else %}
-                    <span class="badge badge-pending">Awaiting clearance</span>
+                    {% include 'transactions/partials/trust_posted_status.html' %}
                   {% endif %}
                 </p>
               </div>
@@ -1370,16 +1343,7 @@
                     {% if row.void_reason %}<span class="block mt-1 text-[10px] text-ink-3">Reason: {{ row.void_reason }}</span>{% endif %}
                     {% if row.voided_at %}<span class="block text-[10px] text-ink-3">{{ row.voided_at|date:'M j, Y g:i a' }}</span>{% endif %}
                   {% elif row.posted %}
-                    {% if row.kind == 'payout' %}
-                      {% if row.entry.is_credit_reversal %}<span class="badge badge-void">{{ row.entry.status_label }}</span>
-                      {% elif row.entry.has_reversal %}<span class="badge badge-void">Reversed</span>
-                      {% elif row.entry.is_cleared %}<span class="badge badge-active">Cleared {{ row.entry.date_cleared|date:'M j, Y' }}</span>{% else %}<span class="badge badge-pending">Issued</span>{% endif %}
-                    {% elif row.kind == 'deposit' or row.kind == 'balance' %}
-                      {% if row.entry.has_reversal %}<span class="badge badge-void">{{ row.entry.status_label }}</span>
-                      {% elif row.entry.is_cleared %}<span class="badge badge-active">Cleared</span>{% else %}<span class="badge badge-pending">Deposited</span>{% endif %}
-                    {% else %}<span class="badge badge-neutral">Counted</span>{% endif %}
-                    {% if row.entry.is_adjustment %}<span class="badge badge-void">Adjustment / DR</span>{% endif %}
-                    {% if row.entry.reverses_payout_id %}<span class="badge badge-neutral">Reversed</span>{% endif %}
+                    {% include 'transactions/partials/trust_posted_status.html' %}
                   {% else %}
                     <span class="badge badge-neutral">{% if row.entry.planned_received %}Pending{% else %}Received{% endif %}{% if row.date_received %} · not deposited{% endif %}</span>
                     {% if row.cheque_date and row.date_received and row.cheque_date > row.date_received %}
@@ -1476,10 +1440,8 @@
               <span class="text-[11px] text-ink-3">Balance <span class="num font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">{% if row.balance_cents is not None %}{{ row.balance_cents|money_signed }}{% else %}—{% endif %}</span></span>
               {% if row.is_void %}
                 <span class="badge badge-void">Voided{% if row.void_reason %} · {{ row.void_reason }}{% endif %}</span>
-              {% elif row.kind == 'deposit' and row.entry.has_reversal %}
-                <span class="badge badge-void">{{ row.entry.status_label }}</span>
               {% elif row.posted %}
-                <span class="badge badge-active">Counted</span>
+                {% include 'transactions/partials/trust_posted_status.html' %}
               {% else %}
                 <span class="badge badge-neutral">Not counted yet</span>
               {% endif %}

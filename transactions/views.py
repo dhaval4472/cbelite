@@ -21,7 +21,7 @@ from billing.services import (
     billing_is_draft_state, billing_sides_summary, billing_totals_summary,
     cap_posted, cap_spec_mode, ensure_billing_sides, financial_action_state,
     office_breakdown_summary, office_breakdowns, refresh_file_commission,
-    side_completion_reason,
+    refresh_sale_price_drafts, side_completion_reason,
 )
 from company.permissions import (
     can_access_workspace, can_reactivate_file as user_can_reactivate_file,
@@ -633,6 +633,7 @@ def file_edit(request, pk):
             'Use the audited completion reopen action with a reason first.',
         )
         return redirect(f'{file.get_absolute_url()}?tab=details')
+    previous_sale_price = file.sale_price_cents
     form = TransactionFileForm(
         request.POST or None, instance=file,
         allow_file_number_assignment=not file.file_number,
@@ -701,8 +702,13 @@ def file_edit(request, pk):
             changed_sides = ensure_billing_sides(file)
             sync_agent_contacts(file, actor=request.user)
             sync_opening_trust_deposit(file, actor=request.user)
-            if changed_sides and billing_accessible(file):
-                refresh_file_commission(file, actor=request.user)
+            if billing_accessible(file):
+                recalculated = (
+                    previous_sale_price is None and file.sale_price_cents is not None
+                    and refresh_sale_price_drafts(file, request.user)
+                )
+                if changed_sides or recalculated:
+                    refresh_file_commission(file, actor=request.user)
             AuditLog.record(request.user, 'File updated', 'TransactionFile', file.pk,
                             f'{file.file_label} file information updated')
             if changed_sides:
@@ -5291,6 +5297,8 @@ def _detail_context(request, file, read_only):
         file_edit_form = TransactionFileForm(
             instance=file, allow_file_number_assignment=not file.file_number,
         )
+        if request.GET.get('from') == 'billing':
+            file_edit_form.fields['sale_price'].widget.attrs['data-dialog-autofocus'] = 'true'
         file_edit_condition_formset = FileConditionFormSet(
             queryset=file.conditions.all(), prefix='conditions',
         )

@@ -511,8 +511,8 @@
           {% include 'components/error_summary.html' with form=file_edit_form %}
           <form id="file-edit-modal-form" method="post" action="{% url 'file_edit' pk=file.pk %}?from=detail" data-dirty-form>
             {% csrf_token %}
-            <input type="hidden" name="next" value="{{ file.get_absolute_url }}?tab=details">
-            <input type="hidden" name="return_to" value="details">
+            <input type="hidden" name="next" value="{{ file.get_absolute_url }}?tab={% if request.GET.from == 'billing' or request.POST.return_to == 'billing' %}billing{% else %}details{% endif %}">
+            <input type="hidden" name="return_to" value="{% if request.GET.from == 'billing' or request.POST.return_to == 'billing' %}billing{% else %}details{% endif %}">
             {% include 'transactions/partials/file_edit_fields.html' with form=file_edit_form condition_formset=file_edit_condition_formset file=file %}
           </form>
         </div>
@@ -629,6 +629,22 @@
     {% endif %}
   </div>
   {% if billing_incomplete_reason %}<div class="notice notice-warn" role="note"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ billing_incomplete_reason }}</span></div>{% endif %}
+  {% if billing_totals.needs_sale_price and billing_terms_open and request.method == 'GET' %}
+    <dialog class="app-dialog is-compact" data-auto-open aria-labelledby="billing-price-title">
+      <div class="app-dialog-panel">
+        <div class="app-dialog-head">
+          <h2 class="section-title" id="billing-price-title">Enter the sale price first</h2>
+        </div>
+        <div class="app-dialog-body">
+          <p class="text-sm text-ink-2">Billing needs the sale price to calculate percentage commission, GST and final pay.</p>
+        </div>
+        <div class="app-dialog-foot">
+          <button type="button" class="btn btn-secondary" data-dialog-close>Close</button>
+          <a class="btn btn-primary" data-dialog-autofocus href="?tab=details&amp;file_edit=1&amp;from=billing">Enter sale price</a>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}
   {% include 'components/billing_summary.html' %}
 
   {% if not read_only and clear_trust_account and clear_trust_account.visible %}

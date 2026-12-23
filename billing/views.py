@@ -15,11 +15,11 @@ from billing.models import BillingSide
 from billing.services import (
     active_split_waivers, agent_sides, apply_file_cap_charge, billing_accessible,
     billing_is_draft_state, billing_preview_sides, billing_sides_summary,
-    billing_totals_summary, calculate_side_values, cap_deal_panel_data,
+    billing_totals_summary, cap_deal_panel_data,
     cap_posted, cap_spec_mode,
     clear_monthly_due_deduction, clear_trust_account_state, ensure_billing_sides,
     office_breakdown_summary, office_breakdowns, refresh_file_commission,
-    represented_sides, save_cap_deal_override, set_monthly_due_deduction,
+    represented_sides, save_billing_side_draft, save_cap_deal_override, set_monthly_due_deduction,
     side_completion_reason,
 )
 from transactions.operations import (
@@ -80,14 +80,7 @@ def billing_edit(request, pk):
             if old_rate != instance.office_split_rate:
                 AuditLog.record(request.user, 'File office split changed', 'BillingSide', instance.pk,
                                 f'{file.file_number} — {old_rate} to {instance.office_split_rate}')
-            values = calculate_side_values(instance, file)
-            instance.commission_amount_cents = values.get('commission_cents')
-            instance.gst_cents = values.get('gst_cents')
-            instance.total_cents = values.get('total_cents')
-            instance.calculation_state = values['state']
-            instance.incomplete_reason = values.get('reason', '')
-            instance.updated_by = request.user
-            instance.save()
+            save_billing_side_draft(instance, file, request.user)
         if file.billing_pushed_on is None:
             file.billing_pushed_on = timezone.localdate()
             file.save(update_fields=['billing_pushed_on', 'updated_at'])

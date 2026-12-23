@@ -540,7 +540,10 @@ class OpeningTrustDepositTests(TestCase):
             'date_deposited': '2026-04-11', 'reference': 'ADJ-1000',
             'notes': 'Correction: duplicated amount received',
         })
-        rows = self.client.get(f'/files/{file.pk}/?tab=trust').context['trust_rows']
+        history = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertContains(history, '>Credited</span>', count=2)
+        self.assertContains(history, '>Debited</span>', count=2)
+        rows = history.context['trust_rows']
         self.assertEqual(len(rows), 2)
         adjustment = next(row for row in rows if row['debit_cents'])
         self.assertEqual(adjustment['debit_cents'], to_cents('1000'))

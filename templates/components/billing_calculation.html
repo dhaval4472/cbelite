@@ -1,7 +1,11 @@
 {% comment %}Shared calculation blocks: combined totals and one Office Breakdown per represented agent.{% endcomment %}
 {% load portal_tags %}
 
-{% if cap_spec_mode %}
+{% if billing_totals.needs_sale_price and billing_is_draft %}
+<div class="notice notice-warn" role="status">
+  <p>Commission, office split and final pay are not calculated until the sale price is entered.</p>
+</div>
+{% elif cap_spec_mode %}
 <section class="card overflow-hidden">
   <div class="card-head">
     <h2 class="section-title">Combined totals</h2>

@@ -598,6 +598,10 @@ class TrustVideo2Tests(Video2Base):
         self.assertIsNone(payment.cheque_date)
         self.assertEqual(payment.date_paid, self.today)
         self.assertEqual(payment.date_cleared, self.today)
+        history = self.client.get(f'/files/{file.pk}/?tab=trust')
+        self.assertContains(history, '>Credited</span>', count=2)
+        self.assertContains(history, '>Debited</span>', count=2)
+        self.assertNotContains(history, '>Cleared</span>')
 
     def test_buyer_resale_hides_seller_side_panels_and_transfer_flow(self):
         file = self._buyer_file('542 Transfer Road')

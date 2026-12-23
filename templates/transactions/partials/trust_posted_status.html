@@ -1,0 +1,8 @@
+{% if row.entry.is_credit_reversal or row.entry.has_reversal %}
+  <span class="badge badge-void">{{ row.entry.status_label }}</span>
+{% elif row.entry.reverses_payout_id %}
+  <span class="badge badge-neutral">Reversal</span>
+{% else %}
+  <span class="badge badge-active">{% if row.signed_cents < 0 %}Debited{% else %}Credited{% endif %}</span>
+  {% if row.entry.is_adjustment %}<span class="badge badge-void">Adjustment</span>{% endif %}
+{% endif %}
