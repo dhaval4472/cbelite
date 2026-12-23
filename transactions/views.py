@@ -35,8 +35,7 @@ from core.models import AuditLog
 from core.money import format_cad_cents, from_cents, to_cents
 from transactions.deal_types import deal_type_filter_choices
 from transactions.deal_sheet import (
-    payout_approval_state, save_deal_sheet_parties, save_initial_commission,
-    set_acceptance_date, set_payout_broker_approval,
+    payout_approval_state, set_acceptance_date, set_payout_broker_approval,
 )
 from transactions.models import DealType
 from transactions.forms import (
@@ -557,8 +556,6 @@ def file_create(request):
                     )
                     ensure_billing_sides(file)
                     sync_agent_contacts(file, actor=request.user)
-                    save_initial_commission(file, form.cleaned_data, actor=request.user)
-                    save_deal_sheet_parties(file, form.cleaned_data, actor=request.user)
                     if form.cleaned_data.get('acceptance_date'):
                         set_acceptance_date(
                             file, form.cleaned_data['acceptance_date'], actor=request.user,

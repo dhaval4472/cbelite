@@ -196,47 +196,11 @@ class TransactionFileForm(forms.ModelForm):
         required=False,
         widget=forms.RadioSelect(attrs={'class': 'accent-accent'}),
     )
-    buyer_commission_mode = forms.ChoiceField(
-        label='Buyer-side commission type',
-        choices=[('%', 'Percentage (%)'), ('$', 'Fixed amount ($)')],
-        required=False, initial='%',
-        widget=forms.Select(attrs={'class': SELECT}),
-    )
-    buyer_commission_value = forms.DecimalField(
-        label='Buyer-side commission',
-        max_digits=12, decimal_places=3, required=False, min_value=Decimal('0'),
-        widget=forms.TextInput(attrs={'class': INPUT, 'inputmode': 'decimal', 'autocomplete': 'off'}),
-    )
-    seller_commission_mode = forms.ChoiceField(
-        label='Seller-side commission type',
-        choices=[('%', 'Percentage (%)'), ('$', 'Fixed amount ($)')],
-        required=False, initial='%',
-        widget=forms.Select(attrs={'class': SELECT}),
-    )
-    seller_commission_value = forms.DecimalField(
-        label='Seller-side commission',
-        max_digits=12, decimal_places=3, required=False, min_value=Decimal('0'),
-        widget=forms.TextInput(attrs={'class': INPUT, 'inputmode': 'decimal', 'autocomplete': 'off'}),
-    )
     acceptance_date = forms.DateField(
         label='Offer accepted on',
         required=False,
         widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
         help_text='Actual acceptance date; distinct from offer written, condition dates and possession.',
-    )
-    buyer_name = forms.CharField(label='Buyer name', required=False, max_length=150, widget=forms.TextInput(attrs={'class': INPUT}))
-    buyer_address = forms.CharField(label="Buyer's address", required=False, max_length=300, widget=forms.TextInput(attrs={'class': INPUT}))
-    buyer_contact = forms.CharField(label="Buyer's contact", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
-    buyer_lawyer = forms.CharField(label="Buyer's lawyer / firm", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
-    buyer_lawyer_contact = forms.CharField(label="Buyer's lawyer contact", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
-    seller_name = forms.CharField(label='Seller name', required=False, max_length=150, widget=forms.TextInput(attrs={'class': INPUT}))
-    seller_address = forms.CharField(label="Seller's address", required=False, max_length=300, widget=forms.TextInput(attrs={'class': INPUT}))
-    seller_contact = forms.CharField(label="Seller's contact", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
-    seller_lawyer = forms.CharField(label="Seller's lawyer / firm", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
-    seller_lawyer_contact = forms.CharField(label="Seller's lawyer contact", required=False, max_length=200, widget=forms.TextInput(attrs={'class': INPUT}))
-    opposite_brokerage_name = forms.CharField(
-        label='Listing / opposite brokerage', required=False, max_length=150,
-        widget=forms.TextInput(attrs={'class': INPUT, 'placeholder': 'Brokerage firm name'}),
     )
     buyer_co_agents = forms.ModelMultipleChoiceField(
         label='Buyer Agents',
@@ -316,10 +280,6 @@ class TransactionFileForm(forms.ModelForm):
         else:
             self.fields['acceptance_date'].initial = None
             if self.enforce_creation_requirements:
-                # Party requirements depend on the selected side and are checked
-                # in clean(); hidden opposite-side fields are never submitted.
-                self.fields['buyer_commission_value'].required = False
-                self.fields['seller_commission_value'].required = False
                 self.fields['conditions_status'].required = False
         if 'deal_type' in self.fields:
             # Dynamic Deal Types come from Settings. Existing records keep their
@@ -454,30 +414,6 @@ class TransactionFileForm(forms.ModelForm):
                 self.add_error('multiple_offers', 'Choose Yes or No for Multiple Offers.')
             if cleaned.get('conditions_status') not in {'yes', 'no'}:
                 self.add_error('conditions_status', 'Choose Yes or No for conditions.')
-            if representation in {'buyer', 'dual'}:
-                if cleaned.get('buyer_commission_value') is None:
-                    self.add_error('buyer_commission_value', 'Enter the buyer-side commission.')
-                elif cleaned.get('buyer_commission_value') <= 0:
-                    self.add_error('buyer_commission_value', 'Commission must be greater than zero.')
-                for field_name, label in (
-                    ('buyer_name', 'Buyer name'),
-                    ('buyer_address', "Buyer's address"),
-                    ('buyer_contact', "Buyer's contact"),
-                ):
-                    if not (cleaned.get(field_name) or '').strip():
-                        self.add_error(field_name, f'Enter the {label.lower()}.')
-            if representation in {'seller', 'dual'}:
-                if cleaned.get('seller_commission_value') is None:
-                    self.add_error('seller_commission_value', 'Enter the seller-side commission.')
-                elif cleaned.get('seller_commission_value') <= 0:
-                    self.add_error('seller_commission_value', 'Commission must be greater than zero.')
-                for field_name, label in (
-                    ('seller_name', 'Seller name'),
-                    ('seller_address', "Seller's address"),
-                    ('seller_contact', "Seller's contact"),
-                ):
-                    if not (cleaned.get(field_name) or '').strip():
-                        self.add_error(field_name, f'Enter the {label.lower()}.')
         # Changing transaction side hides the other side's controls. Preserve
         # already-saved values when an omitted field was only hidden by the UI,
         # while still allowing an explicit posted blank value to clear a field.
@@ -824,12 +760,7 @@ class AgentDraftFileForm(TransactionFileForm):
             'seller_agent', 'cheque_amount', 'date_cheque_received',
             'date_cheque_deposited', 'buyer_co_agents', 'seller_co_agents',
             'comments', 'commission_note', 'conditions_status',
-            'buyer_commission_mode', 'buyer_commission_value',
-            'seller_commission_mode', 'seller_commission_value',
-            'acceptance_date', 'buyer_name', 'buyer_address', 'buyer_contact',
-            'buyer_lawyer', 'buyer_lawyer_contact', 'seller_name',
-            'seller_address', 'seller_contact', 'seller_lawyer',
-            'seller_lawyer_contact', 'opposite_brokerage_name',
+            'acceptance_date',
         ):
             self.fields.pop(name, None)
 

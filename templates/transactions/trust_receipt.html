@@ -57,9 +57,6 @@
         {% if entry.cheque_date %}<div class="detail-row"><dt>Cheque date</dt><dd class="detail-value">{{ entry.cheque_date|date:'M j, Y' }}</dd></div>{% endif %}
         {% if is_reversal %}<div class="detail-row md:col-span-2"><dt>Reversal information</dt><dd class="detail-value">Reversal credit for payout #{{ entry.reverses_payout_id }}</dd></div>{% endif %}
       </dl>
-      <div class="mt-4 border-t border-line pt-3 text-[11px] text-ink-3">
-        <p>Receipt number and reference number are preserved separately. Only actual copy dispatch is recorded.</p>
-      </div>
     </section>
     <aside class="card p-5 no-print" aria-label="Original scan preview">
       <h2 class="section-title">Original scan / proof</h2>
@@ -83,24 +80,5 @@
       {% endif %}
     </aside>
   </div>
-  <section class="card p-5 mt-4 no-print">
-    <h2 class="section-title mb-3">Receipt copy delivery</h2>
-    <div class="grid md:grid-cols-2 gap-4">
-      <form method="post" action="{% url 'trust_receipt_copy' pk=file.pk kind=kind entry_pk=entry.pk %}" class="space-y-2">
-        {% csrf_token %}<input type="hidden" name="recipient" value="offeror">
-        <p class="text-sm font-semibold">Copy sent to offeror</p>
-        <p class="text-xs text-ink-2">{% if entry.receipt_sent_offeror_on %}Recorded {{ entry.receipt_sent_offeror_on|date:'M j, Y' }}{% else %}Not recorded{% endif %}</p>
-        <input type="date" name="sent_on" value="{% now 'Y-m-d' %}" class="h-9 px-2 rounded-md border border-line-strong text-xs">
-        <button type="submit" class="btn btn-secondary btn-sm">Record offeror copy</button>
-      </form>
-      <form method="post" action="{% url 'trust_receipt_copy' pk=file.pk kind=kind entry_pk=entry.pk %}" class="space-y-2">
-        {% csrf_token %}<input type="hidden" name="recipient" value="offeree">
-        <p class="text-sm font-semibold">Copy sent to offeree</p>
-        <p class="text-xs text-ink-2">{% if entry.receipt_sent_offeree_on %}Recorded {{ entry.receipt_sent_offeree_on|date:'M j, Y' }}{% else %}Not recorded{% endif %}</p>
-        <input type="date" name="sent_on" value="{% now 'Y-m-d' %}" class="h-9 px-2 rounded-md border border-line-strong text-xs">
-        <button type="submit" class="btn btn-secondary btn-sm">Record offeree copy</button>
-      </form>
-    </div>
-  </section>
 </div>
 {% endblock %}

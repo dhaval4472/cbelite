@@ -30,33 +30,6 @@
       {% if row.entry.scan %}
         <a role="menuitem" href="{% url 'trust_attachment_download' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener">View proof</a>
       {% endif %}
-      {% if row.kind == 'deposit' and row.signed_cents > 0 and not row.entry.has_reversal and not row.entry.is_void %}
-        <form method="post" action="{% url 'trust_deposit_reverse' pk=file.pk deposit_pk=row.entry.pk %}" class="mt-2 space-y-1.5 border-t border-line px-2 pt-2">
-          {% csrf_token %}
-          <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reverse / NSF</p>
-          <select name="reversal_type" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal type"><option value="nsf">NSF / returned cheque</option><option value="correction">Documented correction</option></select>
-          <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal date">
-          <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs">
-          <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
-        </form>
-      {% elif row.kind == 'balance' and row.posted and not row.entry.has_reversal %}
-        <form method="post" action="{% url 'trust_balance_reverse' pk=file.pk payment_pk=row.entry.pk %}" class="mt-2 space-y-1.5 border-t border-line px-2 pt-2">
-          {% csrf_token %}
-          <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reverse balance payment</p>
-          <select name="reversal_type" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal type"><option value="nsf">NSF / returned cheque</option><option value="correction">Documented correction</option></select>
-          <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal date">
-          <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs">
-          <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
-        </form>
-      {% elif row.kind == 'payout' and row.posted and not row.entry.has_reversal and not row.entry.is_credit_reversal %}
-        <form method="post" action="{% url 'trust_payout_reverse' pk=file.pk payout_pk=row.entry.pk %}" class="mt-2 space-y-1.5 border-t border-line px-2 pt-2">
-          {% csrf_token %}
-          <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Reverse</p>
-          <input type="date" name="reversal_date" value="{% now 'Y-m-d' %}" class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs" aria-label="Reversal date">
-          <input type="text" name="reason" placeholder="Reason (required)" required class="h-8 w-full px-2 rounded border border-line-strong bg-white text-xs">
-          <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Post reversal</button>
-        </form>
-      {% endif %}
     {% elif not row.is_void %}
       <a role="menuitem" href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% elif row.kind == 'balance' %}balance{% else %}payout{% endif %}={{ row.entry.pk }}" data-modal-link>Edit</a>
       <form method="post" action="{% url 'trust_entry_void' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="mt-1 space-y-1.5 border-t border-line px-2 pt-2">

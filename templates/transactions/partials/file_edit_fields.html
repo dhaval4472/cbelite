@@ -140,53 +140,6 @@
       <span class="sr-only" data-condition-empty-hint>Only selected conditions appear here. The exact condition date is used for your reminder.</span>
     </div>
 
-    {% if not file %}
-      <div class="mt-4 border-t border-line pt-3" aria-label="Initial commission">
-        <p class="text-[16px] font-bold text-ink">Commission</p>
-        <p class="field-hint mb-2">Collected once on creation and carried into the Billing draft for each represented side. No charge is posted here.</p>
-        <div class="grid md:grid-cols-2 gap-x-8 gap-y-3">
-          <div class="rounded-xl border border-line p-3 space-y-2" data-conditional-section data-rep="buyer,dual"{% if form.representation.value == 'seller' %} hidden{% endif %}>
-            <p class="text-sm font-semibold">Buyer side commission</p>
-            <div class="grid grid-cols-[130px_minmax(0,1fr)] gap-2">
-              <div>{% include 'components/compact_field.html' with field=form.buyer_commission_mode label='Type' %}</div>
-              <div>{% include 'components/compact_field.html' with field=form.buyer_commission_value label='Commission' %}</div>
-            </div>
-          </div>
-          <div class="rounded-xl border border-line p-3 space-y-2" data-conditional-section data-rep="seller,dual"{% if form.representation.value == 'buyer' or not form.representation.value %} hidden{% endif %}>
-            <p class="text-sm font-semibold">Seller side commission</p>
-            <div class="grid grid-cols-[130px_minmax(0,1fr)] gap-2">
-              <div>{% include 'components/compact_field.html' with field=form.seller_commission_mode label='Type' %}</div>
-              <div>{% include 'components/compact_field.html' with field=form.seller_commission_value label='Commission' %}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="mt-4 border-t border-line pt-3" aria-label="Deal sheet parties">
-        <p class="text-[16px] font-bold text-ink">Deal sheet parties</p>
-        <p class="field-hint mb-2">Enter each party once; buyer, seller and lawyers are added to Contacts automatically. Lawyer and brokerage details may be left unknown for now.</p>
-        <div class="grid md:grid-cols-2 gap-4">
-          <div class="rounded-xl border border-line p-3 space-y-2" data-conditional-section data-rep="buyer,dual"{% if form.representation.value == 'seller' %} hidden{% endif %}>
-            <p class="text-sm font-semibold">Buyer’s side</p>
-            <div>{% include 'components/compact_field.html' with field=form.buyer_name label="Buyer name" %}</div>
-            <div>{% include 'components/compact_field.html' with field=form.buyer_address label="Buyer's address" %}</div>
-            <div>{% include 'components/compact_field.html' with field=form.buyer_contact label="Buyer's phone or email" %}</div>
-            <div>{% include 'components/compact_field.html' with field=form.buyer_lawyer label="Buyer's lawyer / firm" %}</div>
-            <div>{% include 'components/compact_field.html' with field=form.buyer_lawyer_contact label="Buyer's lawyer contact" %}</div>
-          </div>
-          <div class="rounded-xl border border-line p-3 space-y-2" data-conditional-section data-rep="seller,dual"{% if form.representation.value == 'buyer' or not form.representation.value %} hidden{% endif %}>
-            <p class="text-sm font-semibold">Seller’s side</p>
-            <div>{% include 'components/compact_field.html' with field=form.seller_name label="Seller name" %}</div>
-            <div>{% include 'components/compact_field.html' with field=form.seller_address label="Seller's address" %}</div>
-            <div>{% include 'components/compact_field.html' with field=form.seller_contact label="Seller's phone or email" %}</div>
-            <div>{% include 'components/compact_field.html' with field=form.seller_lawyer label="Seller's lawyer / firm" %}</div>
-            <div>{% include 'components/compact_field.html' with field=form.seller_lawyer_contact label="Seller's lawyer contact" %}</div>
-          </div>
-        </div>
-        <div class="mt-3 max-w-md">{% include 'components/compact_field.html' with field=form.opposite_brokerage_name label='Listing / opposite brokerage (optional until known)' %}</div>
-      </div>
-    {% endif %}
-
     <details class="mt-3 border-t border-line pt-2" data-extra-details>
       <summary class="inline-flex cursor-pointer items-center gap-1 text-[15px] font-semibold text-ink-2 hover:text-accent">Additional transaction details <span class="material-symbols-outlined text-[18px]" data-details-chevron aria-hidden="true">expand_more</span></summary>
       <div class="mt-3 space-y-3">
