@@ -206,7 +206,7 @@
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Confirmed credits</dt><dd class="num font-semibold">{{ trust_credit_cents|money }}</dd></div>
         {% if trust_debit_cents %}<div class="flex justify-between gap-3"><dt class="text-ink-3">Recorded debits</dt><dd class="num font-semibold">{{ trust_debit_cents|money }}</dd></div>{% endif %}
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Deposited when the file was created</dt><dd class="num font-semibold">{{ trust_breakdown.opening_cents|money }}</dd></div>
-        <div class="flex justify-between gap-3"><dt class="text-ink-3">Trust received since{% if trust_breakdown.additional_count %} ({{ trust_breakdown.additional_count }} entr{{ trust_breakdown.additional_count|pluralize:"y,ies" }}){% endif %}</dt><dd class="num font-semibold">{{ trust_breakdown.additional_cents|money }}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-ink-3">Trust received since{% if trust_breakdown.received_since_initial_count %} ({{ trust_breakdown.received_since_initial_count }} entr{{ trust_breakdown.received_since_initial_count|pluralize:"y,ies" }}){% endif %}</dt><dd class="num font-semibold">{{ trust_breakdown.received_since_initial_cents|money }}</dd></div>
         {% if trust_breakdown.balance_payments_cents %}<div class="flex justify-between gap-3"><dt class="text-ink-3">Balance received payments</dt><dd class="num font-semibold">{{ trust_breakdown.balance_payments_cents|money }}</dd></div>{% endif %}
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Deposits received (cleared or pending)</dt><dd class="num font-semibold">{{ trust_deposits_received_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Available cleared funds</dt><dd class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</dd></div>
@@ -274,8 +274,14 @@
         <dt class="text-ink-3">Expected commission</dt>
         <dd class="num font-semibold">{{ commission_payout.expected_cents|money }}</dd>
       </div>
+      {% if commission_payout.regular_deposits_cents > 0 %}
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-ink-3">Regular trust deposits</dt>
+          <dd class="num font-semibold">{{ commission_payout.regular_deposits_cents|money }}</dd>
+        </div>
+      {% endif %}
       <div class="flex items-baseline justify-between gap-3">
-        <dt class="text-ink-3">Commission received</dt>
+        <dt class="text-ink-3">Builder commission received</dt>
         <dd class="num font-semibold">{{ commission_payout.commission_received_cents|money }}</dd>
       </div>
       {% if commission_payout.outstanding_commission_cents > 0 %}
@@ -327,19 +333,21 @@
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission before GST</dt><dd class="num font-semibold">{{ commission_payout.commission_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">GST</dt><dd class="num font-semibold">{{ commission_payout.gst_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Expected commission incl. GST</dt><dd class="num font-semibold">{{ commission_payout.expected_cents|money }}</dd></div>
-        <div class="flex justify-between gap-3"><dt class="text-ink-3">Commission received in Trust</dt><dd class="num font-semibold">{{ commission_payout.commission_received_cents|money }}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-ink-3">Regular trust deposits</dt><dd class="num font-semibold">{{ commission_payout.regular_deposits_cents|money }}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-ink-3">Builder commission received</dt><dd class="num font-semibold">{{ commission_payout.commission_received_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Outstanding commission</dt><dd class="num font-semibold">{{ commission_payout.outstanding_commission_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Cleared available funds</dt><dd class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Awaiting clearance</dt><dd class="num font-semibold">{{ commission_payout.pending_clearance_cents|money }}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-ink-3">Builder commission awaiting clearance</dt><dd class="num font-semibold">{{ commission_payout.builder_commission_pending_clearance_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Transferred to chequing</dt><dd class="num font-semibold">{{ commission_payout.transfer_paid_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Deposited when the file was created</dt><dd class="num font-semibold">{{ trust_breakdown.opening_cents|money }}</dd></div>
-        <div class="flex justify-between gap-3"><dt class="text-ink-3">Trust received since</dt><dd class="num font-semibold">{{ trust_breakdown.additional_cents|money }}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-ink-3">Trust received since</dt><dd class="num font-semibold">{{ trust_breakdown.received_since_initial_cents|money }}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-3">Paid out (issued)</dt><dd class="num font-semibold">{{ trust_paid_out_cents|money }}</dd></div>
         {% if commission_payout.started and commission_payout.status == 'excess' %}
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Excess balance</dt><dd class="num font-semibold">{{ commission_payout.excess_cents|money }}</dd></div>
         {% endif %}
       </dl>
-      <p class="mt-3 text-[11px] text-ink-3">Commission received is cumulative trust receipts; Current Trust is the remaining trust balance after transfers and adjustments. The portal balance is not a verified bank balance.</p>
+      <p class="mt-3 text-[11px] text-ink-3">Builder commission received counts only Add Balance receipts classified as Builder. Current Trust includes all valid trust receipts less disbursements and is not a verified bank balance.</p>
     </details>
   </section>
   {% else %}

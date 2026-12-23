@@ -1045,6 +1045,103 @@ def _payout_stale_reason(transaction_file, state, expected_cents,
     return ''
 
 
+def buyer_new_home_commission_figures(transaction_file, *, expected_cents=None,
+                                         outside_required_cents=0, as_of=None):
+    """Authoritative split of Buyer New Home trust receipts.
+
+    Regular trust deposits are not builder commission income. Only active
+    posted positive TrustBalancePayment rows explicitly classified with
+    source_type=builder count as builder commission received. Active posted
+    brokerage_account transfers reduce the remaining eligible commission.
+    """
+    if expected_cents is None:
+        from billing.services import billing_sides_summary, billing_totals_summary
+        expected_cents = billing_totals_summary(
+            transaction_file, billing_sides_summary(transaction_file),
+        ).get('total_cents') or 0
+    from transactions.trust_workflow import (
+        balance_payment_reversed_as_of, deposit_reversed_as_of,
+        payout_reversed_as_of,
+    )
+    regular_deposits = 0
+    builder_received = 0
+    builder_cleared = 0
+    builder_pending = 0
+    other_balance_receipts = 0
+    for deposit in transaction_file.trust_deposits.all():
+        if (deposit.is_void or not deposit.is_posted
+                or (deposit.amount_cents or 0) <= 0):
+            continue
+        if getattr(deposit, 'reverses_payout_id', None):
+            continue
+        if deposit_reversed_as_of(deposit, as_of):
+            continue
+        if as_of is not None and deposit.date_deposited and deposit.date_deposited > as_of:
+            continue
+        regular_deposits += deposit.amount_cents
+    for payment in transaction_file.trust_balance_payments.all():
+        if (payment.is_void or not payment.is_posted
+                or (payment.amount_cents or 0) <= 0):
+            continue
+        if getattr(payment, 'reverses_payout_id', None):
+            continue
+        if balance_payment_reversed_as_of(payment, as_of):
+            continue
+        if as_of is not None and payment.date_deposited and payment.date_deposited > as_of:
+            continue
+        if (payment.source_type or '').strip().lower() == 'builder':
+            builder_received += payment.amount_cents
+            if payment.date_cleared and (
+                as_of is None or payment.date_cleared <= as_of
+            ):
+                builder_cleared += payment.amount_cents
+            else:
+                builder_pending += payment.amount_cents
+        else:
+            other_balance_receipts += payment.amount_cents
+    transferred_to_chequing = 0
+    excess_returned = 0
+    for payout in transaction_file.trust_payouts.all():
+        if (payout.is_void or not payout.is_posted
+                or payout.is_credit_reversal):
+            continue
+        if payout_reversed_as_of(payout):
+            continue
+        if payout.payment_type == 'brokerage_account':
+            transferred_to_chequing += abs(payout.amount_cents or 0)
+        elif payout.payment_type == 'seller_lawyer':
+            excess_returned += abs(payout.amount_cents or 0)
+    expected_cents = max(0, expected_cents or 0)
+    builder_received_net = max(0, builder_received - excess_returned)
+    target_cents = max(0, expected_cents - max(0, outside_required_cents or 0))
+    eligible_total = min(builder_received_net, target_cents) if expected_cents > 0 else 0
+    eligible_cleared_total = (
+        min(max(0, builder_cleared - excess_returned), target_cents)
+        if expected_cents > 0 else 0
+    )
+    return {
+        'expected_cents': expected_cents,
+        'regular_deposits_cents': regular_deposits,
+        'other_balance_receipts_cents': other_balance_receipts,
+        'builder_commission_received_cents': builder_received_net,
+        'builder_commission_receipts_total_cents': builder_received,
+        'builder_commission_cleared_cents': max(0, builder_cleared - excess_returned),
+        'builder_commission_pending_clearance_cents': min(
+            builder_pending, target_cents if expected_cents > 0 else builder_pending,
+        ),
+        'excess_returned_cents': excess_returned,
+        'transferred_to_chequing_cents': transferred_to_chequing,
+        'outstanding_commission_cents': max(0, expected_cents - builder_received_net),
+        'excess_commission_cents': max(0, builder_received_net - expected_cents),
+        'eligible_commission_remaining_cents': max(
+            0, eligible_total - transferred_to_chequing,
+        ),
+        'eligible_cleared_remaining_cents': max(
+            0, eligible_cleared_total - transferred_to_chequing,
+        ),
+    }
+
+
 def commission_payout_summary(transaction_file) -> dict:
     """Everything the Trust tab needs to show and gate the payout workflow.
 
@@ -1072,8 +1169,29 @@ def commission_payout_summary(transaction_file) -> dict:
               else 'Commission settlement')
     )
 
+    outside_rows = outside_brokerage_summary(transaction_file, sides) if applies else []
+    outside_required = sum(
+        row['amount_cents'] for row in outside_rows if row['state'] == 'amount'
+    )
+    is_buyer_new_home = workflow_kind == WORKFLOW_BUYER_NEW_HOME
+    new_home_figures = (
+        buyer_new_home_commission_figures(
+            transaction_file,
+            expected_cents=expected_cents,
+            outside_required_cents=outside_required,
+        )
+        if is_buyer_new_home else None
+    )
     if not complete:
         status = 'incomplete'
+    elif is_buyer_new_home:
+        builder_received_for_status = new_home_figures['builder_commission_received_cents']
+        if builder_received_for_status == expected_cents:
+            status = 'matched'
+        elif builder_received_for_status < expected_cents:
+            status = 'shortfall'
+        else:
+            status = 'excess'
     elif current_cents == expected_cents:
         status = 'matched'
     elif current_cents < expected_cents:
@@ -1085,13 +1203,13 @@ def commission_payout_summary(transaction_file) -> dict:
         cleared_available_cents, financial_shortfall_state,
     )
     cleared_cents = cleared_available_cents(transaction_file)
+    settlement_cleared_cents = (
+        new_home_figures['builder_commission_cleared_cents']
+        if is_buyer_new_home else cleared_cents
+    )
     financial_state = financial_shortfall_state(transaction_file)
     trust_hold_blocked = bool(
         financial_state['on_hold'] or financial_state['shortfall_cents'] > 0
-    )
-    outside_rows = outside_brokerage_summary(transaction_file, sides) if applies else []
-    outside_required = sum(
-        row['amount_cents'] for row in outside_rows if row['state'] == 'amount'
     )
     from transactions.models import CommissionPayoutState
     state = CommissionPayoutState.objects.filter(file=transaction_file).first()
@@ -1103,6 +1221,8 @@ def commission_payout_summary(transaction_file) -> dict:
     outside_paid = _posted_payout_cents(transaction_file, 'outside_brokerage')
     lawyer_paid = _posted_payout_cents(transaction_file, 'seller_lawyer')
     transfer_paid = _posted_payout_cents(transaction_file, 'brokerage_account')
+    if is_buyer_new_home:
+        transfer_paid = new_home_figures['transferred_to_chequing_cents']
     agent_paid = _posted_payout_cents(transaction_file, 'agent_payout')
     other_paid = _posted_payout_cents(transaction_file, 'other')
     total_paid = outside_paid + lawyer_paid + transfer_paid + agent_paid + other_paid
@@ -1118,6 +1238,12 @@ def commission_payout_summary(transaction_file) -> dict:
         workflow = 'stale'
     elif outside_remaining > 0:
         workflow = 'paying_outside'
+    elif is_buyer_new_home:
+        required_transfer_cents = max(0, expected_cents - outside_required)
+        if transfer_paid >= required_transfer_cents:
+            workflow = 'completed'
+        else:
+            workflow = 'ready_for_transfer'
     elif current_cents > 0:
         workflow = 'ready_for_transfer'
     else:
@@ -1125,7 +1251,7 @@ def commission_payout_summary(transaction_file) -> dict:
 
     can_start = (
         applies and not started and complete and status == 'matched'
-        and cleared_cents >= expected_cents and not trust_hold_blocked
+        and settlement_cleared_cents >= expected_cents and not trust_hold_blocked
     )
     can_record_outside = (
         applies and started and not stale_reason
@@ -1134,7 +1260,13 @@ def commission_payout_summary(transaction_file) -> dict:
     )
     can_transfer = (
         applies and started and not stale_reason
-        and outside_remaining == 0 and current_cents > 0 and cleared_cents > 0
+        and outside_remaining == 0
+        and (
+            new_home_figures['eligible_commission_remaining_cents'] > 0
+            and new_home_figures['eligible_cleared_remaining_cents'] > 0
+            if is_buyer_new_home
+            else current_cents > 0 and cleared_cents > 0
+        )
         and not trust_hold_blocked
     )
     # New agent payments are recorded from brokerage chequing, not trust.
@@ -1170,6 +1302,22 @@ def commission_payout_summary(transaction_file) -> dict:
     ) + sum(
         entry.amount_cents for entry in active_balance_payments if not entry.date_cleared
     )
+    if is_buyer_new_home:
+        received_cents = new_home_figures['builder_commission_received_cents']
+        commission_received_cents = new_home_figures['builder_commission_received_cents']
+        outstanding_commission_cents = new_home_figures['outstanding_commission_cents']
+        shortfall_cents = new_home_figures['outstanding_commission_cents']
+        excess_cents = new_home_figures['excess_commission_cents']
+        difference_cents = (
+            new_home_figures['outstanding_commission_cents']
+            - new_home_figures['excess_commission_cents']
+        )
+    else:
+        commission_received_cents = received_cents
+        outstanding_commission_cents = max(0, expected_cents - current_cents)
+        shortfall_cents = max(0, expected_cents - current_cents)
+        excess_cents = max(0, current_cents - expected_cents)
+        difference_cents = expected_cents - current_cents
     agent_payment_status = (
         'Paid' if transaction_file.agent_payouts.filter(kind='payout').exists()
         else 'Pending / not recorded'
@@ -1180,19 +1328,25 @@ def commission_payout_summary(transaction_file) -> dict:
         brokerage_transfer_status = 'Awaiting settlement start'
     elif outside_remaining > 0:
         brokerage_transfer_status = 'Outside brokerage payment outstanding'
-    elif current_cents > 0:
+    elif (
+        new_home_figures['eligible_commission_remaining_cents'] > 0
+        if is_buyer_new_home else current_cents > 0
+    ):
         brokerage_transfer_status = 'Ready to transfer to chequing'
     else:
         brokerage_transfer_status = 'Transferred / ledger zero'
-    outstanding_commission_cents = (
-        max(0, expected_cents - received_cents)
-        if workflow_kind == WORKFLOW_BUYER_NEW_HOME
-        else max(0, expected_cents - current_cents)
-    )
-    commission_received_cents = (
-        min(received_cents, expected_cents)
-        if workflow_kind == WORKFLOW_BUYER_NEW_HOME and expected_cents > 0
-        else received_cents
+    buyer_new_home_fields = (
+        {key: value for key, value in new_home_figures.items()}
+        if is_buyer_new_home else {
+            'regular_deposits_cents': 0,
+            'other_balance_receipts_cents': 0,
+            'builder_commission_received_cents': 0,
+            'builder_commission_cleared_cents': 0,
+            'builder_commission_pending_clearance_cents': 0,
+            'transferred_to_chequing_cents': 0,
+            'eligible_commission_remaining_cents': 0,
+            'eligible_cleared_remaining_cents': 0,
+        }
     )
     return {
         'applies': applies,
@@ -1212,12 +1366,22 @@ def commission_payout_summary(transaction_file) -> dict:
         'commission_received_cents': commission_received_cents,
         'outstanding_commission_cents': outstanding_commission_cents,
         'pending_clearance_cents': pending_clearance_cents,
+        'regular_deposits_cents': buyer_new_home_fields['regular_deposits_cents'],
+        'other_balance_receipts_cents': buyer_new_home_fields['other_balance_receipts_cents'],
+        'builder_commission_received_cents': buyer_new_home_fields['builder_commission_received_cents'],
+        'builder_commission_cleared_cents': buyer_new_home_fields['builder_commission_cleared_cents'],
+        'builder_commission_pending_clearance_cents': buyer_new_home_fields['builder_commission_pending_clearance_cents'],
+        'transferred_to_chequing_cents': buyer_new_home_fields['transferred_to_chequing_cents'],
+        'eligible_commission_remaining_cents': buyer_new_home_fields['eligible_commission_remaining_cents'],
+        'eligible_cleared_remaining_cents': buyer_new_home_fields['eligible_cleared_remaining_cents'],
+        'settlement_cleared_cents': settlement_cleared_cents,
+        'is_buyer_new_home': is_buyer_new_home,
         'agent_payment_status': agent_payment_status,
         'brokerage_transfer_status': brokerage_transfer_status,
         'status': status,
-        'difference_cents': expected_cents - current_cents,
-        'shortfall_cents': max(0, expected_cents - current_cents),
-        'excess_cents': max(0, current_cents - expected_cents),
+        'difference_cents': difference_cents,
+        'shortfall_cents': shortfall_cents,
+        'excess_cents': excess_cents,
         'started': started,
         'state': state,
         'stale_reason': stale_reason,
@@ -1240,9 +1404,21 @@ def commission_payout_summary(transaction_file) -> dict:
         'can_record_agent_payout': can_record_agent_payout,
         'can_record_lawyer': can_record_lawyer,
         'outside_cap_cents': min(outside_remaining, max(0, current_cents), max(0, cleared_cents)),
-        'transfer_cap_cents': min(max(0, current_cents), max(0, cleared_cents)),
-        'lawyer_suggested_cents': min(
-            max(0, current_cents - expected_cents), max(0, cleared_cents),
+        'transfer_cap_cents': (
+            min(
+                new_home_figures['eligible_cleared_remaining_cents'],
+                max(0, current_cents), max(0, cleared_cents),
+            )
+            if is_buyer_new_home
+            else min(max(0, current_cents), max(0, cleared_cents))
+        ),
+        'lawyer_suggested_cents': (
+            min(
+                new_home_figures['excess_commission_cents'],
+                max(0, cleared_cents),
+            )
+            if is_buyer_new_home
+            else min(max(0, current_cents - expected_cents), max(0, cleared_cents))
         ),
         'snapshot_expected_cents': state.expected_total_cents if state else None,
         'snapshot_outside_cents': state.outside_required_cents if state else None,
@@ -1339,7 +1515,8 @@ def start_commission_payout(transaction_file, actor=None):
             'Current Trust must equal the expected total commission before the '
             'payout can start.'
         )
-    if summary['cleared_available_cents'] < summary['expected_cents']:
+    if summary.get('settlement_cleared_cents', summary['cleared_available_cents']) \
+            < summary['expected_cents']:
         raise ValueError(
             'All required trust funds must be cleared before commission '
             'distribution can start.'
@@ -1675,42 +1852,47 @@ def sync_opening_trust_deposit(transaction_file, actor=None):
 def trust_opening_breakdown(transaction_file) -> dict:
     """Split the recorded trust into the opening deposit and later entries.
 
-    ``opening`` is the cheque entered when the file was created. Everything
-    else that is counted is trust received or adjusted afterwards, so the two
-    add up to the same Current Trust figure shown on the tab. Adjustments are
-    negative and reduce the later-entries total.
+    Only valid posted receipts are counted: voided, reversed and unreceived
+    entries are excluded. The combined received-since-initial figure includes
+    later deposits and Add Balance receipts after the opening deposit.
     """
+    from transactions.trust_workflow import (
+        balance_payment_reversed_as_of, deposit_reversed_as_of,
+    )
     deposits = list(transaction_file.trust_deposits.all())
-    opening = next((item for item in deposits if item.is_opening), None)
+    valid_deposits = [
+        item for item in deposits
+        if item.is_posted and not item.is_void
+        and not deposit_reversed_as_of(item)
+    ]
+    opening = next((item for item in valid_deposits if item.is_opening), None)
     if opening is None:
-        opening = next((item for item in deposits if item.legacy_imported), None)
-    if opening is None:
-        counted = [item for item in deposits if item.is_posted]
-        if counted:
-            opening = min(counted, key=lambda item: (item.date_deposited, item.pk))
+        opening = next((item for item in valid_deposits if item.legacy_imported), None)
+    if opening is None and valid_deposits:
+        opening = min(valid_deposits, key=lambda item: (item.date_deposited, item.pk))
 
     opening_cents = 0
     additional_cents = 0
     additional_count = 0
-    for deposit in deposits:
-        if not deposit.is_posted:
-            continue
+    for deposit in valid_deposits:
         if opening is not None and deposit.pk == opening.pk:
             opening_cents += deposit.amount_cents
         else:
             additional_cents += deposit.amount_cents
             additional_count += 1
 
-    # A file whose opening deposit is still only on the file record has no
-    # deposit row yet; show the recorded value so the card never understates it.
     if opening is None and not deposits:
         recorded = transaction_file.trust_balance_cents or 0
         if recorded > 0 and transaction_file.date_cheque_deposited:
             opening_cents = recorded
 
+    valid_balance_payments = [
+        payment for payment in transaction_file.trust_balance_payments.all()
+        if payment.is_posted and not payment.is_void
+        and not balance_payment_reversed_as_of(payment)
+    ]
     payments_cents = sum(
-        payment.amount_cents for payment in transaction_file.trust_balance_payments.all()
-        if payment.is_posted
+        payment.amount_cents for payment in valid_balance_payments
     )
     return {
         'opening': opening,
@@ -1718,8 +1900,9 @@ def trust_opening_breakdown(transaction_file) -> dict:
         'additional_cents': additional_cents,
         'additional_count': additional_count,
         'balance_payments_cents': payments_cents,
+        'received_since_initial_cents': additional_cents + payments_cents,
+        'received_since_initial_count': additional_count + len(valid_balance_payments),
     }
-
 
 def balance_type(balance_cents) -> str:
     """CR for a positive trust balance, DR for an overdrawn one, dash for zero."""

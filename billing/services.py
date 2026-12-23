@@ -975,11 +975,11 @@ def office_breakdowns(transaction_file, sides: dict = None) -> list:
 
 
 def clear_trust_account_state(transaction_file):
-    """B06 state for the conditional Billing "Clear your trust account" action.
+    """Billing state for Clear Your Trust Account on Buyer New Home files.
 
-    Only applies to eligible buyer new-home builder commission funds held in
-    trust. Hidden at zero. Never moves money; only records the office's actual
-    transfer in the trust ledger through the existing authoritative service.
+    Only active, cleared builder commission classification receipts are eligible.
+    Regular trust deposits and other trust funds are protected and never included
+    in the transfer amount. Hidden when Current Trust is zero.
     """
     from transactions.services import (
         WORKFLOW_BUYER_NEW_HOME, commission_payout_summary, transaction_workflow,
@@ -999,17 +999,30 @@ def clear_trust_account_state(transaction_file):
         return state
     summary = commission_payout_summary(transaction_file)
     state['summary'] = summary
-    state['is_new_home'] = bool(summary.get('is_new_home'))
-    if (summary.get('current_cents') or 0) <= 0:
+    state['is_new_home'] = True
+    current_cents = max(0, summary.get('current_cents') or 0)
+    if current_cents <= 0:
         return state
     state['visible'] = True
-    state['amount_cents'] = min(
-        summary.get('current_cents') or 0,
+    eligible_cents = min(
+        max(0, summary.get('eligible_cleared_remaining_cents') or 0),
+        current_cents,
         max(0, summary.get('cleared_available_cents') or 0),
     )
-    state['amount'] = from_cents(state['amount_cents']) if state['amount_cents'] > 0 else None
+    state['amount_cents'] = eligible_cents
+    state['amount'] = from_cents(eligible_cents) if eligible_cents > 0 else None
     reason = ''
     can_clear = False
+    pending_builder = max(
+        0, summary.get('builder_commission_pending_clearance_cents') or 0,
+    )
+    outstanding_builder = max(
+        0, summary.get('outstanding_commission_cents') or 0,
+    )
+    transferred = max(0, summary.get('transferred_to_chequing_cents') or 0)
+    eligible_remaining = max(
+        0, summary.get('eligible_commission_remaining_cents') or 0,
+    )
     if transaction_file.is_completed:
         reason = 'This file is completed and locked. Reopen completion with a reason first.'
     elif not summary.get('complete'):
@@ -1019,24 +1032,33 @@ def clear_trust_account_state(transaction_file):
     elif summary.get('stale_reason'):
         reason = summary['stale_reason'] + ' Recalculate the payout figures in Trust first.'
     elif not summary.get('started'):
-        if summary.get('status') == 'shortfall':
+        if summary.get('status') == 'excess':
             reason = (
-                'Trust is short by ' + format_cad_cents(summary.get('shortfall_cents') or 0)
-                + '. Record the actual builder commission received before clearing trust.'
-            )
-        elif summary.get('status') == 'excess':
-            reason = (
-                'Trust exceeds the expected commission by '
+                'Builder commission receipts exceed the expected commission by '
                 + format_cad_cents(summary.get('excess_cents') or 0)
                 + '. Resolve the authorized excess return in Trust first.'
             )
+        elif outstanding_builder > 0:
+            reason = (
+                'Outstanding builder commission of '
+                + format_cad_cents(outstanding_builder)
+                + '. Record the actual builder commission received before clearing trust.'
+            )
         elif (summary.get('outside_required_cents') or 0) > 0:
             reason = 'Pay the outside brokerage share first; use the Trust payout workflow.'
-        elif (summary.get('cleared_available_cents') or 0) < (summary.get('current_cents') or 0):
+        elif pending_builder > 0:
             reason = (
-                'Only ' + format_cad_cents(max(0, summary.get('cleared_available_cents') or 0))
-                + ' is cleared. Wait for actual bank clearance before transferring.'
+                format_cad_cents(pending_builder)
+                + ' is awaiting bank clearance before transfer.'
             )
+        elif eligible_cents <= 0:
+            if transferred > 0 and eligible_remaining <= 0:
+                reason = (
+                    'Builder commission has been transferred to chequing. '
+                    'Other trust funds remain protected.'
+                )
+            else:
+                reason = 'No eligible cleared builder commission is available to transfer yet.'
         elif summary.get('can_start'):
             can_clear = True
         else:
@@ -1044,17 +1066,27 @@ def clear_trust_account_state(transaction_file):
     else:
         if (summary.get('outside_remaining_cents') or 0) > 0:
             reason = 'Record the outside brokerage payment in full in Trust before transferring.'
-        elif (summary.get('cleared_available_cents') or 0) <= 0:
-            reason = 'No cleared trust funds are available to transfer yet.'
+        elif pending_builder > 0 and eligible_cents <= 0:
+            reason = (
+                format_cad_cents(pending_builder)
+                + ' is awaiting bank clearance before transfer.'
+            )
+        elif eligible_cents <= 0:
+            if transferred > 0 and eligible_remaining <= 0:
+                reason = (
+                    'Builder commission has been transferred to chequing. '
+                    'Other trust funds remain protected.'
+                )
+            else:
+                reason = 'No eligible cleared builder commission is available to transfer yet.'
         elif summary.get('can_transfer'):
             can_clear = True
         else:
             reason = 'Resolve the Trust prerequisites before transferring.'
     state['can_clear'] = can_clear
-    state['eligible_transfer_cents'] = state['amount_cents'] if can_clear else 0
+    state['eligible_transfer_cents'] = eligible_cents if can_clear else 0
     state['reason'] = reason
     return state
-
 
 def refresh_file_commission(transaction_file, actor=None):
     """Recalculate and persist every represented agent's commission record.

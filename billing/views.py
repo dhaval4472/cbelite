@@ -26,7 +26,7 @@ from transactions.operations import (
 )
 from transactions.services import side_agent_lists
 from core.models import AuditLog
-from core.money import to_cents
+from core.money import format_cad_cents, to_cents
 from transactions.models import TransactionFile
 
 
@@ -146,6 +146,13 @@ def billing_clear_trust_account(request, pk):
         )
         from transactions.trust_workflow import cleared_available_cents
         amount_cents = to_cents(data['amount'])
+        eligible_transfer_cents = state.get('eligible_transfer_cents') or 0
+        if amount_cents > eligible_transfer_cents:
+            form.add_error(
+                'amount',
+                'Amount cannot exceed the eligible cleared builder commission '
+                f'({format_cad_cents(eligible_transfer_cents)} available).',
+            )
         if amount_cents > cleared_available_cents(file, as_of=data['date_paid']):
             from transactions.trust_workflow import (
                 balance_payment_reversed_as_of, deposit_reversed_as_of,

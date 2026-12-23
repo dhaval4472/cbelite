@@ -653,6 +653,12 @@
             <dt class="text-ink-3">Commission received in Trust</dt>
             <dd class="num font-semibold">{{ clear_trust_account.summary.commission_received_cents|money }}</dd>
           </div>
+          {% if clear_trust_account.summary.regular_deposits_cents > 0 %}
+            <div class="flex items-baseline justify-between gap-3">
+              <dt class="text-ink-3">Regular trust deposits (protected)</dt>
+              <dd class="num font-semibold">{{ clear_trust_account.summary.regular_deposits_cents|money }}</dd>
+            </div>
+          {% endif %}
           <div class="flex items-baseline justify-between gap-3">
             <dt class="text-ink-3">Available to transfer</dt>
             <dd class="num font-semibold">{{ clear_trust_account.eligible_transfer_cents|money }}</dd>

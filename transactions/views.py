@@ -4238,7 +4238,7 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 0,
                 (payout_summary.get('expected_cents') or 0) - received_cents,
             )
-        pending_clearance = payout_summary.get('pending_clearance_cents') or 0
+        pending_clearance = payout_summary.get('builder_commission_pending_clearance_cents') or 0
         if received_cents <= 0:
             return _guided_trust_action(
                 'info', 'Awaiting builder commission',
@@ -4286,6 +4286,14 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 action_url='#builder-settlement-controls',
                 show_acceptance_link=False,
             )
+        if (
+            (payout_summary.get('eligible_commission_remaining_cents') or 0) <= 0
+            and (payout_summary.get('transferred_to_chequing_cents') or 0) > 0
+        ):
+            return _payout_ready_guidance(
+                file, payout_preview, broker_payout_approval,
+                completion_blockers, posted_agent_payouts,
+            )
         if current_cents > 0 and (payout_summary.get('cleared_available_cents') or 0) > 0:
             clear_state = clear_trust_account
             if clear_state is None:
@@ -4315,7 +4323,7 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                     show_acceptance_link=False,
                 )
         if current_cents <= 0 and (
-            (payout_summary.get('transfer_paid_cents') or 0) > 0
+            (payout_summary.get('transferred_to_chequing_cents') or 0) > 0
             or payout_summary.get('started')
         ):
             return _payout_ready_guidance(
@@ -4811,7 +4819,9 @@ def _detail_context(request, file, read_only):
         trust_paid_out_cents = 0
         trust_deposits_received_cents = 0
         trust_breakdown = {'opening': None, 'opening_cents': 0, 'additional_cents': 0,
-                           'additional_count': 0, 'balance_payments_cents': 0}
+                           'additional_count': 0, 'balance_payments_cents': 0,
+                           'received_since_initial_cents': 0,
+                           'received_since_initial_count': 0}
         agent_trust_history_rows = []
         trust_net_cents = 0
         buyer_summary = {

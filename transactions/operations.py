@@ -474,7 +474,13 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
                 'brokerage chequing before recording an agent payout.'
             )
             prerequisite_status = 'Brokerage commission transfer required'
-        elif summary['current_cents'] > 0 or summary['workflow'] != 'completed':
+        elif (
+            summary['workflow'] != 'completed'
+            or (
+                workflow != WORKFLOW_BUYER_NEW_HOME
+                and summary['current_cents'] > 0
+            )
+        ):
             blockers.append(
                 'Transfer the remaining commission trust balance to brokerage '
                 'chequing before recording an agent payout.'

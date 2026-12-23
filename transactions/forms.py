@@ -1063,29 +1063,7 @@ class TrustDepositForm(forms.ModelForm):
         }
 
     def __init__(self, *args, **kwargs):
-        transaction_file = kwargs.pop('transaction_file', None)
         super().__init__(*args, **kwargs)
-        if transaction_file is not None and not self.instance.pk:
-            from transactions.services import WORKFLOW_BUYER_NEW_HOME, transaction_workflow
-            if transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME:
-                from transactions.trust_workflow import builder_contact_recipients
-                if not self.is_bound:
-                    self.initial.setdefault('source_type', 'builder')
-                builder_names = builder_contact_recipients(transaction_file)
-                if len(builder_names) > 1:
-                    choices = [('', 'Choose builder')] + [
-                        (name, name) for name in builder_names
-                    ]
-                    self.fields['received_from'] = forms.ChoiceField(
-                        label='Received from (payer / issuer)',
-                        required=False,
-                        choices=choices,
-                        widget=forms.Select(attrs={'class': SELECT}),
-                    )
-                    if not self.is_bound:
-                        self.initial['received_from'] = builder_names[0]
-                elif builder_names and not self.is_bound:
-                    self.initial['received_from'] = builder_names[0]
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
         routine = [('cheque', 'Cheque'), ('bank_draft', 'Bank Draft'), ('e_transfer', 'E-transfer')]
@@ -1225,7 +1203,29 @@ class TrustBalancePaymentForm(forms.ModelForm):
         }
 
     def __init__(self, *args, **kwargs):
+        transaction_file = kwargs.pop('transaction_file', None)
         super().__init__(*args, **kwargs)
+        if transaction_file is not None and not self.instance.pk:
+            from transactions.services import WORKFLOW_BUYER_NEW_HOME, transaction_workflow
+            if transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME:
+                from transactions.trust_workflow import builder_contact_recipients
+                if not self.is_bound:
+                    self.initial.setdefault('source_type', 'builder')
+                builder_names = builder_contact_recipients(transaction_file)
+                if len(builder_names) > 1:
+                    choices = [('', 'Choose builder')] + [
+                        (name, name) for name in builder_names
+                    ]
+                    self.fields['received_from'] = forms.ChoiceField(
+                        label='Received from (payer / issuer)',
+                        required=False,
+                        choices=choices,
+                        widget=forms.Select(attrs={'class': SELECT}),
+                    )
+                    if not self.is_bound:
+                        self.initial['received_from'] = builder_names[0]
+                elif builder_names and not self.is_bound:
+                    self.initial['received_from'] = builder_names[0]
         if self.instance.pk and self.instance.amount_cents is not None:
             self.fields['amount'].initial = from_cents(self.instance.amount_cents)
         if self.instance.pk and not self.initial.get('received_from'):

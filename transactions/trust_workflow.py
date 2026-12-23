@@ -757,6 +757,20 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
                         'The payout is flagged for review. Recalculate it before '
                         'recording another payment.'
                     )
+                if workflow_kind == WORKFLOW_BUYER_NEW_HOME:
+                    from transactions.services import buyer_new_home_commission_figures
+                    figures = buyer_new_home_commission_figures(
+                        transaction_file,
+                        expected_cents=summary['expected_cents'],
+                        outside_required_cents=summary['outside_required_cents'],
+                        as_of=date_paid,
+                    )
+                    if amount_cents > figures['eligible_cleared_remaining_cents']:
+                        raise ValueError(
+                            'Only eligible cleared builder commission can be '
+                            'transferred. Available to transfer: '
+                            f"{_plain_money(figures['eligible_cleared_remaining_cents'])}."
+                        )
             elif payment_type == 'seller_lawyer':
                 if not summary['applies']:
                     raise ValueError(
