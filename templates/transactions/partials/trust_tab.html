@@ -512,9 +512,6 @@
           <div class="flex justify-between gap-3"><dt class="text-ink-3">Agent payment status</dt><dd class="num font-semibold">{{ commission_payout.agent_payment_status }}</dd></div>
         </dl>
         <p class="text-xs text-ink-2 mt-2">Expected builder commission {{ commission_payout.commission_cents|money }} + GST {{ commission_payout.gst_cents|money }}. Builder commission payments are deposited into trust and settled using the approved calculation; this is not a Buyer Resale non-trust commission.</p>
-        {% if not commission_payout.complete %}
-          <p class="text-[11px] font-semibold text-amber-800 mt-2">Billing incomplete{% if commission_payout.incomplete_sides %} for the {{ commission_payout.incomplete_sides|join:" and " }} side{{ commission_payout.incomplete_sides|length|pluralize }}{% endif %}. The builder settlement remains locked until the applicable commission is saved.</p>
-        {% endif %}
       {% else %}
       <p class="text-[11px] font-bold uppercase tracking-wide text-ink-3">{% if commission_payout.is_new_home %}Expected Builder Commission (incl. GST){% else %}Expected Total (commission incl. GST){% endif %}</p>
       <p class="text-2xl font-semibold num mt-2">{{ commission_payout.expected_cents|money }}</p>
@@ -524,11 +521,6 @@
       <p class="text-[11px] text-ink-3 mt-2">
         This is the expected amount from the billing draft. It is <span class="font-semibold">not money already received</span>.
       </p>
-      {% if not commission_payout.complete %}
-        <p class="text-[11px] font-semibold text-amber-800 mt-2">
-          Billing is incomplete{% if commission_payout.incomplete_sides %} for the {{ commission_payout.incomplete_sides|join:" and " }} side{{ commission_payout.incomplete_sides|length|pluralize }}{% endif %}. {% if commission_payout.applies %}The commission settlement stays locked until the applicable commission is saved.{% else %}The expected total uses the saved sides only.{% endif %}
-        </p>
-      {% endif %}
       {% endif %}
     </div>
   </section>
@@ -759,7 +751,7 @@
     </dialog>
   {% endif %}
 
-  {% if not is_buyer_resale and not is_buyer_new_home %}
+  {% if not is_buyer_resale and not is_buyer_new_home and commission_payout.complete %}
   {% include 'transactions/partials/trust_commission_payout_section.html' %}
   {% endif %}
 

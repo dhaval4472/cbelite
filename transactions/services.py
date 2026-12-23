@@ -44,11 +44,90 @@ def create_agent_payout_notification(payout):
         defaults={
             'agent': payout.agent,
             'payout': payout,
+            'file': payout.file,
+            'notification_type': 'payout_recorded',
             'amount_cents': payout.net_payout_cents,
             'address': payout.file.address,
         },
     )
     return notification
+
+
+def commission_received_status(transaction_file) -> dict:
+    """Whether the brokerage has received the agent commission for this file."""
+    workflow_kind = transaction_workflow(transaction_file)
+    if workflow_kind == WORKFLOW_BUYER_RESALE:
+        collection = buyer_commission_collection_summary(transaction_file)
+        received = bool(
+            collection.get('collection_complete')
+            and (collection.get('eligible_received_cents') or 0) > 0
+        )
+        return {
+            'received': received,
+            'partial': bool(
+                (collection.get('eligible_received_cents') or 0) > 0
+                and not received
+            ),
+            'amount_cents': collection.get('expected_cents') or 0,
+        }
+    if workflow_kind == WORKFLOW_BUYER_NEW_HOME:
+        from billing.services import billing_sides_summary, billing_totals_summary
+        sides = billing_sides_summary(transaction_file)
+        totals = billing_totals_summary(transaction_file, sides)
+        expected_cents = totals.get('total_cents') or 0
+        outside_required_cents = outside_brokerage_required_cents(transaction_file)
+        figures = buyer_new_home_commission_figures(
+            transaction_file, expected_cents=expected_cents,
+            outside_required_cents=outside_required_cents,
+        )
+        required_transfer = max(0, expected_cents - outside_required_cents)
+        transferred = figures.get('transferred_to_chequing_cents') or 0
+        received = bool(required_transfer > 0 and transferred >= required_transfer)
+        return {
+            'received': received,
+            'partial': bool(transferred > 0 and not received),
+            'amount_cents': expected_cents,
+        }
+    return {'received': False, 'partial': False, 'amount_cents': 0}
+
+
+def notify_brokerage_commission_received(transaction_file, *, event_reference,
+                                          amount_cents=None):
+    """Create one persistent commission-received notification per assigned agent.
+
+    Duplicate events are prevented by the unique event reference and
+    by only creating the notification when the approved commission-receipt
+    condition is currently satisfied.
+    """
+    from transactions.models import AgentPayoutNotification
+
+    if transaction_file.status not in {'active', 'sold'}:
+        return []
+    status = commission_received_status(transaction_file)
+    if not status['received']:
+        return []
+    created = []
+    for agent in assigned_agents(transaction_file):
+        existing = AgentPayoutNotification.objects.filter(
+            agent=agent,
+            file=transaction_file,
+            notification_type='commission_received',
+        ).exists()
+        if existing:
+            continue
+        notification, was_created = AgentPayoutNotification.objects.get_or_create(
+            payout_reference=f'{event_reference}:agent:{agent.pk}',
+            defaults={
+                'agent': agent,
+                'file': transaction_file,
+                'notification_type': 'commission_received',
+                'amount_cents': amount_cents or status['amount_cents'],
+                'address': transaction_file.address,
+            },
+        )
+        if was_created:
+            created.append(notification)
+    return created
 
 
 EDITABLE_FILE_STATUS_KEYS = {'active', 'pending', 'sold'}
@@ -1814,6 +1893,12 @@ def record_trust_payout(transaction_file, *, payment_type, amount_cents, date_pa
         )
         if plan:
             create_refund_allocations(payout, plan, actor=actor)
+        if (payment_type == 'brokerage_account'
+                and transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME):
+            notify_brokerage_commission_received(
+                transaction_file,
+                event_reference=f'commission-received:trust-payout:{payout.pk}',
+            )
         return payout
 
 

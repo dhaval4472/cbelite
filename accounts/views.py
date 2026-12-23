@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, update_session_auth_hash
 from django.db import transaction
+from django.http import Http404
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -969,15 +970,17 @@ def agent_payout_notification_open(request, pk):
         return redirect('agent_login')
     from transactions.models import AgentPayoutNotification
     profile = request.user.agent_profile
-    visible_ids = files_for_user(request.user).values_list('pk', flat=True)
     notification = get_object_or_404(
-        AgentPayoutNotification.objects.select_related('payout'),
-        pk=pk, agent=profile, payout__file_id__in=visible_ids,
+        AgentPayoutNotification.objects.select_related('payout', 'file'),
+        pk=pk, agent=profile,
     )
+    file_id = notification.file_id_for_link
+    if file_id is None or not files_for_user(request.user).filter(pk=file_id).exists():
+        raise Http404('File not available.')
     if notification.read_at is None:
         notification.read_at = timezone.now()
         notification.save(update_fields=['read_at'])
-    return redirect('agent_file_detail', pk=notification.payout.file_id)
+    return redirect('agent_file_detail', pk=file_id)
 
 
 def _admin_login_redirect(request):

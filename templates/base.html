@@ -195,7 +195,7 @@
                     <span class="num text-[11px] text-ink-3">{{ item.created_at|date:'M j, Y g:i a' }}</span>
                   </div>
                   <p class="mt-2 text-sm font-semibold text-ink">{{ item.title }}</p>
-                  {% if item.detail %}<p class="mt-1 text-xs leading-5 text-ink-2">{{ item.detail }}</p>{% endif %}
+                  {% if item.detail %}<p class="mt-1 text-xs leading-5 text-ink-2 whitespace-pre-line">{{ item.detail }}</p>{% endif %}
                   <span class="mt-2 inline-block text-[11px] font-semibold text-accent underline">View File</span>
                 </a>
                 <form method="post" action="{{ item.dismiss_url }}" class="shrink-0">

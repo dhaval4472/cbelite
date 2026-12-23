@@ -151,7 +151,7 @@
   {% endif %}
 </header>
 
-{% if not read_only and file.status == 'pending' and not billing_accessible and not is_void and file.review_status == 'approved' %}
+{% if not read_only and file.status == 'pending' and not billing_accessible and not is_void and file.review_status == 'approved' and tab != 'trust' %}
   <div class="notice notice-info mb-4" role="status" data-billing-locked-next-step>
     <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
     <div>

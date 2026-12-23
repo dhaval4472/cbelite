@@ -2211,14 +2211,32 @@ class AgentPayout(PostedFinancialRecordMixin, models.Model):
 
 
 class AgentPayoutNotification(models.Model):
-    """Persistent per-agent payment notification with read/dismiss state."""
+    """Persistent per-agent payment notification with read/dismiss state.
+
+    Also stores the earlier commission-received notification so both stages
+    share the same drawer, read/dismiss persistence and file link handling.
+    """
+
+    NOTIFICATION_TYPE_CHOICES = [
+        ('payout_recorded', 'Commission payment recorded'),
+        ('commission_received', 'Commission received'),
+    ]
 
     agent = models.ForeignKey(
         'agents.AgentProfile', on_delete=models.PROTECT,
         related_name='payout_notifications',
     )
     payout = models.OneToOneField(
-        AgentPayout, on_delete=models.CASCADE, related_name='agent_notification',
+        AgentPayout, null=True, blank=True, on_delete=models.CASCADE,
+        related_name='agent_notification',
+    )
+    file = models.ForeignKey(
+        TransactionFile, null=True, blank=True, on_delete=models.CASCADE,
+        related_name='commission_notifications',
+    )
+    notification_type = models.CharField(
+        max_length=30, choices=NOTIFICATION_TYPE_CHOICES,
+        default='payout_recorded',
     )
     payout_reference = models.CharField(max_length=120, unique=True)
     amount_cents = models.BigIntegerField(default=0)
@@ -2230,8 +2248,14 @@ class AgentPayoutNotification(models.Model):
     class Meta:
         ordering = ['-created_at', '-pk']
 
+    @property
+    def file_id_for_link(self):
+        if self.file_id:
+            return self.file_id
+        return self.payout.file_id if self.payout_id else None
+
     def __str__(self):
-        return f'{self.agent.full_name} · payout notification #{self.pk}'
+        return f'{self.agent.full_name} · {self.get_notification_type_display()} #{self.pk}'
 
 
 @receiver(pre_delete, sender=TrustDeposit)

@@ -579,7 +579,7 @@ def validate_trust_payout_fields(transaction_file, *, payment_type,
         raise ValueError('Trust returns are only available on cancelled files.')
 
     from transactions.services import (
-        NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_RESALE,
+        NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
         listing_brokerage_transfer_applies, payout_applies, transaction_workflow,
     )
     workflow_kind = transaction_workflow(transaction_file)
@@ -2812,6 +2812,16 @@ def _post_trust_payout_locked(transaction_file, *, payment_type, amount_cents,
             f'{transaction_file.file_number}: {amount_cents} cents '
             f'{payout.entry_type} to {payout.paid_to} dated {date_paid}.',
         )
+        if payment_type == 'brokerage_account':
+            from transactions.services import (
+                WORKFLOW_BUYER_NEW_HOME, notify_brokerage_commission_received,
+                transaction_workflow,
+            )
+            if transaction_workflow(transaction_file) == WORKFLOW_BUYER_NEW_HOME:
+                notify_brokerage_commission_received(
+                    transaction_file,
+                    event_reference=f'commission-received:trust-payout:{payout.pk}',
+                )
         return payout
 
 
@@ -3301,6 +3311,12 @@ def record_non_trust_receipt(transaction_file, *, amount_cents, received_on,
             f'{transaction_file.file_number}: {amount_cents} cents received outside trust '
             f'({receipt.get_source_display()}).',
         )
+        if source == 'buyer_commission':
+            from transactions.services import notify_brokerage_commission_received
+            notify_brokerage_commission_received(
+                transaction_file,
+                event_reference=f'commission-received:non-trust:{receipt.pk}',
+            )
         return receipt
 
 

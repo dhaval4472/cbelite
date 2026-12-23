@@ -48,33 +48,73 @@ def portal(request):
     if user and user.is_authenticated and role == 'agent' and profile is not None:
         from core.money import format_cad_cents
         from transactions.models import AgentPayoutNotification
+        from transactions.services import commission_received_status
 
-        payment_notifications = list(
+        records = list(
             AgentPayoutNotification.objects.filter(
                 agent=profile,
                 dismissed_at__isnull=True,
-                payout__kind='payout',
-                payout__file__status__in=['active', 'sold'],
-            ).select_related('payout__file').prefetch_related(
+                notification_type__in=['payout_recorded', 'commission_received'],
+            ).select_related('file', 'payout__file').prefetch_related(
                 'payout__adjustments',
             ).order_by('-created_at', '-pk')
         )
-        payment_notifications = [
-            notification for notification in payment_notifications
-            if (notification.payout.net_payout_cents or 0) + sum(
-                adjustment.net_payout_cents or 0
-                for adjustment in notification.payout.adjustments.all()
-            ) > 0
-        ]
-        for notification in payment_notifications:
-            notifications.append({
-                'kind_label': 'Payment',
-                'title': 'Commission payment recorded',
+        notification_rows = []
+        commission_status_cache = {}
+        for notification in records:
+            if notification.notification_type == 'payout_recorded':
+                payout = notification.payout
+                if payout is None or payout.kind != 'payout':
+                    continue
+                file = payout.file
+                if file.status not in {'active', 'sold'}:
+                    continue
+                net_paid = (payout.net_payout_cents or 0) + sum(
+                    adjustment.net_payout_cents or 0
+                    for adjustment in payout.adjustments.all()
+                )
+                if net_paid <= 0:
+                    continue
+                notification_rows.append({
+                    'kind_label': 'Payment',
+                    'title': 'Commission payment recorded',
+                    'detail': (
+                        f'Your commission payment of '
+                        f'{format_cad_cents(notification.amount_cents)} for '
+                        f'{notification.address or file.address} has been recorded.'
+                    ),
+                    'url': reverse(
+                        'agent_payout_notification_open',
+                        kwargs={'pk': notification.pk},
+                    ),
+                    'dismiss_url': reverse(
+                        'agent_payout_notification_dismiss',
+                        kwargs={'pk': notification.pk},
+                    ),
+                    'due_date': None,
+                    'overdue': False,
+                    'unread': notification.read_at is None,
+                    'is_payment_notification': True,
+                    'created_at': notification.created_at,
+                    '_sort_pk': notification.pk,
+                })
+                continue
+            file = notification.file or (
+                notification.payout.file if notification.payout_id else None
+            )
+            if file is None or file.status not in {'active', 'sold'}:
+                continue
+            if file.pk not in commission_status_cache:
+                commission_status_cache[file.pk] = commission_received_status(file)
+            if not commission_status_cache[file.pk]['received']:
+                continue
+            address = notification.address or file.address
+            notification_rows.append({
+                'kind_label': 'Commission',
+                'title': 'Commission received',
                 'detail': (
-                    f'Your commission payment of '
-                    f'{format_cad_cents(notification.amount_cents)} for '
-                    f'{notification.address or notification.payout.file.address} '
-                    'has been recorded.'
+                    f'The brokerage has received your commission for {address}.\n\n'
+                    'Your payout is expected soon.'
                 ),
                 'url': reverse(
                     'agent_payout_notification_open',
@@ -89,9 +129,17 @@ def portal(request):
                 'unread': notification.read_at is None,
                 'is_payment_notification': True,
                 'created_at': notification.created_at,
+                '_sort_pk': notification.pk,
             })
+        notification_rows.sort(
+            key=lambda item: (item['created_at'], item['_sort_pk']),
+            reverse=True,
+        )
+        for item in notification_rows:
+            item.pop('_sort_pk', None)
+        notifications.extend(notification_rows)
         notification_count = sum(
-            1 for item in payment_notifications if item.read_at is None
+            1 for item in notification_rows if item['unread']
         )
     if user and user.is_authenticated:
         if role == 'agent' and profile is not None:

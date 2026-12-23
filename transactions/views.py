@@ -4383,8 +4383,7 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             profile is not None and profile.initial_deposit_held_by_builder
         ):
             return _guided_trust_action(
-                'info', 'Record initial deposit',
-                'Record the initial trust deposit.',
+                'info', 'Record initial deposit', '',
                 action_label='Add Deposit', action_url='?tab=trust&deposit=add',
                 action_modal=True, show_acceptance_link=False,
             )
@@ -4395,8 +4394,7 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
                 show_acceptance_link=False,
             )
         return _guided_trust_action(
-            'info', 'Record initial deposit',
-            'Record the initial trust deposit.',
+            'info', 'Record initial deposit', '',
             action_label='Add Deposit', action_url='?tab=trust&deposit=add',
             action_modal=True, show_acceptance_link=False,
         )
@@ -5096,14 +5094,12 @@ def _detail_context(request, file, read_only):
             ) if viewer_agent is not None else 0
         )
         payout_recorded = my_payout_cents > 0
-        if transaction_workflow(file) == WORKFLOW_BUYER_RESALE:
-            collection = buyer_commission_collection_summary(file)
-            commission_received = bool(
-                collection['has_eligible_receipt'] and collection['collection_complete']
-            )
-            commission_partial = bool(
-                collection['eligible_received_cents'] > 0 and not commission_received
-            )
+        workflow_kind = transaction_workflow(file)
+        if workflow_kind in {WORKFLOW_BUYER_RESALE, WORKFLOW_BUYER_NEW_HOME}:
+            from transactions.services import commission_received_status
+            receipt_status = commission_received_status(file)
+            commission_received = bool(receipt_status['received'])
+            commission_partial = bool(receipt_status['partial'])
         else:
             commission_received = any(
                 payout.date_paid and (payout.amount_cents or 0) != 0
@@ -5120,10 +5116,16 @@ def _detail_context(request, file, read_only):
                 'detail': 'The office has recorded your payout for this file.',
             }
         elif commission_received:
+            expected_detail = 'Expected to be paid soon.'
+            if file.payout_date:
+                expected_detail += (
+                    f" Expected payout date: {file.payout_date:%b} "
+                    f"{file.payout_date.day}, {file.payout_date.year}."
+                )
             agent_payment_update = {
                 'stage': 'received',
                 'headline': 'Brokerage has received your commission',
-                'detail': 'Expected to be paid soon.',
+                'detail': expected_detail,
             }
         elif commission_partial and file.status in {'active', 'sold'} and not file.is_completed:
             agent_payment_update = {
