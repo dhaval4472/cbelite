@@ -74,7 +74,8 @@ Buyer Resale uses a simplified Trust interface without seller-side Outside Broke
 - A deposit requires a date received; `date_deposited` is the date it counts towards Current Trust (per existing trust ledger rule). Late deposits require an explanatory note.
 - Buyer trust deposits can be subject to the `BusinessConfig.buyer_trust_deposit_start_date` activation gate when set; leave blank only if buyer trust deposits are not activated.
 - The private original is available beside the receipt. HTML and PDF receipts omit the recording administrator. Internal attribution remains available for audit. With JavaScript enabled, a validation error keeps the selected cheque in the open form.
-- Clearing records the actual `date_cleared`; it never changes posted amount. Existing scans can be removed on unposted/draft records where allowed.
+- Entering **Date deposited** confirms receipt for new opening deposits, additional deposits and balance receipts. The portal uses that date for `date_cleared` unless a separate clearance date is supplied. Corrections retain any existing clearance date. Undated or planned receipts stay pending. Existing posted records are unchanged. Outgoing cheque confirmation remains separate.
+- Admins and brokers can edit the full deposit, including dates and proof. A posted correction preserves the original receipt and offsets it before recording the replacement. Clearing the deposit date returns the replacement to pending. Attaching a missing copy alone leaves the ledger unchanged.
 
 ### Deposit transfer to listing brokerage or seller lawyer
 

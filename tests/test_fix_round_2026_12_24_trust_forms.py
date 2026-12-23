@@ -213,11 +213,11 @@ class TrustFormErrorTests(TrustFormBase):
 class PostedDepositEditTests(TrustFormBase):
     def setUp(self):
         super().setUp()
-        self._deposit(reference='', date_cleared=self.today.isoformat())
+        self._deposit(reference='')
         self.deposit = TrustDeposit.objects.get(file=self.file)
         self.url = f'/files/{self.file.pk}/trust/deposit/{self.deposit.pk}/correct/'
 
-    def test_correction_preserves_history_and_requires_fresh_clearance(self):
+    def test_correction_preserves_history_and_deposit_confirmation(self):
         from transactions.services import trust_current_balance_cents
         from transactions.models import TrustPayout
 
@@ -228,13 +228,13 @@ class PostedDepositEditTests(TrustFormBase):
         self.assertEqual(self.deposit.status_label, 'Corrected')
         self.assertEqual(TrustPayout.objects.get(file=self.file).reversal_kind, 'correction')
         replacement = TrustDeposit.objects.exclude(pk=self.deposit.pk).get(file=self.file)
-        self.assertIsNone(replacement.date_cleared)
+        self.assertEqual(replacement.date_cleared, self.today)
         self.assertEqual(trust_current_balance_cents(self.file), 91512)
         from transactions.trust_workflow import cleared_available_cents, receipts_journal
-        self.assertEqual(cleared_available_cents(self.file), 0)
+        self.assertEqual(cleared_available_cents(self.file), 91512)
         statuses = {row['entry'].pk: row['status'] for row in receipts_journal()['rows']}
         self.assertEqual(statuses[self.deposit.pk], 'Corrected')
-        self.assertEqual(statuses[replacement.pk], 'Deposited / uncleared')
+        self.assertEqual(statuses[replacement.pk], 'Cleared')
 
     def test_buyer_edit_link_and_repeat_correction_preserve_proof(self):
         self.file.representation = 'buyer'
@@ -273,6 +273,16 @@ class PostedDepositEditTests(TrustFormBase):
         self.assertContains(self.client.post(self.url, {'amount': '800'}), 'on hold')
         self.assertFalse(self.deposit.has_reversal)
 
+    def test_dated_receipts_need_no_extra_confirmation(self):
+        from transactions.trust_workflow import cleared_available_cents
+        self._balance()
+        self._deposit(amount='30', date_deposited='')
+        self.assertEqual(self.deposit.date_cleared, self.today)
+        self.assertEqual(self.file.trust_balance_payments.get().date_cleared, self.today)
+        self.assertIsNone(self.file.trust_deposits.latest('pk').date_cleared)
+        self.assertEqual(cleared_available_cents(self.file), 150000)
+        self.assertNotContains(self.client.get(f'/files/{self.file.pk}/?tab=trust'), 'Mark cleared')
+
     def test_amount_locked_after_payout(self):
         from transactions.models import TrustPayout
         TrustPayout.objects.create(file=self.file, amount_cents=500, payment_type='deposit_refund',
@@ -287,3 +297,69 @@ class PostedDepositEditTests(TrustFormBase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(list(response.json()['errors']), ['scan'])
         self.assertFalse(self.deposit.has_reversal)
+
+    def test_edit_all_fields_and_move_deposit_to_earlier_day(self):
+        from transactions.trust_workflow import cleared_available_cents
+        day = self.today - timedelta(days=1)
+        page = self.client.get(f'/files/{self.file.pk}/?tab=trust&correct_deposit={self.deposit.pk}')
+        form = page.context['trust_deposit_form']
+        self.assertEqual(form['payer'].value(), 'Depositor')
+        self.assertEqual(form['date_deposited'].value(), self.today)
+        data = {
+            'amount': '1100', 'payer': 'Updated payer', 'method': 'cheque',
+            'date_received': day, 'date_deposited': day, 'cheque_date': day,
+            'reference': '1234', 'notes': 'Updated notes',
+        }
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        latest = self.file.trust_deposits.latest('pk')
+        for name in set(data) - {'amount'}:
+            self.assertEqual(getattr(latest, name), data[name])
+        self.assertEqual(latest.date_cleared, day)
+        self.assertEqual(latest.deadline_source_date, day)
+        self.assertEqual(cleared_available_cents(self.file, as_of=day), 110000)
+        self.assertEqual(cleared_available_cents(self.file), 110000)
+        self.deposit.refresh_from_db()
+        self.assertEqual(self.deposit.date_deposited, self.today)
+        self.assertEqual(self.deposit.payer, 'Depositor')
+        data.update(method='e_transfer', date_deposited=self.today)
+        del data['reference'], data['cheque_date']
+        url = f'/files/{self.file.pk}/trust/deposit/{latest.pk}/correct/'
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        updated = self.file.trust_deposits.latest('pk')
+        self.assertFalse(updated.reference)
+        self.assertIsNone(updated.cheque_date)
+        self.assertEqual(cleared_available_cents(self.file, as_of=day), 0)
+
+    def test_negative_correction_only_flags_amount(self):
+        response = self.client.post(self.url, {'amount': '-10'})
+        self.assertEqual(list(response.context['trust_deposit_form'].errors), ['amount'])
+        self.assertFalse(self.deposit.has_reversal)
+
+    def test_invalid_date_does_not_reverse_deposit(self):
+        response = self.client.post(self.url, {
+            'amount': '1000', 'date_deposited': self.today - timedelta(days=1),
+        })
+        self.assertEqual(list(response.context['trust_deposit_form'].errors), ['date_deposited'])
+        self.assertFalse(self.deposit.has_reversal)
+
+    def test_replace_and_remove_copy_preserves_original_proof(self):
+        url = self.url
+        for name in ('original.pdf', 'new.jpg'):
+            data = {'amount': '1000', 'scan': SimpleUploadedFile(name, b'proof')}
+            self.assertEqual(self.client.post(url, data).status_code, 302)
+            current = self.file.trust_deposits.latest('pk')
+            self.addCleanup(self._cleanup_scan, current, 'scan')
+            self.assertTrue(current.scan.name.endswith(name))
+            url = f'/files/{self.file.pk}/trust/deposit/{current.pk}/correct/'
+        self.assertEqual(self.client.post(url, {'amount': '1000', 'remove_scan': 'on'}).status_code, 302)
+        self.assertFalse(self.file.trust_deposits.latest('pk').scan)
+        self.deposit.refresh_from_db()
+        self.assertTrue(self.deposit.scan.name.endswith('original.pdf'))
+
+    def test_clearing_deposit_date_returns_receipt_to_pending(self):
+        from transactions.services import trust_current_balance_cents
+        self.assertEqual(self.client.post(self.url, {
+            'amount': '1000', 'date_deposited': '',
+        }).status_code, 302)
+        self.assertFalse(self.file.trust_deposits.latest('pk').is_posted)
+        self.assertEqual(trust_current_balance_cents(self.file), 0)

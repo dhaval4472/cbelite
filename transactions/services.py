@@ -2137,6 +2137,8 @@ def sync_opening_trust_deposit(transaction_file, actor=None, *, payer='', cheque
         opening.date_received = date_received
         opening.date_deposited = date_deposited
         opening.deposited = bool(amount_cents and date_deposited)
+        if opening.is_posted and opening.amount_cents > 0:
+            opening.date_cleared = opening.date_cleared or date_deposited
         if not opening.payer:
             opening.payer = payer_name
         if not opening.method:
@@ -2146,7 +2148,7 @@ def sync_opening_trust_deposit(transaction_file, actor=None, *, payer='', cheque
         if opening.is_posted and opening.receipt_no is None:
             opening.receipt_no = allocate_receipt_number()
         opening.save(update_fields=[
-            'amount_cents', 'date_received', 'date_deposited', 'deposited',
+            'amount_cents', 'date_received', 'date_deposited', 'date_cleared', 'deposited',
             'payer', 'method', 'reference', 'receipt_no', 'updated_at',
         ])
         return opening
@@ -2158,6 +2160,7 @@ def sync_opening_trust_deposit(transaction_file, actor=None, *, payer='', cheque
         amount_cents=amount_cents,
         date_received=date_received,
         date_deposited=date_deposited,
+        date_cleared=date_deposited,
         deposited=bool(date_deposited),
         payer=payer or payer_name,
         cheque_date=cheque_date,

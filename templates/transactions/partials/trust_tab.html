@@ -673,7 +673,7 @@
       <div class="app-dialog-panel">
         <div class="app-dialog-head">
           <div>
-            <h2 id="deposit-dialog-title" class="section-title">{% if trust_deposit_editing == 'add' %}Add a Deposit{% else %}Edit trust entry{% endif %}</h2>
+            <h2 id="deposit-dialog-title" class="section-title">{% if trust_deposit_editing == 'add' %}Add a Deposit{% else %}Edit deposit{% endif %}</h2>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span></button>
         </div>
@@ -681,11 +681,6 @@
           {% for error in trust_deposit_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}
           <form id="trust-deposit-form" method="post" enctype="multipart/form-data" action="{% if trust_deposit_form.deposit %}{% url 'trust_deposit_correct' pk=file.pk deposit_pk=trust_deposit_editing %}{% else %}{% url 'trust_deposit_save' pk=file.pk %}{% endif %}" class="grid md:grid-cols-2 gap-x-5 gap-y-4" data-trust-deposit-form>
             {% csrf_token %}
-            {% if trust_deposit_form.deposit %}
-              <div>{% include 'components/form_field.html' with field=trust_deposit_form.amount %}</div>
-              {% if trust_deposit_form.scan %}<div>{% include 'components/form_field.html' with field=trust_deposit_form.scan %}</div>{% endif %}
-              <p class="text-xs text-ink-3 md:col-span-2">Changing the amount records a correction and requires clearing the new deposit again.</p>
-            {% else %}
             {% if trust_deposit_editing and trust_deposit_editing != 'add' %}<input type="hidden" name="deposit" value="{{ trust_deposit_editing }}">{% endif %}
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.amount %}</div>
             <div>
@@ -694,9 +689,12 @@
               {% for error in trust_deposit_form.payer.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
             </div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.method %}</div>
-            <div data-cheque-only class="grid sm:grid-cols-2 gap-3 md:col-span-2">
-              <div>{% include 'components/form_field.html' with field=trust_deposit_form.cheque_date %}</div>
-              <div>
+            <div class="grid sm:grid-cols-2 gap-3 md:col-span-2">
+              <div data-cheque-only>{% include 'components/form_field.html' with field=trust_deposit_form.cheque_date %}</div>
+              <div{% if not trust_deposit_form.deposit %} data-cheque-only{% endif %}>
+                {% if trust_deposit_form.deposit and trust_deposit_form.remove_scan %}
+                  <a class="text-xs text-accent" target="_blank" rel="noopener" href="{% url 'trust_attachment_download' pk=file.pk kind='deposit' entry_pk=trust_deposit_editing %}?inline=1">View saved copy</a>
+                {% endif %}
                 {% include 'components/form_field.html' with field=trust_deposit_form.scan %}
                 {% if trust_deposit_form.remove_scan %}<label class="mt-2 flex items-center gap-2 text-xs cursor-pointer">{{ trust_deposit_form.remove_scan }}<span>{{ trust_deposit_form.remove_scan.label }}</span></label>{% endif %}
               </div>
@@ -712,7 +710,6 @@
               <div>{% include 'components/form_field.html' with field=trust_deposit_form.notes label_override='Reason for delay' %}</div>
             {% else %}
               <div>{% include 'components/form_field.html' with field=trust_deposit_form.notes label_override='Description (optional)' %}</div>
-            {% endif %}
             {% endif %}
           </form>
         </div>
@@ -848,10 +845,10 @@
             </div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.amount label_override='Amount' %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.method label_override='Payment method' %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid label_override='Transfer date' %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_payout_form.reference label_override='Cheque number / reference' %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date label_override='Cheque date' %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared label_override='Date cleared' %}</div>
+            <div data-transfer-cheque-date{% if trust_payout_form.method.value == 'e_transfer' %} hidden{% endif %}>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared %}</div>
+            <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
             <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds: <span class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</span>{% if trust_awaiting_clearance_cents %} · {{ trust_awaiting_clearance_cents|money }} awaiting bank clearance{% endif %}. Remaining deposit to transfer: <span class="num font-semibold">{{ buyer_trust_summary.remaining_transferable_cents|money }}</span>.{% if buyer_trust_summary.listing_transfer_deadline %} Transfer deadline: {{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y' }}.{% endif %}</p>
             {% if buyer_trust_summary.listing_transfer_block_reason %}
               <p class="md:col-span-2 text-[11px] font-semibold text-amber-800" role="status">{{ buyer_trust_summary.listing_transfer_block_reason }}</p>
@@ -877,6 +874,20 @@
       var dataElement = document.getElementById('buyer-transfer-recipients-data');
       var recipientSelect = document.getElementById('transfer-recipient');
       if (!dataElement || !recipientSelect) return;
+      var fields = recipientSelect.form.elements;
+      function updateTransferDates() {
+        var method = fields.namedItem('method').value;
+        var electronic = method === 'e_transfer';
+        var cheque = method === 'cheque';
+        var chequeDate = fields.namedItem('cheque_date');
+        chequeDate.disabled = electronic;
+        chequeDate.closest('[data-transfer-cheque-date]').hidden = electronic;
+        fields.namedItem('date_paid').labels[0].textContent = electronic ? 'Date sent' : (cheque ? 'Cheque transfer date' : 'Transfer date');
+        fields.namedItem('date_cleared').labels[0].textContent = electronic ? 'Date transferred' : (cheque ? 'Cheque cleared date' : 'Date cleared');
+        fields.namedItem('reference').labels[0].textContent = electronic ? 'Transfer reference' : 'Cheque number / reference';
+      }
+      fields.namedItem('method').addEventListener('change', updateTransferDates);
+      updateTransferDates();
       var recipientsByPurpose = {};
       try { recipientsByPurpose = JSON.parse(dataElement.textContent) || {}; } catch (error) { recipientsByPurpose = {}; }
       var radios = document.querySelectorAll('input[name="payment_type"][data-transfer-purpose]');
@@ -1199,11 +1210,11 @@
                   {% if not read_only %}
                     <div class="buyer-trust-actions">
                       {% if row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
-                        {% if row.kind == 'deposit' or row.kind == 'balance' or row.kind == 'payout' %}
+                        {% if row.kind == 'payout' %}
                           <details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
-                            <summary class="buyer-trust-clear-btn" aria-label="{% if row.kind == 'payout' %}Mark bank cleared{% else %}Mark cleared{% endif %}" title="{% if row.kind == 'payout' %}Mark bank cleared{% else %}Mark cleared{% endif %}" aria-haspopup="dialog">{% if row.kind == 'payout' %}Mark bank cleared{% else %}Mark cleared{% endif %}</summary>
-                            <div class="row-actions-menu buyer-trust-clear-popover" role="dialog" aria-label="{% if row.kind == 'payout' %}Mark bank cleared{% else %}Mark cleared{% endif %}">
-                              <form method="post" action="{% if row.kind == 'deposit' %}{% url 'trust_deposit_clear' pk=file.pk deposit_pk=row.entry.pk %}{% elif row.kind == 'balance' %}{% url 'trust_balance_clear' pk=file.pk payment_pk=row.entry.pk %}{% else %}{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}{% endif %}">
+                            <summary class="buyer-trust-clear-btn" aria-label="Mark bank cleared" title="Mark bank cleared" aria-haspopup="dialog">Mark bank cleared</summary>
+                            <div class="row-actions-menu buyer-trust-clear-popover" role="dialog" aria-label="Mark bank cleared">
+                              <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}">
                                 {% csrf_token %}
                                 <label for="clearance-date-{{ row.kind }}-{{ row.entry.pk }}">Clearance date</label>
                                 <input type="date" id="clearance-date-{{ row.kind }}-{{ row.entry.pk }}" name="cleared_date" value="{% now 'Y-m-d' %}" required>
@@ -1303,15 +1314,7 @@
             </div>
             {% if not read_only and row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
               <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
-                {% if row.kind == 'deposit' %}
-                  <form method="post" action="{% url 'trust_deposit_clear' pk=file.pk deposit_pk=row.entry.pk %}" class="flex items-center gap-1">
-                    {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm">Mark cleared</button>
-                  </form>
-                {% elif row.kind == 'balance' %}
-                  <form method="post" action="{% url 'trust_balance_clear' pk=file.pk payment_pk=row.entry.pk %}" class="flex items-center gap-1">
-                    {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm">Mark cleared</button>
-                  </form>
-                {% elif row.kind == 'payout' %}
+                {% if row.kind == 'payout' %}
                   <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}" class="flex items-center gap-1">
                     {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm">Mark bank cleared</button>
                   </form>
@@ -1407,17 +1410,7 @@
                           <a href="{% url 'trust_attachment_download' pk=file.pk kind='balance_late_proof' entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">View late payment proof</a>
                         {% endif %}
                       {% endif %}
-                      {% if row.kind == 'deposit' and not row.entry.is_cleared and not row.entry.has_reversal %}
-                        <form method="post" action="{% url 'trust_deposit_clear' pk=file.pk deposit_pk=row.entry.pk %}" class="inline">
-                          {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared">
-                          <button type="submit" class="btn btn-ghost btn-sm" title="Confirm the bank has cleared this deposit on the selected date">Mark cleared</button>
-                        </form>
-                      {% elif row.kind == 'balance' and not row.entry.is_cleared and not row.entry.has_reversal %}
-                        <form method="post" action="{% url 'trust_balance_clear' pk=file.pk payment_pk=row.entry.pk %}" class="inline">
-                          {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared">
-                          <button type="submit" class="btn btn-ghost btn-sm" title="Confirm the bank has cleared this deposit on the selected date">Mark cleared</button>
-                        </form>
-                      {% elif row.kind == 'payout' and not row.entry.is_cleared and not row.entry.has_reversal %}
+                      {% if row.kind == 'payout' and not row.entry.is_cleared and not row.entry.has_reversal %}
                         <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}" class="inline">
                           {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared">
                           <button type="submit" class="btn btn-ghost btn-sm">{% if commission_payout.resale and row.entry.method == 'cheque' %}Confirm recipient deposit{% else %}Mark bank cleared{% endif %}</button>
@@ -1501,15 +1494,7 @@
             {% endif %}
             {% if not read_only and row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
               <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
-                {% if row.kind == 'deposit' %}
-                  <form method="post" action="{% url 'trust_deposit_clear' pk=file.pk deposit_pk=row.entry.pk %}" class="flex items-center gap-1">
-                    {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm" title="Confirm the bank has cleared this deposit on the selected date">Mark cleared</button>
-                  </form>
-                {% elif row.kind == 'balance' %}
-                  <form method="post" action="{% url 'trust_balance_clear' pk=file.pk payment_pk=row.entry.pk %}" class="flex items-center gap-1">
-                    {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm" title="Confirm the bank has cleared this deposit on the selected date">Mark cleared</button>
-                  </form>
-                {% elif row.kind == 'payout' %}
+                {% if row.kind == 'payout' %}
                   <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}" class="flex items-center gap-1">
                     {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm">{% if commission_payout.resale and row.entry.method == 'cheque' %}Confirm recipient deposit{% else %}Mark bank cleared{% endif %}</button>
                   </form>

@@ -2398,6 +2398,8 @@ def trust_record_update(request, pk):
                 imported.deposited = bool(
                     file.trust_balance_cents and file.date_cheque_deposited
                 )
+                if imported.is_posted and imported.amount_cents > 0:
+                    imported.date_cleared = imported.date_cleared or imported.date_deposited
                 if imported.is_posted and imported.receipt_no is None:
                     imported.receipt_no = allocate_receipt_number()
                 imported.save()
@@ -2514,14 +2516,14 @@ def trust_deposit_correct(request, pk, deposit_pk):
     if form.is_valid():
         try:
             record = correct_trust_deposit(
-                deposit, amount_cents=to_cents(form.cleaned_data['amount']),
-                scan=form.cleaned_data.get('scan'), actor=request.user,
+                form.save(commit=False), scan=request.FILES.get('scan'),
+                remove_scan=form.cleaned_data.get('remove_scan', False), actor=request.user,
             )
         except ValueError as exc:
             form.add_error(None, str(exc))
         else:
             messages.success(request, 'Deposit copy attached.' if record.pk == deposit.pk
-                             else 'Deposit corrected. Mark it cleared after verification.')
+                             else 'Deposit corrected.')
             target = f'{file.get_absolute_url()}?tab=trust#trust-row-deposit-{record.pk}'
             if request.headers.get('X-Trust-Upload'):
                 return JsonResponse({'redirect': target})
@@ -2564,8 +2566,12 @@ def trust_deposit_save(request, pk):
         record = form.save(commit=False)
         record.file = file
         record.created_by = request.user
+        # Legacy submissions can explicitly specify outstanding receipts.
+        # The current form uses Date deposited as the confirmation.
         if 'date_cleared' in request.POST:
             record.date_cleared = legacy_cleared
+        elif record.is_posted and record.amount_cents > 0:
+            record.date_cleared = record.date_deposited
         if form.cleaned_data.get('remove_scan'):
             record.scan = None
         if not record.method:
@@ -2686,8 +2692,12 @@ def trust_balance_save(request, pk):
         record = form.save(commit=False)
         record.file = file
         record.created_by = request.user
+        # Legacy submissions can explicitly specify outstanding receipts.
+        # The current form uses Date deposited as the confirmation.
         if 'date_cleared' in request.POST:
             record.date_cleared = legacy_cleared
+        elif record.is_posted and record.amount_cents > 0:
+            record.date_cleared = record.date_deposited
         if form.cleaned_data.get('remove_scan'):
             record.scan = None
         if not record.method:
@@ -2803,7 +2813,7 @@ def trust_payout_save(request, pk):
         payment_type in {'listing_brokerage', 'seller_lawyer'}
         and listing_brokerage_transfer_applies(file)
     ):
-        form.fields['date_paid'].required = True
+        form.configure_deposit_transfer()
     if payment_type == 'other':
         form.add_error(
             None,
@@ -4971,7 +4981,7 @@ def _detail_context(request, file, read_only):
         payout_transfer_purpose = requested_payout_purpose
 
     if payout_form is not None and payout_transfer_mode:
-        payout_form.fields['date_paid'].required = True
+        payout_form.configure_deposit_transfer()
 
     return_trust_form = None
     return_trust_editing = False

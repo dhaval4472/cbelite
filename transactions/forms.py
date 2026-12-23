@@ -970,32 +970,6 @@ class TrustBalanceRecordForm(forms.ModelForm):
         return cleaned
 
 
-class PostedDepositForm(forms.Form):
-    amount = forms.DecimalField(
-        max_digits=14, decimal_places=2, min_value=Decimal('0.01'),
-        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01'}),
-    )
-    scan = forms.FileField(
-        label='Photo or PDF', required=False, validators=[clean_trust_scan],
-        widget=forms.FileInput(attrs={
-            'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png', 'data-cheque-scan': 'true',
-        }),
-    )
-
-    def __init__(self, *args, deposit, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.deposit = deposit
-        self.fields['amount'].initial = from_cents(deposit.amount_cents)
-        if deposit.scan:
-            self.fields.pop('scan')
-
-    def clean(self):
-        cleaned = super().clean()
-        if self.deposit.scan and 'scan' in self.files:
-            raise ValidationError('A copy is already saved for this deposit.')
-        return cleaned
-
-
 class TrustDepositForm(forms.ModelForm):
     """One trust entry: a cheque received, or an adjustment.
 
@@ -1072,7 +1046,7 @@ class TrustDepositForm(forms.ModelForm):
         if not cleaned.get('method'):
             cleaned['method'] = 'cheque'
         amount = cleaned.get('amount')
-        if amount is None:
+        if amount is None and 'amount' not in self.errors:
             self.add_error('amount', 'Enter the amount.')
         elif amount == 0:
             self.add_error('amount', 'The amount cannot be zero.')
@@ -1131,6 +1105,43 @@ class TrustDepositForm(forms.ModelForm):
         if commit:
             record.save()
         return record
+
+
+class PostedDepositForm(TrustDepositForm):
+    """Validate a proposed correction without saving over the posted receipt."""
+
+    def __init__(self, data=None, files=None, *, deposit):
+        self.deposit = deposit
+        # Older amount/copy-only forms omit the receipt details entirely.
+        if data is not None and 'method' not in data:
+            data = data.copy()
+            for name in ('payer', 'method', 'cheque_date', 'date_received',
+                         'date_deposited', 'reference', 'notes'):
+                data.setdefault(name, str(getattr(deposit, name) or ''))
+        super().__init__(data, files, instance=deposit)
+        self.fields['amount'].help_text = ''
+        self.fields['date_deposited'].help_text = ''
+        self.fields['scan'].label = 'Photo or PDF'
+        self.fields['scan'].widget = forms.FileInput(attrs=self.fields['scan'].widget.attrs)
+        if 'remove_scan' in self.fields:
+            self.fields['remove_scan'].label = 'Remove saved photo or PDF'
+
+    def clean_amount(self):
+        amount = self.cleaned_data['amount']
+        if amount is not None and amount < 0:
+            raise ValidationError('Enter a positive deposit amount.')
+        return amount
+
+    def clean_scan(self):
+        if 'scan' not in self.files:
+            return self.cleaned_data.get('scan')
+        return super().clean_scan()
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('remove_scan') and 'scan' in self.files:
+            self.add_error('scan', 'Choose either a replacement or removal.')
+        return cleaned
 
 
 class TrustBalancePaymentForm(forms.ModelForm):
@@ -1364,6 +1375,22 @@ class TrustPayoutForm(forms.ModelForm):
         ]
         self.fields['notes'].help_text = ''
 
+    def configure_deposit_transfer(self):
+        method = self['method'].value() or 'cheque'
+        self.fields['date_paid'].required = True
+        if method == 'e_transfer':
+            self.fields['cheque_date'].disabled = True
+            self.initial['cheque_date'] = None
+            self.fields['date_paid'].label = 'Date sent'
+            self.fields['date_cleared'].label = 'Date transferred'
+            self.fields['reference'].label = 'Transfer reference'
+            self.fields['date_paid'].error_messages['required'] = 'Enter the date sent.'
+        else:
+            cheque = method == 'cheque'
+            self.fields['date_paid'].label = 'Cheque transfer date' if cheque else 'Transfer date'
+            self.fields['date_cleared'].label = 'Cheque cleared date' if cheque else 'Date cleared'
+            self.fields['reference'].label = 'Cheque number / reference'
+
     def clean_scan(self):
         return clean_trust_scan(self.cleaned_data.get('scan'))
 
@@ -1383,12 +1410,16 @@ class TrustPayoutForm(forms.ModelForm):
         date_paid = cleaned.get('date_paid')
         date_cleared = cleaned.get('date_cleared')
         today = timezone.localdate()
+        electronic = self.fields['cheque_date'].disabled
         if date_paid and date_paid > today:
-            self.add_error('date_paid', 'Payment issue date cannot be in the future.')
+            self.add_error('date_paid', 'Date sent cannot be in the future.' if electronic
+                           else 'Payment issue date cannot be in the future.')
         if date_cleared and date_cleared > today:
-            self.add_error('date_cleared', 'Date cleared cannot be in the future.')
+            self.add_error('date_cleared', 'Date transferred cannot be in the future.' if electronic
+                           else 'Date cleared cannot be in the future.')
         if date_paid and date_cleared and date_cleared < date_paid:
-            self.add_error('date_cleared', 'Date cleared cannot be earlier than the payment issue date.')
+            self.add_error('date_cleared', 'Date transferred cannot be earlier than date sent.' if electronic
+                           else 'Date cleared cannot be earlier than the payment issue date.')
         if date_paid and not cleaned.get('migrated'):
             if not (cleaned.get('method') or '').strip():
                 self.add_error('method', 'Choose an approved payment method.')

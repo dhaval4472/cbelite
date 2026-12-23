@@ -505,14 +505,7 @@ class TrustVideo2Tests(Video2Base):
         })
         draft.refresh_from_db()
         self.assertFalse(draft.scan)
-        # Mark cleared records the actual chosen date and stays on Trust with anchor.
-        cleared = self.client.post(f'/files/{file.pk}/trust/deposit/{deposit.pk}/clear/', {
-            'cleared_date': self.today.isoformat(),
-        })
-        self.assertRedirects(
-            cleared, f'{file.get_absolute_url()}?tab=trust#trust-row-deposit-{deposit.pk}'
-        )
-        deposit.refresh_from_db()
+        self.assertNotContains(self.client.get(f'{file.get_absolute_url()}?tab=trust'), 'Mark cleared')
         self.assertEqual(deposit.date_cleared, self.today)
 
     def test_receipt_side_preview_download_report_link_and_privacy(self):
@@ -574,6 +567,37 @@ class TrustVideo2Tests(Video2Base):
             broker_client.get(f'/files/{file.pk}/trust/receipt/deposit/{deposit.pk}/').status_code,
             200,
         )
+
+    def test_deposit_transfer_dates_follow_payment_method(self):
+        file = self._buyer_file()
+        post_trust_deposit(
+            file, amount_cents=100000, date_received=self.today,
+            date_deposited=self.today, date_cleared=self.today,
+            payer='Buyer', method='cheque', reference='DEP', actor=self.admin,
+        )
+        self.client.post(f'/files/{file.pk}/acceptance-date/', {
+            'acceptance_date': self.today, 'next_tab': 'trust',
+        })
+        modal = self.client.get(f'/files/{file.pk}/?tab=trust&payout=add&purpose=transfer')
+        html = modal.content.decode().split('id="other-payment-form"', 1)[1].split('</form>', 1)[0]
+        self.assertLess(html.index('Cheque date'), html.index('Cheque transfer date'))
+        self.assertLess(html.index('Cheque transfer date'), html.index('Cheque cleared date'))
+        data = {
+            'payment_type': 'listing_brokerage', 'amount': '1000', 'method': 'e_transfer',
+            'paid_to': 'Listing Realty', 'date_paid': self.today, 'reference': 'E-1',
+            'date_cleared': self.today - timedelta(days=1), 'cheque_date': self.today,
+        }
+        url = f'/files/{file.pk}/trust/payout/'
+        invalid = self.client.post(url, data)
+        self.assertContains(invalid, 'Date transferred cannot be earlier than date sent.')
+        self.assertContains(invalid, 'data-transfer-cheque-date hidden')
+        self.assertFalse(file.trust_payouts.exists())
+        data['date_cleared'] = self.today
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        payment = file.trust_payouts.get()
+        self.assertIsNone(payment.cheque_date)
+        self.assertEqual(payment.date_paid, self.today)
+        self.assertEqual(payment.date_cleared, self.today)
 
     def test_buyer_resale_hides_seller_side_panels_and_transfer_flow(self):
         file = self._buyer_file('542 Transfer Road')

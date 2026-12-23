@@ -486,8 +486,7 @@ class OpeningTrustDepositTests(TestCase):
     def test_a_negative_entry_with_a_reason_reduces_current_trust(self):
         file = self._create_file()
         opening = file.trust_deposits.get(is_opening=True)
-        opening.date_cleared = date(2026, 4, 3)
-        opening.save(update_fields=['date_cleared', 'updated_at'])
+        self.assertEqual(opening.date_cleared, opening.date_deposited)
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
             'date_received': '2026-04-10',
@@ -505,8 +504,7 @@ class OpeningTrustDepositTests(TestCase):
     def test_the_worked_example_sums_to_the_expected_current_trust(self):
         file = self._create_file()
         opening = file.trust_deposits.get(is_opening=True)
-        opening.date_cleared = date(2026, 4, 3)
-        opening.save(update_fields=['date_cleared', 'updated_at'])
+        self.assertEqual(opening.date_cleared, opening.date_deposited)
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '10000', 'payer': 'Test Depositor', 'method': 'cheque',
             'date_received': '2026-05-01',
@@ -535,8 +533,7 @@ class OpeningTrustDepositTests(TestCase):
     def test_a_negative_entry_appears_as_a_debit_in_the_ledger(self):
         file = self._create_file()
         opening = file.trust_deposits.get(is_opening=True)
-        opening.date_cleared = date(2026, 4, 3)
-        opening.save(update_fields=['date_cleared', 'updated_at'])
+        self.assertEqual(opening.date_cleared, opening.date_deposited)
         self.client.post(f'/files/{file.pk}/trust/deposit/', {
             'amount': '-1000', 'payer': 'Test Depositor', 'method': 'cheque',
             'date_received': '2026-04-10',

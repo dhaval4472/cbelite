@@ -3041,27 +3041,29 @@ def reverse_deposit_nsf(deposit, reversal_date=None, actor=None, reason='',
 
 
 @transaction.atomic
-def correct_trust_deposit(deposit, *, amount_cents, scan, actor):
-    """Keep the original credit and offset it only when its amount changes."""
+def correct_trust_deposit(proposed, *, scan, remove_scan, actor):
+    """Keep the original receipt and post its correction as one transaction."""
     from transactions.models import CommissionPayoutState
 
     _require_admin_actor(actor)
-    deposit = TrustDeposit.objects.select_for_update().get(pk=deposit.pk)
+    deposit = TrustDeposit.objects.select_for_update().get(pk=proposed.pk)
     file = deposit.file
     if not deposit.can_correct_deposit or file.status == 'void' or file.is_completed:
         raise ValueError('This deposit is no longer available for editing.')
-    if scan and deposit.scan:
-        raise ValueError('A copy is already saved for this deposit.')
-    if amount_cents == deposit.amount_cents:
-        if not scan:
-            raise ValueError('Change the amount or select a missing copy.')
+    fields = ('amount_cents', 'payer', 'method', 'reference', 'date_received',
+              'date_deposited', 'cheque_date', 'notes')
+    changes = [name for name in fields if getattr(proposed, name) != getattr(deposit, name)]
+    if not changes and not deposit.scan and scan:
         deposit.scan = scan
         deposit.save(update_fields=['scan'])
         AuditLog.record(actor, 'Deposit copy attached', 'TrustDeposit', deposit.pk,
                         f'{file.file_number} — supporting document added.')
         return deposit
-
-    if amount_cents <= 0:
+    if scan or remove_scan:
+        changes.append('scan')
+    if not changes:
+        raise ValueError('No deposit details have changed.')
+    if not proposed.amount_cents or proposed.amount_cents <= 0:
         raise ValueError('Enter a positive deposit amount.')
     _check_profile_open(trust_profile_for(file), action='deposit correction')
     withdrawals = TrustPayout.objects.filter(file=file, is_void=False, date_paid__isnull=False)
@@ -3069,8 +3071,9 @@ def correct_trust_deposit(deposit, *, amount_cents, scan, actor):
             or CommissionPayoutState.objects.filter(file=file).exists()
             or withdrawals.exclude(payment_type__in=['correction_reversal', 'nsf_reversal']).exists()):
         raise ValueError('The deposit amount is locked after cancellation or payout activity.')
-    reason = (f'Deposit #{deposit.pk} amount corrected from '
-              f'{_plain_money(deposit.amount_cents)} to {_plain_money(amount_cents)}.')
+    reason = f"Deposit #{deposit.pk} corrected fields: {', '.join(changes)}."
+    if 'amount_cents' in changes:
+        reason += f' {_plain_money(deposit.amount_cents)} to {_plain_money(proposed.amount_cents)}.'
     offset, already = reverse_deposit_nsf(
         deposit, reversal_date=deposit.date_deposited, actor=actor,
         reason=reason, reversal_type='correction',
@@ -3079,18 +3082,28 @@ def correct_trust_deposit(deposit, *, amount_cents, scan, actor):
         raise ValueError('This deposit has already been reversed.')
     # Roll back both the debit and any resulting shortfall hold.
     _check_profile_open(trust_profile_for(file), action='deposit correction')
-    preserved = (
-        'payer', 'method', 'reference', 'date_received', 'date_deposited',
-        'cheque_date', 'notes', 'is_opening', 'migrated', 'deadline_date',
-        'deadline_source_date', 'deadline_holiday_revision', 'deadline_calculated_at',
-        'deadline_corrected_date', 'deadline_correction_reason', 'deadline_corrected_by_id',
-        'deadline_corrected_at',
+    copy = scan or ('' if remove_scan else deposit.scan.name)
+    cleared = proposed.date_deposited
+    if deposit.date_deposited == proposed.date_deposited and deposit.date_cleared:
+        cleared = deposit.date_cleared
+    details = {name: getattr(proposed, name) for name in fields}
+    validate_trust_credit_fields(
+        file, **details, date_cleared=cleared, migrated=deposit.migrated,
+        scan=copy, late_proof=deposit.late_proof, exclude_pk=deposit.pk,
     )
+    if 'date_received' not in changes:
+        # A different receipt date needs a newly calculated deposit deadline.
+        for name in ('deadline_date', 'deadline_source_date', 'deadline_holiday_revision',
+                     'deadline_calculated_at', 'deadline_corrected_date',
+                     'deadline_correction_reason', 'deadline_corrected_by_id',
+                     'deadline_corrected_at'):
+            details[name] = getattr(deposit, name)
     replacement = TrustDeposit.objects.create(
-        file=file, amount_cents=amount_cents, deposited=True,
-        scan=scan or deposit.scan.name, late_proof=deposit.late_proof.name,
-        receipt_no=allocate_receipt_number(), created_by=actor,
-        **{name: getattr(deposit, name) for name in preserved},
+        file=file, **details, deposited=bool(proposed.date_deposited),
+        date_cleared=cleared, is_opening=deposit.is_opening, migrated=deposit.migrated,
+        scan=copy, late_proof=deposit.late_proof.name,
+        receipt_no=allocate_receipt_number() if proposed.date_deposited else None,
+        created_by=actor,
     )
     AuditLog.record(actor, 'Trust deposit corrected', 'TrustDeposit', replacement.pk,
                     f'{file.file_number} — {reason} Offset #{offset.pk}.')

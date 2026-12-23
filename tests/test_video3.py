@@ -73,7 +73,7 @@ class SellerResaleTests(TestCase):
         entry.refresh_from_db()
         self.assertIsNone(entry.planned_deposit)
         self.assertTrue(entry.is_posted)
-        self.assertFalse(entry.is_cleared)
+        self.assertEqual(entry.date_cleared, entry.date_deposited)
         payload.pop('payment')
         payload.update(reference='004', amount='1')
         self.assertContains(self.client.post(self.url + 'trust/balance/', payload), 'already matches')
