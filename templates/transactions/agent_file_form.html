@@ -132,7 +132,6 @@
                 <button type="button" role="menuitem" data-condition-add="other">Other</button>
               </div>
             </div>
-            <span class="text-xs text-ink-2">Add each condition that applies. Use the minus button to remove a mistaken row.</span>
           </div>
           {% if condition_formset %}
             <div class="sr-only">{{ condition_formset.management_form }}</div>
@@ -147,7 +146,6 @@
             </template>
           {% endif %}
         </div>
-        <span class="sr-only" data-condition-empty-hint>Only selected conditions appear here. The exact condition date is used for your reminder.</span>
       </div>
 
       <details class="mt-3 border-t border-line pt-2" data-extra-details>

@@ -18,9 +18,10 @@ from billing.forms import MonthlyDueDeductionForm
 from billing.models import FileMonthlyDueDeduction
 from billing.services import (
     apply_file_cap_charge, billing_accessible, billing_completion_messages,
-    billing_sides_summary, billing_totals_summary, cap_posted, cap_spec_mode,
-    ensure_billing_sides, financial_action_state, office_breakdown_summary,
-    office_breakdowns, refresh_file_commission, side_completion_reason,
+    billing_is_draft_state, billing_sides_summary, billing_totals_summary,
+    cap_posted, cap_spec_mode, ensure_billing_sides, financial_action_state,
+    office_breakdown_summary, office_breakdowns, refresh_file_commission,
+    side_completion_reason,
 )
 from company.permissions import (
     can_access_workspace, can_reactivate_file as user_can_reactivate_file,
@@ -4286,6 +4287,9 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
             return _guided_trust_action(
                 'info', 'Record buyer deposit or commission receipt',
                 'Record any buyer trust deposit or buyer commission received.',
+                action_label='Add Deposit',
+                action_url='?tab=trust&deposit=add',
+                action_modal=True,
                 show_acceptance_link=False,
             )
         transfer_eligible = buyer_summary['listing_transfer_eligible']
@@ -4370,6 +4374,14 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
         if not payout_summary.get('complete'):
             return _billing_next_action(
                 file, 'Complete the saved Billing commission before clearing trust.',
+            )
+        if payout_summary.get('stale_reason'):
+            return _guided_trust_action(
+                'warn', 'Payout flagged for review',
+                payout_summary['stale_reason'] + ' Correct the changed figures, then recalculate.',
+                action_label='Review payout',
+                action_url='?tab=trust#commission-payout',
+                show_acceptance_link=False,
             )
         received_cents = payout_summary.get('received_cents') or 0
         outstanding_cents = payout_summary.get('outstanding_commission_cents')
@@ -4490,6 +4502,14 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
         if not payout_summary['complete']:
             return _billing_next_action(
                 file, 'Complete the saved Billing commission before settlement.',
+            )
+        if payout_summary.get('stale_reason'):
+            return _guided_trust_action(
+                'warn', 'Payout flagged for review',
+                payout_summary['stale_reason'] + ' Correct the changed figures, then recalculate.',
+                action_label='Review payout',
+                action_url='?tab=trust#commission-payout',
+                show_acceptance_link=False,
             )
         if payout_summary['status'] == 'shortfall':
             shortfall_money = _plain_money(payout_summary['shortfall_cents'])
@@ -4895,6 +4915,9 @@ def _detail_context(request, file, read_only):
     ]
 
     payout_summary = commission_payout_summary(file)
+    billing_is_draft = billing_is_draft_state(
+        file, payout_summary=payout_summary, buyer_summary=buyer_summary,
+    )
     paid_to_rows = []
     for side_name in ('buyer', 'seller'):
         side_data = sides.get(side_name, {})
@@ -5349,6 +5372,7 @@ def _detail_context(request, file, read_only):
         'deposit_payer_options': buyer_payer_options,
         'billing_terms_open': billing_terms_open,
         'collection_open': collection_open,
+        'billing_is_draft': billing_is_draft,
         'is_void': is_void,
         'is_cancelled': is_cancelled,
         'is_buyer_resale': is_buyer_resale,

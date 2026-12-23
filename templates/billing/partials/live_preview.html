@@ -1,5 +1,5 @@
 {% comment %}Server-calculated HTMX response for the billing edit preview.{% endcomment %}
-{% for side_name, data in preview_sides.items %}
+{% for side_name, data in side_outputs.items %}
   {% include 'components/billing_side_outputs.html' with side_key=side_name side_data=data oob=True %}
 {% endfor %}
 {% include 'components/billing_calculation.html' %}

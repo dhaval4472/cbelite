@@ -200,7 +200,6 @@ class TransactionFileForm(forms.ModelForm):
         label='Offer accepted on',
         required=False,
         widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
-        help_text='Actual acceptance date; distinct from offer written, condition dates and possession.',
     )
     buyer_co_agents = forms.ModelMultipleChoiceField(
         label='Buyer Agents',
@@ -963,7 +962,7 @@ class TrustDepositForm(forms.ModelForm):
 
     amount = forms.DecimalField(
         label='Amount', max_digits=14, decimal_places=2, required=False,
-        help_text='Enter a negative amount to record an adjustment.',
+        help_text='For a negative adjustment, enter a reason below.',
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01'}),
     )
 
@@ -1006,14 +1005,10 @@ class TrustDepositForm(forms.ModelForm):
             routine.append((legacy, 'Historical: ' + dict(TrustDeposit.METHOD_CHOICES).get(legacy, legacy)))
         self.fields['method'].choices = routine
         self.fields['date_deposited'].help_text = (
-            'The date it was deposited. For a negative adjustment, enter the transaction date here instead.'
+            'For negative adjustments, enter the transaction date here.'
         )
-        self.fields['notes'].help_text = (
-            'Optional description for routine entries. Required for a negative adjustment or late deposit explanation.'
-        )
-        self.fields['reference'].help_text = (
-            'Cheque number or transfer reference. A scan can stand in for a generic reference where no number exists.'
-        )
+        self.fields['notes'].help_text = ''
+        self.fields['reference'].help_text = ''
         for legacy_field in ('date_cleared', 'receipt_no', 'receipt_sent_offeror_on',
                              'receipt_sent_offeree_on', 'migrated'):
             if legacy_field in self.fields:
@@ -1108,7 +1103,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
 
     amount = forms.DecimalField(
         label='Amount', max_digits=14, decimal_places=2, required=False,
-        help_text='Enter a negative amount to record an adjustment.',
+        help_text='For a negative adjustment, enter a reason below.',
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01'}),
     )
 
@@ -1183,11 +1178,9 @@ class TrustBalancePaymentForm(forms.ModelForm):
         self.fields['payer'].widget = forms.HiddenInput()
         self.fields['source_type'].required = False
         self.fields['date_deposited'].help_text = (
-            'The date it was deposited. For a negative adjustment, enter the transaction date here instead.'
+            'For negative adjustments, enter the transaction date here.'
         )
-        self.fields['notes'].help_text = (
-            'Optional description for routine entries. Required for a negative adjustment or late deposit explanation.'
-        )
+        self.fields['notes'].help_text = ''
         for legacy_field in ('date_cleared', 'receipt_no', 'receipt_sent_offeror_on',
                              'receipt_sent_offeree_on', 'migrated'):
             if legacy_field in self.fields:
@@ -1345,10 +1338,7 @@ class TrustPayoutForm(forms.ModelForm):
             ('purchaser', 'Verified purchaser'),
             ('seller_lawyer', "Seller's lawyer"),
         ]
-        self.fields['notes'].help_text = (
-            'Optional. Record why the money was paid out so the trust history '
-            'explains it.'
-        )
+        self.fields['notes'].help_text = ''
 
     def clean_scan(self):
         return clean_trust_scan(self.cleaned_data.get('scan'))

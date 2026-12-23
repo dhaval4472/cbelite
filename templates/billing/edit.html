@@ -10,8 +10,7 @@
 <header class="mb-6">
   <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Billing — {{ file.address }}</h1>
   <p class="text-sm text-ink-2 mt-1.5">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span> · Deal type: <span class="font-semibold text-ink">{{ deal_type_label }}</span></p>
-  <p class="text-sm text-ink-2 mt-1.5">Enter each side's commission. Totals and the office breakdown update as you type; save to record the draft.</p>
-  {% if cap_spec_mode %}<p class="text-xs text-ink-2 mt-1.5">Forecast only: saving Billing does not post cap ledger charges. The chronological cap target is settled on Payout Push or a valid collapse adjustment.</p>{% endif %}
+  {% if cap_spec_mode %}<p class="text-xs text-ink-2 mt-1.5">Forecast only — saving Billing does not post cap charges.</p>{% endif %}
   {% if file.representation == 'buyer' and file.deal_type == 'resale' and not file.is_completed %}
     <div class="mt-3 flex flex-wrap gap-2">
       <a href="{% url 'file_detail' pk=file.pk %}?tab=trust&amp;commission=1" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission received in chequing</a>
@@ -41,7 +40,7 @@
           <span class="material-symbols-outlined text-[14px]">sync</span>Updating preview
         </span>
       </div>
-      <p class="text-sm text-ink-2 mt-1">Percentage entries are calculated from this file's Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>. Dollar entries are used as entered.</p>
+      <p class="text-sm text-ink-2 mt-1">Percentage entries use Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.</p>
       {% if file.sale_price_cents is None %}<p class="field-hint mt-1">Add a Sale Price on the file details before entering a percentage.</p>{% endif %}
     </div>
   </div>
@@ -70,9 +69,7 @@
                 <p class="text-sm font-semibold text-ink">{{ data.agent_name }}</p>
                 {% with side_agents=assigned_agents_by_side|get_item:side_name %}
                   {% if side_agents|length > 1 %}
-                    <p class="field-hint mt-1">Assigned to this side: {% for agent in side_agents %}{{ agent.full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}. Multiple agents are not split automatically; record the allocation on the file Details tab.</p>
-                  {% else %}
-                    <p class="field-hint">Filled automatically from this side's assigned agent.</p>
+                    <p class="field-hint mt-1">Assigned: {% for agent in side_agents %}{{ agent.full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}. Set the allocation in File Details.</p>
                   {% endif %}
                 {% endwith %}
               </div>
@@ -82,8 +79,7 @@
                 <p class="field-label">Agent</p>
                 <p class="text-sm font-semibold text-ink">{{ data.agent_name }}</p>
               </div>
-              <p class="field-hint">Filled from the latest Opposite Brokerage contact on this file unless you choose a different one.</p>
-              {% if data.is_unknown %}<p class="field-hint">No Opposite Brokerage contact has been added to this file yet. Select one or leave Unknown.</p>{% endif %}
+              {% if data.is_unknown %}<p class="field-hint">No Opposite Brokerage contact on file.</p>{% endif %}
             {% endif %}
             <div class="grid sm:grid-cols-2 gap-5">
               <div>{% include 'components/form_field.html' with field=side_form.commission_mode %}</div>
@@ -108,7 +104,7 @@
 
   <div class="flex justify-end gap-2 pt-2">
     <a href="{% url 'file_detail' pk=file.pk %}?tab=billing" class="btn btn-secondary">Cancel</a>
-    <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Billing Draft</span></button>
+    <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Save Billing</span></button>
   </div>
 </form>
 
@@ -117,7 +113,7 @@
   <div class="card-head">
     <div>
       <h2 class="section-title">Commission cap qualification &amp; actual commission</h2>
-      <p class="section-hint">Activated cap-spec mode: these inputs affect chronological cap forecasts and payout settlement. Saving here never posts a ledger charge. Actual 0.00 is a known zero; blank uses the saved BillingSide commission. A confirmed qualifying date overrides missing/ambiguous source dates.</p>
+      <p class="section-hint">Forecast only. Blank uses the saved commission; 0.00 is a known zero. A confirmed qualifying date overrides missing dates.</p>
     </div>
     <span class="badge badge-neutral">Forecast only</span>
   </div>
@@ -151,7 +147,7 @@
 {% endif %}
 
 <section class="card overflow-hidden mt-5" aria-label="Office split waiver">
-  <div class="card-head"><div><h2 class="section-title">Office-only split waiver</h2><p class="section-hint">Set a represented side/agent charge to zero with a required reason. This does not alter the agent's plan or any other file. GST calculation stays unchanged; cap contribution treatment requires brokerage confirmation and automatic cap posting is paused while a waiver exists. Already-posted charges require a reviewed adjustment instead.</p></div></div>
+  <div class="card-head"><div><h2 class="section-title">Office-only split waiver</h2><p class="section-hint">Set a represented side/agent charge to zero with a required reason. GST stays unchanged; cap posting pauses while a waiver exists.</p></div></div>
   <div class="card-body space-y-4">
     {% if waivers %}
       <ul class="divide-y divide-line text-xs">
@@ -178,7 +174,6 @@
       </div>
       <div class="md:col-span-2"><label class="field-label" for="waiver-reason">Reason (required, audited)</label><input id="waiver-reason" name="reason" required class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm" placeholder="Why this side charge is waived"></div>
       <div class="md:col-span-4 flex flex-wrap items-center justify-between gap-2">
-        <p class="field-hint">Preview: current office breakdown above stays deterministic. Waiving sets that side/agent office split to $0.00; GST remains on the commission; cap posting is paused pending confirmation.</p>
         <button type="submit" class="btn btn-secondary" data-confirm="Record this split waiver? It will be audited with your name and reason.">Save split waiver</button>
       </div>
     </form>

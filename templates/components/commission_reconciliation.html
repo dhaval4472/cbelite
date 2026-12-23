@@ -4,7 +4,7 @@
     <div class="min-w-0">
       <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Administrator-only</p>
       <h2 class="section-title">Commission reconciliation</h2>
-      <p class="section-hint">Compares saved Billing, the effective actual commission and confirmed commission collection before payout. Read-only; it never creates payments, trust entries, invoices or refunds.</p>
+      <p class="section-hint">Read-only comparison before payout.</p>
     </div>
     <span class="badge {% if commission_reconciliation.status_key == 'ready_for_payout' %}badge-active{% elif commission_reconciliation.outstanding_collection_cents %}badge-pending{% else %}badge-neutral{% endif %}">
       <span class="material-symbols-outlined text-[14px]" aria-hidden="true">{% if commission_reconciliation.status_key == 'ready_for_payout' %}check_circle{% elif commission_reconciliation.outstanding_collection_cents %}error{% elif commission_reconciliation.status_key == 'payment_recorded' %}receipt_long{% else %}sync_problem{% endif %}</span>

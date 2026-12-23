@@ -713,6 +713,50 @@ def billing_totals_summary(transaction_file, sides: dict) -> dict:
     }
 
 
+def billing_is_draft_state(transaction_file, *, payout_summary=None, buyer_summary=None) -> bool:
+    """Whether Billing is genuinely in draft state for UI wording.
+
+    Draft wording applies only to an active file with no actual commission
+    collection or payout recorded yet. Existing status amounts communicate the
+    current state after money has been recorded.
+    """
+    if transaction_file.status != 'active':
+        return False
+    from transactions.services import (
+        WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
+        buyer_commission_collection_summary, commission_payout_summary,
+        transaction_workflow,
+    )
+
+    workflow_kind = transaction_workflow(transaction_file)
+    if workflow_kind == WORKFLOW_BUYER_RESALE:
+        if buyer_summary is None:
+            buyer_summary = buyer_commission_collection_summary(transaction_file)
+        collected = (
+            buyer_summary.get('eligible_received_cents')
+            if buyer_summary.get('eligible_received_cents') is not None
+            else buyer_summary.get('commission_received_cents')
+        ) or 0
+        if collected > 0:
+            return False
+    else:
+        if payout_summary is None:
+            payout_summary = commission_payout_summary(transaction_file)
+        if workflow_kind == WORKFLOW_BUYER_NEW_HOME:
+            collected = (
+                payout_summary.get('builder_commission_received_cents')
+                or payout_summary.get('commission_received_cents')
+                or 0
+            )
+        else:
+            collected = payout_summary.get('commission_received_cents') or 0
+        if collected > 0 or (payout_summary.get('total_paid_cents') or 0) > 0:
+            return False
+    if transaction_file.agent_payouts.filter(kind='payout').exists():
+        return False
+    return True
+
+
 def financial_action_state(transaction_file) -> dict:
     """Which financial actions are open on a file. One source for UI and checks.
 

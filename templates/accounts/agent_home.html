@@ -18,10 +18,10 @@
 
 <section class="grid md:grid-cols-3 gap-4 mb-5" aria-label="Commission and cap summary">
   <a href="?metric=upcoming_commission&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="upcoming_commission" id="upcoming-commission" class="card block p-5 transition-colors hover:border-accent/40">
-    <p class="text-sm font-semibold text-ink">Upcoming Commission</p>
-    <span class="sr-only">Upcoming commission</span>
+    <p class="text-sm font-semibold text-ink">Upcoming Commission · All dates</p>
+    <span class="sr-only">Upcoming commission, all dates</span>
     <p class="num mt-2 text-[22px] font-bold text-ink" title="{{ dashboard.upcoming_commission.count }} Finalized file{{ dashboard.upcoming_commission.count|pluralize }}">{{ dashboard.upcoming_commission.total_cents|cad_amount }}</p>
-    <p class="mt-1 text-[11px] text-ink-2" data-summary-scope>Outstanding Finalized files · not received</p>
+    <p class="mt-1 text-[11px] text-ink-2" data-summary-scope>All outstanding Finalized files · not received</p>
     {% if dashboard.pending_estimate.count %}<p class="mt-1 text-[11px] text-ink-2" data-pending-estimate>Pending estimates: {{ dashboard.pending_estimate.total_cents|cad_amount }} (not included)</p>{% endif %}
     <p class="sr-only">Expected from saved Billing values on approved Finalized files. Forecast only — not received or paid.</p>
   </a>

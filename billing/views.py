@@ -14,8 +14,9 @@ from billing.forms import (
 from billing.models import BillingSide
 from billing.services import (
     active_split_waivers, agent_sides, apply_file_cap_charge, billing_accessible,
-    billing_preview_sides, billing_sides_summary, billing_totals_summary,
-    calculate_side_values, cap_deal_panel_data, cap_posted, cap_spec_mode,
+    billing_is_draft_state, billing_preview_sides, billing_sides_summary,
+    billing_totals_summary, calculate_side_values, cap_deal_panel_data,
+    cap_posted, cap_spec_mode,
     clear_monthly_due_deduction, clear_trust_account_state, ensure_billing_sides,
     office_breakdown_summary, office_breakdowns, refresh_file_commission,
     represented_sides, save_cap_deal_override, set_monthly_due_deduction,
@@ -24,7 +25,10 @@ from billing.services import (
 from transactions.operations import (
     create_split_waiver, remove_split_waiver,
 )
-from transactions.services import side_agent_lists
+from transactions.services import (
+    WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE, side_agent_lists,
+    transaction_workflow,
+)
 from core.models import AuditLog
 from core.money import format_cad_cents, from_cents, to_cents
 from transactions.models import TransactionFile
@@ -43,9 +47,18 @@ def billing_edit(request, pk):
     ensure_billing_sides(file)
     represented = represented_sides(file)
     summary = billing_sides_summary(file)
+    buyer_optional_opposite = transaction_workflow(file) in {
+        WORKFLOW_BUYER_RESALE, WORKFLOW_BUYER_NEW_HOME,
+    }
+    show_seller_side = not (
+        buyer_optional_opposite
+        and not summary.get('seller', {}).get('has_saved_commission_info')
+    )
 
     forms = {}
     for side_name in ('buyer', 'seller'):
+        if side_name == 'seller' and not show_seller_side:
+            continue
         instance, _ = BillingSide.objects.get_or_create(file=file, side=side_name)
         forms[side_name] = BillingSideForm(
             request.POST or None, instance=instance, prefix=side_name, file=file,
@@ -73,7 +86,7 @@ def billing_edit(request, pk):
 
         messages.success(
             request,
-            'Billing draft saved. Agent commission updated.' + cap_result['message'],
+            'Billing saved. Agent commission updated.' + cap_result['message'],
         )
         return redirect(f'{file.get_absolute_url()}?tab=billing')
 
@@ -100,6 +113,7 @@ def billing_edit(request, pk):
         },
         'assigned_agents_by_side': side_agent_lists(file),
         'agent_monthly_dues': _monthly_dues_context(file),
+        'billing_is_draft': billing_is_draft_state(file),
         'clear_trust_account': clear_trust_account_state(file),
         'deal_type_label': file.get_deal_type_display(),
     })
@@ -325,13 +339,20 @@ def billing_preview(request, pk):
         messages.error(request, 'Billing opens after this file is finalized.')
         return redirect(f'{file.get_absolute_url()}?tab=details')
     sides = billing_preview_sides(file, request.POST)
+    visible_side_outputs = {
+        side_name: side_data
+        for side_name, side_data in sides.items()
+        if side_name == 'buyer' or f'{side_name}-commission_mode' in request.POST
+    }
     return render(request, 'billing/partials/live_preview.html', {
         'file': file,
         'preview_sides': sides,
+        'side_outputs': visible_side_outputs,
         'billing_totals': billing_totals_summary(file, sides),
         'office_breakdown': office_breakdown_summary(file, sides),
         'office_breakdowns': office_breakdowns(file, sides),
         'cap_spec_mode': cap_spec_mode(),
+        'billing_is_draft': billing_is_draft_state(file),
         'agent_monthly_dues': _monthly_dues_context(file),
     })
 

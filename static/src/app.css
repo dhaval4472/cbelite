@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'Material Symbols Outlined';
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: block;
+  src: url('../fonts/material-symbols-outlined.woff2') format('woff2');
+}
+
 /* Component layer — transcribed from the preserved Stitch export design system. */
 @layer base {
   html { -webkit-text-size-adjust: 100%; overflow-x: clip; }
@@ -9,6 +17,22 @@
   h1, h2, h3 { letter-spacing: -0.02em; }
   :focus-visible { outline: 2px solid #2457f5; outline-offset: 2px; }
   [hidden] { display: none !important; }
+  .material-symbols-outlined {
+    font-family: 'Material Symbols Outlined';
+    font-weight: normal;
+    font-style: normal;
+    font-size: 24px;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    display: inline-block;
+    white-space: nowrap;
+    word-wrap: normal;
+    direction: ltr;
+    font-feature-settings: 'liga';
+    -webkit-font-feature-settings: 'liga';
+    -webkit-font-smoothing: antialiased;
+  }
   .num { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
   body.nav-open { overflow: hidden; }
   summary { list-style: none; }

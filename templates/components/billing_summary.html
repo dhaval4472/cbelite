@@ -5,7 +5,7 @@
     <div class="card-head">
       <div>
         <h2 class="section-title">Buyer commission receivable</h2>
-        <p class="section-hint">Received directly into chequing, never as a trust balance.</p>
+        <p class="section-hint">Received into chequing, not trust.</p>
       </div>
       <span class="badge badge-neutral">{{ buyer_trust_summary.commission_collection_status|default:'No receipts yet' }}</span>
     </div>
@@ -24,29 +24,12 @@
           <p class="num font-semibold mt-1 {% if buyer_trust_summary.commission_outstanding_cents or not buyer_trust_summary.commission_collection_complete %}text-amber-800{% else %}text-emerald-700{% endif %}">{{ buyer_trust_summary.commission_outstanding_cents|money }}</p>
         </div>
       </div>
-      {% if buyer_trust_summary.commission_collection_status == 'Commission not entered yet.' %}
-        <p class="text-xs text-ink-2">Commission not entered yet.</p>
-      {% elif not buyer_trust_summary.commission_collection_complete %}
-        {% if buyer_trust_summary.commission_received_cents %}
-          <p class="text-xs text-ink-2">Partial receipt recorded. Remaining collection is <span class="num font-semibold">{{ buyer_trust_summary.commission_outstanding_cents|money }}</span>; record each actual receipt as it arrives.</p>
-        {% else %}
-          <p class="text-xs text-ink-2">Commission collection outstanding — <span class="num font-semibold">{{ buyer_trust_summary.commission_outstanding_cents|money }}</span> remains to be collected. Agent payout remains blocked until the required commission is actually collected.</p>
-        {% endif %}
-      {% else %}
+      {% if buyer_trust_summary.commission_collection_complete %}
         {% if buyer_trust_summary.commission_collection_date %}
-          <p class="text-xs text-ink-2">Collection completed on <span class="num font-semibold">{{ buyer_trust_summary.commission_collection_date|date:'M j, Y' }}</span>.</p>
+          <p class="text-xs text-ink-2">Collected on <span class="num font-semibold">{{ buyer_trust_summary.commission_collection_date|date:'M j, Y' }}</span>.</p>
         {% endif %}
-        {% if agent_payout_progress.fully_paid %}
-          <p class="text-xs text-ink-2">Commission received. Agent payout recorded.</p>
-        {% elif agent_payout_progress.has_posted_payout and agent_payout_progress.remaining_cents > 0 %}
-          <p class="text-xs text-ink-2">Remaining agent payable: <span class="num font-semibold">{{ agent_payout_progress.remaining_cents|money }}</span>.</p>
-        {% elif not broker_payout_approval.approved %}
-          <p class="text-xs text-ink-2">Commission received. Waiting for broker approval.</p>
-        {% elif payout_preview and payout_preview.can_push %}
-          <p class="text-xs text-ink-2">Ready for agent payout.</p>
-        {% else %}
-          <p class="text-xs text-ink-2">Commission received. Outstanding payout requirements remain before agent payout.</p>
-        {% endif %}
+      {% elif buyer_trust_summary.commission_collection_status != 'Commission not entered yet.' %}
+        <p class="text-xs text-amber-800">Agent payout remains blocked until the commission is fully collected.</p>
       {% endif %}
       {% if non_trust_receipts %}
         <div class="overflow-x-auto border border-line rounded-md">

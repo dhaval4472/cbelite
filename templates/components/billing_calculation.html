@@ -26,7 +26,7 @@
         <p>Incomplete or empty: {{ billing_totals.incomplete_sides|join:", " }}.</p>
       </div>
     {% endif %}
-    <p class="px-5 py-3 text-[11px] text-ink-3 border-t border-line">Draft and Billing saves update the chronological cap forecast only. No cap ledger charge is posted until Payout Push or a valid collapse adjustment.</p>
+    <p class="px-5 py-3 text-[11px] text-ink-3 border-t border-line">Saving Billing updates the cap forecast only. No cap charge posts until Payout Push or a valid collapse adjustment.</p>
   </div>
 </section>
 
@@ -92,7 +92,7 @@
     <div class="settlement-row">
       <div><p class="text-xs text-white/70">Forecast net pay before open invoices/credits</p><p class="num text-xl font-semibold mt-0.5">{{ office_breakdown.net_pay_cents|money_signed }}</p></div>
     </div>
-    <p class="field-hint">Changing commission, qualifying date, allocation or bringing a previously settled file into the period recalculates chronological targets. Posted ledger entries are never edited; differences appear as separate signed adjustments on the next payout or standalone correction.</p>
+    <p class="field-hint">Posted ledger entries are never edited; changes appear as separate adjustments.</p>
   </div>
 </section>
 {% endfor %}
@@ -101,7 +101,7 @@
 <section class="card overflow-hidden">
   <div class="card-head">
     <h2 class="section-title">Combined totals</h2>
-    <span class="badge badge-neutral">Draft preview</span>
+    {% if billing_is_draft %}<span class="badge badge-neutral">Draft preview</span>{% endif %}
   </div>
   <div class="card-body !p-0">
     <div class="calculation-row px-5">
@@ -153,7 +153,7 @@
       {% if request.user.role == 'agent' and office_breakdown.agent.user_id == request.user.id %}
         <span class="badge badge-sold">Your breakdown</span>
       {% endif %}
-      <span class="badge badge-neutral">Draft preview</span>
+      {% if billing_is_draft %}<span class="badge badge-neutral">Draft preview</span>{% endif %}
     </div>
   </div>
   <div class="card-body !p-0">
@@ -210,12 +210,12 @@
 
     <div class="px-5 py-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-xs font-semibold text-ink">Cap used for this draft</p>
+        <p class="text-xs font-semibold text-ink">Cap used</p>
         {% if office_breakdown.plan == 'split' %}
           {% if office_breakdown.cap_posted %}
             <span class="badge badge-active"><span class="material-symbols-outlined text-[14px]">check_circle</span>Cap posted</span>
           {% else %}
-            <span class="text-xs text-ink-2">Waiting for a complete billing draft.</span>
+            <span class="text-xs text-ink-2">Waiting for complete Billing.</span>
           {% endif %}
         {% else %}
           <span class="text-xs text-ink-2">Fixed plan — no cap contribution.</span>
@@ -235,7 +235,7 @@
           <p class="num text-sm font-semibold">{{ office_breakdown.annual_cap_cents|cad_cents }}</p>
         </div>
       </div>
-      <div class="h-1.5 mt-3 rounded-full bg-inset border border-line overflow-hidden" role="img" aria-label="Cap usage after this draft">
+      <div class="h-1.5 mt-3 rounded-full bg-inset border border-line overflow-hidden" role="img" aria-label="Cap usage for this file">
         <div class="h-full bg-accent" style="width: {{ office_breakdown.cap_progress_percent }}%"></div>
       </div>
 
@@ -261,7 +261,6 @@
       <div class="app-dialog-head">
         <div>
           <h2 id="deduction-dialog-title-{{ office_breakdown.agent.pk }}" class="section-title">Monthly due deduction — {{ office_breakdown.agent.full_name }}</h2>
-          <p class="section-hint">Amount to deduct from this file. Comment is optional.</p>
         </div>
         <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
           <span class="material-symbols-outlined text-[18px]">close</span>

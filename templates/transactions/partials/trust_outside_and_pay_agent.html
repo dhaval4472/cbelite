@@ -3,7 +3,7 @@
   {% if not commission_payout.is_new_home or commission_payout.outside_required_cents > 0 or outside_brokerage %}
   <section class="card overflow-hidden" aria-label="Outside brokerage">
     <div class="card-head">
-      <div><h2 class="section-title">Outside Brokerage</h2><p class="section-hint">Amount payable comes from the opposite Billing side. The cheque record below never posts a trust debit.</p></div>
+      <div><h2 class="section-title">Outside Brokerage</h2><p class="section-hint">Amount payable comes from Billing; this record does not post a trust debit.</p></div>
       {% if not read_only and not outside_form %}
         {% if outside_brokerage %}
           <a href="?tab=trust&amp;outside=1" data-modal-link class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">edit</span>Edit record</a>
@@ -105,7 +105,7 @@
         <div class="app-dialog-head">
           <div>
             <h2 id="outside-dialog-title" class="section-title">{% if outside_brokerage %}Edit outside brokerage record{% else %}Add outside brokerage record{% endif %}</h2>
-            <p class="section-hint">Cheque details only. This record never posts a trust debit; the actual payment is recorded in Commission Payout.</p>
+            <p class="section-hint">Cheque details only; this does not post a payment.</p>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
             <span class="material-symbols-outlined text-[18px]">close</span>
@@ -137,7 +137,7 @@
   {# ---------- 6. Pay Agent (review only) ---------- #}
   <section class="card overflow-hidden" aria-label="Pay agent review">
     <div class="card-head">
-      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">{% if commission_payout.agent_fully_paid %}Agent payout recorded from brokerage chequing. Historical direct-trust records remain visible.{% else %}Agent payouts are recorded from brokerage chequing using Payout Push. Historical direct-trust records remain visible.{% endif %}</p></div>
+      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">{% if commission_payout.agent_fully_paid %}Agent payout recorded.{% else %}Agent payouts are recorded from brokerage chequing via Payout Push.{% endif %}</p></div>
     </div>
     <div class="card-body grid sm:grid-cols-3 gap-x-6 gap-y-4">
       <div>
@@ -191,7 +191,7 @@
         <div class="app-dialog-head">
           <div>
             <h2 id="agent-payout-dialog-title" class="section-title">Record Agent Payout</h2>
-            <p class="section-hint">Records the actual amount paid to the agent from trust and posts one trust debit. It never sends money or creates a cheque.</p>
+            <p class="section-hint">Records the amount paid from trust and posts one trust debit.</p>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
             <span class="material-symbols-outlined text-[18px]">close</span>

@@ -184,10 +184,7 @@ class BillingSideForm(forms.ModelForm):
         config = BusinessConfig.get_singleton()
         if config.percentage_base_mode == 'sale_price':
             self.fields.pop('percentage_base', None)
-            self.fields['entered_value'].help_text = (
-                'Enter 2.5 for 2.5% of the Sale Price, or enter a dollar amount '
-                'when the mode is Fixed amount ($).'
-            )
+            self.fields['entered_value'].help_text = ''
         elif self.instance.pk and self.instance.percentage_base_cents is not None:
             from core.money import from_cents
             self.fields['percentage_base'].initial = from_cents(self.instance.percentage_base_cents)

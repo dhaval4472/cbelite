@@ -68,7 +68,6 @@
       <div>{% include 'components/compact_field.html' with field=form.possession_date label='Possession date' %}</div>
       <div>
         {% include 'components/compact_field.html' with field=form.acceptance_date label='Offer accepted on' %}
-        <p class="field-hint mt-1">Actual acceptance date; shared with Trust deadlines. Distinct from offer written, condition dates and possession.</p>
       </div>
       <div class="min-w-0">
         <span class="block text-sm font-medium text-ink-2 mb-1">Conditions? *</span>
@@ -123,7 +122,6 @@
             <button type="button" role="menuitem" data-condition-add="other">Other</button>
           </div>
         </div>
-        <span class="text-xs text-ink-2">Add only the conditions that apply. Use the minus button to remove a mistaken row; record Actual removal date when the condition is actually satisfied.</span>
       </div>
       {% if cf %}
         <div class="sr-only">{{ cf.management_form }}</div>
@@ -137,7 +135,6 @@
           {% include 'transactions/partials/condition_row.html' with form=cf.empty_form %}
         </template>
       {% endif %}
-      <span class="sr-only" data-condition-empty-hint>Only selected conditions appear here. The exact condition date is used for your reminder.</span>
     </div>
 
     <details class="mt-3 border-t border-line pt-2" data-extra-details>
@@ -154,7 +151,6 @@
             <div>{% include 'components/compact_field.html' with field=form.cheque_amount label='Trust cheque amount' %}</div>
             <div>{% include 'components/compact_field.html' with field=form.date_cheque_deposited label='Trust date cheque deposited' %}</div>
           </div>
-          <p class="field-hint mt-2">The trust deposit can be edited later in the Trust deposit record.</p>
         </div>
         {% else %}
         <div class="border-t border-line pt-4" data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>

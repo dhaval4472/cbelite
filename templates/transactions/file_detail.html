@@ -311,7 +311,7 @@
 {% if tab == 'details' %}
   <section class="card overflow-visible min-w-0" aria-label="File details">
     <div class="card-head">
-      <div><h2 class="section-title">File details</h2><p class="section-hint">Property, representation, prices, dates and actual conditions.</p></div>
+      <div><h2 class="section-title">File details</h2></div>
     </div>
     <div class="card-body">
       <dl class="grid md:grid-cols-2 gap-x-8">
@@ -335,7 +335,6 @@
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Relevant dates</h3>
-            <p class="field-hint">Offer written, actual acceptance, possession and actual condition removals are distinct values.</p>
           </div>
           {% if read_only and has_calendar_dates %}
             <a href="{% url 'agent_file_calendar_dates' pk=file.pk %}" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">calendar_add_on</span>Add dates to calendar</a>
@@ -357,17 +356,17 @@
           {% if file.inspection_condition_date %}<div class="detail-row"><dt>Home inspection condition</dt><dd class="detail-value">{{ file.inspection_condition_date|date:'M j, Y' }}</dd></div>{% endif %}
           {% if file.lawyer_condition_date %}<div class="detail-row"><dt>Lawyer's approval condition</dt><dd class="detail-value">{{ file.lawyer_condition_date|date:'M j, Y' }}</dd></div>{% endif %}
           {% if file.other_condition_date %}<div class="detail-row"><dt>Other condition{% if file.other_condition_text %} — {{ file.other_condition_text }}{% endif %}</dt><dd class="detail-value">{{ file.other_condition_date|date:'M j, Y' }}</dd></div>{% endif %}
-          {% if file.condition_removal_date %}<div class="detail-row"><dt>General condition removal (existing)</dt><dd class="detail-value">{{ file.condition_removal_date|date:'M j, Y' }}</dd></div>{% endif %}
-          {% if file.billing_pushed_on %}<div class="detail-row"><dt>Billing handoff (automatic first timestamp)</dt><dd class="detail-value">{{ file.billing_pushed_on|date:'M j, Y' }}</dd></div>{% endif %}
+          {% if file.condition_removal_date %}<div class="detail-row"><dt>Condition removal date</dt><dd class="detail-value">{{ file.condition_removal_date|date:'M j, Y' }}</dd></div>{% endif %}
+          {% if file.billing_pushed_on %}<div class="detail-row"><dt>Billing handoff</dt><dd class="detail-value">{{ file.billing_pushed_on|date:'M j, Y' }}</dd></div>{% endif %}
         </dl>
       </div>
       <div class="mt-5 border-t border-line pt-4" aria-label="Actual file conditions">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Conditions</h3>
           {% if not read_only and not is_void and not is_cancelled and not file.is_completed %}
-            <a href="?tab=details&amp;file_edit=1" data-modal-link class="text-[11px] font-semibold text-accent hover:underline">Add / remove conditions in Edit File</a>
+            <a href="?tab=details&amp;file_edit=1" data-modal-link class="text-[11px] font-semibold text-accent hover:underline">Edit conditions</a>
           {% elif read_only and can_edit_conditions %}
-            <a href="{% url 'agent_file_edit' pk=file.pk %}" class="text-[11px] font-semibold text-accent hover:underline">Add condition in Edit Draft</a>
+            <a href="{% url 'agent_file_edit' pk=file.pk %}" class="text-[11px] font-semibold text-accent hover:underline">Edit conditions</a>
           {% endif %}
         </div>
         {% if file_conditions %}
@@ -390,14 +389,12 @@
             {% endfor %}
           </ul>
           {% if has_unresolved_conditions %}
-            <p class="mt-2 text-xs font-semibold text-amber-800" role="status">Conditional file remains Pending until every condition has an actual removal date.</p>
+            <p class="mt-2 text-xs font-semibold text-amber-800" role="status">Pending until all conditions are removed.</p>
           {% else %}
-            <p class="mt-2 text-xs font-semibold text-emerald-700" role="status">All recorded conditions have actual removal dates. Finalize for Billing remains a manual office step.</p>
+            <p class="mt-2 text-xs font-semibold text-emerald-700" role="status">All conditions removed.</p>
           {% endif %}
-        {% elif file.conditions_status == 'no' %}
-          <p class="mt-2 text-sm text-ink-2">No conditions (explicitly answered No).</p>
         {% else %}
-          <p class="field-hint mt-2">No conditions recorded.</p>
+          <p class="mt-2 text-sm text-ink-2">No conditions.</p>
         {% endif %}
       </div>
     </div>
@@ -405,7 +402,7 @@
 
   {% if review_finalize_mode and review_finalize_form %}
     <section class="card overflow-hidden" aria-label="Review and finalize for billing">
-      <div class="card-head"><div><h2 class="section-title">Review &amp; Finalize for Billing</h2><p class="section-hint">Review the office fields, then move this submitted file into Approved + Finalized for Billing in one atomic action. No cap, trust or payment entry is created automatically.</p></div></div>
+      <div class="card-head"><div><h2 class="section-title">Review &amp; Finalize for Billing</h2><p class="section-hint">Approve and move this file to Billing.</p></div></div>
       <div class="card-body">
         {% include 'components/error_summary.html' with form=review_finalize_form %}
         <form method="post" action="{% url 'file_review_finalize' pk=file.pk %}" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
@@ -505,7 +502,6 @@
         <div class="app-dialog-head">
           <div>
             <h2 id="file-edit-dialog-title" class="section-title">Edit File</h2>
-            <p class="section-hint">Edit ordinary file fields in one place. Financial payout entries stay in Billing; conditions can be added, removed and marked with their actual removal date here.</p>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close">
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
@@ -624,7 +620,7 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="section-title text-base">Billing</h2>
-      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.{% if file.status == 'sold' and not collection_open %} Read-only financial history.{% elif file.status == 'sold' %} Billing terms are final. Record collections and payouts below.{% else %} Draft figures only.{% endif %}</p>
+      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.{% if file.status == 'sold' and not collection_open %} Read-only financial history.{% elif file.status == 'sold' %} Billing terms are final. Record collections and payouts below.{% elif billing_is_draft %} Draft figures only.{% endif %}</p>
     </div>
     {% if billing_terms_open %}
       <div class="flex flex-wrap items-center gap-2">
@@ -640,7 +636,7 @@
       <div class="card-head">
         <div>
           <h2 class="section-title">Clear Your Trust Account</h2>
-          <p class="section-hint">Transfer eligible cleared builder commission to brokerage chequing.</p>
+          <p class="section-hint">Transfer eligible cleared builder commission to chequing.</p>
         </div>
       </div>
       <div class="card-body space-y-4">
@@ -688,7 +684,6 @@
         <div class="app-dialog-head">
           <div>
             <h2 id="clear-trust-dialog-title" class="section-title">Clear Your Trust Account</h2>
-            <p class="section-hint">Record the actual transfer to brokerage chequing.</p>
           </div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span></button>
         </div>
@@ -725,7 +720,6 @@
       <div class="card-head">
         <div>
           <h2 class="section-title">Office earnings &amp; remaining balance</h2>
-          <p class="section-hint">Saved Billing figures and posted payouts.</p>
         </div>
       </div>
       <div class="card-body space-y-4">
@@ -756,7 +750,7 @@
       <div class="card-head">
         <div>
           <h2 class="section-title">Agent Payout &amp; Closing</h2>
-          <p class="section-hint">Only the Broker can approve the current payout figures.</p>
+          <p class="section-hint">Broker review and closing controls.</p>
         </div>
       </div>
       <div class="card-body space-y-5">
@@ -797,7 +791,6 @@
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p class="text-xs font-bold uppercase tracking-wide text-ink-3">Agent payout</p>
-                <p class="text-xs text-ink-2">Net payable, payments already recorded and remaining balance are shown above.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 {% if file.is_completed %}
@@ -873,7 +866,7 @@
 
     {% if allocation_plan and allocation_plan.multi_agent_side %}
       <section class="card overflow-hidden" aria-label="Multiple agent commission allocation">
-        <div class="card-head"><div><h2 class="section-title">Co-assigned agent allocation</h2><p class="section-hint">Shown only when a side has actual co-assignment. Multiple agents on one side never duplicate the full side commission.</p></div></div>
+        <div class="card-head"><div><h2 class="section-title">Co-assigned agent allocation</h2><p class="section-hint">Allocations for co-assigned sides. Multiple agents never duplicate the full side commission.</p></div></div>
         <div class="card-body space-y-4">
           {% for side_name, side_plan in allocation_plan.sides.items %}
             {% if side_plan.agents|length > 1 %}

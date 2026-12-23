@@ -2,15 +2,7 @@
   {# ---------- 4. Commission payout workflow ---------- #}
   <section class="card overflow-hidden" id="commission-payout" aria-label="Commission payout">
     <div class="card-head">
-      <div><h2 class="section-title">{% if commission_payout.is_new_home %}Builder Commission Settlement{% else %}Commission Payout{% endif %}</h2><p class="section-hint">Pay any outside brokerage share first, then transfer the remainder to chequing. Payments recorded here never send money.</p></div>
-      <div class="flex flex-wrap items-center gap-2">
-        {% if not read_only and commission_payout.applies and not commission_payout.started and commission_payout.can_start %}
-          <form method="post" action="{% url 'commission_payout_start' pk=file.pk %}" class="inline">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">play_arrow</span>Begin Payout</button>
-          </form>
-        {% endif %}
-      </div>
+      <div><h2 class="section-title">{% if commission_payout.is_new_home %}Builder Commission Settlement{% else %}Commission Payout{% endif %}</h2></div>
     </div>
 
     {% if commission_payout.applies and paid_to_rows %}
@@ -38,36 +30,19 @@
       </div>
     {% elif not commission_payout.complete %}
       <div class="card-body">
-        <div class="notice notice-warn" role="note">
-          <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
-          <span class="text-xs">Commission payout is locked while Billing is incomplete.{% for gap in billing_gaps %} {{ gap }}{% endfor %} <a href="{% url 'billing_edit' pk=file.pk %}" class="font-semibold underline">Open Billing</a></span>
-        </div>
+        <p class="text-sm text-ink-3">Billing incomplete.</p>
       </div>
     {% elif not commission_payout.started %}
+      {% if commission_payout.status == 'excess' %}
       <div class="card-body">
-        {% if commission_payout.status == 'matched' %}
-          <div class="notice notice-success" role="note">
-            <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
-            <span class="text-xs">Matched — Ready for payout review. Use <span class="font-semibold">Begin Payout</span> to start.</span>
-          </div>
-        {% elif commission_payout.status == 'shortfall' %}
-          <div class="notice notice-warn" role="note">
-            <span class="material-symbols-outlined text-[18px] mt-0.5">lock</span>
-            <span class="text-xs">Shortfall {{ commission_payout.shortfall_cents|money }}. Record additional trust when received or correct Billing. Payout stays locked until Current Trust reaches {{ commission_payout.expected_cents|money }}.</span>
-          </div>
-        {% elif commission_payout.status == 'excess' %}
-          <div class="notice notice-warn" role="note">
-            <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
-            <span class="text-xs">Excess {{ commission_payout.excess_cents|money }}. Record the authorized payment to the {% if commission_payout.is_new_home %}builder's lawyer{% else %}seller's lawyer{% endif %} below. This suggestion is not a legal determination.</span>
-          </div>
           {% if commission_payout.is_new_home and not builder_lawyer_configured %}
-            <div class="notice notice-warn mt-4" role="alert">
+            <div class="notice notice-warn" role="alert">
               <span class="material-symbols-outlined text-[18px] mt-0.5">person_add</span>
               <span class="text-xs">Please add the builder's lawyer under the Contacts tab before recording an excess return. <a href="?tab=contacts" class="font-semibold underline">Open Contacts</a></span>
             </div>
           {% endif %}
           {% if commission_payout_form %}
-            <form method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4 mt-4 border-t border-line pt-4">
+            <form method="post" action="{% url 'commission_payout_payment_save' pk=file.pk %}" class="grid md:grid-cols-3 gap-x-5 gap-y-4{% if commission_payout.is_new_home and not builder_lawyer_configured %} mt-4{% endif %}">
               {% csrf_token %}
               <input type="hidden" name="payment_type" value="seller_lawyer">
               {% for error in commission_payout_form.non_field_errors %}<p class="field-error md:col-span-3" role="alert">{{ error }}</p>{% endfor %}
@@ -80,23 +55,19 @@
               <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.scan %}</div>
-              <div class="md:col-span-3 flex items-center justify-between gap-2 border-t border-line pt-3">
-                <p class="text-[11px] text-ink-3">Suggested amount is the excess only. Confirm the recipient, amount, date, reference and instructions before saving.</p>
+              <div class="md:col-span-3 flex justify-end border-t border-line pt-3">
                 <button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Record {% if commission_payout.is_new_home %}Builder's Lawyer{% else %}Seller's Lawyer{% endif %} Payment</span></button>
               </div>
             </form>
           {% endif %}
-        {% endif %}
       </div>
+      {% endif %}
     {% else %}
       <div class="card-body">
         {% if commission_payout.stale_reason %}
           <div class="notice notice-warn" role="note">
             <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
-            <span class="text-xs">
-              <span class="font-semibold">Payout flagged for review:</span> {{ commission_payout.stale_reason }}
-              Correct the changed figures, then recalculate before recording another payment.
-            </span>
+            <span class="text-xs">Payout flagged for review. Recalculate before recording another payment.</span>
           </div>
           {% if not read_only %}
             <form method="post" action="{% url 'commission_payout_recalculate' pk=file.pk %}" class="mt-3">
@@ -122,15 +93,13 @@
             </p></div>
           </div>
 
-          {% if commission_payout.workflow == 'completed' %}
-            <div class="notice {% if commission_payout.agent_fully_paid %}notice-success{% else %}notice-info{% endif %} mt-4" role="note">
-              <span class="material-symbols-outlined text-[18px] mt-0.5">{% if commission_payout.agent_fully_paid %}check_circle{% else %}info{% endif %}</span>
-              {% if commission_payout.agent_fully_paid %}
-                <span class="text-xs">Agent payout recorded.</span>
-              {% elif commission_payout.agent_partially_paid %}
+          {% if commission_payout.workflow == 'completed' and not commission_payout.agent_fully_paid %}
+            <div class="notice {% if commission_payout.agent_partially_paid %}notice-warn{% else %}notice-info{% endif %} mt-4" role="note">
+              <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+              {% if commission_payout.agent_partially_paid %}
                 <span class="text-xs">Agent payout partially recorded. Remaining agent payable: {{ commission_payout.remaining_agent_payable_cents|money }}.</span>
               {% else %}
-                <span class="text-xs">All trust steps are recorded. Record the agent payout from brokerage chequing using Payout Push.</span>
+                <span class="text-xs">All trust steps are recorded. Record the agent payout from brokerage chequing.</span>
               {% endif %}
             </div>
           {% endif %}
@@ -141,9 +110,9 @@
               <input type="hidden" name="payment_type" value="{{ commission_payout_form.payment_type }}">
               {% if commission_payout_side %}<input type="hidden" name="side" value="{{ commission_payout_side }}">{% endif %}
               {% if commission_payout_form.payment_type == 'outside_brokerage' %}
-                <div class="md:col-span-3"><p class="text-xs text-ink-2">Step 1 — pay the outside brokerage. The maximum available is {{ commission_payout.outside_cap_cents|money }}.</p></div>
+                <div class="md:col-span-3"><p class="text-xs text-ink-2">Maximum available: {{ commission_payout.outside_cap_cents|money }}.</p></div>
               {% elif commission_payout_form.payment_type == 'brokerage_account' %}
-                <div class="md:col-span-3"><p class="text-xs text-ink-2">Step 2 — transfer the remaining trust to the brokerage's general or designated commission account. The maximum available is {{ commission_payout.transfer_cap_cents|money }}.</p></div>
+                <div class="md:col-span-3"><p class="text-xs text-ink-2">Maximum available: {{ commission_payout.transfer_cap_cents|money }}.</p></div>
               {% endif %}
               {% for error in commission_payout_form.non_field_errors %}<p class="field-error md:col-span-3" role="alert">{{ error }}</p>{% endfor %}
               <div>{% include 'components/form_field.html' with field=commission_payout_form.amount %}</div>
@@ -165,6 +134,11 @@
     {% endif %}
 
     {% if trust_payouts %}
+    <details class="border-t border-line">
+      <summary class="flex cursor-pointer items-center justify-between gap-3 px-6 py-4 text-xs font-semibold text-accent">
+        <span>Payment records ({{ trust_payouts|length }})</span>
+        <span class="material-symbols-outlined text-[18px] text-ink-3" data-details-chevron aria-hidden="true">expand_more</span>
+      </summary>
       <div class="hidden overflow-x-auto border-t border-line md:block">
         <table class="data-table min-w-[760px]">
           <thead><tr><th>Type</th><th>Paid to</th><th>Date paid</th><th>Cheque date</th><th class="cell-amount">Amount</th><th>Status</th><th>Reference</th><th class="text-right">Action</th></tr></thead>
@@ -226,6 +200,7 @@
           </article>
         {% endfor %}
       </div>
+    </details>
     {% endif %}
 
   </section>

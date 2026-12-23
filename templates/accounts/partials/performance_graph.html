@@ -31,7 +31,7 @@
         <p class="text-2xl font-bold tracking-tight text-ink-2">Unavailable</p>
       {% else %}
         <p class="num mt-1 text-[32px] font-bold leading-none tracking-tight text-ink" data-performance-value>{{ dashboard.graph_total_cents|cad_amount }}</p>
-        <p class="mt-1 text-xs text-ink-2" data-graph-scope>Selected period: {{ dashboard.range_label }}</p>
+        <p class="mt-1 text-xs text-ink-2" data-graph-scope>Selected period: {{ dashboard.range_label }} · {{ dashboard.period_display }}</p>
       {% endif %}
       <p class="field-error mt-2" data-performance-error role="alert" hidden></p>
       <details class="performance-insights mt-3" data-performance-insights>
