@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% load portal_tags %}
+{% block title %}Payload — CB Elite{% endblock %}
+{% block breadcrumb %}<span class="font-semibold text-accent">Payload</span>{% endblock %}
+{% block content %}
+<header class="mb-5">
+  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Payload</h1>
+  <p class="section-hint">Choose Completed to record a manual payout after paying the listed agents. No money is sent from this page.</p>
+</header>
+<section class="card overflow-hidden" aria-label="Agent payouts">
+  {% for item in items %}
+    <article class="card-body flex flex-wrap items-center justify-between gap-4 border-b border-line">
+      <div class="min-w-0 flex-1">
+        <a href="{{ item.file.get_absolute_url }}?tab=billing" class="font-semibold text-accent hover:underline">{{ item.file.file_number }}</a>
+        <p class="text-sm break-words">{{ item.file.address }}</p>
+        <p class="field-hint">Queued {{ item.queued_at|date:"M j, Y" }}</p>
+      </div>
+      <div class="space-y-2">
+        {% if item.payouts %}
+          {% for payout in item.payouts %}
+            <p class="text-sm">{{ payout.agent.full_name }} · <span class="num font-semibold">{{ payout.net_payout_cents|money }}</span></p>
+          {% endfor %}
+        {% else %}
+          {% for row in item.rows %}
+            <p class="text-sm">{{ row.agent_name }} · <span class="num font-semibold">{{ row.net_payout_cents|money }}</span></p>
+          {% endfor %}
+        {% endif %}
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        {% if item.payouts %}
+          <span class="badge badge-active">Completed</span>
+          <span class="field-hint">{{ item.payouts.0.payout_date|date:"M j, Y" }}</span>
+        {% elif item.ready %}
+          <span class="badge badge-pending">Pending</span>
+          <a href="{% url 'complete_payload' pk=item.file_id %}" class="btn btn-primary btn-sm">Completed</a>
+        {% else %}
+          <span class="badge badge-neutral">Needs review</span>
+          <a href="{{ item.file.get_absolute_url }}?tab=billing" class="btn btn-secondary btn-sm">Open Billing</a>
+        {% endif %}
+      </div>
+    </article>
+  {% empty %}
+    <p class="card-body text-sm text-ink-2">No files queued. After Broker Review, use Push to Payload in Billing.</p>
+  {% endfor %}
+</section>
+{% endblock %}

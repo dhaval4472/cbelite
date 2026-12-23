@@ -63,7 +63,7 @@ Status labels used here:
   - Requires collection/transfer prerequisites, current signed payout preview token (15-minute default), and **Broker Review Done** tied to a fingerprint of current payout figures; ordinary admins cannot set Broker approval.
   - Sample cheque voucher HTML/PDF is watermarked SAMPLE and records no payment. **Physical cheque stock/layout approval is pending.**
 - Strict expanded trust workflow services (`transactions/trust_workflow.py`) implement cleared-funds gates, deadlines, holidays, period locks, reconciliation records, reversals/NSF, year-end exports, migration review, etc. The expanded reversal UI is gated by `BusinessConfig.trust_reviewed_workflow_enabled` default `false` pending accountant/lawyer review. Core safety controls remain enforced.
-- **Payload** is deferred/paused: no provider calls, worker or automatic sending; disabled placeholder only. See `PAYLOAD_QUEUE_FUTURE.md`.
+- **Payload** is a broker-only manual queue. Use Push to Payload on eligible, reviewed files. Completed opens the existing payout confirmation for all agents on the file. External payments remain deferred.
 
 ## Reports, CRM, reminders and Google — approved and implemented
 
@@ -102,11 +102,11 @@ These are explicitly not guessed; confirm before changing calculations or produc
 12. **Agent income goal / dashboard "commission earned" definition** — uses recorded agent commission on approved Sold files by Close Date; explicitly provisional pending client confirmation.
 13. **Shared-contact edit default and workspace automatic access** — current this-file-only default and narrowing-only scope rules need broker confirmation; workspace tabs/flags remain off.
 14. **Email/Google live readiness** — SMTP/OAuth credentials and real consent/email delivery were not live-verified during handover.
-15. **Payload and automatic payment** — explicitly deferred.
+15. **External Payload integration and automatic payment** — explicitly deferred.
 
 ## Explicitly deferred / out of scope
 
-- Payload queue/batch/automatic payment/sending.
+- External Payload integration, batch and automatic payment sending.
 - Bank transfers, actual cheque printing/issuance, QuickBooks live sync/bank feeds, e-signatures, Docket API, SMS, push notifications.
 - CSV/Excel/Google Sheets import parsers beyond the existing review-batch source field.
 - Automatic/two-way Google Calendar sync, background contact sync, invites/notifications to contacts.

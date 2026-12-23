@@ -30,7 +30,7 @@ These areas exist in the codebase with targeted Django test modules (see `docs/C
 - Commission cap: legacy cap posting safeguards; opt-in canonical spec engine, plan periods, qualifying dates/overrides, immutable ledger, obligations/settlements, readiness/activation/reconciliation/import commands, safeguards tests. **Live mode remains `unconfirmed`.**
 - Trust: admin-only UI/permissions, deposits/balances/adjustments, clearance, receipts/attachments, ledger/trial balance/reports, commission settlement workflow, outside brokerage, seller/builder lawyer excess, status locks, reconciliation/period locks/holidays, expanded workflow services and reversal UI gated by default.
 - Buyer workflow / Video 2: deal-sheet creation, separate Contacts and Billing entry, Buyer Resale deposit methods/simplified Trust/acceptance date/listing transfer/direct chequing commission receipts, Buyer New Home builder commission classification/Clear Your Trust Account, Buyer Shay restriction, persistent notifications, sold-file locking, graph date fixes, broker approval and sample cheque vouchers.
-- Payouts: `AgentPayout` immutable records/adjustments, Payout Push preview signed token, Broker Review Done fingerprint/staleness, collection prerequisites, correction workflow, sample-only cheque preview/PDF. Payload is **not implemented** (deferred).
+- Payouts: `AgentPayout` immutable records/adjustments, Payout Push preview signed token, Broker Review Done fingerprint/staleness, collection prerequisites, correction workflow, sample-only cheque preview/PDF. Brokers can queue reviewed files in Payload and confirm manual payouts. External payments remain deferred.
 - Reports: Trust Ledger by Trade, Trial Balance/print, Trust Compliance workspace exports, Agent Volume Report/PDF, agent GST/upcoming commission/period reports.
 - CRM: private contacts/statuses/levels/activity/reminders/open house, legacy lead preservation, Google import review batch, aggregate admin summary, privacy/audit rules.
 - Reminders/dashboard: Today's Actions, `ReminderAction`/`ReminderDispatch`, daily reminder command, client/file follow-ups, home anniversaries/birthdays, agent dashboard graphs/performance endpoint, monthly dues.
@@ -61,7 +61,7 @@ These are code-complete (with targeted tests) but not proven in the live environ
 - Office dues handwritten setup and negative-amount meaning.
 - Docket integration and API duplicate-address checks — deferred.
 - Workspace tabs/Company Settings/Task Templates — built but hidden by flags; access-scope confirmation pending.
-- Payload/automatic payment/sending — deferred; disabled placeholder only.
+- External Payload integration and automatic payment sending remain deferred.
 
 ## Known project-level limitations / cautions
 

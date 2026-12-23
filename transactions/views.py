@@ -25,7 +25,7 @@ from billing.services import (
 )
 from company.permissions import (
     can_access_workspace, can_reactivate_file as user_can_reactivate_file,
-    has_permission, is_office_user,
+    has_permission, is_broker, is_office_user,
 )
 from contacts.models import OFFICE_ROLE_CODES
 from contacts.services import sync_agent_contacts
@@ -55,7 +55,7 @@ from transactions.forms import (
 from transactions.models import (
     AgentFileAction, AgentPayout, FileAgentAllocation, FileAgentAssignment,
     FileCondition, FileInternalComment, FileReviewComment, NonTrustReceipt, OutsideBrokerageAgreement,
-    OutsideBrokeragePayment,
+    OutsideBrokeragePayment, PayloadItem,
     SplitWaiver, TaskTemplate, TaskTemplateItem, TransactionFile,
     TrustBalancePayment, TrustDeposit, TrustFileProfile, TrustPayout,
     WorkspaceDocument, WorkspaceParticipant, WorkspaceTask,
@@ -2094,7 +2094,76 @@ def file_allocation_save(request, pk):
     return redirect(f'{file.get_absolute_url()}?tab=details')
 
 
-def file_payout_push(request, pk):
+def _payload_files(user):
+    if not is_broker(user):
+        raise PermissionDenied
+    files = TransactionFile.objects.all()
+    profile = getattr(user, 'member_profile', None)
+    if profile and profile.access_level == 'office':
+        return files.filter(office__in=profile.offices.all())
+    if profile and profile.access_level == 'region':
+        return files.filter(office__region__in=profile.regions.all())
+    return files
+
+
+def _payload_ready(file, preview, approval):
+    return (
+        approval['approved'] and not file.is_completed
+        and preview['can_push'] and not preview['existing_payouts']
+        and all(row['net_payout_cents'] >= 0 for row in preview['rows'])
+        and any(row['net_payout_cents'] > 0 for row in preview['rows'])
+    )
+
+
+@require_GET
+def payload_queue(request):
+    items = PayloadItem.objects.filter(file__in=_payload_files(request.user)).select_related(
+        'file',
+    ).prefetch_related('file__agent_payouts__agent__user').order_by('-queued_at')
+    for item in items:
+        item.payouts = [p for p in item.file.agent_payouts.all() if p.kind == 'payout']
+        if not item.payouts:
+            preview = payout_push_preview(item.file)
+            approval = payout_approval_state(item.file, preview=preview)
+            item.ready = (item.fingerprint == approval['fingerprint']
+                          and _payload_ready(item.file, preview, approval))
+    return render(request, 'transactions/payload.html', {'items': items})
+
+
+@require_POST
+@transaction.atomic
+def queue_payload(request, pk):
+    file = get_object_or_404(_payload_files(request.user).select_for_update(), pk=pk)
+    preview = payout_push_preview(file)
+    approval = payout_approval_state(file, preview=preview)
+    if (not _payload_ready(file, preview, approval)
+            or request.POST.get('fingerprint') != approval['fingerprint']):
+        messages.error(request, 'Check the current Broker Review and payout requirements before queuing.')
+        return redirect(f'{file.get_absolute_url()}?tab=billing')
+    if not PayloadItem.objects.filter(file=file, fingerprint=approval['fingerprint']).exists():
+        item, _ = PayloadItem.objects.update_or_create(file=file, defaults={
+            'fingerprint': approval['fingerprint'], 'rows': approval['rows'],
+            'queued_by': request.user, 'queued_at': timezone.now(),
+        })
+        AuditLog.record(request.user, 'Queued for Payload', 'TransactionFile', file.pk,
+                        f'{file.file_number} — queue item #{item.pk}, {len(item.rows)} agent(s).')
+        messages.success(request, 'Added to Payload. No payment has been recorded.')
+    return redirect('payload_queue')
+
+
+@transaction.atomic
+def complete_payload(request, pk):
+    file = get_object_or_404(_payload_files(request.user).select_for_update(), pk=pk)
+    item = get_object_or_404(PayloadItem, file=file)
+    preview = payout_push_preview(file)
+    approval = payout_approval_state(file, preview=preview)
+    if not _payload_ready(file, preview, approval) or item.fingerprint != approval['fingerprint']:
+        messages.error(request, 'This item is no longer pending or needs a new review in Billing.')
+        return redirect('payload_queue')
+    return file_payout_push(request, pk, from_payload=True)
+
+
+def file_payout_push(request, pk, *, from_payload=False):
     from agents.cap_engine import cap_spec_enabled
 
     if not request.user.is_authenticated or request.user.role != 'admin':
@@ -2151,6 +2220,10 @@ def file_payout_push(request, pk):
                     f'{form.cleaned_data["payout_date"]}. This is an office record only; '
                     'no bank transfer or trust entry was created.',
                 )
+            if from_payload:
+                AuditLog.record(request.user, 'Payload completed', 'TransactionFile', file.pk,
+                                f'{file.file_number} — manual payout recorded.')
+                return redirect('payload_queue')
             if spec_mode:
                 return redirect(f'/files/{file.pk}/payout-push/?recorded=1')
             return redirect(f'{file.get_absolute_url()}?tab=details')
@@ -2159,6 +2232,7 @@ def file_payout_push(request, pk):
         preview = payout_push_preview(file, actor=request.user)
     broker_approval = payout_approval_state(file, preview=preview)
     return render(request, 'transactions/payout_push.html', {
+        'from_payload': from_payload,
         'file': file,
         'preview': preview,
         'form': form,
@@ -3319,7 +3393,6 @@ def file_payout_review(request, pk):
     """Broker-only Broker Review Done sign-off linked to the exact payout figures."""
     if not request.user.is_authenticated or request.user.role != 'admin':
         return redirect('admin_login')
-    from company.permissions import is_broker
     file = get_object_or_404(TransactionFile, pk=pk)
     if not is_broker(request.user):
         messages.error(request, 'Only the Broker can set Broker Review Done.')
@@ -5306,8 +5379,7 @@ def _detail_context(request, file, read_only):
     broker_payout_approval = None
     can_set_broker_review = False
     if not read_only:
-        from company.permissions import is_broker
-        broker_payout_approval = payout_approval_state(file)
+        broker_payout_approval = payout_approval_state(file, preview=payout_preview)
         can_set_broker_review = is_broker(request.user)
     # Outstanding actual monthly dues shown beside today's deduction (P02).
     agent_monthly_dues = {}
@@ -5346,6 +5418,12 @@ def _detail_context(request, file, read_only):
     payout_recorded = any(
         payout.kind == 'payout' for payout in posted_agent_payouts
     )
+    payload_action = ''
+    if (tab == 'billing' and can_set_broker_review
+            and _payload_ready(file, payout_preview, broker_payout_approval)
+            and _payload_files(request.user).filter(pk=file.pk).exists()):
+        queued = PayloadItem.objects.filter(file=file, fingerprint=broker_payout_approval['fingerprint'])
+        payload_action = 'queued' if queued.exists() else 'push'
     office_earnings_rows = []
     expected_payout_calc_cents = 0
     if not read_only and payout_preview:
@@ -5711,6 +5789,7 @@ def _detail_context(request, file, read_only):
         'file_edit_editing': file_edit_editing,
         'broker_payout_approval': broker_payout_approval,
         'can_set_broker_review': can_set_broker_review,
+        'payload_action': payload_action,
         'agent_monthly_dues': agent_monthly_dues,
         'clear_trust_account': clear_trust_account,
         'clear_trust_form': clear_trust_form,

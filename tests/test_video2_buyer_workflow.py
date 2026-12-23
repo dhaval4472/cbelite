@@ -757,6 +757,93 @@ class BrokerApprovalPayoutChequeTests(Video2Base):
         settle_trust_commission(file, self.admin, total, self.today, self.today)
         return file
 
+    def test_broker_payload_queue_and_manual_completion(self):
+        file = self._ready_seller()
+        billing = f'/files/{file.pk}/?tab=billing'
+        queue = f'/files/{file.pk}/payload/'
+        complete = f'/files/payload/{file.pk}/complete/'
+        self.client.force_login(self.broker)
+        self.assertNotContains(self.client.get(billing), 'Push to Payload')
+        self.client.post(queue, {'fingerprint': payout_approval_state(file)['fingerprint']})
+        self.assertFalse(hasattr(file, 'payload_item'))
+        ensure_broker_payout_approval(file, actor=self.broker)
+        page = self.client.get(billing)
+        self.assertContains(page, 'Push to Payload')
+        data = {'fingerprint': page.context['broker_payout_approval']['fingerprint']}
+        for _ in range(2):
+            self.assertRedirects(self.client.post(queue, data), '/files/payload/', fetch_redirect_response=False)
+        listing = self.client.get('/files/payload/')
+        self.assertEqual(len(listing.context['items']), 1)
+        self.assertContains(listing, self.agent.full_name)
+        self.assertContains(listing, complete)
+        self.assertContains(self.client.get(billing), 'View in Payload')
+        self.assertFalse(file.agent_payouts.exists())
+        page = self.client.get(complete)
+        payment = {
+            'payout_date': self.today, 'payment_method': 'cheque', 'reference': 'TEST-42',
+            'preview_token': page.context['preview']['preview_token'],
+        }
+        self.client.post(complete, payment)
+        self.assertFalse(file.agent_payouts.exists())
+        payment['confirm'] = 'on'
+        self.client.post(complete, {**payment, 'preview_token': ''})
+        self.assertFalse(file.agent_payouts.exists())
+        before = file.trust_payouts.count()
+        for _ in range(2):
+            self.assertRedirects(self.client.post(complete, payment), '/files/payload/', fetch_redirect_response=False)
+        posted = file.agent_payouts.get()
+        self.assertEqual(posted.agent, self.agent)
+        self.assertEqual(posted.reference, 'TEST-42')
+        self.assertEqual(posted.created_by, self.broker)
+        self.assertEqual(file.trust_payouts.count(), before)
+        listing = self.client.get('/files/payload/')
+        self.assertNotContains(listing, complete)
+        self.assertContains(listing, '>Completed</span>')
+
+    def test_payload_review_does_not_bypass_collection_or_revocation(self):
+        from transactions.models import PayloadItem
+        self.client.force_login(self.broker)
+        file = self._seller_file()
+        ensure_broker_payout_approval(file, actor=self.broker)
+        self.client.post(f'/files/{file.pk}/payload/', {
+            'fingerprint': payout_approval_state(file)['fingerprint'],
+        })
+        self.assertFalse(PayloadItem.objects.exists())
+        ready = self._ready_seller('Ready for manual payout')
+        ensure_broker_payout_approval(ready, actor=self.broker)
+        queue = f'/files/{ready.pk}/payload/'
+        self.client.post(queue, {'fingerprint': 'stale'})
+        self.assertFalse(PayloadItem.objects.exists())
+        self.client.post(queue, {'fingerprint': payout_approval_state(ready)['fingerprint']})
+        self.client.post(f'/files/{ready.pk}/payout-review/', {'approved': 'no'})
+        self.assertContains(self.client.get('/files/payload/'), 'Needs review')
+        self.assertRedirects(self.client.get(f'/files/payload/{ready.pk}/complete/'),
+                             '/files/payload/', fetch_redirect_response=False)
+        self.assertFalse(ready.agent_payouts.exists())
+
+    def test_payload_is_broker_only_and_stale_review_blocks_completion(self):
+        file = self._ready_seller('Payload Scope Street')
+        ensure_broker_payout_approval(file, actor=self.broker)
+        queue = f'/files/{file.pk}/payload/'
+        complete = f'/files/payload/{file.pk}/complete/'
+        data = {'fingerprint': payout_approval_state(file)['fingerprint']}
+        for user in (self.admin, self.agent.user):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get('/files/payload/').status_code, 403)
+            self.assertEqual(self.client.post(queue, data).status_code, 403)
+            self.assertEqual(self.client.get(complete).status_code, 403)
+            self.assertEqual(self.client.post(complete, {}).status_code, 403)
+        self.client.force_login(self.broker)
+        self.client.post(queue, data)
+        preview = self.client.get(complete).context['preview']
+        file.billing_sides.filter(side='seller').update(entered_value=Decimal('11000'))
+        self.assertContains(self.client.get('/files/payload/'), 'Needs review')
+        self.client.post(complete, {
+            'payout_date': self.today, 'payment_method': 'cheque', 'confirm': 'on',
+            'preview_token': preview['preview_token'],
+        })
+        self.assertFalse(file.agent_payouts.exists())
+
     def test_posted_cap_is_not_charged_again_in_billing_or_payout(self):
         from billing.services import apply_file_cap_charge, refresh_file_commission
         self.agent.annual_cap_cents = 141750
@@ -903,7 +990,7 @@ class BrokerApprovalPayoutChequeTests(Video2Base):
         self.assertGreater(len(batch_pdf.content), 1000)
         # Preview/PDF never adds payout records or changes figures.
         self.assertEqual(AgentPayout.objects.filter(file=file).count(), 2)
-        # P07 remains documented/deferred.
+        # External payment sending remains deferred.
         doc = Path('PAYLOAD_QUEUE_FUTURE.md').read_text()
         self.assertIn('DEFERRED', doc)
         self.assertIn('Payload remains paused', doc)

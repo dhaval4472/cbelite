@@ -827,7 +827,18 @@
                 {% elif payout_recorded %}
                   <span class="badge badge-active">Payout recorded</span>
                 {% elif approval.approved and payout_preview.can_push and payout_preview.rows %}
-                  <a href="{% url 'file_payout_push' pk=file.pk %}" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">payments</span>Record Payout</a>
+                  {% if payload_action == 'queued' %}
+                    <a href="{% url 'payload_queue' %}" class="btn btn-primary btn-sm">View in Payload</a>
+                  {% else %}
+                    {% if payload_action == 'push' %}
+                      <form method="post" action="{% url 'queue_payload' pk=file.pk %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="fingerprint" value="{{ approval.fingerprint }}">
+                        <button type="submit" class="btn btn-primary btn-sm">Push to Payload</button>
+                      </form>
+                    {% endif %}
+                    <a href="{% url 'file_payout_push' pk=file.pk %}" class="btn {% if payload_action %}btn-secondary{% else %}btn-primary{% endif %} btn-sm"><span class="material-symbols-outlined text-[16px]">payments</span>Record Payout</a>
+                  {% endif %}
                 {% elif approval.approved %}
                   <span class="btn btn-secondary btn-sm opacity-60 pointer-events-none" aria-disabled="true" title="Resolve the payout blockers first">Record Payout</span>
                 {% else %}

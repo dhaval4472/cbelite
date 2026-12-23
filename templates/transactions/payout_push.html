@@ -9,6 +9,10 @@
   <span class="font-semibold text-accent">Push Payout</span>
 {% endblock %}
 {% block content %}
+{% if from_payload %}
+  <a class="btn btn-secondary btn-sm mb-4" href="{% url 'payload_queue' %}">Back to Payload</a>
+  <p class="notice notice-warn mb-4">Confirm only after paying all agents shown for this file. This records the payout and sends no money.</p>
+{% endif %}
 {% if cap_spec_mode %}
 <div class="max-w-5xl mx-auto space-y-5">
   <header>
@@ -205,7 +209,7 @@
             {% endif %}
             <div class="md:col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
               <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary">Cancel</a>
-              <button type="submit" class="btn btn-primary" {% if not preview.can_push or not broker_approved %}disabled aria-disabled="true"{% endif %} data-submit-button><span data-submit-label>Confirm &amp; Record Payout Push</span></button>
+              <button type="submit" class="btn btn-primary" {% if not preview.can_push or not broker_approved %}disabled aria-disabled="true"{% endif %} data-submit-button><span data-submit-label>{% if from_payload %}Confirm &amp; record payout{% else %}Confirm &amp; Record Payout Push{% endif %}</span></button>
             </div>
           </form>
         </div>
@@ -353,7 +357,7 @@
           </div>
           <div class="flex flex-wrap gap-2">
             <a href="{% url 'file_detail' pk=file.pk %}?tab=billing" class="btn btn-secondary">Cancel</a>
-            <button type="submit" class="btn btn-primary" {% if not preview.can_push or not broker_approved %}disabled aria-disabled="true"{% endif %} data-submit-button><span data-submit-label>Confirm &amp; Record Payout Push</span></button>
+            <button type="submit" class="btn btn-primary" {% if not preview.can_push or not broker_approved %}disabled aria-disabled="true"{% endif %} data-submit-button><span data-submit-label>{% if from_payload %}Confirm &amp; record payout{% else %}Confirm &amp; Record Payout Push{% endif %}</span></button>
           </div>
         </div>
       </form>

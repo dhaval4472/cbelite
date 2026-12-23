@@ -206,10 +206,11 @@ def set_acceptance_date(transaction_file, acceptance_date, actor=None, source=''
     return True
 
 
-def payout_approval_payload(transaction_file):
+def payout_approval_payload(transaction_file, preview=None):
     """Deterministic snapshot of the exact figures a Broker approves."""
     from transactions.operations import payout_push_preview
-    preview = payout_push_preview(transaction_file)
+    if preview is None:
+        preview = payout_push_preview(transaction_file)
     rows = []
     for row in preview.get('rows') or []:
         agent = row.get('agent')
@@ -238,7 +239,7 @@ def payout_approval_payload(transaction_file):
 
 def payout_approval_state(transaction_file, preview=None):
     from transactions.models import PayoutBrokerApproval
-    payload, fingerprint = payout_approval_payload(transaction_file)
+    payload, fingerprint = payout_approval_payload(transaction_file, preview=preview)
     approval = PayoutBrokerApproval.objects.filter(file=transaction_file).select_related(
         'approved_by',
     ).first()

@@ -2160,6 +2160,16 @@ class PayoutBrokerApproval(models.Model):
         return f'{self.file.file_number} · Broker payout review'
 
 
+class PayloadItem(models.Model):
+    """One queued file. Completion comes from its actual AgentPayout records."""
+
+    file = models.OneToOneField(TransactionFile, on_delete=models.PROTECT, related_name='payload_item')
+    fingerprint = models.CharField(max_length=64)
+    rows = models.JSONField()
+    queued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    queued_at = models.DateTimeField(default=timezone.now)
+
+
 class AgentPayout(PostedFinancialRecordMixin, models.Model):
     """Immutable office-confirmed agent payout / adjustment record.
 
