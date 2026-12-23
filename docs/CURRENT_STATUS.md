@@ -1,0 +1,76 @@
+# Current Status
+
+Handover date: 2026-12-23. Repository HEAD at handover: `4e420f2cade25a6a4679afab14a407ae9e16cde2` (`Apply final Video 1 and Video 2 UI corrections`). `origin/main` matched that commit before this documentation commit.
+
+## Verified at handover
+
+- Documentation-only task: `AGENTS.md` updated and new `docs/` handover set created; no application code, templates, migrations, settings, database or production data changed.
+- `.venv/bin/python manage.py check` ran clean (`System check identified no issues (0 silenced).`).
+- Git working tree initially contained only `AGENTS.md` modification (plus these new docs) during handover; no unrelated pending commits. This documentation commit will be pushed to `origin/main` only after review if clean.
+- No full test suite was run for this handover (per project rule). Existing tests are intact; historical test counts in older docs are stale snapshots.
+- Local environment: `/home/dhaval/cbrealtor`, venv `/home/dhaval/cbrealtor/.venv`; local SQLite DB has small fictional/demo data (last observed: 6 files, 5 agents, 2 admins) and is **not** the production database. Local `.env` and `db.sqlite3` are local artifacts and are not committed.
+- Earlier read-only server verification (no writes/deploy) found:
+  - live HEAD `4e420f2` (same as repository);
+  - `cbelite` service observed active/healthy at that check;
+  - representative live records exist:
+    - `CBE-000009` (PK 34) — active, Buyer / Resale;
+    - `CBE-000011` (PK 36) — active, Buyer / New Home;
+    - `CBE-000012` (PK 38) — active, Buyer / Resale;
+  - live `BusinessConfig.cap_trigger_mode = 'unconfirmed'` (canonical cap-spec mode not activated).
+  - No live records were modified, created or deleted. Recheck service health and data before any future deploy.
+
+## Implemented and covered by targeted automated tests (code status)
+
+These areas exist in the codebase with targeted Django test modules (see `docs/CODE_MAP.md` and `docs/TESTING.md`). "Covered" means tests exist; it is not a fresh full-suite/live-production certification.
+
+- Auth and roles: custom user model, separate admin/agent login, login throttling, CSRF, POST-only logout, password change/reset, verified email onboarding/change, admin accounts (Broker-managed), agent status/access (`Active`/`On Hold`/`Moved`), profile visibility, agent deletion/Moved behavior.
+- Files: immutable/auto/manual file numbers, admin and agent draft workflows, review conversation/corrections/approval, conditions/categories/actual removal gate, duplicate-address warning, Void/Cancel/Reactivate/Completed locking, file history, quick status updates, file search/filters, multiple agents and allocations, split waivers, monthly due deductions.
+- Contacts: reusable contacts, snapshots, roles, this-file vs address-book edit scope, agent scoped add/link, primary CRM link without leaking private notes.
+- Billing: side calculations, GST, totals, Office Breakdown, plan history, draft upsert `AgentCommissionRecord`, monthly dues, split waiver, purchase/payout preview, Sold/Completed locks, price comparison, financial reports.
+- Commission cap: legacy cap posting safeguards; opt-in canonical spec engine, plan periods, qualifying dates/overrides, immutable ledger, obligations/settlements, readiness/activation/reconciliation/import commands, safeguards tests. **Live mode remains `unconfirmed`.**
+- Trust: admin-only UI/permissions, deposits/balances/adjustments, clearance, receipts/attachments, ledger/trial balance/reports, commission settlement workflow, outside brokerage, seller/builder lawyer excess, status locks, reconciliation/period locks/holidays, expanded workflow services and reversal UI gated by default.
+- Buyer workflow / Video 2: deal-sheet creation/prefill/parties/initial draft commission, Buyer Resale deposit methods/simplified Trust/acceptance date/listing transfer/direct chequing commission receipts, Buyer New Home builder commission classification/Clear Your Trust Account, Buyer Shay restriction, persistent notifications, sold-file locking, graph date fixes, broker approval and sample cheque vouchers.
+- Payouts: `AgentPayout` immutable records/adjustments, Payout Push preview signed token, Broker Review Done fingerprint/staleness, collection prerequisites, correction workflow, sample-only cheque preview/PDF. Payload is **not implemented** (deferred).
+- Reports: Trust Ledger by Trade, Trial Balance/print, Trust Compliance workspace exports, Agent Volume Report/PDF, agent GST/upcoming commission/period reports.
+- CRM: private contacts/statuses/levels/activity/reminders/open house, legacy lead preservation, Google import review batch, aggregate admin summary, privacy/audit rules.
+- Reminders/dashboard: Today's Actions, `ReminderAction`/`ReminderDispatch`, daily reminder command, client/file follow-ups, home anniversaries/birthdays, agent dashboard graphs/performance endpoint, monthly dues.
+- Google integration: OAuth token encryption, read-only calendar display, explicit `.ics`/optional event actions, reviewed contacts import — **tested with mocks/fakes only**.
+- Workspace/company/hidden sections: models/views/permissions retained behind flags; E-Signatures removed; static UI CBE Lite redesign/Video 1/2 corrections.
+
+## Implemented but live/manual verification still needed
+
+These are code-complete (with targeted tests) but not proven in the live environment or without manual review:
+
+1. **Google OAuth, Calendar, Contacts live flow** — no live credentials/consent/API verification during handover; only mocked tests. Existing connections/scopes may need reconnect for optional calendar event writes.
+2. **SMTP email delivery** — reminder digests, verification/reset emails; tests use locmem/console; production SMTP credentials and delivery not verified here.
+3. **Scheduled jobs** — daily reminders and link expiry require deployment of cron/timer; not verified live.
+4. **Browser/device/accessibility UI pass** — automated template/UI tests exist, but a real cross-browser/mobile/screen-reader pass is still recommended.
+5. **Broker approval/payout/trust flows on production data** — targeted tests exist; verify real operational procedures and accountant/lawyer approval before using for live money records. System only records money; never moves it.
+6. **Physical cheque printing/layout** — only watermarked SAMPLE HTML/PDF previews exist; physical stock alignment/dimensions pending client approval.
+7. **Address autocomplete/validation** — suggestions come only from local portal files/contacts scoped to authorized users (`core.views.address_suggestions`); no external address provider/API. Completeness for new addresses not available.
+8. **Client-document/message delivery** — no external notifications to clients/contacts; receipt copy delivery/offeror/offeree UI removed; confirm no hidden dependency.
+9. **Trust expanded reversal UI and period locks/migration** — gated/flagged; legal/accountant review and any live migration/cutover not done.
+10. **Cap-spec activation** — live mode `unconfirmed`; readiness report not run/proven against production data in this handover.
+11. **Live operational records** — representative records exist and should be inspected manually against client workflow expectations; do not modify/delete them without explicit permission.
+
+## Partially implemented / explicitly pending confirmation
+
+- Cap-spec activation/business rules (trigger precedence/dates, plan change boundaries, rounding/fees, collection policy, historical mapping/dispositions) — see `COMMISSION_CAP_IMPLEMENTATION.md` and `docs/CLIENT_REQUIREMENTS.md`.
+- Trust legal/accounting rules (deadlines, payouts/refunds, NSF/shortfall, interest, holidays source, reconciliation/cutover, expanded workflow approval).
+- Buyer deposit forwarding deadline/recipient rules, trust activation date, completion checklist proof, split waiver GST/cap, co-agent allocations/GST rounding/volume sharing, GST/paid/closed definition, dashboard income definition, shared-contact default, workspace access rules, legacy CRM mapping/admin summary date basis.
+- Office dues handwritten setup and negative-amount meaning.
+- Docket integration and API duplicate-address checks — deferred.
+- Workspace tabs/Company Settings/Task Templates — built but hidden by flags; access-scope confirmation pending.
+- Payload/automatic payment/sending — deferred; disabled placeholder only.
+
+## Known project-level limitations / cautions
+
+- SQLite is suitable for the small pilot but serializes writes; keep transactions short and use `backup_db` (never raw file copy). No PostgreSQL migration done.
+- Pilot password rule 4–12 letters/numbers/symbols needs security review before public use.
+- No payment/bank/QuickBooks/e-signature/Docket integrations; Google Contacts/Calendar is the only external data integration.
+- Older docs (`README.md`, `HANDOFF.md`, `REQUIREMENTS.md`, `CLIENT_DOCUMENTS_IMPLEMENTATION.md`, `CLIENT_VIDEO_NOTES_IMPLEMENTATION.md`) contain stale statements (e.g., trust read-only access for agents, agent payouts from trust, "void/cancel irreversible", old test counts) that are superseded by newer client changes and code. Do not use them alone to infer current behaviour; use `docs/` + code.
+- Local and production databases differ (construction/demo data vs representative live records). Never reset/flush or copy production data over local or vice versa without explicit approval.
+
+## Handover readiness summary
+
+The repository is ready for OpenAI Codex/ChatGPT Desktop to continue development from `/home/dhaval/cbrealtor` using `AGENTS.md` and `docs/`. Before any release or financial/live operation, complete the manual/live verification and business confirmations above, take a DB backup, and follow `docs/DEPLOYMENT.md`.
