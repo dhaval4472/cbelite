@@ -1078,7 +1078,8 @@ def agent_payout_progress_summary(transaction_file, *, sides=None, preview=None,
     net payment amount directly; callers use the remaining net fraction only
     to determine whether an agent is unpaid, partially paid or fully paid.
     """
-    from transactions.models import AgentCommissionRecord, AgentPayout
+    from agents.models import AgentCommissionRecord
+    from transactions.models import AgentPayout
 
     payouts_query = AgentPayout.objects.filter(file=transaction_file)
     if agent is not None:
@@ -1109,24 +1110,21 @@ def agent_payout_progress_summary(transaction_file, *, sides=None, preview=None,
                 for record in records
             )
     if expected_net_cents is None:
-        try:
-            from billing.services import office_breakdown_summary, office_breakdowns
-            if agent is not None:
-                breakdown = office_breakdown_summary(
-                    transaction_file, sides=sides, agent=agent,
-                )
-                breakdowns = [breakdown] if breakdown.get('complete') else []
-            else:
-                breakdowns = office_breakdowns(transaction_file, sides=sides)
-                if not all(item.get('complete') for item in breakdowns):
-                    breakdowns = []
-            if breakdowns:
-                expected_net_cents = sum(
-                    int(item.get('net_pay_cents') or 0)
-                    for item in breakdowns
-                )
-        except Exception:
-            expected_net_cents = None
+        from billing.services import office_breakdown_summary, office_breakdowns
+        if agent is not None:
+            breakdown = office_breakdown_summary(
+                transaction_file, sides=sides, agent=agent,
+            )
+            breakdowns = [breakdown] if breakdown.get('complete') else []
+        else:
+            breakdowns = office_breakdowns(transaction_file, sides=sides)
+            if not all(item.get('complete') for item in breakdowns):
+                breakdowns = []
+        if breakdowns:
+            expected_net_cents = sum(
+                int(item.get('net_pay_cents') or 0)
+                for item in breakdowns
+            )
     if expected_net_cents is None:
         expected_net_cents = posted_net_cents if has_posted_payout else 0
     expected_net_cents = max(0, int(expected_net_cents))

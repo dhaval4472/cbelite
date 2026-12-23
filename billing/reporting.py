@@ -154,10 +154,7 @@ def _forecast_payment_projection(transaction_file, agent, preview_cache):
     key = transaction_file.pk
     if key not in preview_cache:
         from transactions.operations import payout_push_preview
-        try:
-            preview_cache[key] = payout_push_preview(transaction_file)
-        except Exception:
-            preview_cache[key] = None
+        preview_cache[key] = payout_push_preview(transaction_file)
     return agent_payout_progress_summary(
         transaction_file, preview=preview_cache[key], agent=agent,
     )
