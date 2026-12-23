@@ -1069,6 +1069,89 @@ def _posted_payout_cents_since(transaction_file, since) -> int:
     return total
 
 
+def agent_payout_progress_summary(transaction_file, *, sides=None, preview=None, agent=None) -> dict:
+    """Posted agent payouts compared with the exercised net-payable basis.
+
+    Uses immutable AgentPayout records (payouts plus signed adjustments) and
+    the existing Billing/cap preview or saved commission records for the
+    expected net payout. The gross/GST reporting basis is never reduced by a
+    net payment amount directly; callers use the remaining net fraction only
+    to determine whether an agent is unpaid, partially paid or fully paid.
+    """
+    from transactions.models import AgentCommissionRecord, AgentPayout
+
+    payouts_query = AgentPayout.objects.filter(file=transaction_file)
+    if agent is not None:
+        payouts_query = payouts_query.filter(agent=agent)
+    payouts = list(payouts_query.order_by('payout_date', 'pk'))
+    posted_net_cents = sum(
+        int(payout.net_payout_cents or 0) for payout in payouts
+    )
+    has_posted_payout = any(payout.kind == 'payout' for payout in payouts)
+    expected_net_cents = None
+    if preview is not None:
+        expected_net_cents = sum(
+            int(row.get('net_payout_cents') or 0)
+            for row in (preview.get('rows') or [])
+            if agent is None or row['agent'].pk == agent.pk
+        )
+    if expected_net_cents is None:
+        records_query = AgentCommissionRecord.objects.filter(
+            transaction=transaction_file,
+        )
+        if agent is not None:
+            records_query = records_query.filter(agent=agent)
+        records = list(records_query)
+        if records:
+            expected_net_cents = sum(
+                int(record.final_pay_cents or 0)
+                - int(record.deduction_cents or 0)
+                for record in records
+            )
+    if expected_net_cents is None:
+        try:
+            from billing.services import office_breakdown_summary, office_breakdowns
+            if agent is not None:
+                breakdown = office_breakdown_summary(
+                    transaction_file, sides=sides, agent=agent,
+                )
+                breakdowns = [breakdown] if breakdown.get('complete') else []
+            else:
+                breakdowns = office_breakdowns(transaction_file, sides=sides)
+                if not all(item.get('complete') for item in breakdowns):
+                    breakdowns = []
+            if breakdowns:
+                expected_net_cents = sum(
+                    int(item.get('net_pay_cents') or 0)
+                    for item in breakdowns
+                )
+        except Exception:
+            expected_net_cents = None
+    if expected_net_cents is None:
+        expected_net_cents = posted_net_cents if has_posted_payout else 0
+    expected_net_cents = max(0, int(expected_net_cents))
+    remaining_net_cents = max(0, expected_net_cents - posted_net_cents)
+    fully_paid = bool(has_posted_payout and remaining_net_cents == 0)
+    partially_paid = bool(
+        has_posted_payout and posted_net_cents > 0 and remaining_net_cents > 0
+    )
+    if fully_paid:
+        status = 'paid'
+    elif partially_paid:
+        status = 'partial'
+    else:
+        status = 'unpaid'
+    return {
+        'expected_cents': expected_net_cents,
+        'posted_cents': posted_net_cents,
+        'remaining_cents': remaining_net_cents,
+        'has_posted_payout': has_posted_payout,
+        'fully_paid': fully_paid,
+        'partially_paid': partially_paid,
+        'status': status,
+    }
+
+
 def buyer_commission_collection_summary(transaction_file, expected_cents=None) -> dict:
     """Authoritative buyer-resale commission collection calculation.
 
@@ -1368,9 +1451,13 @@ def commission_payout_summary(transaction_file) -> dict:
     transfer_paid = _posted_payout_cents(transaction_file, 'brokerage_account')
     if is_buyer_new_home:
         transfer_paid = new_home_figures['transferred_to_chequing_cents']
-    agent_paid = _posted_payout_cents(transaction_file, 'agent_payout')
+    trust_agent_paid = _posted_payout_cents(transaction_file, 'agent_payout')
+    agent_payout_progress = agent_payout_progress_summary(
+        transaction_file, sides=sides,
+    )
+    agent_paid = agent_payout_progress['posted_cents']
     other_paid = _posted_payout_cents(transaction_file, 'other')
-    total_paid = outside_paid + lawyer_paid + transfer_paid + agent_paid + other_paid
+    total_paid = outside_paid + lawyer_paid + transfer_paid + trust_agent_paid + other_paid
     outside_remaining = max(0, outside_required - outside_paid)
 
     if not applies:
@@ -1465,10 +1552,10 @@ def commission_payout_summary(transaction_file) -> dict:
         shortfall_cents = max(0, expected_cents - current_cents)
         excess_cents = max(0, current_cents - expected_cents)
         difference_cents = expected_cents - current_cents
-    agent_payment_status = (
-        'Paid' if transaction_file.agent_payouts.filter(kind='payout').exists()
-        else 'Pending / not recorded'
-    )
+    agent_payment_status = {
+        'paid': 'Paid',
+        'partial': 'Partially paid',
+    }.get(agent_payout_progress['status'], 'Pending / not recorded')
     if not applies:
         brokerage_transfer_status = 'Not applicable'
     elif not started:
@@ -1540,6 +1627,12 @@ def commission_payout_summary(transaction_file) -> dict:
         'lawyer_paid_cents': lawyer_paid,
         'transfer_paid_cents': transfer_paid,
         'agent_paid_cents': agent_paid,
+        'trust_agent_paid_cents': trust_agent_paid,
+        'agent_payout_expected_cents': agent_payout_progress['expected_cents'],
+        'remaining_agent_payable_cents': agent_payout_progress['remaining_cents'],
+        'agent_fully_paid': agent_payout_progress['fully_paid'],
+        'agent_partially_paid': agent_payout_progress['partially_paid'],
+        'agent_payout_recorded': agent_payout_progress['fully_paid'],
         'other_paid_cents': other_paid,
         'total_paid_cents': total_paid,
         'available_cents': current_cents,

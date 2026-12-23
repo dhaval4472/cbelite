@@ -137,7 +137,7 @@
   {# ---------- 6. Pay Agent (review only) ---------- #}
   <section class="card overflow-hidden" aria-label="Pay agent review">
     <div class="card-head">
-      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">Agent payouts are recorded from brokerage chequing using Payout Push. Historical direct-trust records remain visible.</p></div>
+      <div><h2 class="section-title">Pay Agent</h2><p class="section-hint">{% if commission_payout.agent_fully_paid %}Agent payout recorded from brokerage chequing. Historical direct-trust records remain visible.{% else %}Agent payouts are recorded from brokerage chequing using Payout Push. Historical direct-trust records remain visible.{% endif %}</p></div>
     </div>
     <div class="card-body grid sm:grid-cols-3 gap-x-6 gap-y-4">
       <div>
@@ -160,11 +160,27 @@
         <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent payout recorded</p>
         <p class="text-sm font-semibold num mt-0.5">{{ commission_payout.agent_paid_cents|money }}</p>
       </div>
+      <div>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Remaining agent payable</p>
+        <p class="text-sm font-semibold num mt-0.5">{{ commission_payout.remaining_agent_payable_cents|money }}</p>
+      </div>
       <div class="sm:col-span-3">
-        <div class="notice notice-warn" role="note">
-          <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
-          <span class="text-xs">No money is sent automatically. Use <a href="{% url 'file_payout_push' pk=file.pk %}" class="font-semibold underline">Payout Push</a> once funds are in chequing.</span>
-        </div>
+        {% if commission_payout.agent_fully_paid %}
+          <div class="notice notice-success" role="note">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
+            <span class="text-xs">Agent payout recorded.</span>
+          </div>
+        {% elif commission_payout.agent_partially_paid %}
+          <div class="notice notice-warn" role="note">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+            <span class="text-xs">Agent payout partially recorded. Remaining agent payable: {{ commission_payout.remaining_agent_payable_cents|money }}.</span>
+          </div>
+        {% else %}
+          <div class="notice notice-warn" role="note">
+            <span class="material-symbols-outlined text-[18px] mt-0.5">info</span>
+            <span class="text-xs">No money is sent automatically. Use <a href="{% url 'file_payout_push' pk=file.pk %}" class="font-semibold underline">Payout Push</a> once funds are in chequing.</span>
+          </div>
+        {% endif %}
       </div>
     </div>
   </section>

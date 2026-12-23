@@ -35,8 +35,10 @@ def _period_bounds(period, today):
 
 def _agent_forecast(agent, base_files, statuses):
     """Forecast rows and totals from the shared billing report calculation."""
-    from billing.reporting import agent_forecast_rows, forecast_totals
-    rows, incomplete_rows = agent_forecast_rows(agent, base_files, statuses)
+    from billing.reporting import agent_forecast_report, forecast_totals
+    rows, incomplete_rows, fully_paid_file_ids = agent_forecast_report(
+        agent, base_files, statuses,
+    )
     totals = forecast_totals(rows)
     return {
         'rows': rows,
@@ -45,6 +47,7 @@ def _agent_forecast(agent, base_files, statuses):
         'gst_cents': totals['gst_cents'],
         'total_cents': totals['total_cents'],
         'incomplete_count': len(incomplete_rows),
+        'fully_paid_file_ids': fully_paid_file_ids,
     }
 
 
@@ -268,6 +271,7 @@ def _agent_finalized_estimate(agent, base_files):
     )
     upcoming = _agent_forecast(agent, base_files, UPCOMING_FORECAST_STATUSES)
     upcoming_by_file = {row['file_pk']: row for row in upcoming['rows']}
+    fully_paid_file_ids = upcoming.get('fully_paid_file_ids') or set()
     rows = []
     volume_cents = 0
     expected_commission_cents = 0
@@ -281,17 +285,24 @@ def _agent_finalized_estimate(agent, base_files):
         else:
             volume_cents += volume
         forecast = upcoming_by_file.get(transaction_file.pk)
-        if forecast is None:
+        if transaction_file.pk in fully_paid_file_ids:
+            commission_cents = 0
+            gst_cents = 0
+            total_cents = 0
+            payment_status = 'paid'
+        elif forecast is None:
             missing_billing += 1
             commission_cents = None
             gst_cents = None
             total_cents = None
+            payment_status = 'missing_billing'
         else:
             commission_cents = forecast.get('commission_cents') or 0
             gst_cents = forecast.get('gst_cents') or 0
             total_cents = forecast.get('total_cents') or 0
             expected_commission_cents += commission_cents
             expected_total_cents += total_cents
+            payment_status = forecast.get('payment_status') or 'unpaid'
         rows.append({
             'file_pk': transaction_file.pk,
             'file_number': transaction_file.display_file_number,
@@ -303,6 +314,7 @@ def _agent_finalized_estimate(agent, base_files):
             'expected_commission_cents': commission_cents,
             'expected_gst_cents': gst_cents,
             'expected_total_cents': total_cents,
+            'payment_status': payment_status,
         })
     rows.sort(
         key=lambda row: (

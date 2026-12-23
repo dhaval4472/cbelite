@@ -675,7 +675,8 @@ class AgentDraftFileForm(TransactionFileForm):
     class Meta(TransactionFileForm.Meta):
         fields = [
             'agent', 'type', 'deal_type', 'mls_no', 'address', 'city', 'postal_code',
-            'representation', 'multiple_offers', 'primary_crm_contact', 'primary_crm_contact_role',
+            'representation', 'multiple_offers', 'conditions_status',
+            'primary_crm_contact', 'primary_crm_contact_role',
             'offer_date', 'condition_removal_date',
             'mortgage_condition_date', 'inspection_condition_date',
             'lawyer_condition_date', 'other_condition_date', 'other_condition_text',
@@ -759,7 +760,7 @@ class AgentDraftFileForm(TransactionFileForm):
             'file_number', 'status', 'dual_agent_mode', 'buyer_agent',
             'seller_agent', 'cheque_amount', 'date_cheque_received',
             'date_cheque_deposited', 'buyer_co_agents', 'seller_co_agents',
-            'comments', 'commission_note', 'conditions_status',
+            'comments', 'commission_note',
             'acceptance_date',
         ):
             self.fields.pop(name, None)
@@ -970,10 +971,10 @@ class TrustDepositForm(forms.ModelForm):
         model = TrustDeposit
         fields = [
             'amount', 'payer', 'method', 'cheque_date', 'date_received',
-            'date_deposited', 'reference', 'notes', 'scan',
+            'date_deposited', 'reference', 'notes', 'scan', 'late_proof',
         ]
         widgets = {
-            'payer': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'Enter payer name'}),
+            'payer': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'list': 'deposit-payer-suggestions', 'placeholder': 'Enter payer name'}),
             'method': forms.Select(attrs={'class': SELECT, 'data-trust-method': 'true'}),
             'date_received': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'date_deposited': forms.DateInput(
@@ -983,6 +984,7 @@ class TrustDepositForm(forms.ModelForm):
             'reference': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
             'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png', 'data-cheque-scan': 'true'}),
+            'late_proof': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
             'date_received': 'Date received',
@@ -991,6 +993,7 @@ class TrustDepositForm(forms.ModelForm):
             'reference': 'Cheque number / reference',
             'notes': 'Description',
             'scan': 'Cheque photo or PDF',
+            'late_proof': 'Supporting document (optional)',
         }
 
     def __init__(self, *args, **kwargs):
@@ -1020,8 +1023,16 @@ class TrustDepositForm(forms.ModelForm):
                 label='Remove saved cheque photo / PDF', required=False,
                 widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
             )
+        if self.instance.pk and self.instance.late_proof:
+            self.fields['remove_late_proof'] = forms.BooleanField(
+                label='Remove saved supporting document', required=False,
+                widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+            )
     def clean_scan(self):
         return clean_trust_scan(self.cleaned_data.get('scan'))
+
+    def clean_late_proof(self):
+        return clean_trust_scan(self.cleaned_data.get('late_proof'))
 
     def clean(self):
         cleaned = super().clean()
@@ -1106,7 +1117,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
         fields = [
             'amount', 'received_from', 'payer', 'source_type', 'method',
             'cheque_date', 'date_received', 'date_deposited', 'reference',
-            'notes', 'scan',
+            'notes', 'scan', 'late_proof',
         ]
         widgets = {
             'received_from': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'placeholder': 'Enter payer or issuer name'}),
@@ -1121,6 +1132,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'reference': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'notes': forms.Textarea(attrs={'class': TEXTAREA, 'rows': 2}),
             'scan': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png', 'data-cheque-scan': 'true'}),
+            'late_proof': forms.ClearableFileInput(attrs={'class': FILE, 'accept': '.pdf,.jpg,.jpeg,.png'}),
         }
         labels = {
             'received_from': 'Received from (payer / issuer)',
@@ -1131,6 +1143,7 @@ class TrustBalancePaymentForm(forms.ModelForm):
             'reference': 'Cheque number / reference',
             'notes': 'Description',
             'scan': 'Cheque photo or PDF',
+            'late_proof': 'Supporting document (optional)',
         }
 
     def __init__(self, *args, **kwargs):
@@ -1184,8 +1197,16 @@ class TrustBalancePaymentForm(forms.ModelForm):
                 label='Remove saved cheque photo / PDF', required=False,
                 widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
             )
+        if self.instance.pk and self.instance.late_proof:
+            self.fields['remove_late_proof'] = forms.BooleanField(
+                label='Remove saved supporting document', required=False,
+                widget=forms.CheckboxInput(attrs={'class': 'h-4 w-4 accent-accent'}),
+            )
     def clean_scan(self):
         return clean_trust_scan(self.cleaned_data.get('scan'))
+
+    def clean_late_proof(self):
+        return clean_trust_scan(self.cleaned_data.get('late_proof'))
 
     def clean(self):
         cleaned = super().clean()

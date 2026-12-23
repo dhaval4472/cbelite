@@ -144,6 +144,72 @@ def _forecast_row(transaction_file, share):
     }
 
 
+def _forecast_payment_projection(transaction_file, agent, preview_cache):
+    """Payment progress for one agent, using posted Immutable Payout records."""
+    from transactions.models import AgentPayout
+    from transactions.services import agent_payout_progress_summary
+
+    if not AgentPayout.objects.filter(file=transaction_file, agent=agent).exists():
+        return None
+    key = transaction_file.pk
+    if key not in preview_cache:
+        from transactions.operations import payout_push_preview
+        try:
+            preview_cache[key] = payout_push_preview(transaction_file)
+        except Exception:
+            preview_cache[key] = None
+    return agent_payout_progress_summary(
+        transaction_file, preview=preview_cache[key], agent=agent,
+    )
+
+
+def _scale_forecast_amounts(commission, gst, total, remaining_cents, expected_cents):
+    """Convert gross/GST/total reporting amounts to the remaining unpaid share."""
+    commission = int(commission or 0)
+    gst = int(gst or 0)
+    total = int(total or 0)
+    expected_cents = int(expected_cents or 0)
+    remaining_cents = int(remaining_cents or 0)
+    if expected_cents <= 0 or remaining_cents >= expected_cents:
+        return commission, gst, total
+    if remaining_cents <= 0:
+        return 0, 0, 0
+    ratio = Decimal(remaining_cents) / Decimal(expected_cents)
+    scaled_commission = min(
+        commission,
+        max(0, to_cents(round_money(from_cents(commission) * ratio))),
+    )
+    scaled_total = min(
+        total,
+        max(scaled_commission, to_cents(round_money(from_cents(total) * ratio))),
+    )
+    scaled_gst = max(0, scaled_total - scaled_commission)
+    return scaled_commission, scaled_gst, scaled_total
+
+
+def _apply_forecast_payment_projection(row, progress):
+    """Hide fully paid rows and reduce partial rows on the reporting basis."""
+    if not progress or not progress.get('has_posted_payout'):
+        return row
+    if progress['fully_paid']:
+        return None
+    if progress['posted_cents'] > 0 and progress['remaining_cents'] < progress['expected_cents']:
+        commission, gst, total = _scale_forecast_amounts(
+            row.get('commission_cents'), row.get('gst_cents'),
+            row.get('total_cents'), progress['remaining_cents'],
+            progress['expected_cents'],
+        )
+        row['commission_cents'] = commission
+        row['gst_cents'] = gst
+        row['total_cents'] = total
+        row['payment_status'] = 'partial'
+    else:
+        row['payment_status'] = 'unpaid'
+    row['paid_net_payout_cents'] = progress['posted_cents']
+    row['remaining_net_payout_cents'] = progress['remaining_cents']
+    return row
+
+
 def agent_forecast_rows(agent, files, statuses):
     """Shared forecast rows for one agent across dashboard and reports.
 
@@ -151,24 +217,47 @@ def agent_forecast_rows(agent, files, statuses):
     estimates (PENDING_ESTIMATE_STATUSES). Uses the same per-agent side share
     as the period report, including co-agent allocations. Returns
     ``(complete_rows, incomplete_rows)``; files with incomplete billing have
-    no amounts and are never guessed into totals.
+    no amounts and are never guessed into totals. Fully paid agents are
+    excluded from upcoming income; partial payments show only the outstanding
+    reporting-basis forecast.
     """
+    rows, incomplete_rows, _fully_paid = agent_forecast_report(
+        agent, files, statuses,
+    )
+    return rows, incomplete_rows
+
+
+def agent_forecast_report(agent, files, statuses):
+    """Return ``(rows, incomplete_rows, fully_paid_file_ids)``."""
     rows = []
     incomplete_rows = []
+    fully_paid_file_ids = set()
+    preview_cache = {}
     candidates = files.filter(status__in=statuses).distinct().select_related('agent')
     for transaction_file in candidates:
         share = _agent_side_share(transaction_file, agent)
         if not share['sides']:
             continue
+        progress = _forecast_payment_projection(
+            transaction_file, agent, preview_cache,
+        )
+        if progress and progress['fully_paid']:
+            fully_paid_file_ids.add(transaction_file.pk)
+            continue
         if share['gross_before_gst_cents'] is None:
             incomplete_rows.append(_forecast_row(transaction_file, None))
-        else:
-            rows.append(_forecast_row(transaction_file, share))
+            continue
+        row = _forecast_row(transaction_file, share)
+        row = _apply_forecast_payment_projection(row, progress)
+        if row is None:
+            fully_paid_file_ids.add(transaction_file.pk)
+            continue
+        rows.append(row)
     def sort_key(row):
         return (row['forecast_date'] is None, row['forecast_date'] or date.max, row['address'])
     rows.sort(key=sort_key)
     incomplete_rows.sort(key=sort_key)
-    return rows, incomplete_rows
+    return rows, incomplete_rows, fully_paid_file_ids
 
 
 def forecast_totals(rows):
@@ -1227,6 +1316,7 @@ def _spec_agent_upcoming_commission_report(agent, year):
     files = _agent_files(agent)
     upcoming_rows = []
     closed_rows = []
+    preview_cache = {}
     for transaction_file in files:
         financials = _spec_share_financials(transaction_file, agent)
         if not financials.get('participates'):
@@ -1237,10 +1327,18 @@ def _spec_agent_upcoming_commission_report(agent, year):
             and transaction_file.possession_date is not None
             and start <= transaction_file.possession_date <= end
         ):
-            upcoming_rows.append(_spec_row_for_file(
-                transaction_file, agent, transaction_file.possession_date,
-                'Possession date',
-            ))
+            progress = _forecast_payment_projection(
+                transaction_file, agent, preview_cache,
+            )
+            if not (progress and progress['fully_paid']):
+                row = _spec_row_for_file(
+                    transaction_file, agent, transaction_file.possession_date,
+                    'Possession date',
+                )
+                if row['has_data']:
+                    row = _apply_forecast_payment_projection(row, progress)
+                if row is not None:
+                    upcoming_rows.append(row)
         if (
             transaction_file.status == 'sold'
             and transaction_file.close_date is not None

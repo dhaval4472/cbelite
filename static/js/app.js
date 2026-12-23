@@ -1725,6 +1725,28 @@
       }
     });
 
+    // Explicit Conditions? Yes/No controls the existing condition editor.
+    var agentConditionEditors = document.querySelectorAll('[data-condition-editor]');
+    if (agentConditionEditors.length) {
+      var conditionControls = document.querySelectorAll('input[name="conditions_status"], select[name="conditions_status"]');
+      function currentConditionsStatus() {
+        var checked = document.querySelector('input[name="conditions_status"]:checked');
+        if (checked) return checked.value;
+        var select = document.querySelector('select[name="conditions_status"]');
+        return select ? select.value : '';
+      }
+      function syncConditionEditors() {
+        var showEditor = currentConditionsStatus() === 'yes';
+        agentConditionEditors.forEach(function (editor) {
+          editor.hidden = !showEditor;
+        });
+      }
+      conditionControls.forEach(function (control) {
+        control.addEventListener('change', syncConditionEditors);
+      });
+      syncConditionEditors();
+    }
+
     // Internal office conversation: post independently without saving the transaction form.
     document.querySelectorAll('[data-internal-comment-form]').forEach(function (form) {
       form.addEventListener('submit', function (event) {

@@ -552,6 +552,15 @@ def _side_summary(transaction_file, side, side_name, is_represented, brokerage_c
         'brokerage_name': brokerage_name,
         'agent_name': agent_name,
         'is_unknown': not is_represented and brokerage_contact is None,
+        'has_saved_commission_info': bool(
+            side is not None and (
+                side.entered_value is not None
+                or side.calculation_state == 'draft'
+                or side.commission_amount_cents is not None
+                or side.gst_cents is not None
+                or side.total_cents is not None
+            )
+        ),
     }
 
 

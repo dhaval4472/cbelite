@@ -21,7 +21,7 @@
     <p class="text-sm font-semibold text-ink">Upcoming Commission</p>
     <span class="sr-only">Upcoming commission</span>
     <p class="num mt-2 text-[22px] font-bold text-ink" title="{{ dashboard.upcoming_commission.count }} Finalized file{{ dashboard.upcoming_commission.count|pluralize }}">{{ dashboard.upcoming_commission.total_cents|cad_amount }}</p>
-    <p class="mt-1 text-[11px] text-ink-2" data-summary-scope>All Finalized files · not received</p>
+    <p class="mt-1 text-[11px] text-ink-2" data-summary-scope>Outstanding Finalized files · not received</p>
     {% if dashboard.pending_estimate.count %}<p class="mt-1 text-[11px] text-ink-2" data-pending-estimate>Pending estimates: {{ dashboard.pending_estimate.total_cents|cad_amount }} (not included)</p>{% endif %}
     <p class="sr-only">Expected from saved Billing values on approved Finalized files. Forecast only — not received or paid.</p>
   </a>
@@ -319,7 +319,7 @@
                   <td class="text-xs">{{ row.property_type }} · {{ row.deal_type }}</td>
                   <td class="text-xs">{{ row.finalized_date|date:'M j, Y'|default:'—' }}</td>
                   <td class="cell-amount num">{% if row.sale_price_cents is not None %}{{ row.sale_price_cents|cad_amount }}{% else %}Not entered{% endif %}</td>
-                  <td class="cell-amount num">{% if row.expected_total_cents is not None %}{{ row.expected_total_cents|cad_amount }}{% else %}<span class="text-amber-700">Billing incomplete</span>{% endif %}</td>
+                  <td class="cell-amount num">{% if row.payment_status == 'paid' %}<span class="badge badge-active">Agent paid</span>{% elif row.expected_total_cents is not None %}{{ row.expected_total_cents|cad_amount }}{% else %}<span class="text-amber-700">Billing incomplete</span>{% endif %}</td>
                 </tr>
               {% endfor %}
             </tbody>

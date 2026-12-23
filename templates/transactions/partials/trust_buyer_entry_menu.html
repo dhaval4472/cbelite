@@ -30,6 +30,13 @@
       {% if row.entry.scan %}
         <a role="menuitem" href="{% url 'trust_attachment_download' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener">View proof</a>
       {% endif %}
+      {% if row.entry.late_proof %}
+        {% if row.kind == 'deposit' %}
+          <a role="menuitem" href="{% url 'trust_attachment_download' pk=file.pk kind='deposit_late_proof' entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener">View late payment proof</a>
+        {% elif row.kind == 'balance' %}
+          <a role="menuitem" href="{% url 'trust_attachment_download' pk=file.pk kind='balance_late_proof' entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener">View late payment proof</a>
+        {% endif %}
+      {% endif %}
     {% elif not row.is_void %}
       <a role="menuitem" href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% elif row.kind == 'balance' %}balance{% else %}payout{% endif %}={{ row.entry.pk }}" data-modal-link>Edit</a>
       <form method="post" action="{% url 'trust_entry_void' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="mt-1 space-y-1.5 border-t border-line px-2 pt-2">

@@ -677,6 +677,11 @@
             <div>
               <label class="field-label" for="{{ trust_deposit_form.payer.id_for_label }}">Payer</label>
               {{ trust_deposit_form.payer }}
+              {% if deposit_payer_options %}
+                <datalist id="deposit-payer-suggestions">
+                  {% for name in deposit_payer_options %}<option value="{{ name }}"></option>{% endfor %}
+                </datalist>
+              {% endif %}
               {% for error in trust_deposit_form.payer.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
             </div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.method %}</div>
@@ -691,7 +696,19 @@
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_received %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.date_deposited %}</div>
             <div>{% include 'components/form_field.html' with field=trust_deposit_form.reference %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_deposit_form.notes %}</div>
+            {% if trust_deposit_late %}
+              <div class="notice notice-warn md:col-span-2" role="status" data-late-receipt-warning>
+                <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+                <span class="text-xs">This receipt was deposited after the next-business-day deadline. Enter the reason for the delay; a supporting document is optional.</span>
+              </div>
+              <div>{% include 'components/form_field.html' with field=trust_deposit_form.notes label_override='Reason for delay' %}</div>
+              <div class="md:col-span-2">
+                {% include 'components/form_field.html' with field=trust_deposit_form.late_proof label_override='Supporting document (optional)' %}
+                {% if trust_deposit_form.remove_late_proof %}<label class="mt-2 flex items-center gap-2 text-xs cursor-pointer">{{ trust_deposit_form.remove_late_proof }}<span>{{ trust_deposit_form.remove_late_proof.label }}</span></label>{% endif %}
+              </div>
+            {% else %}
+              <div>{% include 'components/form_field.html' with field=trust_deposit_form.notes label_override='Description (optional)' %}</div>
+            {% endif %}
           </form>
         </div>
         <div class="app-dialog-foot">
@@ -740,7 +757,19 @@
             <div>{% include 'components/form_field.html' with field=trust_balance_form.date_received %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.date_deposited %}</div>
             <div>{% include 'components/form_field.html' with field=trust_balance_form.reference %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_balance_form.notes %}</div>
+            {% if trust_balance_late %}
+              <div class="notice notice-warn md:col-span-2" role="status" data-late-receipt-warning>
+                <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
+                <span class="text-xs">This receipt was deposited after the next-business-day deadline. Enter the reason for the delay; a supporting document is optional.</span>
+              </div>
+              <div>{% include 'components/form_field.html' with field=trust_balance_form.notes label_override='Reason for delay' %}</div>
+              <div class="md:col-span-2">
+                {% include 'components/form_field.html' with field=trust_balance_form.late_proof label_override='Supporting document (optional)' %}
+                {% if trust_balance_form.remove_late_proof %}<label class="mt-2 flex items-center gap-2 text-xs cursor-pointer">{{ trust_balance_form.remove_late_proof }}<span>{{ trust_balance_form.remove_late_proof.label }}</span></label>{% endif %}
+              </div>
+            {% else %}
+              <div>{% include 'components/form_field.html' with field=trust_balance_form.notes label_override='Description (optional)' %}</div>
+            {% endif %}
           </form>
         </div>
         <div class="app-dialog-foot">
@@ -1365,6 +1394,13 @@
                       {% endif %}
                       {% if row.entry.scan %}
                         <a href="{% url 'trust_attachment_download' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">View proof</a>
+                      {% endif %}
+                      {% if row.entry.late_proof %}
+                        {% if row.kind == 'deposit' %}
+                          <a href="{% url 'trust_attachment_download' pk=file.pk kind='deposit_late_proof' entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">View late payment proof</a>
+                        {% elif row.kind == 'balance' %}
+                          <a href="{% url 'trust_attachment_download' pk=file.pk kind='balance_late_proof' entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">View late payment proof</a>
+                        {% endif %}
                       {% endif %}
                       {% if row.kind == 'deposit' and not row.entry.is_cleared and not row.entry.has_reversal %}
                         <form method="post" action="{% url 'trust_deposit_clear' pk=file.pk deposit_pk=row.entry.pk %}" class="inline">

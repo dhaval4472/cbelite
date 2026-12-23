@@ -113,18 +113,25 @@
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Current Trust available</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.available_cents|money_signed }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">{% if commission_payout.is_new_home %}Builder's lawyer excess payments{% else %}Seller's lawyer payments{% endif %}</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.lawyer_paid_cents|money }}</p></div>
             <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Agent payout recorded</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.agent_paid_cents|money }}</p></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Remaining agent payable</p><p class="text-sm font-semibold num mt-0.5">{{ commission_payout.remaining_agent_payable_cents|money }}</p></div>
             <div class="sm:col-span-2"><p class="text-[10px] font-bold uppercase tracking-wide text-ink-3">Payout status</p><p class="text-sm font-semibold mt-0.5">
               {% if commission_payout.workflow == 'paying_outside' %}Pay the outside brokerage first
               {% elif commission_payout.workflow == 'ready_for_transfer' %}Ready to transfer the remainder
-              {% elif commission_payout.workflow == 'completed' %}All trust steps recorded
+              {% elif commission_payout.workflow == 'completed' %}{% if commission_payout.agent_fully_paid %}Agent payout recorded{% else %}All trust steps recorded{% endif %}
               {% else %}In progress{% endif %}
             </p></div>
           </div>
 
           {% if commission_payout.workflow == 'completed' %}
-            <div class="notice notice-success mt-4" role="note">
-              <span class="material-symbols-outlined text-[18px] mt-0.5">check_circle</span>
-              <span class="text-xs">All trust steps are recorded. Record the agent payout from brokerage chequing using Payout Push.</span>
+            <div class="notice {% if commission_payout.agent_fully_paid %}notice-success{% else %}notice-info{% endif %} mt-4" role="note">
+              <span class="material-symbols-outlined text-[18px] mt-0.5">{% if commission_payout.agent_fully_paid %}check_circle{% else %}info{% endif %}</span>
+              {% if commission_payout.agent_fully_paid %}
+                <span class="text-xs">Agent payout recorded.</span>
+              {% elif commission_payout.agent_partially_paid %}
+                <span class="text-xs">Agent payout partially recorded. Remaining agent payable: {{ commission_payout.remaining_agent_payable_cents|money }}.</span>
+              {% else %}
+                <span class="text-xs">All trust steps are recorded. Record the agent payout from brokerage chequing using Payout Push.</span>
+              {% endif %}
             </div>
           {% endif %}
 

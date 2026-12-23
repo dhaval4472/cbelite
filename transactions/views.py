@@ -93,7 +93,7 @@ from transactions.operations import (
 )
 from transactions.services import (
     NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
-    allocate_file_number, apply_task_template,
+    allocate_file_number, agent_payout_progress_summary, apply_task_template,
     buyer_commission_collection_summary, commission_payout_summary,
     duplicate_address_matches, file_calendar_date_events, files_for_user,
     pending_agent_review_queryset, price_comparison, validate_file_number,
@@ -478,6 +478,34 @@ def _condition_formset_rows(condition_formset):
             continue
         rows.append((form, data))
     return rows
+
+
+def _validate_agent_condition_choice(form, condition_rows, *, require_choice=False):
+    """Agent drafts stay flexible; explicit Conditions answer is required to submit."""
+    status = form.cleaned_data.get('conditions_status')
+    if require_choice and status not in {'yes', 'no'}:
+        form.add_error('conditions_status', 'Choose Yes or No for conditions.')
+    elif status == 'no' and condition_rows:
+        form.add_error(
+            'conditions_status',
+            'Remove the condition rows or choose Yes. Saved conditions are never deleted silently.',
+        )
+    elif require_choice and status == 'yes' and not condition_rows:
+        form.add_error('conditions_status', 'Add at least one condition or choose Yes.')
+
+
+def _agent_condition_submission_error(transaction_file):
+    if transaction_file.conditions_status not in {'yes', 'no'}:
+        return 'Choose Yes or No for Conditions before submitting for review.'
+    has_conditions = transaction_file.conditions.exists()
+    if transaction_file.conditions_status == 'yes' and not has_conditions:
+        return 'Add at least one condition or choose No before submitting for review.'
+    if transaction_file.conditions_status == 'no' and has_conditions:
+        return (
+            'Remove the condition rows or choose Yes before submitting for review. '
+            'Saved conditions are never deleted silently.'
+        )
+    return ''
 
 
 def _posted_unresolved_condition_count(condition_formset, file):
@@ -892,6 +920,13 @@ def agent_file_create(request):
     confirmed = request.POST.get('confirm_duplicate_address') == '1'
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     if request.method == 'POST' and form.is_valid() and conditions_valid:
+        condition_rows = (
+            _condition_formset_rows(condition_formset) if has_conditions_data else []
+        )
+        _validate_agent_condition_choice(
+            form, condition_rows, require_choice=submit_for_review,
+        )
+    if request.method == 'POST' and form.is_valid() and conditions_valid and not form.errors:
         if matches and not confirmed:
             form.add_error(
                 None,
@@ -978,6 +1013,13 @@ def agent_file_edit(request, pk):
     condition_formset, has_conditions_data = _make_condition_formset(request, transaction_file)
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     if request.method == 'POST' and form.is_valid() and conditions_valid:
+        condition_rows = (
+            _condition_formset_rows(condition_formset) if has_conditions_data else []
+        )
+        _validate_agent_condition_choice(
+            form, condition_rows, require_choice=submit_for_review,
+        )
+    if request.method == 'POST' and form.is_valid() and conditions_valid and not form.errors:
         with transaction.atomic():
             file = form.save()
             # The agent can never set or alter an official file number.
@@ -1057,6 +1099,7 @@ def _submit_agent_file(transaction_file, actor, agent):
             'mls_no': transaction_file.mls_no,
             'representation': transaction_file.representation,
             'deal_type': transaction_file.deal_type,
+            'conditions_status': transaction_file.conditions_status,
             'multiple_offers': transaction_file.multiple_offers,
             'offer_date': transaction_file.offer_date.isoformat() if transaction_file.offer_date else '',
             'condition_removal_date': transaction_file.condition_removal_date.isoformat() if transaction_file.condition_removal_date else '',
@@ -1084,6 +1127,10 @@ def agent_file_submit(request, pk):
         return denied
     if transaction_file.review_status not in {'draft', 'corrections_requested'}:
         messages.error(request, 'This file has already been submitted for review.')
+        return redirect('agent_file_detail', pk=transaction_file.pk)
+    condition_error = _agent_condition_submission_error(transaction_file)
+    if condition_error:
+        messages.error(request, condition_error)
         return redirect('agent_file_detail', pk=transaction_file.pk)
     agent = getattr(request.user, 'agent_profile', None)
     with transaction.atomic():
@@ -2374,6 +2421,14 @@ def _render_trust_with_errors(request, file, **extra):
     context = _detail_context(request, file, False)
     context['tab'] = 'trust'
     context.update(extra)
+    if 'trust_deposit_form' in extra:
+        context['trust_deposit_late'] = _trust_form_is_late(
+            context.get('trust_deposit_form'),
+        )
+    if 'trust_balance_form' in extra:
+        context['trust_balance_late'] = _trust_form_is_late(
+            context.get('trust_balance_form'),
+        )
     return render(request, 'transactions/file_detail.html', context)
 
 
@@ -2448,6 +2503,10 @@ def trust_deposit_save(request, pk):
             record.date_cleared = legacy_cleared
         if form.cleaned_data.get('remove_scan'):
             record.scan = None
+        if form.cleaned_data.get('remove_late_proof'):
+            record.late_proof = None
+        elif instance is not None and not request.FILES.get('late_proof'):
+            record.late_proof = instance.late_proof
         if not record.method:
             record.method = 'cheque'
         try:
@@ -2567,6 +2626,10 @@ def trust_balance_save(request, pk):
             record.date_cleared = legacy_cleared
         if form.cleaned_data.get('remove_scan'):
             record.scan = None
+        if form.cleaned_data.get('remove_late_proof'):
+            record.late_proof = None
+        elif instance is not None and not request.FILES.get('late_proof'):
+            record.late_proof = instance.late_proof
         if not record.method:
             record.method = 'cheque'
         if not (record.payer or '').strip():
@@ -3454,9 +3517,15 @@ def trust_attachment_download(request, pk, kind, entry_pk):
     if kind == 'deposit':
         entry = get_object_or_404(TrustDeposit, pk=entry_pk, file=file)
         attachment = entry.scan
+    elif kind == 'deposit_late_proof':
+        entry = get_object_or_404(TrustDeposit, pk=entry_pk, file=file)
+        attachment = entry.late_proof
     elif kind == 'balance':
         entry = get_object_or_404(TrustBalancePayment, pk=entry_pk, file=file)
         attachment = entry.scan
+    elif kind == 'balance_late_proof':
+        entry = get_object_or_404(TrustBalancePayment, pk=entry_pk, file=file)
+        attachment = entry.late_proof
     elif kind == 'payout':
         entry = get_object_or_404(TrustPayout, pk=entry_pk, file=file)
         attachment = entry.scan
@@ -4125,9 +4194,22 @@ def _payout_ready_guidance(file, payout_preview, broker_payout_approval,
         or 'cleared funds' in blocker.lower()
         for blocker in completion
     ):
+        from transactions.services import trust_current_balance_cents
+        trust_balance_cents = trust_current_balance_cents(file)
+        if trust_balance_cents > 0:
+            detail = (
+                'Resolve the remaining trust balance of '
+                f'{_plain_money(trust_balance_cents)} before closing.'
+            )
+        elif trust_balance_cents < 0:
+            detail = (
+                'Resolve the overdrawn trust balance of '
+                f'{_plain_money(abs(trust_balance_cents))} before closing.'
+            )
+        else:
+            detail = 'Current Trust must be $0.00 before closing.'
         return _guided_trust_action(
-            'warn', 'Agent payout recorded — resolve remaining trust',
-            'Current Trust must be $0.00 before closing.',
+            'warn', 'Agent payout recorded', detail,
             show_acceptance_link=False,
         )
     return _guided_trust_action(
@@ -4485,6 +4567,55 @@ def _guided_trust_next_action(file, profile, trust_rows, current_cents,
     )
 
 
+def _linked_buyer_payer_names(transaction_file):
+    """Linked Buyer contact names for a Buyer-side trust deposit payer field."""
+    if (transaction_file.representation or '').strip() != 'buyer':
+        return []
+    names = []
+    seen = set()
+    links = transaction_file.file_contacts.filter(role='buyer').select_related(
+        'contact',
+    ).order_by('pk')
+    for link in links:
+        has_snapshot = any(
+            (getattr(link, field_name, '') or '').strip()
+            for field_name in (
+                'snapshot_first_name', 'snapshot_last_name', 'snapshot_company',
+            )
+        )
+        if has_snapshot:
+            name = link.snapshot_display_name
+        else:
+            contact = getattr(link, 'contact', None)
+            name = getattr(contact, 'display_name', '') if contact else ''
+        name = (name or '').strip()
+        key = name.casefold()
+        if name and key not in seen:
+            seen.add(key)
+            names.append(name)
+    return names
+
+
+def _trust_form_is_late(form):
+    """Whether the existing late-date rule applies to the bound deposit/balance."""
+    if form is None:
+        return False
+    from transactions.trust_workflow import is_late_deposit_values
+    prefix = form.add_prefix('')
+    if form.is_bound:
+        received_raw = (form.data.get(f'{prefix}date_received') or '').strip()
+        deposited_raw = (form.data.get(f'{prefix}date_deposited') or '').strip()
+        received = parse_date(received_raw) if received_raw else None
+        deposited = parse_date(deposited_raw) if deposited_raw else None
+    else:
+        instance = getattr(form, 'instance', None)
+        if instance is None or not getattr(instance, 'pk', None):
+            return False
+        received = instance.date_received
+        deposited = instance.date_deposited
+    return is_late_deposit_values(received, deposited)
+
+
 def _detail_context(request, file, read_only):
     workflow_kind = transaction_workflow(file)
     is_buyer_new_home = workflow_kind == WORKFLOW_BUYER_NEW_HOME
@@ -4642,9 +4773,15 @@ def _detail_context(request, file, read_only):
     balance_editing = ''
     payout_form = None
     payout_editing = ''
+    buyer_payer_options = (
+        [] if read_only else _linked_buyer_payer_names(file)
+    )
     if not read_only and deposit_raw:
         if deposit_raw == 'add':
-            deposit_form = TrustDepositForm()
+            deposit_initial = {}
+            if len(buyer_payer_options) == 1:
+                deposit_initial['payer'] = buyer_payer_options[0]
+            deposit_form = TrustDepositForm(initial=deposit_initial)
             deposit_editing = 'add'
         elif deposit_raw.isdigit():
             existing = next((item for item in deposits if item.pk == int(deposit_raw)), None)
@@ -4863,6 +5000,21 @@ def _detail_context(request, file, read_only):
                 '-payout_date', '-pk',
             )
         )
+        agent_payout_progress = agent_payout_progress_summary(
+            file, sides=sides, preview=payout_preview,
+        )
+        payout_summary.update({
+            'agent_paid_cents': agent_payout_progress['posted_cents'],
+            'agent_payout_expected_cents': agent_payout_progress['expected_cents'],
+            'remaining_agent_payable_cents': agent_payout_progress['remaining_cents'],
+            'agent_fully_paid': agent_payout_progress['fully_paid'],
+            'agent_partially_paid': agent_payout_progress['partially_paid'],
+            'agent_payout_recorded': agent_payout_progress['fully_paid'],
+            'agent_payment_status': {
+                'paid': 'Paid',
+                'partial': 'Partially paid',
+            }.get(agent_payout_progress['status'], 'Pending / not recorded'),
+        })
         cap_payout_receipts = list(
             CapPayoutReceipt.objects.filter(file=file).select_related(
                 'payout', 'agent',
@@ -4993,7 +5145,11 @@ def _detail_context(request, file, read_only):
             'started': False, 'stale_reason': '', 'outside_rows': [],
             'can_start': False, 'can_record_outside': False,
             'can_transfer': False, 'can_record_agent_payout': False,
-            'can_record_lawyer': False,
+            'can_record_lawyer': False, 'agent_paid_cents': 0,
+            'trust_agent_paid_cents': 0, 'agent_payout_expected_cents': 0,
+            'remaining_agent_payable_cents': 0, 'agent_fully_paid': False,
+            'agent_partially_paid': False, 'agent_payout_recorded': False,
+            'agent_payment_status': 'Pending / not recorded',
         }
     else:
         pass
@@ -5083,6 +5239,12 @@ def _detail_context(request, file, read_only):
                 'paid_cents': paid_cents,
                 'remaining_cents': max(0, net_cents - paid_cents),
             })
+    if read_only:
+        agent_payout_progress = {
+            'expected_cents': 0, 'posted_cents': 0, 'remaining_cents': 0,
+            'has_posted_payout': False, 'fully_paid': False,
+            'partially_paid': False, 'status': 'unpaid',
+        }
     agent_payment_update = None
     if read_only:
         viewer_agent = getattr(request.user, 'agent_profile', None)
@@ -5182,6 +5344,9 @@ def _detail_context(request, file, read_only):
     context = {
         'file': file,
         'read_only': read_only,
+        'trust_deposit_late': _trust_form_is_late(deposit_form),
+        'trust_balance_late': _trust_form_is_late(balance_form),
+        'deposit_payer_options': buyer_payer_options,
         'billing_terms_open': billing_terms_open,
         'collection_open': collection_open,
         'is_void': is_void,
@@ -5375,6 +5540,7 @@ def _detail_context(request, file, read_only):
         } if not read_only else {'buyer': [], 'seller': []},
         'payout_preview': payout_preview,
         'posted_agent_payouts': posted_agent_payouts,
+        'agent_payout_progress': agent_payout_progress,
         'cap_payout_receipts': cap_payout_receipts,
         'payout_correction_form': PayoutCorrectionForm() if not read_only else None,
         'completion_blockers': completion_blockers,

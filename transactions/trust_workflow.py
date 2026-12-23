@@ -3937,9 +3937,13 @@ def file_trust_summary(transaction_file):
     for deposit in transaction_file.trust_deposits.all():
         if deposit.scan:
             attachments.append({'label': f'Deposit #{deposit.pk}', 'file': deposit.scan})
+        if deposit.late_proof:
+            attachments.append({'label': f'Deposit #{deposit.pk} late payment proof', 'file': deposit.late_proof})
     for payment in transaction_file.trust_balance_payments.all():
         if payment.scan:
             attachments.append({'label': f'Balance #{payment.pk}', 'file': payment.scan})
+        if payment.late_proof:
+            attachments.append({'label': f'Balance #{payment.pk} late payment proof', 'file': payment.late_proof})
     for payout in transaction_file.trust_payouts.all():
         if payout.scan:
             attachments.append({'label': f'Payout #{payout.pk}', 'file': payout.scan})
