@@ -405,8 +405,19 @@
       if (text) seenToastText[text] = true;
       var isError = item.classList.contains('toast-error');
       var timer = null;
+      var isRemoving = false;
       function removeItem() {
-        if (item.parentElement) item.parentElement.removeChild(item);
+        if (isRemoving) return;
+        isRemoving = true;
+        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduceMotion || !window.requestAnimationFrame) {
+          if (item.parentElement) item.parentElement.removeChild(item);
+          return;
+        }
+        item.classList.add('is-dismissing');
+        window.setTimeout(function () {
+          if (item.parentElement) item.parentElement.removeChild(item);
+        }, 170);
       }
       function schedule() {
         if (isError) return;
@@ -1447,6 +1458,11 @@
         index = (nextIndex + slides.length) % slides.length;
         slides.forEach(function (slide, i) {
           slide.hidden = i !== index;
+          slide.classList.remove('for-you-slide-enter');
+          if (i === index) {
+            void slide.offsetWidth;
+            slide.classList.add('for-you-slide-enter');
+          }
         });
       }
       prev.addEventListener('click', function () { show(index - 1); });
