@@ -2094,7 +2094,7 @@ def file_allocation_save(request, pk):
     return redirect(f'{file.get_absolute_url()}?tab=details')
 
 
-def _payload_files(user):
+def _broker_payment_files(user):
     if not is_broker(user):
         raise PermissionDenied
     files = TransactionFile.objects.all()
@@ -2116,7 +2116,7 @@ def _payload_ready(file, preview, approval):
 
 
 def _payload_items(user):
-    return PayloadItem.objects.filter(file__in=_payload_files(user)).select_related(
+    return PayloadItem.objects.filter(file__in=_broker_payment_files(user)).select_related(
         'file',
     ).prefetch_related('file__agent_payouts__agent__user').order_by('-queued_at', '-pk')
 
@@ -2205,7 +2205,7 @@ def _record_payout(file, actor, form, *, from_payload):
 @require_POST
 @transaction.atomic
 def queue_payload(request, pk):
-    file = get_object_or_404(_payload_files(request.user).select_for_update(), pk=pk)
+    file = get_object_or_404(_broker_payment_files(request.user).select_for_update(), pk=pk)
     preview = payout_push_preview(file)
     approval = payout_approval_state(file, preview=preview)
     if (not _payload_ready(file, preview, approval)
@@ -2225,7 +2225,7 @@ def queue_payload(request, pk):
 
 @transaction.atomic
 def complete_payload(request, pk):
-    file = get_object_or_404(_payload_files(request.user).select_for_update(), pk=pk)
+    file = get_object_or_404(_broker_payment_files(request.user).select_for_update(), pk=pk)
     item = get_object_or_404(PayloadItem, file=file)
     if not _payload_preview(item):
         messages.error(request, 'This item is no longer pending or needs a new review in Billing.')
@@ -2301,6 +2301,76 @@ def file_payout_push(request, pk, *, from_payload=False):
         'broker_approval': broker_approval,
         'broker_approved': broker_approval['approved'],
     })
+
+
+@require_POST
+def trust_cheque_preview(request, pk):
+    """Render a sample from the open form without posting a payment."""
+    from transactions.cheque_voucher import trust_cheque_pdf
+
+    file = get_object_or_404(
+        _broker_payment_files(request.user), pk=pk, review_status='approved',
+    )
+    kind = request.POST.get('payment_type')
+    purposes = {
+        'seller_lawyer': "Seller's lawyer",
+        'outside_brokerage': 'Outside brokerage commission',
+        'listing_brokerage': 'Deposit to listing brokerage',
+        'brokerage_account': 'Transfer to brokerage chequing',
+        'deposit_refund': 'Authorized deposit refund',
+        'trust_return': 'Return of trust funds',
+    }
+    if request.POST.get('method') != 'cheque' or kind not in purposes:
+        return JsonResponse({'error': 'Select Cheque on an eligible trust payment.'}, status=400)
+    form = TrustPayoutForm(request.POST, request.FILES)
+    for field in ('paid_to', 'cheque_date', 'reference'):
+        form.fields[field].required = True
+    if not form.is_valid():
+        field, errors = next(iter(form.errors.items()))
+        label = form[field].label if field in form.fields else 'Payment'
+        return JsonResponse({'error': f'{label}: {errors[0]}', 'field': field}, status=400)
+    sources = {}
+    for key in ('refund_of_deposit', 'refund_of_balance_payment'):
+        value = request.POST.get(key)
+        if value and (not value.isdecimal() or len(value) > 18 or int(value) < 1):
+            return JsonResponse({'error': 'Choose an original receipt.'}, status=400)
+        sources[key] = int(value) if value else None
+    payment = form.save(commit=False)
+    purpose = purposes[kind]
+    try:
+        # Some legacy validation helpers initialise missing trust profiles.
+        # A sample must leave the database untouched even in that case.
+        with transaction.atomic():
+            validate_trust_payout_fields(
+                file, payment_type=kind, amount_cents=payment.amount_cents,
+                date_paid=payment.date_paid or timezone.localdate(),
+                cheque_date=payment.cheque_date, date_cleared=payment.date_cleared,
+                paid_to=payment.paid_to, reference=payment.reference,
+                method='cheque', notes=payment.notes, scan=payment.scan,
+                refund_deposit_id=sources['refund_of_deposit'],
+                refund_balance_payment_id=sources['refund_of_balance_payment'],
+                instruction_date=payment.instruction_date,
+                refund_recipient_type=payment.refund_recipient_type,
+            )
+            if (kind in {'outside_brokerage', 'brokerage_account', 'seller_lawyer'}
+                    and not listing_brokerage_transfer_applies(file)):
+                summary = commission_payout_summary(file)
+                allowed, limit = {
+                    'outside_brokerage': ('can_record_outside', 'outside_cap_cents'),
+                    'brokerage_account': ('can_transfer', 'transfer_cap_cents'),
+                    'seller_lawyer': ('can_record_lawyer', 'excess_cents'),
+                }[kind]
+                if not summary[allowed] or payment.amount_cents > summary[limit]:
+                    raise ValueError('This payment is no longer available. Refresh the Trust tab.')
+                if kind == 'seller_lawyer' and summary['is_new_home']:
+                    purpose = "Builder's lawyer"
+            transaction.set_rollback(True)
+    except ValueError as exc:
+        return JsonResponse({'error': str(exc)}, status=400)
+    response = HttpResponse(trust_cheque_pdf(file, payment, purpose), content_type='application/pdf')
+    response['Content-Disposition'] = 'inline; filename="trust-cheque-sample.pdf"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 def file_cheque_preview(request, pk):
@@ -5486,7 +5556,7 @@ def _detail_context(request, file, read_only):
     payload_action = ''
     if (tab == 'billing' and can_set_broker_review
             and _payload_ready(file, payout_preview, broker_payout_approval)
-            and _payload_files(request.user).filter(pk=file.pk).exists()):
+            and _broker_payment_files(request.user).filter(pk=file.pk).exists()):
         queued = PayloadItem.objects.filter(file=file, fingerprint=broker_payout_approval['fingerprint'])
         payload_action = 'queued' if queued.exists() else 'push'
     office_earnings_rows = []
@@ -5854,6 +5924,10 @@ def _detail_context(request, file, read_only):
         'file_edit_editing': file_edit_editing,
         'broker_payout_approval': broker_payout_approval,
         'can_set_broker_review': can_set_broker_review,
+        'can_print_trust_cheque': (
+            tab == 'trust' and can_set_broker_review and not file.is_completed
+            and _broker_payment_files(request.user).filter(pk=file.pk, review_status='approved').exists()
+        ),
         'payload_action': payload_action,
         'agent_monthly_dues': agent_monthly_dues,
         'clear_trust_account': clear_trust_account,

@@ -603,6 +603,29 @@ class TrustVideo2Tests(Video2Base):
         self.assertContains(history, '>Debited</span>', count=2)
         self.assertNotContains(history, '>Cleared</span>')
 
+    def test_broker_cheque_sample_checks_the_listing_contact_and_transfer_limit(self):
+        file = self._buyer_file()
+        self.client.force_login(self.broker)
+        post_trust_deposit(
+            file, amount_cents=to_cents('5000'), date_received=self.today,
+            date_deposited=self.today, date_cleared=self.today, payer='Buyer',
+            method='cheque', reference='DEP-1', actor=self.admin,
+        )
+        self.client.post(f'/files/{file.pk}/acceptance-date/', {
+            'acceptance_date': self.today.isoformat(), 'next_tab': 'trust',
+        })
+        modal = self.client.get(f'/files/{file.pk}/?tab=trust&payout=add&purpose=transfer')
+        self.assertContains(modal, 'Print Cheque (Sample)', count=1)
+        url = f'/files/{file.pk}/trust/cheque-preview/'
+        data = {
+            'payment_type': 'listing_brokerage', 'amount': '5000', 'method': 'cheque',
+            'paid_to': 'Listing Realty', 'reference': 'TRF-1', 'cheque_date': self.today,
+        }
+        self.assertEqual(self.client.post(url, dict(data, paid_to='Unknown')).status_code, 400)
+        self.assertEqual(self.client.post(url, dict(data, amount='5001')).status_code, 400)
+        self.assertEqual(self.client.post(url, data)['Content-Type'], 'application/pdf')
+        self.assertFalse(file.trust_payouts.exists())
+
     def test_buyer_resale_hides_seller_side_panels_and_transfer_flow(self):
         file = self._buyer_file('542 Transfer Road')
         post_trust_deposit(

@@ -115,6 +115,51 @@ class CommissionPayoutTests(TestCase):
         self._deposit('5000', '2026-05-20')
         self._balance('10000', '2026-05-25')
 
+    def test_broker_trust_cheque_samples_follow_payment_steps_without_posting(self):
+        self._deposit('16000')
+        url = reverse('trust_cheque_preview', args=[self.file.pk])
+        data = {
+            'payment_type': 'seller_lawyer', 'amount': '1000', 'paid_to': 'Law Firm',
+            'method': 'cheque', 'cheque_date': '2026-06-05', 'reference': '1234',
+        }
+        self.assertNotContains(self._tab(), 'Print Cheque (Sample)')
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.client.force_login(self.agent.user)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.client.force_login(create_admin('broker@example.test', designation='broker'))
+        self.assertContains(self._tab(), 'Print Cheque (Sample)', count=1)
+        self.assertEqual(self.client.get(url).status_code, 405)
+        for invalid in [
+            {'method': 'e_transfer'}, {'amount': '1000.01'}, {'cheque_date': ''},
+            {'paid_to': ''}, {'reference': ''}, {'payment_type': 'agent_payout'},
+            {'payment_type': 'outside_brokerage'},
+        ]:
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.post(url, {**data, **invalid}).status_code, 400)
+        for _ in range(2):
+            sample = self.client.post(url, data)
+            self.assertEqual(sample['Content-Type'], 'application/pdf', sample.content[:120])
+            self.assertTrue(sample.content.startswith(b'%PDF'))
+            self.assertIn('no-store', sample['Cache-Control'])
+        self.assertFalse(self.file.trust_payouts.exists())
+        self.assertEqual(self._summary()['current_cents'], to_cents('16000'))
+        self._payment('seller_lawyer', '1000', 'Law Firm')
+        self._confirm_cheque()
+        self._start()
+        self.assertContains(self._tab(), 'Print Cheque (Sample)', count=1)
+        data.update(payment_type='outside_brokerage', amount='4500', paid_to='Outside Realty')
+        self.assertEqual(self.client.post(url, data)['Content-Type'], 'application/pdf')
+        self.assertEqual(self.file.trust_payouts.count(), 1)
+        self.assertEqual(self._summary()['outside_remaining_cents'], to_cents('4500'))
+
+        self._payment('outside_brokerage', '4500', 'Outside Realty')
+        data.update(payment_type='brokerage_account', amount='10500', paid_to='CB Elite')
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self._confirm_cheque()
+        self.assertEqual(self.client.post(url, data)['Content-Type'], 'application/pdf')
+        self.assertEqual(self.file.trust_payouts.count(), 2)
+        self.assertEqual(self._summary()['current_cents'], to_cents('10500'))
+
     # -- scenario 1: match ----------------------------------------------
     def test_match_scenario_pays_outside_then_transfers_the_remainder(self):
         self._matched_entries()

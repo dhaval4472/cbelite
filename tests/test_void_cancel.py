@@ -227,6 +227,20 @@ class CancelFileTests(TestCase):
         self.assertEqual(len(trial['rows']), 1)
         self.assertEqual(trial['rows'][0]['balance_cents'], to_cents('5000'))
 
+    def test_trust_return_cheque_preview_is_only_available_after_cancellation(self):
+        self.client.force_login(create_admin('broker@example.test', designation='broker'))
+        url = f'/files/{self.file.pk}/trust/cheque-preview/'
+        data = {
+            'payment_type': 'trust_return', 'amount': '5000', 'paid_to': 'Client / Lawyer',
+            'method': 'cheque', 'cheque_date': '2026-06-09', 'reference': 'CHQ-RETURN',
+        }
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self.client.post(f'/files/{self.file.pk}/cancel/', {'reason': 'Cancelled'})
+        dialog = self.client.get(f'/files/{self.file.pk}/?tab=trust&return_trust=1')
+        self.assertContains(dialog, 'Print Cheque (Sample)')
+        self.assertEqual(self.client.post(url, data)['Content-Type'], 'application/pdf')
+        self.assertFalse(self.file.trust_payouts.exists())
+
     def test_cancelled_file_trust_return_workflow(self):
         self.client.post(
             f'/files/{self.file.pk}/cancel/', {'reason': 'Deal cancelled'},

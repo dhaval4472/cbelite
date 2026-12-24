@@ -17,6 +17,56 @@
   }
 
   ready(function () {
+    document.querySelectorAll('[data-trust-cheque]').forEach(function (panel) {
+      const form = panel.closest('form');
+      const method = form.elements.namedItem('method');
+      const button = panel.querySelector('button');
+      const error = panel.querySelector('[role="alert"]');
+      function updateCheque() {
+        panel.hidden = method.value !== 'cheque';
+        error.hidden = true;
+      }
+      method.addEventListener('change', updateCheque);
+      updateCheque();
+      // Use a separate endpoint. Never submit the payment form when printing.
+      button.addEventListener('click', async function () {
+        if (method.value !== 'cheque') return;
+        const preview = window.open('about:blank', '_blank');
+        if (!preview) {
+          error.textContent = 'Allow pop-ups for this site to open the cheque PDF.';
+          error.hidden = false;
+          return;
+        }
+        preview.opener = null;
+        button.disabled = true;
+        error.hidden = true;
+        try {
+          const data = new FormData(form);
+          if (!['deposit_refund', 'trust_return'].includes(data.get('payment_type'))) data.delete('scan');
+          const response = await fetch(button.dataset.chequeUrl, {method: 'POST', body: data});
+          const type = response.headers.get('Content-Type') || '';
+          if (!response.ok || !type.includes('application/pdf')) {
+            const result = type.includes('application/json') ? await response.json() : {};
+            preview.close();
+            error.textContent = result.error || 'Unable to open the sample. Refresh the Trust tab and try again.';
+            error.hidden = false;
+            const field = form.elements.namedItem(result.field);
+            if (field && field.focus) field.focus();
+            return;
+          }
+          const url = URL.createObjectURL(await response.blob());
+          preview.location.replace(url);
+          window.setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+        } catch (failure) {
+          preview.close();
+          error.textContent = 'Unable to open the cheque PDF. Please try again.';
+          error.hidden = false;
+        } finally {
+          button.disabled = false;
+        }
+      });
+    });
+
     const selection = document.querySelector('[data-payload-selection]');
     if (selection && selection.querySelector('[data-select-all]')) {
       const all = selection.querySelector('[data-select-all]');

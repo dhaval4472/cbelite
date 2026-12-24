@@ -55,6 +55,7 @@
               <div>{% include 'components/form_field.html' with field=commission_payout_form.cheque_date %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.date_cleared %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
+            {% include 'transactions/partials/trust_cheque_print.html' %}
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.scan %}</div>
               <div class="md:col-span-3 flex justify-end border-t border-line pt-3">
@@ -124,6 +125,7 @@
               <div>{% include 'components/form_field.html' with field=commission_payout_form.cheque_date %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.date_cleared %}</div>
               <div>{% include 'components/form_field.html' with field=commission_payout_form.reference %}</div>
+            {% include 'transactions/partials/trust_cheque_print.html' %}
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.notes %}</div>
               <div class="md:col-span-2">{% include 'components/form_field.html' with field=commission_payout_form.scan %}</div>
               <div class="md:col-span-3 flex justify-end gap-2 border-t border-line pt-3">

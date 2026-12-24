@@ -69,6 +69,7 @@ urlpatterns = [
         name='file_allocation_save',
     ),
     path('<int:pk>/payout-push/', views.file_payout_push, name='file_payout_push'),
+    path('<int:pk>/trust/cheque-preview/', views.trust_cheque_preview, name='trust_cheque_preview'),
     path('<int:pk>/cheque-preview/', views.file_cheque_preview, name='file_cheque_preview'),
     path(
         '<int:pk>/payouts/<int:payout_pk>/correction/',

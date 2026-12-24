@@ -1,0 +1,10 @@
+{% if can_print_trust_cheque %}
+  <div data-trust-cheque hidden>
+    <button type="button" class="btn btn-secondary btn-sm" data-cheque-url="{% url 'trust_cheque_preview' pk=file.pk %}">
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">print</span>
+      Print Cheque (Sample)
+    </button>
+    <p class="field-hint mt-1">Plain paper only. Opens a PDF without recording payment.</p>
+    <p class="field-error" role="alert" hidden></p>
+  </div>
+{% endif %}

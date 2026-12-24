@@ -106,6 +106,21 @@ class FinalIntegrityBase(SixFixesTestBase):
 
 
 class GroupABackdatedRefundTimelineTests(FinalIntegrityBase):
+    def test_refund_cheque_sample_requires_matching_source(self):
+        file = self.make_file('Trust refund sample')
+        deposit = self._deposit(file, '1000', payer='Customer A', reference='A-1')
+        self.admin.designation = 'broker'
+        self.admin.save(update_fields=['designation'])
+        url = f'/files/{file.pk}/trust/cheque-preview/'
+        data = {
+            'payment_type': 'deposit_refund', 'amount': '1000', 'method': 'cheque',
+            'paid_to': 'Customer A', 'date_paid': NOV15, 'cheque_date': NOV15,
+            'reference': 'REF-1', 'refund_of_deposit': deposit.pk,
+        }
+        self.assertEqual(self.client.post(url, dict(data, paid_to='Unknown')).status_code, 400)
+        self.assertEqual(self.client.post(url, data)['Content-Type'], 'application/pdf')
+        self.assertFalse(file.trust_payouts.exists())
+
     def test_a1_backdated_double_refund_same_deposit_is_rejected(self):
         file = self.make_file('A1 Backdated Double Refund Road')
         deposit_a = self._deposit(file, '1000', payer='Customer A', reference='A-1')
@@ -787,6 +802,25 @@ class GroupEBuilderLawyerAuthorizationTests(FinalIntegrityBase):
             )
             self.assertEqual(response.status_code, 200)
             self.assertContains(response, "Please add the builder's lawyer under the Contacts tab")
+        self.assertFalse(file.trust_payouts.exists())
+
+    def test_builder_cheque_sample_requires_the_authorized_lawyer(self):
+        file = self._excess_new_home('Builder Lawyer Sample')
+        self.admin.designation = 'broker'
+        self.admin.save(update_fields=['designation'])
+        url = f'/files/{file.pk}/trust/cheque-preview/'
+        data = {
+            'payment_type': 'seller_lawyer', 'amount': '5000', 'method': 'cheque',
+            'paid_to': 'Builder Lawyer LLP', 'reference': 'EX-1', 'cheque_date': NOV15,
+            'date_paid': NOV15,
+        }
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        FileContact.objects.create(
+            file=file, contact=Contact.objects.create(company='Builder Lawyer LLP'),
+            role='lawyer_builder',
+        )
+        self.assertContains(self.client.get(f'/files/{file.pk}/?tab=trust'), 'Print Cheque (Sample)')
+        self.assertEqual(self.client.post(url, data)['Content-Type'], 'application/pdf')
         self.assertFalse(file.trust_payouts.exists())
 
     def test_e3_e4_explicit_builder_lawyer_allowed_and_over_excess_blocked(self):

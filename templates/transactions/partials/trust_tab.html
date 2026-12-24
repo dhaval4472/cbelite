@@ -849,6 +849,7 @@
             <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
+            {% include 'transactions/partials/trust_cheque_print.html' %}
             <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds: <span class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</span>{% if trust_awaiting_clearance_cents %} · {{ trust_awaiting_clearance_cents|money }} awaiting bank clearance{% endif %}. Remaining deposit to transfer: <span class="num font-semibold">{{ buyer_trust_summary.remaining_transferable_cents|money }}</span>.{% if buyer_trust_summary.listing_transfer_deadline %} Transfer deadline: {{ buyer_trust_summary.listing_transfer_deadline|date:'M j, Y' }}.{% endif %}</p>
             {% if buyer_trust_summary.listing_transfer_block_reason %}
               <p class="md:col-span-2 text-[11px] font-semibold text-amber-800" role="status">{{ buyer_trust_summary.listing_transfer_block_reason }}</p>
@@ -969,6 +970,7 @@
             <div>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
+            {% include 'transactions/partials/trust_cheque_print.html' %}
             <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds for payment: <span class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</span>{% if trust_awaiting_clearance_cents %} · {{ trust_awaiting_clearance_cents|money }} awaiting bank clearance{% endif %}. Maximum permitted is the lower of available cleared funds and the authorized refund amount.</p>
             {% if trust_awaiting_clearance_cents %}
               <p class="md:col-span-2 text-[11px] font-semibold text-amber-800" role="status">
@@ -1040,6 +1042,7 @@
             <div>{% include 'components/form_field.html' with field=return_trust_form.cheque_date %}</div>
             <div>{% include 'components/form_field.html' with field=return_trust_form.date_cleared %}</div>
             <div>{% include 'components/form_field.html' with field=return_trust_form.reference %}</div>
+            {% include 'transactions/partials/trust_cheque_print.html' %}
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=return_trust_form.notes %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=return_trust_form.scan %}</div>
           </form>

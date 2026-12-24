@@ -127,10 +127,10 @@ def voucher_from_preview_row(file_obj, row):
     }
 
 
-def _draw_watermark(c, page_width, page_height):
+def _draw_watermark(c, page_width, page_height, font_size=44):
     c.saveState()
     c.setFillColorRGB(0.86, 0.20, 0.20, alpha=0.16)
-    c.setFont('Helvetica-Bold', 44)
+    c.setFont('Helvetica-Bold', font_size)
     c.translate(page_width / 2, page_height / 2)
     c.rotate(28)
     text = 'SAMPLE — NOT A NEGOTIABLE CHEQUE'
@@ -240,5 +240,54 @@ def build_voucher_pdf(vouchers):
         _draw_stub(c, voucher, cheque_top - 2.45 * inch, 'STUB 1 — PAYEE COPY (SAMPLE)')
         _draw_stub(c, voucher, cheque_top - 4.35 * inch, 'STUB 2 — OFFICE COPY (SAMPLE)')
         c.showPage()
+    c.save()
+    return buffer.getvalue()
+
+
+def trust_cheque_pdf(file, payment, purpose):
+    """Plain-paper trust sample. Never add bank encoding or a signature here."""
+    from reportlab.lib.utils import simpleSplit
+    from reportlab.lib.textsplit import wordSplit
+
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=letter)
+    c.setTitle('CB Elite — Trust cheque sample')
+    width, height = letter
+    left, right = 40, width - 40
+    _draw_watermark(c, width, height, font_size=30)
+
+    def row(y, label, value, size=11):
+        c.setFillColorRGB(.30, .36, .44)
+        c.setFont('Helvetica-Bold', 8)
+        c.drawString(left + 12, y, label.upper())
+        c.setFillColorRGB(.07, .12, .20)
+        c.setFont('Helvetica', size)
+        available = right - left - 129
+        for line in simpleSplit(value, 'Helvetica', size, available):
+            for _, part in wordSplit(line, available, 'Helvetica', size):
+                c.drawString(left + 115, y, part)
+                y -= size + 2
+        return y - 6
+
+    amount = format_cad_cents(payment.amount_cents)
+    for top, title in [(754, 'TRUST CHEQUE'), (492, 'PAYEE COPY'), (266, 'OFFICE COPY')]:
+        c.setFillColorRGB(.07, .12, .20)
+        c.setFont('Helvetica-Bold', 12)
+        c.drawString(left, top, 'CB ELITE   /   ' + title)
+        c.setFillColorRGB(.78, .12, .12)
+        c.setFont('Helvetica-Bold', 10)
+        c.drawRightString(right, top, 'SAMPLE — NOT A NEGOTIABLE CHEQUE')
+        c.setStrokeColorRGB(.74, .79, .85)
+        c.line(left, top - 10, right, top - 10)
+        y = row(top - 30, 'Cheque date', payment.cheque_date.isoformat())
+        y = row(y, 'Pay to', payment.paid_to)
+        y = row(y, 'Amount (CAD)', amount, 13)
+        if title == 'TRUST CHEQUE':
+            y = row(y, 'In words', amount_in_words(payment.amount_cents), 10)
+        y = row(y, 'File', file.display_file_number)
+        y = row(y, 'Purpose', purpose)
+        row(y, 'Cheque number', payment.reference, 10)
+    c.setFont('Helvetica', 9)
+    c.drawCentredString(width / 2, 32, 'Print on plain paper only. No payment has been issued or recorded.')
     c.save()
     return buffer.getvalue()
