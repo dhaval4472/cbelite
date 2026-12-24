@@ -52,6 +52,11 @@
         {% for error in form.representation.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
       </div>
 
+      <div>{% include 'components/compact_field.html' with field=form.list_price label='List price (optional)' %}</div>
+      <div data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
+        {% include 'components/compact_field.html' with field=form.list_date label='List date (optional)' %}
+      </div>
+      <div>{% include 'components/compact_field.html' with field=form.sale_price label='Sale price (optional)' %}</div>
       <div class="min-w-0">
         <span class="block text-sm font-medium text-ink-2 mb-1">Multiple Offers? *</span>
         <div class="flex flex-wrap items-center gap-4 min-h-[40px]" role="radiogroup" aria-label="Multiple Offers?">
@@ -60,9 +65,6 @@
         </div>
         {% for error in form.multiple_offers.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
       </div>
-
-      <div>{% include 'components/compact_field.html' with field=form.list_price label='List price (optional)' %}</div>
-      <div>{% include 'components/compact_field.html' with field=form.sale_price label='Sale price (optional)' %}</div>
 
       <div>{% include 'components/compact_field.html' with field=form.offer_date label='Offer written date' %}</div>
       <div>{% include 'components/compact_field.html' with field=form.possession_date label='Possession date (optional)' %}</div>
@@ -137,28 +139,23 @@
       {% endif %}
     </div>
 
-    <details class="mt-3 border-t border-line pt-2" data-extra-details>
+    <details class="mt-3 border-t border-line pt-2" data-extra-details data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
       <summary class="inline-flex cursor-pointer items-center gap-1 text-[15px] font-semibold text-ink-2 hover:text-accent">Additional transaction details <span class="material-symbols-outlined text-[18px]" data-details-chevron aria-hidden="true">expand_more</span></summary>
       <div class="mt-3 space-y-3">
-        <div class="grid md:grid-cols-2 gap-x-6 gap-y-3" data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
-          <div>{% include 'components/compact_field.html' with field=form.list_date label='Listing date' %}</div>
-        </div>
         {% if not file %}
-        <div class="border-t border-line pt-4" data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
+        <div>
           <p class="text-sm font-semibold text-ink-2 mb-3">Trust cheque record</p>
           <div class="grid md:grid-cols-3 gap-x-5 gap-y-3">
-            <div>{% include 'components/compact_field.html' with field=form.date_cheque_received label='Trust date cheque received' %}</div>
+            <div>{% include 'components/form_field.html' with field=form.opening_cheque_date %}</div>
             <div>{% include 'components/compact_field.html' with field=form.cheque_amount label='Trust cheque amount' %}</div>
+            <div>{% include 'components/compact_field.html' with field=form.date_cheque_received label='Trust date cheque received' %}</div>
             <div>{% include 'components/compact_field.html' with field=form.date_cheque_deposited label='Trust date cheque deposited' %}</div>
-            {% if form.opening_payer %}
-              <div>{% include 'components/form_field.html' with field=form.opening_payer %}</div>
-              <div>{% include 'components/form_field.html' with field=form.opening_cheque_date %}</div>
-              <div>{% include 'components/form_field.html' with field=form.opening_scan %}</div>
-            {% endif %}
+            <div>{% include 'components/form_field.html' with field=form.opening_payer %}</div>
+            <div>{% include 'components/form_field.html' with field=form.opening_scan %}</div>
           </div>
         </div>
         {% else %}
-        <div class="border-t border-line pt-4" data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
+        <div>
           <p class="field-hint">Trust cheque and deposit records are managed from the Trust tab.</p>
         </div>
         {% endif %}

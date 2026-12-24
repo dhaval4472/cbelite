@@ -213,6 +213,15 @@ class ConditionalFieldTests(TestCase):
         ))
         self.assertEqual(TransactionFile.objects.count(), 0)
 
+    def test_list_date_can_be_blank_on_seller_and_dual_files(self):
+        for side in ('seller', 'dual'):
+            with self.subTest(side=side):
+                form = TransactionFileForm(file_form_payload(
+                    self.agent, representation=side, list_date='', list_price='425000',
+                ))
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertIsNone(form.save().list_date)
+
     def test_seller_and_dual_files_accept_seller_fields(self):
         for representation in ('seller', 'dual'):
             with self.subTest(representation=representation):
@@ -294,12 +303,15 @@ class ConditionalFieldTests(TestCase):
         ):
             self.assertIn(f'id="{field_id}"', html)
 
-        seller_section = html.split('data-rep="seller,dual"', 1)[1]
+        main, extra = html.split('data-extra-details', 1)
+        self.assertIn('List date (optional)', main)
+        self.assertLess(main.index('id="id_list_price"'), main.index('id="id_list_date"'))
+        self.assertNotIn('id="id_list_date"', extra)
         field_ids = [
-            'id_list_date', 'id_date_cheque_received', 'id_cheque_amount',
-            'id_date_cheque_deposited',
+            'id_opening_cheque_date', 'id_cheque_amount', 'id_date_cheque_received',
+            'id_date_cheque_deposited', 'id_opening_payer', 'id_opening_scan',
         ]
-        positions = [seller_section.index(f'id="{field_id}"') for field_id in field_ids]
+        positions = [extra.index(f'id="{field_id}"') for field_id in field_ids]
         self.assertEqual(positions, sorted(positions))
 
     def test_agent_pickers_sit_below_representation(self):
