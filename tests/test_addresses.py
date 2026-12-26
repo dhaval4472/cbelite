@@ -146,12 +146,26 @@ class GoogleAddressFallbackTests(TestCase):
         self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
         connection.assert_not_called()
 
+    @staticmethod
+    def places(*place_ids):
+        return json.dumps({'suggestions': [{'placePrediction': {
+            'placeId': place_id, 'text': {'text': '89 Youngstown Road, Winnipeg, MB'},
+        }} for place_id in place_ids]})
+
+    @staticmethod
+    def details(**changes):
+        values = dict(street_number='89', route='Youngstown Rd', locality='Winnipeg',
+                      administrative_area_level_1='MB', country='CA', postal_code='R0A0A0')
+        values.update(changes)
+        return json.dumps({'addressComponents': [
+            {'types': [kind], 'longText': value, 'shortText': value}
+            for kind, value in values.items() if value
+        ]})
+
     def predictions(self, connection, ticket):
         response = connection.return_value.getresponse.return_value
         response.status = 200
-        response.read.return_value = json.dumps({'suggestions': [{'placePrediction': {
-            'placeId': 'fixture_place', 'text': {'text': '89 Youngstown Road, Winnipeg, MB'},
-        }}]})
+        response.read.return_value = self.places('fixture_place')
         page = self.client.post(self.url, {'ticket': ticket})
         self.assertIn('no-store', page['Cache-Control'])
         self.assertNotContains(page, 'test-fixture-only')
@@ -161,33 +175,56 @@ class GoogleAddressFallbackTests(TestCase):
         self.assertEqual(payload['includedRegionCodes'], ['ca'])
         return page.json()['results'][0]['ticket'], payload
 
-    def test_details_only_after_selection_and_never_fill_another_house(self, connection):
+    def test_single_local_selection_completes_postal_code_only(self, connection):
         local = self.local('89 Young')['results'][0]
         connection.assert_not_called()
-        ticket, payload = self.predictions(connection, local['lookup'])
-        self.assertEqual(payload['input'], '89 Youngstown Road, Winnipeg, MB, Canada')
-        self.assertEqual(connection.return_value.request.call_count, 1)
         response = connection.return_value.getresponse.return_value
-        for number, accepted in [('90', False), ('89', True)]:
-            response.read.return_value = json.dumps({'addressComponents': [
-                {'types': ['street_number'], 'longText': number},
-                {'types': ['route'], 'longText': 'Youngstown Rd'},
-                {'types': ['locality'], 'longText': 'Winnipeg'},
-                {'types': ['administrative_area_level_1'], 'shortText': 'MB'},
-                {'types': ['country'], 'shortText': 'CA'},
-                {'types': ['postal_code'], 'longText': 'R0A0A0'},
-            ]})
-            result = self.client.post(self.url, {'ticket': ticket}).json()
-            if accepted:
-                self.assertEqual(result['result']['postal_code'], 'R0A 0A0')
-            else:
-                self.assertEqual(result, {})
+        response.status = 200
+        response.read.side_effect = [self.places('fixture_place'), self.details()]
+        page = self.client.post(self.url, {'ticket': local['lookup']})
+        self.assertEqual(page.json(), {'postal_code': 'R0A 0A0'})
+        self.assertIn('no-store', page['Cache-Control'])
+        self.assertEqual(connection.return_value.request.call_count, 2)
+        first = connection.return_value.request.call_args_list[0]
+        payload = json.loads(first.kwargs['body'])
+        self.assertEqual(payload['input'], '89 Youngstown Road, Winnipeg, MB, Canada')
         method, path = connection.return_value.request.call_args.args
         self.assertEqual(method, 'GET')
         self.assertIn('/v1/places/fixture_place?', path)
         self.assertIn(payload['sessionToken'], path)
         self.assertNotIn('test-fixture-only', path)
         self.assertEqual(self.local('89 Young')['results'][0]['postal_code'], '')
+
+    def test_ambiguous_or_missing_suggestions_do_not_request_details(self, connection):
+        ticket = self.local('89 Young')['results'][0]['lookup']
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        for places in [self.places(), self.places('one', 'two')]:
+            response.read.return_value = places
+            self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+        self.assertEqual(connection.return_value.request.call_count, 2)
+
+    def test_never_copy_mismatched_or_incomplete_postal_codes(self, connection):
+        ticket = self.local('89 Young')['results'][0]['lookup']
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        for change in [
+            {'street_number': '90'}, {'route': 'Youngstown Avenue'}, {'subpremise': '2'},
+            {'locality': 'Brandon'}, {'administrative_area_level_1': 'ON'}, {'country': 'US'},
+            {'postal_code': ''}, {'postal_code': 'R0A'}, {'postal_code': 'M5V 3A8'},
+        ]:
+            with self.subTest(change=change):
+                response.read.side_effect = [self.places('fixture_place'), self.details(**change)]
+                self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+
+    def test_unmatched_search_still_needs_user_to_choose_google_address(self, connection):
+        ticket = self.local('99999 Imaginary Road')['lookup']
+        selection, _ = self.predictions(connection, ticket)
+        self.assertEqual(connection.return_value.request.call_count, 1)
+        connection.return_value.getresponse.return_value.read.return_value = self.details()
+        row = self.client.post(self.url, {'ticket': selection}).json()['result']
+        self.assertEqual(row['address'], '89 Youngstown Rd')
+        self.assertEqual(row['postal_code'], 'R0A 0A0')
 
     def test_miss_and_quota_or_connection_failure(self, connection):
         ticket = self.local('99999 Imaginary Road')['lookup']

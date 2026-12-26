@@ -1028,41 +1028,60 @@
       var fallback = wrapper.querySelector('[data-map-fallback]');
       var note = fallback.querySelector('[data-map-note]');
       var link = fallback.querySelector('[data-map-link]');
+      var source = fallback.querySelector('[data-map-source]');
+      var postalRequest = null;
       var fields = input.form.elements;
       var prefix = input.name.replace(/(property_)?address$/, '');
-      var suggestions = attachTypeahead(input, url, fullAddress, fillAddress, missing);
+      var suggestions = attachTypeahead(input, url, function (item) {
+        return fullAddress(item) + (item.lookup ? ' · Check postal code with Google Maps' : '');
+      }, fillAddress, missing);
 
       function fullAddress(item) {
         return [item.address, item.city, [item.province, item.postal_code].filter(Boolean).join(' '),
                 item.country].filter(Boolean).join(', ');
       }
+      function resetLookup() {
+        if (postalRequest) postalRequest.abort();
+        postalRequest = null;
+        fallback.hidden = true;
+        link.hidden = false;
+        source.hidden = true;
+      }
       function fillAddress(item) {
         // A file and its contact dialog can both contain the same field names.
-        fallback.hidden = true;
+        resetLookup();
         input.value = fields.namedItem(prefix + 'city') ? item.address : fullAddress(item);
         ['city', 'postal_code', 'province', 'country'].forEach(function (name) {
           var field = fields.namedItem(prefix + name);
           if (field) field.value = item[name] || '';
         });
         input.dispatchEvent(new Event('change', { bubbles: true }));
-        if (!item.postal_code) missing(fullAddress(item), item.lookup, true);
+        if (!item.postal_code) missing(fullAddress(item), item.lookup, item);
       }
 
-      function missing(term, ticket, missingCode) {
+      function missing(term, ticket, selected) {
         // Without a demo key this is just a link. No request leaves the portal
         // unless the user chooses to open Google Maps in a separate tab.
         link.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(term);
-        note.textContent = missingCode ? 'Postal code unavailable.' : 'No local match. Manual entry is available.';
+        note.textContent = selected ? 'Postal code unavailable.' : 'No local match. Manual entry is available.';
         fallback.hidden = false;
         if (!ticket) return;
+        if (selected) {
+          // Tabbing to the next field closes the menu but must not cancel this lookup.
+          postalRequest = new AbortController();
+          note.textContent = 'Checking postal code…';
+          lookup(ticket, postalRequest.signal, selected);
+          return;
+        }
         var signal = suggestions.start();
         setTimeout(function () {
           if (!signal.aborted) lookup(ticket, signal);
         }, 500);
       }
 
-      async function lookup(ticket, signal) {
+      async function lookup(ticket, signal, selected) {
         var original = input.value;
+        var data = {};
         try {
           var response = await fetch(fallback.dataset.mapFallback, {
             method: 'POST', signal: signal,
@@ -1071,26 +1090,45 @@
               ticket: ticket,
             }),
           });
-          if (!response.ok) return;
-          var data = await response.json();
-          if (signal.aborted || input.value !== original) return;
-          if (data.result) {
-            fillAddress(data.result);
-          } else if (data.results && data.results.length) {
-            suggestions.show(data.results, function (item) { return item.label; }, function (choice) {
-              lookup(choice.ticket, suggestions.start());
-            }, 'Google Maps');
-          }
+          if (response.ok) data = await response.json();
         } catch (error) {
           // Timeouts, quota exhaustion and edits leave the manual fields usable.
         }
+        if (signal.aborted || input.value !== original) return;
+        if (selected) {
+          postalRequest = null;
+          if (!data.postal_code) {
+            note.textContent = 'Postal code unavailable.';
+            return;
+          }
+          var postal = fields.namedItem(prefix + 'postal_code');
+          if (postal && !postal.value) {
+            postal.value = data.postal_code;
+            postal.dispatchEvent(new Event('change', { bubbles: true }));
+          } else if (!fields.namedItem(prefix + 'city')) {
+            input.value = fullAddress(Object.assign({}, selected, { postal_code: data.postal_code }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+          } else {
+            resetLookup();
+            return;
+          }
+          note.textContent = 'Postal code from';
+          source.hidden = false;
+          link.hidden = true;
+        } else if (data.result) {
+          fillAddress(data.result);
+        } else if (data.results && data.results.length) {
+          suggestions.show(data.results, function (item) { return item.label; }, function (choice) {
+            lookup(choice.ticket, suggestions.start());
+          }, 'Google Maps');
+        }
       }
-      input.addEventListener('input', function () { fallback.hidden = true; });
+      input.addEventListener('input', resetLookup);
       ['city', 'province', 'country', 'postal_code'].forEach(function (name) {
         var field = fields.namedItem(prefix + name);
         if (field) field.addEventListener('input', function () {
           suggestions.close();
-          fallback.hidden = true;
+          resetLookup();
         });
       });
     });
