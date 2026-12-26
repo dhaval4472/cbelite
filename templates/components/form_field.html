@@ -1,6 +1,8 @@
 <div class="min-w-0">
   <label class="field-label" for="{{ field.id_for_label }}">{% if label_override %}{{ label_override }}{% else %}{{ field.label }}{% endif %}</label>
-  {% if suffix %}
+  {% if field.name == 'address' or field.name == 'property_address' %}
+    {% include 'components/address_input.html' %}
+  {% elif suffix %}
     <div class="relative">{{ field }}<span class="pointer-events-none absolute right-2 top-0 bottom-0 flex items-center text-sm text-ink-2">{{ suffix }}</span></div>
   {% else %}
     {{ field }}

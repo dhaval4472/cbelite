@@ -885,13 +885,14 @@
 
       var timer = null;
       var controller = null;
-      var items = [];
       var activeIndex = -1;
 
       function close() {
+        clearTimeout(timer);
+        if (controller) controller.abort();
+        controller = null;
         menu.classList.add('hidden');
         menu.innerHTML = '';
-        items = [];
         activeIndex = -1;
         clearActiveOption(input);
         setTypeaheadOpen(input, menu, false);
@@ -904,27 +905,30 @@
           node.classList.toggle('bg-accent-soft', i === activeIndex);
         });
         setActiveOption(input, menu, nodes, activeIndex);
+        nodes[activeIndex].scrollIntoView({ block: 'nearest' });
       }
       function fetchSuggestions() {
         var term = input.value.trim();
         if (term.length < 3) { close(); return; }
-        if (controller) controller.abort();
         controller = new AbortController();
+        var signal = controller.signal;
         fetch(url + '?q=' + encodeURIComponent(term), {
-          signal: controller.signal,
+          signal: signal,
           headers: { 'X-Requested-With': 'XMLHttpRequest' },
         }).then(function (response) {
           if (!response.ok) throw new Error('Suggestion request failed');
           return response.json();
         }).then(function (data) {
-          items = data.results || [];
+          if (signal.aborted || input.value.trim() !== term) return;
+          var items = data.results || [];
           menu.innerHTML = '';
           activeIndex = -1;
           clearActiveOption(input);
           if (!items.length) {
             var empty = document.createElement('div');
             empty.className = 'typeahead-empty';
-            empty.textContent = 'No saved match. Enter the address manually.';
+            empty.textContent = input.hasAttribute('data-address-suggest')
+              ? 'No matches. You can enter the address manually.' : 'No matching files.';
             menu.appendChild(empty);
             menu.classList.remove('hidden');
             setTypeaheadOpen(input, menu, true);
@@ -938,28 +942,40 @@
             button.setAttribute('role', 'option');
             button.setAttribute('aria-selected', 'false');
             button.setAttribute('data-typeahead-option', String(index));
+            button.tabIndex = -1;
             button.textContent = describe(item);
             button.addEventListener('mousedown', function (event) {
               event.preventDefault();
+            });
+            button.addEventListener('click', function () {
               onSelect(item);
               close();
             });
             menu.appendChild(button);
           });
+          if (data.attribution) {
+            var source = document.createElement('div');
+            source.className = 'typeahead-empty';
+            source.textContent = data.attribution;
+            menu.appendChild(source);
+          }
           menu.classList.remove('hidden');
           setTypeaheadOpen(input, menu, true);
         }).catch(function (error) {
-          if (error.name !== 'AbortError') close();
+          if (!signal.aborted) close();
         });
       }
 
       input.addEventListener('input', function () {
-        activeIndex = -1;
-        clearActiveOption(input);
-        clearTimeout(timer);
-        timer = setTimeout(fetchSuggestions, 180);
+        close();
+        if (input.value.trim().length >= 3) timer = setTimeout(fetchSuggestions, 180);
       });
       input.addEventListener('keydown', function (event) {
+        if (event.key === 'Tab' || event.key === 'Escape') {
+          if (event.key === 'Escape' && !menu.classList.contains('hidden')) event.preventDefault();
+          close();
+          return;
+        }
         if (menu.classList.contains('hidden')) return;
         var nodes = menu.querySelectorAll('[data-typeahead-option]');
         if (event.key === 'ArrowDown') {
@@ -971,8 +987,6 @@
         } else if (event.key === 'Enter' && activeIndex >= 0 && nodes[activeIndex]) {
           event.preventDefault();
           nodes[activeIndex].click();
-        } else if (event.key === 'Escape') {
-          close();
         }
       });
       document.addEventListener('click', function (event) {
@@ -996,20 +1010,20 @@
       var wrapper = input.closest('[data-typeahead]');
       var url = wrapper ? wrapper.getAttribute('data-suggest-url') : '';
       if (!url) return;
-      attachTypeahead(input, url, function (item) {
-        return item.address + (item.postal_code ? ' · ' + item.postal_code : '')
-          + (item.city ? ', ' + item.city : '');
-      }, function (item) {
-        input.value = item.address;
-        // Selecting a saved address replaces the address parts so no value from
-        // a previous selection is left behind. Typing afterwards stays manual.
-        [['city', item.city], ['postal_code', item.postal_code],
-         ['province', item.province], ['country', item.country]].forEach(function (pair) {
-          var field = document.getElementById('id_' + pair[0]);
-          if (field) field.value = pair[1] || '';
+      function fullAddress(item) {
+        return [item.address, item.city, [item.province, item.postal_code].filter(Boolean).join(' '),
+                item.country].filter(Boolean).join(', ');
+      }
+      attachTypeahead(input, url, fullAddress, function (item) {
+        // A file and its contact dialog can both contain the same field names.
+        var fields = input.form.elements;
+        var prefix = input.name.replace(/(property_)?address$/, '');
+        input.value = fields.namedItem(prefix + 'city') ? item.address : fullAddress(item);
+        ['city', 'postal_code', 'province', 'country'].forEach(function (name) {
+          var field = fields.namedItem(prefix + name);
+          if (field) field.value = item[name] || '';
         });
-        var form = input.closest('form');
-        if (form) form.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
       });
     });
 

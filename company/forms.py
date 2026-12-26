@@ -29,7 +29,7 @@ class OfficeForm(forms.ModelForm):
             'name': forms.TextInput(attrs={'class': INPUT}),
             'region': forms.Select(attrs={'class': SELECT}),
             'is_active': forms.CheckboxInput(attrs={'class': 'w-4 h-4 accent-accent'}),
-            'address': forms.TextInput(attrs={'class': INPUT}),
+            'address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
             'city': forms.TextInput(attrs={'class': INPUT}),
             'province': forms.TextInput(attrs={'class': INPUT}),
             'postal_code': forms.TextInput(attrs={'class': INPUT}),

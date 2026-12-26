@@ -8,6 +8,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.cache import never_cache
 from pathlib import Path as FilePath
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -16,6 +17,7 @@ from django.views.generic import TemplateView, View
 from agents.models import AgentProfile
 from agents.reminders import month_event_counts, month_events
 from contacts.models import Contact
+from core.addresses import address_options
 from core.mixins import AdminRequiredMixin
 from core.models import AuditLog, BusinessConfig
 from core.money import from_cents
@@ -92,19 +94,14 @@ def file_suggestions(request):
     } for file in files]})
 
 
+@never_cache
+@require_GET
 def address_suggestions(request):
-    """Address suggestions from the portal's local saved records.
-
-    No external address provider/API is configured in this project, so newly
-    built addresses that are not yet in the portal cannot be suggested. Both
-    admins and signed-in agents can use the local suggestions, but agents are
-    scoped to their own assigned files and contacts attached to those files so
-    unrelated office/contact addresses are never exposed.
-    """
+    """Public Manitoba addresses plus only the saved records visible to this user."""
     if not request.user.is_authenticated or request.user.role not in {'admin', 'agent'}:
         return JsonResponse({'results': []}, status=403)
-    q = (request.GET.get('q') or '').strip()
-    if len(q) < 3:
+    q = ' '.join(request.GET.get('q', '').split())
+    if not 3 <= len(q) <= 300:
         return JsonResponse({'results': []})
     if _is_admin(request):
         files_qs = TransactionFile.objects.all()
@@ -161,7 +158,7 @@ def address_suggestions(request):
             'postal_code': postal_code,
             'country': country,
         }
-    return JsonResponse({'results': list(by_key.values())})
+    return JsonResponse(address_options(q, list(by_key.values())))
 
 
 class OverviewView(AdminRequiredMixin, TemplateView):

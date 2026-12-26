@@ -41,7 +41,7 @@ class CrmContactForm(forms.ModelForm):
             'name': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'email': forms.EmailInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'phone': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
-            'address': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
             'birthday': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'house_anniversary': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'marriage_anniversary': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
@@ -586,7 +586,7 @@ class OpenHouseLogForm(forms.ModelForm):
         widgets = {
             'event_date': forms.DateInput(attrs={'class': INPUT, 'type': 'date'}),
             'file': forms.Select(attrs={'class': SELECT}),
-            'property_address': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
+            'property_address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
             'source': forms.Select(attrs={'class': SELECT}),
             'visitor_name': forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
             'email': forms.EmailInput(attrs={'class': INPUT, 'autocomplete': 'off'}),
@@ -681,7 +681,7 @@ class EventForm(forms.ModelForm):
         model = OpenHouseEvent
         fields = ['property_address', 'event_date', 'start_time', 'end_time']
         widgets = {
-            'property_address': forms.TextInput(attrs={'class': INPUT}),
+            'property_address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
             'event_date': forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
             'start_time': forms.TimeInput(format='%H:%M', attrs={'type': 'time', 'class': INPUT}),
             'end_time': forms.TimeInput(format='%H:%M', attrs={'type': 'time', 'class': INPUT}),

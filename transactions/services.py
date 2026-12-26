@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from core.addresses import street_key
 from core.models import AuditLog, FileNumberSequence
 
 
@@ -411,7 +412,7 @@ def duplicate_address_matches(address, city='', postal_code='', exclude_pk=None)
     """
     from transactions.models import TransactionFile
 
-    address_key = _address_part(address)
+    address_key = street_key(address)
     if not address_key:
         return []
     city_key = _address_part(city)
@@ -423,7 +424,7 @@ def duplicate_address_matches(address, city='', postal_code='', exclude_pk=None)
     if exclude_pk is not None:
         queryset = queryset.exclude(pk=exclude_pk)
     for transaction_file in queryset:
-        if _address_part(transaction_file.address) != address_key:
+        if street_key(transaction_file.address) != address_key:
             continue
         existing_city = _address_part(transaction_file.city)
         existing_postal = _postal_part(transaction_file.postal_code)

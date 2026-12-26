@@ -100,13 +100,9 @@
         {% if field.name == 'address' %}
           <div data-contact-field="address" class="md:col-span-2">
             <label class="field-label" for="{{ field.id_for_label }}">Street address</label>
-            {% url 'address_suggestions' as address_suggestions_url %}
-            <div class="relative" data-typeahead data-suggest-url="{{ address_suggestions_url }}">
-              {{ field }}
-              <div class="typeahead-menu hidden" data-typeahead-menu></div>
-            </div>
+            {% include 'components/address_input.html' with field=field %}
             {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
-            <p class="field-hint mt-1">Type at least 3 characters for saved portal address suggestions, or enter manually. Selection fills city, province, postal code and available country.</p>
+            <p class="field-hint mt-1">Type the house number and street name. Choose an address or enter it manually.</p>
           </div>
         {% elif not opposite_brokerage or field.name != 'company' %}
           <div data-contact-field="{{ field.name }}">{% include 'components/form_field.html' with field=field %}</div>

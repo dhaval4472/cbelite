@@ -69,11 +69,7 @@
       <div class="grid md:grid-cols-2 gap-x-8 gap-y-1.5">
         <div class="min-w-0">
           <label class="block text-sm font-medium text-ink-2 mb-1" for="{{ form.address.id_for_label }}">Address</label>
-          {% url 'address_suggestions' as address_suggestions_url %}
-          <div class="relative" data-typeahead data-suggest-url="{{ address_suggestions_url }}">
-            {{ form.address }}
-            <div class="typeahead-menu hidden" data-typeahead-menu></div>
-          </div>
+          {% include 'components/address_input.html' with field=form.address %}
           {% for error in form.address.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
         </div>
         <div>{% include 'components/compact_field.html' with field=form.mls_no label='MLS number' %}</div>

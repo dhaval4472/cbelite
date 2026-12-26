@@ -1,0 +1,102 @@
+"""Offline Manitoba address suggestions. No private search terms leave CB Elite."""
+import gzip
+import json
+import re
+import unicodedata
+from functools import cache
+from pathlib import Path
+
+STREET_TYPES = {
+    'AVE': 'Avenue', 'BLVD': 'Boulevard', 'CIR': 'Circle', 'CRES': 'Crescent',
+    'CRT': 'Court', 'DR': 'Drive', 'HWY': 'Highway', 'PKY': 'Parkway',
+    'PL': 'Place', 'RD': 'Road', 'ST': 'Street', 'TERR': 'Terrace',
+    'GDNS': 'Gardens', 'SQ': 'Square', 'PT': 'Point', 'PK': 'Park',
+}
+
+REGISTER = Path(__file__).with_name('data') / 'manitoba.tsv.gz'
+ATTRIBUTION = (
+    'Adapted from Statistics Canada, National Address Register, December 2026. '
+    'This does not constitute an endorsement by Statistics Canada of this product.'
+)
+
+
+def _key(text):
+    text = unicodedata.normalize('NFKD', text.casefold())
+    return re.sub('[^a-z0-9]', '', text)
+
+
+def street_key(text):
+    """Compare common suffixes consistently while keeping unit and house numbers distinct."""
+    text = unicodedata.normalize('NFKD', (text or '').casefold()).encode('ascii', 'ignore').decode()
+    words = re.findall('[a-z0-9]+', text.replace("'", ''))
+    return ' '.join(STREET_TYPES.get(word.upper(), word).casefold() for word in words)
+
+
+@cache
+def _streets():
+    # Cache only the public street index. Never cache a user's search or results.
+    streets = []
+    with gzip.open(REGISTER, 'rt', encoding='utf-8') as source:
+        for line in source:
+            street, city, homes = line.split('\t')
+            short = street.rsplit(' ', 1)[0] if street.split()[-1] in STREET_TYPES.values() else street
+            key = street_key(street).replace(' ', '') + _key(city)
+            streets.append((key, _key(short + city), street, city, homes))
+    return streets
+
+
+def manitoba_addresses(query, limit=10):
+    """Look up an exact civic number with a partial street, unit or postal code."""
+    query = query.strip().casefold()
+    postal = _key(query).upper() if re.fullmatch(r'r\d[a-z](?:\s*\d(?:[a-z]\d?)?)?', query) else ''
+    unit = number = ''
+    civic = re.match(r'^(?:#?(\w+)\s*-\s*)?(\d+[a-z]?(?: 1/2)?),?\s+', query)
+    if civic:
+        unit, number = (value.upper() if value else '' for value in civic.groups())
+        query = query[civic.end():]
+    prefix = street_key(query).replace(' ', '')
+    if not prefix or prefix.isdigit():
+        return []
+    results = []
+    more_units = []
+    for key, short, street, city, homes in _streets():
+        if postal:
+            if postal not in homes:
+                continue
+        elif not key.startswith(prefix) and not short.startswith(prefix):
+            continue
+        if number and f'"{number}":' not in homes:
+            continue
+        homes = json.loads(homes)
+        for house in ([number] if number else homes):
+            first = True
+            for suite, code in homes[house]:
+                if (unit and unit != suite.upper()) or not code.startswith(postal):
+                    continue
+                # Large apartment buildings must not crowd out other streets.
+                target = results if first else more_units
+                first = False
+                if len(target) == limit:
+                    break
+                target.append({
+                    'address': f'{suite + "-" if suite else ""}{house} {street}',
+                    'city': city, 'province': 'MB', 'country': 'Canada',
+                    'postal_code': f'{code[:3]} {code[3:]}' if code else '',
+                })
+                if len(results) == limit:
+                    return results
+    return (results + more_units)[:limit]
+
+
+def address_options(query, saved):
+    public = manitoba_addresses(query)
+    if not public:
+        return {'results': saved}
+
+    # Prefer complete register matches. Preserve distinct cities, units and postal codes.
+    def identity(row):
+        return street_key(row['address']), _key(row['city']), _key(row['postal_code'])
+
+    seen = {identity(row) for row in public}
+    other = [row for row in saved if identity(row) not in seen]
+    return {'results': (public[:7] + other + public[7:])[:10], 'attribution': ATTRIBUTION}

@@ -282,7 +282,7 @@ class AgentProfileForm(forms.ModelForm):
             'gender': forms.Select(attrs={'class': SELECT}),
             'cell_phone': forms.TextInput(attrs={'class': INPUT}),
             'emergency_number': forms.TextInput(attrs={'class': INPUT}),
-            'address': forms.TextInput(attrs={'class': INPUT}),
+            'address': forms.TextInput(attrs={'class': INPUT, 'data-address-suggest': 'true', 'autocomplete': 'off'}),
             'city': forms.TextInput(attrs={'class': INPUT}),
             'postal_code': forms.TextInput(attrs={'class': INPUT}),
             'status': forms.Select(attrs={'class': SELECT}),

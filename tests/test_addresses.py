@@ -1,0 +1,74 @@
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
+
+from core.addresses import manitoba_addresses
+from crm.models import CrmContact
+from tests.helpers import create_admin, create_agent, create_file
+from transactions.services import duplicate_address_matches
+
+
+class AddressLookupTests(SimpleTestCase):
+    def test_partial_street_full_name_city_and_postal_code(self):
+        expected = {
+            'address': '111 Nutley Circle', 'city': 'Winnipeg', 'province': 'MB',
+            'postal_code': 'R2N 1S2', 'country': 'Canada',
+        }
+        for query in ('111 nuT', '111 Nutley Cir.', '111 Nutley Circle', '111 Nutley Winnipeg',
+                      '111 Nutley Cir, Winnipeg'):
+            with self.subTest(query=query):
+                self.assertIn(expected, manitoba_addresses(query))
+        rows = manitoba_addresses('r2n 1s2')
+        self.assertTrue(rows)
+        self.assertTrue(all(row['postal_code'] == 'R2N 1S2' for row in rows))
+
+    def test_units_abbreviations_and_other_municipalities(self):
+        self.assertEqual(manitoba_addresses('#102-123 Main St')[0]['address'], '102-123 Main Street')
+        self.assertEqual(manitoba_addresses('111 st annes rd')[0]['address'], "111 St. Anne's Road")
+        self.assertEqual(manitoba_addresses('304 10th Street Brandon')[0]['postal_code'], 'R7A 4G1')
+        self.assertEqual(manitoba_addresses('99999999 Nutley'), [])
+        self.assertLessEqual(len(manitoba_addresses('123 ma')), 10)
+
+
+class AddressSuggestionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = create_admin()
+        cls.agent = create_agent('agent@example.test')
+        cls.file = create_file(cls.agent, '111 Nutley Cir', postal_code='R2N1S2')
+        cls.url = reverse('address_suggestions')
+
+    def test_roles_see_complete_address_once_and_no_private_contact_leak(self):
+        other = create_agent('other@example.test')
+        CrmContact.objects.create(agent=other, name='Private', address='111 Nutley Private')
+        self.assertEqual(self.client.get(self.url, {'q': '111 Nut'}).status_code, 403)
+        for user in (self.admin, self.agent.user):
+            self.client.force_login(user)
+            response = self.client.get(self.url, {'q': '111   Nut'})
+            self.assertIn('no-store', response['Cache-Control'])
+            self.assertIn('Statistics Canada', response.json()['attribution'])
+            self.assertEqual(response.json()['results'], manitoba_addresses('111 Nut'))
+            self.assertEqual(self.client.get(self.url, {'q': 'Nu'}).json()['results'], [])
+            self.assertEqual(self.client.get(self.url, {'q': 'x' * 301}).json()['results'], [])
+
+    def test_autofill_keeps_the_duplicate_warning_for_abbreviated_saved_addresses(self):
+        result = manitoba_addresses('111 Nutley')[0]
+        matches = duplicate_address_matches(result['address'], result['city'], result['postal_code'])
+        self.assertEqual(matches, [self.file])
+        self.assertEqual(duplicate_address_matches('1-111 Nutley Circle'), [])
+        self.assertEqual(duplicate_address_matches(result['address'], 'Brandon'), [])
+
+    @override_settings(PORTAL_SHOW_COMPANY_SETTINGS=True)
+    def test_address_entry_forms_have_suggestion_controls(self):
+        for user, urls in (
+            (self.admin, ['/files/add/', '/agents/add/', '/company/offices/',
+                          f'/files/{self.file.pk}/contacts/add/']),
+            (self.agent.user, ['/my-files/add/', '/crm/contacts/add/', '/crm/open-houses/',
+                               '/crm/open-houses/add/', f'/files/{self.file.pk}/contacts/add/']),
+        ):
+            self.client.force_login(user)
+            for url in urls:
+                with self.subTest(role=user.role, url=url):
+                    page = self.client.get(url)
+                    self.assertContains(page, 'data-address-suggest')
+                    self.assertContains(page, 'data-suggest-url="/address-suggestions/"')
+                    self.assertContains(page, 'data-typeahead-menu')

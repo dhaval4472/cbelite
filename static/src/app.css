@@ -122,6 +122,10 @@
     @apply block w-full text-left px-3 py-2 text-sm text-ink hover:bg-accent-soft;
   }
   .typeahead-empty { @apply px-3 py-2 text-xs text-ink-3; }
+  /* Keep the list within a clipped card or a scrollable dialog. */
+  :is(.card.overflow-hidden, .app-dialog) [data-address-suggest] + .typeahead-menu {
+    position: static;
+  }
 
   .field-label { @apply block text-xs font-semibold text-ink mb-1.5; }
   .field-hint { @apply mt-1 text-[11px] leading-4 text-ink-3; }
