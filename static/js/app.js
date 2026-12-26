@@ -877,7 +877,7 @@
 
     // Shared live-suggestion helper. Rendering uses textContent so suggestions
     // from the server are never interpreted as HTML.
-    function attachTypeahead(input, url, describe, onSelect) {
+    function attachTypeahead(input, url, describe, onSelect, onMissing) {
       var wrapper = input.closest('[data-typeahead]') || input.parentElement;
       var menu = wrapper ? wrapper.querySelector('[data-typeahead-menu]') : null;
       prepareTypeahead(input, menu);
@@ -907,11 +907,51 @@
         setActiveOption(input, menu, nodes, activeIndex);
         nodes[activeIndex].scrollIntoView({ block: 'nearest' });
       }
+      function start() {
+        close();
+        controller = new AbortController();
+        return controller.signal;
+      }
+      function show(items, label, choose, attribution) {
+        menu.innerHTML = '';
+        activeIndex = -1;
+        clearActiveOption(input);
+        items.forEach(function (item, index) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'typeahead-item';
+          button.id = menu.id + '-option-' + index;
+          button.setAttribute('role', 'option');
+          button.setAttribute('aria-selected', 'false');
+          button.setAttribute('data-typeahead-option', String(index));
+          button.tabIndex = -1;
+          button.textContent = label(item);
+          button.addEventListener('mousedown', function (event) {
+            event.preventDefault();
+          });
+          button.addEventListener('click', function () {
+            close();
+            choose(item);
+          });
+          menu.appendChild(button);
+        });
+        if (attribution) {
+          var source = document.createElement('div');
+          source.className = 'typeahead-empty';
+          source.textContent = attribution;
+          if (attribution === 'Google Maps') {
+            source.translate = false;
+            source.style.color = '#5E5E5E';
+          }
+          menu.appendChild(source);
+        }
+        menu.classList.remove('hidden');
+        setTypeaheadOpen(input, menu, true);
+      }
       function fetchSuggestions() {
         var term = input.value.trim();
         if (term.length < 3) { close(); return; }
-        controller = new AbortController();
-        var signal = controller.signal;
+        var signal = start();
         fetch(url + '?q=' + encodeURIComponent(term), {
           signal: signal,
           headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -921,48 +961,21 @@
         }).then(function (data) {
           if (signal.aborted || input.value.trim() !== term) return;
           var items = data.results || [];
-          menu.innerHTML = '';
-          activeIndex = -1;
-          clearActiveOption(input);
           if (!items.length) {
+            if (onMissing) return onMissing(term, data.lookup);
             var empty = document.createElement('div');
             empty.className = 'typeahead-empty';
-            empty.textContent = input.hasAttribute('data-address-suggest')
-              ? 'No matches. You can enter the address manually.' : 'No matching files.';
+            empty.textContent = 'No matching files.';
             menu.appendChild(empty);
             menu.classList.remove('hidden');
             setTypeaheadOpen(input, menu, true);
             return;
           }
-          items.forEach(function (item, index) {
-            var button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'typeahead-item';
-            button.id = menu.id + '-option-' + index;
-            button.setAttribute('role', 'option');
-            button.setAttribute('aria-selected', 'false');
-            button.setAttribute('data-typeahead-option', String(index));
-            button.tabIndex = -1;
-            button.textContent = describe(item);
-            button.addEventListener('mousedown', function (event) {
-              event.preventDefault();
-            });
-            button.addEventListener('click', function () {
-              onSelect(item);
-              close();
-            });
-            menu.appendChild(button);
-          });
-          if (data.attribution) {
-            var source = document.createElement('div');
-            source.className = 'typeahead-empty';
-            source.textContent = data.attribution;
-            menu.appendChild(source);
-          }
-          menu.classList.remove('hidden');
-          setTypeaheadOpen(input, menu, true);
+          show(items, describe, onSelect, data.attribution);
         }).catch(function (error) {
-          if (!signal.aborted) close();
+          if (signal.aborted) return;
+          close();
+          if (onMissing) onMissing(term);
         });
       }
 
@@ -990,9 +1003,11 @@
         }
       });
       document.addEventListener('click', function (event) {
-        if (wrapper && !wrapper.contains(event.target)) close();
+        // Selection removes the option before this event reaches document.
+        if (!event.composedPath().includes(wrapper)) close();
       });
       close();
+      return { start: start, show: show, close: close };
     }
 
     document.querySelectorAll('[data-file-suggest]').forEach(function (input) {
@@ -1010,20 +1025,73 @@
       var wrapper = input.closest('[data-typeahead]');
       var url = wrapper ? wrapper.getAttribute('data-suggest-url') : '';
       if (!url) return;
+      var fallback = wrapper.querySelector('[data-map-fallback]');
+      var note = fallback.querySelector('[data-map-note]');
+      var link = fallback.querySelector('[data-map-link]');
+      var fields = input.form.elements;
+      var prefix = input.name.replace(/(property_)?address$/, '');
+      var suggestions = attachTypeahead(input, url, fullAddress, fillAddress, missing);
+
       function fullAddress(item) {
         return [item.address, item.city, [item.province, item.postal_code].filter(Boolean).join(' '),
                 item.country].filter(Boolean).join(', ');
       }
-      attachTypeahead(input, url, fullAddress, function (item) {
+      function fillAddress(item) {
         // A file and its contact dialog can both contain the same field names.
-        var fields = input.form.elements;
-        var prefix = input.name.replace(/(property_)?address$/, '');
+        fallback.hidden = true;
         input.value = fields.namedItem(prefix + 'city') ? item.address : fullAddress(item);
         ['city', 'postal_code', 'province', 'country'].forEach(function (name) {
           var field = fields.namedItem(prefix + name);
           if (field) field.value = item[name] || '';
         });
         input.dispatchEvent(new Event('change', { bubbles: true }));
+        if (!item.postal_code) missing(fullAddress(item), item.lookup, true);
+      }
+
+      function missing(term, ticket, missingCode) {
+        // Without a demo key this is just a link. No request leaves the portal
+        // unless the user chooses to open Google Maps in a separate tab.
+        link.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(term);
+        note.textContent = missingCode ? 'Postal code unavailable.' : 'No local match. Manual entry is available.';
+        fallback.hidden = false;
+        if (!ticket) return;
+        var signal = suggestions.start();
+        setTimeout(function () {
+          if (!signal.aborted) lookup(ticket, signal);
+        }, 500);
+      }
+
+      async function lookup(ticket, signal) {
+        var original = input.value;
+        try {
+          var response = await fetch(fallback.dataset.mapFallback, {
+            method: 'POST', signal: signal,
+            body: new URLSearchParams({
+              csrfmiddlewaretoken: fields.namedItem('csrfmiddlewaretoken').value,
+              ticket: ticket,
+            }),
+          });
+          if (!response.ok) return;
+          var data = await response.json();
+          if (signal.aborted || input.value !== original) return;
+          if (data.result) {
+            fillAddress(data.result);
+          } else if (data.results && data.results.length) {
+            suggestions.show(data.results, function (item) { return item.label; }, function (choice) {
+              lookup(choice.ticket, suggestions.start());
+            }, 'Google Maps');
+          }
+        } catch (error) {
+          // Timeouts, quota exhaustion and edits leave the manual fields usable.
+        }
+      }
+      input.addEventListener('input', function () { fallback.hidden = true; });
+      ['city', 'province', 'country', 'postal_code'].forEach(function (name) {
+        var field = fields.namedItem(prefix + name);
+        if (field) field.addEventListener('input', function () {
+          suggestions.close();
+          fallback.hidden = true;
+        });
       });
     });
 

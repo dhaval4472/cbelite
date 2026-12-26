@@ -206,6 +206,8 @@ GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')
 GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get('GOOGLE_OAUTH_CLIENT_SECRET', '')
 GOOGLE_OAUTH_REDIRECT_URI = os.environ.get('GOOGLE_OAUTH_REDIRECT_URI', '')
 GOOGLE_CALENDAR_ID = os.environ.get('GOOGLE_CALENDAR_ID', 'primary')
+# Optional for testing only. Never substitute an ordinary, billing-enabled key.
+GOOGLE_MAPS_DEMO_KEY = os.environ.get('GOOGLE_MAPS_DEMO_KEY', '').strip()
 # Fernet key used to encrypt OAuth refresh tokens. Generate one with:
 #   .venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 # If omitted in development, a key is derived from SECRET_KEY. Set this in

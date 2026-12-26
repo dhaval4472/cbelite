@@ -21,6 +21,7 @@ from core.addresses import address_options
 from core.mixins import AdminRequiredMixin
 from core.models import AuditLog, BusinessConfig
 from core.money import from_cents
+from integrations import address_lookup
 from transactions.models import TransactionFile
 from transactions.services import pending_agent_review_queryset
 from transactions.trust_exports import (
@@ -158,7 +159,17 @@ def address_suggestions(request):
             'postal_code': postal_code,
             'country': country,
         }
-    return JsonResponse(address_options(q, list(by_key.values())))
+    data = address_options(q, list(by_key.values()))
+    address_lookup.offer_lookup(request.user, q, data)
+    return JsonResponse(data)
+
+
+@never_cache
+@require_POST
+def google_address_lookup(request):
+    if not request.user.is_authenticated or request.user.role not in {'admin', 'agent'}:
+        return JsonResponse({}, status=403)
+    return JsonResponse(address_lookup.lookup(request.user, request.POST.get('ticket')))
 
 
 class OverviewView(AdminRequiredMixin, TemplateView):
