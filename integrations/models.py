@@ -12,6 +12,15 @@ from django.utils import timezone
 from integrations.crypto import decrypt, encrypt
 
 
+class PlacesUsage(models.Model):
+    """Shared Google Places request counts by Pacific date. No addresses or keys."""
+
+    day = models.DateField(primary_key=True)
+    autocomplete = models.PositiveIntegerField(default=0)
+    details = models.PositiveIntegerField(default=0)
+    paused_until = models.DateTimeField(null=True, blank=True)
+
+
 class CalendarConnection(models.Model):
     """One agent's Google OAuth connection.
 

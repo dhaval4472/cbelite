@@ -2,13 +2,53 @@
 import json
 import re
 import uuid
+from datetime import datetime, time, timedelta
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core import signing
+from django.db import DatabaseError, transaction
+from django.db.models import F, Max, Q, Sum
+from django.utils import timezone
 
 from core.addresses import street_key
+from integrations.models import PlacesUsage
+
+PACIFIC = ZoneInfo('America/Los_Angeles')
+DAILY_LIMIT = 90  # Combined for the demo's 100 Places requests per day.
+MONTHLY_LIMIT = 9_000  # Per method, below the 10,000 Essentials allowance.
+
+
+def _has_room(now, *, autocomplete):
+    day = now.date()
+    today = Q(day=day)
+    totals = PlacesUsage.objects.filter(day__range=(day.replace(day=1), day)).aggregate(
+        daily=Sum(F('autocomplete') + F('details'), filter=today, default=0),
+        paused_until=Max('paused_until', filter=today),
+        autocomplete=Sum('autocomplete', default=0),
+        details=Sum('details', default=0),
+    )
+    if totals['paused_until'] and now < totals['paused_until']:
+        return False
+    # Don't start a search without room to finish its selected address.
+    return (totals['daily'] + (2 if autocomplete else 1) <= DAILY_LIMIT
+            and totals['details'] < MONTHLY_LIMIT
+            and (not autocomplete or totals['autocomplete'] < MONTHLY_LIMIT))
+
+
+@transaction.atomic
+def _reserve_request(*, autocomplete):
+    # SQLite IMMEDIATE serializes the check and increment across workers.
+    # Commit before contacting Google. Failed attempts still count.
+    now = timezone.localtime(timezone=PACIFIC)
+    if not _has_room(now, autocomplete=autocomplete):
+        return None
+    field = 'autocomplete' if autocomplete else 'details'
+    usage, _ = PlacesUsage.objects.get_or_create(day=now.date())
+    PlacesUsage.objects.filter(pk=usage.pk).update(**{field: F(field) + 1})
+    return usage.day
 
 
 def _ticket(user, **fields):
@@ -19,16 +59,27 @@ def offer_lookup(user, query, data):
     """Issue a short-lived lookup only for a local miss or an incomplete result."""
     if not settings.GOOGLE_MAPS_DEMO_KEY:
         return
-    if not data['results'] and len(query) >= 6 and re.search(r'\d', query) and '@' not in query:
+    miss = not data['results'] and len(query) >= 6 and re.search(r'\d', query) and '@' not in query
+    incomplete = [row for row in data['results'] if not row['postal_code'] and row['city']
+                  and row['province'] and row['country'].casefold() in ('', 'canada', 'ca')]
+    if not miss and not incomplete:
+        return
+    try:
+        if not _has_room(timezone.localtime(timezone=PACIFIC), autocomplete=True):
+            return
+    except DatabaseError:
+        return  # Local suggestions must work even when quota tracking is unavailable.
+    if miss:
         data['lookup'] = _ticket(user, query=query)
-    for row in data['results']:
-        if (not row['postal_code'] and row['city'] and row['province']
-                and row['country'].casefold() in ('', 'canada', 'ca')):
-            row['lookup'] = _ticket(user, address=row['address'], city=row['city'],
-                                    province=row['province'])
+    for row in incomplete:
+        row['lookup'] = _ticket(user, address=row['address'], city=row['city'],
+                                province=row['province'])
 
 
 def _request(path, fields, body=None):
+    day = _reserve_request(autocomplete=body is not None)
+    if day is None:
+        return {}
     # Keep the key out of URLs, logs and client responses. No redirects or retries.
     connection = HTTPSConnection('places.googleapis.com', timeout=3)
     try:
@@ -39,6 +90,15 @@ def _request(path, fields, body=None):
                                'X-Goog-FieldMask': fields,
                            })
         response = connection.getresponse()
+        if response.status == 429:
+            # Other users of the same key may have consumed the provider quota.
+            until = datetime.combine(day + timedelta(days=1), time.min, tzinfo=PACIFIC)
+            retry = response.getheader('Retry-After')
+            if isinstance(retry, str) and re.fullmatch(r'[0-9]{1,6}', retry) and int(retry):
+                until = min(until, timezone.now() + timedelta(seconds=int(retry)))
+            PlacesUsage.objects.filter(day=day).filter(
+                Q(paused_until__isnull=True) | Q(paused_until__lt=until)
+            ).update(paused_until=until)
         return json.loads(response.read(65536)) if response.status == 200 else {}
     finally:
         connection.close()
@@ -117,5 +177,6 @@ def lookup(user, ticket):
             for place_id, label in predictions.items()
         ]
         return {'results': choices} if choices else {}
-    except (signing.BadSignature, OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
+    except (signing.BadSignature, DatabaseError, OSError, HTTPException, ValueError, KeyError,
+            TypeError, AttributeError):
         return {}

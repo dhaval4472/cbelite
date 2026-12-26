@@ -1032,9 +1032,7 @@
       var postalRequest = null;
       var fields = input.form.elements;
       var prefix = input.name.replace(/(property_)?address$/, '');
-      var suggestions = attachTypeahead(input, url, function (item) {
-        return fullAddress(item) + (item.lookup ? ' · Check postal code with Google Maps' : '');
-      }, fillAddress, missing);
+      var suggestions = attachTypeahead(input, url, fullAddress, fillAddress, missing);
 
       function fullAddress(item) {
         return [item.address, item.city, [item.province, item.postal_code].filter(Boolean).join(' '),
@@ -1069,7 +1067,7 @@
         if (selected) {
           // Tabbing to the next field closes the menu but must not cancel this lookup.
           postalRequest = new AbortController();
-          note.textContent = 'Checking postal code…';
+          fallback.hidden = true;
           lookup(ticket, postalRequest.signal, selected);
           return;
         }
@@ -1097,6 +1095,7 @@
         if (signal.aborted || input.value !== original) return;
         if (selected) {
           postalRequest = null;
+          fallback.hidden = false;
           if (!data.postal_code) {
             note.textContent = 'Postal code unavailable.';
             return;

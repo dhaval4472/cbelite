@@ -1,11 +1,14 @@
 import json
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
 
+from django.db import DatabaseError
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from core.addresses import manitoba_addresses
 from crm.models import CrmContact
+from integrations.models import PlacesUsage
 from tests.helpers import create_admin, create_agent, create_file
 from transactions.services import duplicate_address_matches
 
@@ -44,6 +47,7 @@ class AddressLookupTests(SimpleTestCase):
         self.assertLessEqual(len(manitoba_addresses('123 ma')), 10)
 
 
+@override_settings(GOOGLE_MAPS_DEMO_KEY='')
 class AddressSuggestionTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -128,6 +132,7 @@ class GoogleAddressFallbackTests(TestCase):
         self.assertNotIn('lookup', self.local('89 Young')['results'][0])
         self.assertEqual(self.client.post(self.url, {'ticket': 'invalid'}).json(), {})
         connection.assert_not_called()
+        self.assertFalse(PlacesUsage.objects.exists())
 
     def test_complete_local_addresses_and_short_inputs_never_offer_api(self, connection):
         self.assertNotIn('lookup', self.local('111 Nutley')['results'][0])
@@ -178,6 +183,7 @@ class GoogleAddressFallbackTests(TestCase):
     def test_single_local_selection_completes_postal_code_only(self, connection):
         local = self.local('89 Young')['results'][0]
         connection.assert_not_called()
+        self.assertFalse(PlacesUsage.objects.exists())
         response = connection.return_value.getresponse.return_value
         response.status = 200
         response.read.side_effect = [self.places('fixture_place'), self.details()]
@@ -185,6 +191,8 @@ class GoogleAddressFallbackTests(TestCase):
         self.assertEqual(page.json(), {'postal_code': 'R0A 0A0'})
         self.assertIn('no-store', page['Cache-Control'])
         self.assertEqual(connection.return_value.request.call_count, 2)
+        usage = PlacesUsage.objects.get()
+        self.assertEqual((usage.autocomplete, usage.details), (1, 1))
         first = connection.return_value.request.call_args_list[0]
         payload = json.loads(first.kwargs['body'])
         self.assertEqual(payload['input'], '89 Youngstown Road, Winnipeg, MB, Canada')
@@ -226,11 +234,84 @@ class GoogleAddressFallbackTests(TestCase):
         self.assertEqual(row['address'], '89 Youngstown Rd')
         self.assertEqual(row['postal_code'], 'R0A 0A0')
 
-    def test_miss_and_quota_or_connection_failure(self, connection):
+    def test_miss_and_timeout_count_each_attempt(self, connection):
         ticket = self.local('99999 Imaginary Road')['lookup']
         _, payload = self.predictions(connection, ticket)
         self.assertEqual(payload['input'], '99999 Imaginary Road')
-        connection.return_value.getresponse.return_value.status = 429
-        self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
         connection.return_value.getresponse.side_effect = TimeoutError
         self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+        self.assertEqual(PlacesUsage.objects.get().autocomplete, 2)
+
+    def test_daily_cutoff_is_shared_and_resets_at_pacific_midnight(self, connection):
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = [self.places('fixture_place'), self.details()]
+        with patch('integrations.address_lookup.timezone.now') as clock:
+            clock.return_value = datetime(2026, 7, 14, 6, 59, tzinfo=timezone.utc)
+            usage = PlacesUsage.objects.create(day=date(2026, 7, 13), autocomplete=45, details=43)
+            ticket = self.local('89 Young')['results'][0]['lookup']
+            self.assertIn('postal_code', self.client.post(self.url, {'ticket': ticket}).json())
+            usage.refresh_from_db()
+            self.assertEqual((usage.autocomplete, usage.details), (46, 44))
+            self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+            self.client.force_login(self.admin)
+            self.assertNotIn('lookup', self.local('89 Young')['results'][0])
+            self.assertNotIn('lookup', self.local('99999 Imaginary Road'))
+            self.assertEqual(self.local('111 Nutley')['results'][0]['postal_code'], 'R2N 1S2')
+            self.assertEqual(connection.return_value.request.call_count, 2)
+            clock.return_value += timedelta(minutes=1)
+            ticket = self.local('99999 Imaginary Road')['lookup']
+            response.read.side_effect = None
+            self.predictions(connection, ticket)
+            self.assertEqual(PlacesUsage.objects.get(day=date(2026, 7, 14)).autocomplete, 1)
+
+    def test_last_space_is_for_details_and_old_tickets_cannot_exceed_limit(self, connection):
+        ticket = self.local('99999 Imaginary Road')['lookup']
+        selection, _ = self.predictions(connection, ticket)
+        PlacesUsage.objects.update(autocomplete=89)
+        self.assertNotIn('lookup', self.local('99999 Imaginary Road'))
+        self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+        connection.return_value.getresponse.return_value.read.return_value = self.details()
+        self.assertIn('result', self.client.post(self.url, {'ticket': selection}).json())
+        self.assertEqual(self.client.post(self.url, {'ticket': selection}).json(), {})
+        self.assertEqual(connection.return_value.request.call_count, 2)
+        self.assertEqual(PlacesUsage.objects.get().details, 1)
+
+    def test_monthly_limits_are_separate_and_reset_in_pacific_time(self, connection):
+        with patch('integrations.address_lookup.timezone.now') as clock:
+            clock.return_value = datetime(2027, 1, 1, 7, 59, tzinfo=timezone.utc)
+            previous = PlacesUsage.objects.create(day=date(2026, 12, 2), autocomplete=8999, details=8999)
+            PlacesUsage.objects.create(day=date(2026, 12, 30), autocomplete=1)
+            self.assertNotIn('lookup', self.local('99999 Imaginary Road'))
+            previous.autocomplete = 0
+            previous.details = 9000
+            previous.save()
+            self.assertNotIn('lookup', self.local('89 Young')['results'][0])
+            clock.return_value += timedelta(minutes=1)
+            self.assertIn('lookup', self.local('89 Young')['results'][0])
+        connection.assert_not_called()
+
+    def test_provider_quota_response_stops_requests_until_retry(self, connection):
+        response = connection.return_value.getresponse.return_value
+        response.status = 429
+        response.getheader.return_value = '60'
+        with patch('integrations.address_lookup.timezone.now') as clock:
+            clock.return_value = datetime(2026, 12, 20, 14, tzinfo=timezone.utc)
+            ticket = self.local('99999 Imaginary Road')['lookup']
+            self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+            self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+            self.assertNotIn('lookup', self.local('89 Young')['results'][0])
+            clock.return_value += timedelta(seconds=60)
+            response.getheader.return_value = None
+            self.assertIn('lookup', self.local('89 Young')['results'][0])
+            self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+            self.assertEqual(PlacesUsage.objects.get().paused_until,
+                             datetime(2026, 12, 21, 8, tzinfo=timezone.utc))
+        self.assertEqual(connection.return_value.request.call_count, 2)
+
+    def test_counter_failure_keeps_local_search_without_calling_google(self, connection):
+        ticket = self.local('89 Young')['results'][0]['lookup']
+        with patch('integrations.address_lookup._has_room', side_effect=DatabaseError):
+            self.assertNotIn('lookup', self.local('89 Young')['results'][0])
+            self.assertEqual(self.client.post(self.url, {'ticket': ticket}).json(), {})
+        connection.assert_not_called()
