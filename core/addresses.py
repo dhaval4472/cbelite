@@ -46,9 +46,12 @@ def _streets():
     return streets
 
 
-def manitoba_addresses(query, limit=10):
+def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
     """Look up an exact civic number with a partial street, unit or postal code."""
     query = query.strip().casefold()
+    # A user may paste a complete address copied from the suggestion list.
+    query = re.sub(r'\bwinnipeg,?\s+(?:mb|manitoba)\b(?:\s+r\d[a-z] ?\d[a-z]\d)?(?:,? canada)?$',
+                   'winnipeg', query)
     postal = _key(query).upper() if re.fullmatch(r'r\d[a-z](?:\s*\d(?:[a-z]\d?)?)?', query) else ''
     unit = number = ''
     civic = re.match(r'^(?:#?(\w+)\s*-\s*)?(\d+[a-z]?(?: 1/2[a-z]?)?),?\s+', query)
@@ -61,6 +64,9 @@ def manitoba_addresses(query, limit=10):
     results = []
     more_units = []
     for key, short, street, city, homes in _streets():
+        if winnipeg_only and city != 'Winnipeg':
+            # The builder groups Winnipeg first.
+            break
         if postal:
             if postal not in homes:
                 continue
@@ -90,7 +96,7 @@ def manitoba_addresses(query, limit=10):
 
 
 def address_options(query, saved):
-    public = manitoba_addresses(query)
+    public = manitoba_addresses(query, winnipeg_only=True)
     if not public:
         return {'results': saved}
 
@@ -98,7 +104,7 @@ def address_options(query, saved):
     def identity(row):
         return street_key(row['address']), _key(row['city']), _key(row['postal_code'])
 
-    # City-only matches have no postal code. Reuse one unambiguous code from
+    # For remaining gaps, reuse one unambiguous code from
     # this user's permitted addresses for the same unit, house, street and city.
     for row in public:
         if row['postal_code']:
@@ -111,5 +117,7 @@ def address_options(query, saved):
             row['postal_code'] = f'{code[:3]} {code[3:]}'
 
     seen = {identity(row) for row in public}
+    # Omit an incomplete duplicate when the public address now has a code.
+    seen |= {(street, city, '') for street, city, _ in seen}
     other = [row for row in saved if identity(row) not in seen]
     return {'results': (public[:7] + other + public[7:])[:10], 'attribution': ATTRIBUTION}

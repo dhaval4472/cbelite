@@ -30,7 +30,6 @@ urlpatterns = [
     path('my-reports/', include('core.urls_agent_reports')),
     path('file-suggestions/', core_views.file_suggestions, name='file_suggestions'),
     path('address-suggestions/', core_views.address_suggestions, name='address_suggestions'),
-    path('address-suggestions/google/', core_views.google_address_lookup, name='google_address_lookup'),
     path('agents/', include('agents.urls')),
     path('settings/', include('company.urls_settings')),
     path('company/', include('company.urls')),

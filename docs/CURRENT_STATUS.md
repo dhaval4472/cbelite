@@ -47,7 +47,7 @@ These are code-complete (with targeted tests) but not proven in the live environ
 4. **Browser/device/accessibility UI pass** — automated template/UI tests exist, but a real cross-browser/mobile/screen-reader pass is still recommended.
 5. **Broker approval/payout/trust flows on production data** — targeted tests exist; verify real operational procedures and accountant/lawyer approval before using for live money records. System only records money; never moves it.
 6. **Physical cheque printing/layout** — only watermarked SAMPLE HTML/PDF previews exist; physical stock alignment/dimensions pending client approval.
-7. **Address suggestions** — Signed-in users search bundled Manitoba and Winnipeg civic addresses and their permitted portal records first. Try `111 Nut` or `89 Young`. Selecting a result fills available fields. If a search finds nothing or a selected address lacks a postal code, **Check Google Maps** opens a search in another tab. Enter missing details manually. See [address data](#address-data).
+7. **Address suggestions** — The portal searches its local Winnipeg index and the signed-in user's permitted saved records. Try `111 Nut` or `89 Young`. Selecting an address fills the available fields. Enter missing details manually. See [address data](#address-data).
 8. **Client-document/message delivery** — no external notifications to clients/contacts; receipt copy delivery/offeror/offeree UI removed; confirm no hidden dependency.
 9. **Trust expanded reversal UI and period locks/migration** — gated/flagged; legal/accountant review and any live migration/cutover not done.
 10. **Cap-spec activation** — live mode `unconfirmed`; readiness report not run/proven against production data in this handover.
@@ -67,7 +67,7 @@ These are code-complete (with targeted tests) but not proven in the live environ
 
 - SQLite is suitable for the small pilot but serializes writes; keep transactions short and use `backup_db` (never raw file copy). No PostgreSQL migration done.
 - Pilot password rule 4–12 letters/numbers/symbols needs security review before public use.
-- No payment/bank/QuickBooks/e-signature/Docket integrations. The optional address demo is independent of Google Contacts/Calendar.
+- No payment/bank/QuickBooks/e-signature/Docket integrations. Google Contacts and Calendar remain independent of the local address lookup.
 - Older docs (`README.md`, `HANDOFF.md`, `REQUIREMENTS.md`, `CLIENT_DOCUMENTS_IMPLEMENTATION.md`, `CLIENT_VIDEO_NOTES_IMPLEMENTATION.md`) contain stale statements (e.g., trust read-only access for agents, agent payouts from trust, "void/cancel irreversible", old test counts) that are superseded by newer client changes and code. Do not use them alone to infer current behaviour; use `docs/` + code.
 - Local and production databases differ (construction/demo data vs representative live records). Never reset/flush or copy production data over local or vice versa without explicit approval.
 
@@ -77,21 +77,18 @@ Adapted from Statistics Canada, National Address Register, December 2026. This d
 
 Contains information licensed under the [Open Government Licence – Winnipeg](https://data.winnipeg.ca/stories/s/Open-Data-Licence/rwzh-4ijx/).
 
-The bundled file `core/data/manitoba.tsv.gz` contains public addresses only. Winnipeg's civic list fills gaps in the national register, including Youngstown Road. The city data has no postal codes. Where a code is missing, Django can reuse a single matching code from the current user's visible results for the same unit, house, street and city. Otherwise enter the code manually. The lookup runs locally and cannot verify delivery or guarantee coverage of new construction.
+The portal uses a local snapshot of public addresses in `core/data/manitoba.tsv.gz`. Public suggestions are limited to Winnipeg. The rest of the Manitoba register remains available in the bundle. Existing permission checks still apply to saved file, contact and private CRM addresses. Address searches require no provider account, network request outside the portal, API key or billing. The former Maps route and link have been removed. Historical request counts are preserved.
 
-Leave `GOOGLE_MAPS_DEMO_KEY` blank for normal use. The [Google Maps search link](https://developers.google.com/maps/documentation/urls/get-started) needs no key and sends the search text to Google only when clicked. It cannot return data to the form.
+The December 26, 2026 build covers all 245,876 official city rows at the civic address or unit level. Building identifiers are not apartment numbers. Combining these rows with the national register gives 386,499 distinct Winnipeg addresses and units, including 368,598 with a postal code. Codes from the national register take priority. For missing civic codes the builder joins the City's Public Works records on the exact number, suffix, street name, type and direction. It skips conflicting codes and does not infer a unit code from a building, nearby house or street. Missing codes may be filled from an exact unambiguous address visible to the current user. New construction and changes after the snapshot may require manual entry.
 
-**Optional testing only.** A local Chrome check using the real Places API confirmed that the agent's Add File form filled the missing postal code for 89 Youngstown Road after one selection. The check also confirmed that a complete local match required no Google request. Coverage of other addresses depends on the available data.
+To refresh, extract `Addresses/Address_46.csv` from the [National Address Register](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022022001-eng.htm). Download complete CSV exports of the City's [Addresses](https://data.winnipeg.ca/d/cam2-ii3u), [Spring Cleanup Status](https://data.winnipeg.ca/d/gfsw-xge2) and [Snow Clearing Status](https://data.winnipeg.ca/d/g3p4-h83y) datasets. Use the address and postal columns only. Run the following from the repository root.
 
-Review the [demo terms](https://cloud.google.com/terms/maps-platform/demo-project-terms) and [Places policies](https://developers.google.com/maps/documentation/places/web-service/policies), including public terms of use and privacy notices, before enabling. Use only an unbilled [Maps Demo Key](https://developers.google.com/maps/demo-key) in the test environment and restart the app. Never use a billing-enabled key or enable the demo in production.
+```bash
+.venv/bin/python -m core.data.build_manitoba Address_46.csv civic.csv spring.csv snow.csv
+.venv/bin/python manage.py test tests.test_addresses
+```
 
-With a demo key, suggestions show the normal address. Selecting an eligible local address with a missing postal code sends it to Google Places. For one result, the portal checks its details against the selected street, house, unit, city and province before filling the missing postal code. Changes to the address or postal code cancel the pending update. When there is no local match, an eligible search can send the typed text to Google automatically, and the user chooses a suggestion before the portal requests details. The portal does not cache Google responses. For uncertain matches, a missing code or an exhausted demo quota, use the link or type the details manually.
-
-**Usage limits.** Each portal database shares one counter across users and workers. `PlacesUsage` stores Pacific dates, Autocomplete and Place Details attempt counts, and any pause deadline. A typical lookup uses two calls. Failed calls count, while local searches and manual Maps links do not. A new search needs room for its details call. The portal allows up to 90 combined calls per Pacific day against the demo allowance of 100. It also caps each method at 9,000 attempts per Pacific calendar month. The daily cap takes effect first in demo mode. Counters roll over automatically at [midnight Pacific](https://developers.google.com/maps/billing-and-pricing/manage-costs) and on the [first of the month](https://developers.google.com/maps/billing-and-pricing/pay-as-you-go). A Google 429 pauses requests until the indicated retry time in seconds or the next daily reset.
-
-The counters start with this release and exclude calls made outside this database. They cannot guarantee zero charges across a shared billing account. The demo key is for testing only. [Production Places usage](https://developers.google.com/maps/documentation/places/web-service/usage-and-billing) requires a separately approved billing setup.
-
-To refresh, extract `Addresses/Address_46.csv` from the [National Address Register](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022022001-eng.htm) and export the [City of Winnipeg Addresses dataset](https://data.winnipeg.ca/City-Planning/Addresses/cam2-ii3u) as CSV. Run `.venv/bin/python -m core.data.build_manitoba /path/to/Address_46.csv /path/to/winnipeg.csv`. Update the reference date here and in `core/addresses.py`, check the [Statistics Canada open licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence) and city licence, run `.venv/bin/python manage.py test tests.test_addresses` and include the rebuilt file with the release.
+Check the [Statistics Canada open licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence) and city licence, update the reference dates and coverage here and in `core/addresses.py`, and include the compressed file with the release. The portal does not fetch data on startup.
 
 ## Handover readiness summary
 

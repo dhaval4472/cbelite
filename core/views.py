@@ -21,7 +21,6 @@ from core.addresses import address_options
 from core.mixins import AdminRequiredMixin
 from core.models import AuditLog, BusinessConfig
 from core.money import from_cents
-from integrations import address_lookup
 from transactions.models import TransactionFile
 from transactions.services import pending_agent_review_queryset
 from transactions.trust_exports import (
@@ -98,7 +97,7 @@ def file_suggestions(request):
 @never_cache
 @require_GET
 def address_suggestions(request):
-    """Public Manitoba addresses plus only the saved records visible to this user."""
+    """Local Winnipeg suggestions plus only the saved records visible to this user."""
     if not request.user.is_authenticated or request.user.role not in {'admin', 'agent'}:
         return JsonResponse({'results': []}, status=403)
     q = ' '.join(request.GET.get('q', '').split())
@@ -159,17 +158,7 @@ def address_suggestions(request):
             'postal_code': postal_code,
             'country': country,
         }
-    data = address_options(q, list(by_key.values()))
-    address_lookup.offer_lookup(request.user, q, data)
-    return JsonResponse(data)
-
-
-@never_cache
-@require_POST
-def google_address_lookup(request):
-    if not request.user.is_authenticated or request.user.role not in {'admin', 'agent'}:
-        return JsonResponse({}, status=403)
-    return JsonResponse(address_lookup.lookup(request.user, request.POST.get('ticket')))
+    return JsonResponse(address_options(q, list(by_key.values())))
 
 
 class OverviewView(AdminRequiredMixin, TemplateView):

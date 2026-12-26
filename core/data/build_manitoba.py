@@ -1,10 +1,11 @@
 """Build the offline lookup from Statistics Canada and Winnipeg's public addresses.
 
-Run python -m core.data.build_manitoba PATH/Address_46.csv PATH/winnipeg.csv.
+Run python -m core.data.build_manitoba Address_46.csv civic.csv spring.csv snow.csv.
 """
 import csv
 import gzip
 import json
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -16,31 +17,51 @@ def street_name(name, kind, direction):
     return ' '.join(filter(None, (name, STREET_TYPES.get(kind, kind.title()), direction)))
 
 
-def add_winnipeg(streets, source):
-    # Keep the national spelling and postal codes for existing addresses.
-    names = {street_key(s): s for s, city in streets if city == 'Winnipeg'}
+def city_rows(source):
     with open(source, encoding='utf-8-sig', newline='') as csv_file:
         rows = csv.DictReader(csv_file)
         rows.fieldnames = [name.lower().replace(' ', '_') for name in rows.fieldnames]
-        for row in rows:
-            if not row['street_number'] or not row['street_name']:
-                continue
-            # Building designators are not apartment numbers.
-            if row['unit_type'].casefold() not in ('', 'unit'):
-                continue
-            street = street_name(row['street_name'].title(), row['street_type'], row['street_direction'])
-            street = names.setdefault(street_key(street), street)
-            suffix = row['street_number_suffix']
-            number = row['street_number'] + (' ' if suffix.startswith('1/2') else '') + suffix
-            units = streets[street, 'Winnipeg'][number]
-            unit = row['unit_number'].upper()
-            if units and (not unit or any(existing.upper() == unit for existing, _ in units)):
-                continue
-            # Winnipeg publishes civic addresses without postal codes.
-            units.add((unit, ''))
+        yield from rows
 
 
-def build(source, winnipeg_source):
+def civic_codes(sources):
+    """Keep only unambiguous property codes from Winnipeg's two street services."""
+    codes = {}
+    for source in sources:
+        for row in city_rows(source):
+            code = row['postal_code'].replace(' ', '').upper()
+            if not re.fullmatch(r'R[0-9](?:[ABCEGHJ-NPRSTVWXYZ][0-9]){2}', code):
+                continue
+            address = ' '.join(row['address'].upper().split())
+            codes[address] = code if codes.get(address, code) == code else ''
+    return codes
+
+
+def add_winnipeg(streets, source, codes):
+    # Keep the national spelling and postal codes for existing addresses.
+    names = {street_key(s): s for s, city in streets if city == 'Winnipeg'}
+    for row in city_rows(source):
+        if not row['street_number'] or not row['street_name']:
+            continue
+        street = street_name(row['street_name'].title(), row['street_type'], row['street_direction'])
+        street = names.setdefault(street_key(street), street)
+        suffix = row['street_number_suffix']
+        number = row['street_number'] + (' ' if suffix.startswith('1/2') else '') + suffix
+        units = streets[street, 'Winnipeg'][number]
+        # Keep a building's civic address without treating its building ID as a suite.
+        unit = row['unit_number'].upper() if row['unit_type'].casefold() == 'unit' else ''
+        if any(existing.upper() == unit and postal for existing, postal in units):
+            continue
+        # Public Works uses civic numbers, including suffix and street direction,
+        # without apartment numbers. Never apply a building code to a suite.
+        address = ' '.join(filter(None, (number, row['street_name'], row['street_type'],
+                                         row['street_direction']))).upper()
+        code = codes.get(address, '') if not unit else ''
+        units.discard((unit, ''))
+        units.add((unit, code))
+
+
+def build(source, winnipeg_source, spring_source, snow_source):
     streets = defaultdict(lambda: defaultdict(set))
     with open(source, encoding='utf-8-sig', newline='') as csv_file:
         for row in csv.DictReader(csv_file):
@@ -54,7 +75,7 @@ def build(source, winnipeg_source):
             if street and city and number:
                 streets[street, city][number].add((row['APT_NO_LABEL'], row['MAIL_POSTAL_CODE']))
 
-    add_winnipeg(streets, winnipeg_source)
+    add_winnipeg(streets, winnipeg_source, civic_codes((spring_source, snow_source)))
 
     # One line per street and locality. Only matching streets need JSON decoding.
     target = Path(__file__).with_name('manitoba.tsv.gz')
@@ -67,4 +88,4 @@ def build(source, winnipeg_source):
 
 
 if __name__ == '__main__':
-    build(sys.argv[1], sys.argv[2])
+    build(*sys.argv[1:])

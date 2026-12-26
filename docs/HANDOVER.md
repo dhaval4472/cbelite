@@ -92,7 +92,7 @@ Do not run `demo_data --confirm` against a public deployment. Local `db.sqlite3`
 - Real browser/mobile/accessibility pass.
 - Broker approval/trust/payout operational procedures on production data; accountant/lawyer approval for financial/trust rules.
 - Physical cheque stock/layout (only SAMPLE vouchers; pending client approval).
-- Address suggestions use [bundled Manitoba addresses](CURRENT_STATUS.md#address-data) and permitted portal records. Check new builds manually.
+- Address suggestions use [local Winnipeg addresses](CURRENT_STATUS.md#address-data) and permitted portal records. Check new builds manually.
 - Cap-spec readiness/activation against production data (currently `unconfirmed`).
 - Live representative record review (read-only) and server health recheck before any deploy.
 

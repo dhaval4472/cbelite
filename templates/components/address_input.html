@@ -1,9 +1,4 @@
 <div class="relative" data-typeahead data-suggest-url="{% url 'address_suggestions' %}">
   {{ field }}
   <div class="typeahead-menu hidden" data-typeahead-menu></div>
-  <div class="field-hint" data-map-fallback="{% url 'google_address_lookup' %}" hidden>
-    <span data-map-note role="status"></span>
-    <span data-map-source translate="no" class="text-xs font-normal whitespace-nowrap" style="color: #5e5e5e" hidden>Google Maps</span>
-    <a data-map-link target="_blank" rel="noopener noreferrer" class="text-accent underline">Check Google Maps ↗</a>
-  </div>
 </div>
