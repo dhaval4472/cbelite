@@ -47,7 +47,7 @@ These are code-complete (with targeted tests) but not proven in the live environ
 4. **Browser/device/accessibility UI pass** — automated template/UI tests exist, but a real cross-browser/mobile/screen-reader pass is still recommended.
 5. **Broker approval/payout/trust flows on production data** — targeted tests exist; verify real operational procedures and accountant/lawyer approval before using for live money records. System only records money; never moves it.
 6. **Physical cheque printing/layout** — only watermarked SAMPLE HTML/PDF previews exist; physical stock alignment/dimensions pending client approval.
-7. **Address suggestions** — Signed-in users can search the bundled Manitoba address register and their permitted portal records. Try `111 Nut` or `111 Nutley`. Selecting a result fills available fields. Manual entry remains available for new builds, missing postal codes and locations outside Manitoba. No paid API, external requests or database migration are needed. See [address data](#address-data).
+7. **Address suggestions** — Signed-in users can search bundled Manitoba and Winnipeg civic addresses and their permitted portal records. Try `111 Nut` or `89 Young`. Selecting a result fills available fields. Manual entry remains available for new builds, missing postal codes and locations outside Manitoba. No paid API, external requests or database migration are needed. See [address data](#address-data).
 8. **Client-document/message delivery** — no external notifications to clients/contacts; receipt copy delivery/offeror/offeree UI removed; confirm no hidden dependency.
 9. **Trust expanded reversal UI and period locks/migration** — gated/flagged; legal/accountant review and any live migration/cutover not done.
 10. **Cap-spec activation** — live mode `unconfirmed`; readiness report not run/proven against production data in this handover.
@@ -75,9 +75,11 @@ These are code-complete (with targeted tests) but not proven in the live environ
 
 Adapted from Statistics Canada, National Address Register, December 2026. This does not constitute an endorsement by Statistics Canada of this product.
 
-The bundled file `core/data/manitoba.tsv.gz` contains public Manitoba addresses only. The lookup runs within Django. The register is a snapshot and cannot verify delivery or guarantee coverage of recent construction. Select the correct unit or type the address manually when it is missing.
+Contains information licensed under the [Open Government Licence – Winnipeg](https://data.winnipeg.ca/stories/s/Open-Data-Licence/rwzh-4ijx/).
 
-To refresh, extract `Addresses/Address_46.csv` from the [National Address Register](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022022001-eng.htm) and run `.venv/bin/python -m core.data.build_manitoba /path/to/Address_46.csv`. Update the reference date here and in `core/addresses.py`, check the [open licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence), run `.venv/bin/python manage.py test tests.test_addresses` and include the rebuilt file with the release.
+The bundled file `core/data/manitoba.tsv.gz` contains public addresses only. Winnipeg's civic list fills gaps in the national register, including Youngstown Road. The city data has no postal codes. Where a code is missing, Django can reuse a single matching code from the current user's visible results for the same unit, house, street and city. Otherwise enter the code manually. The lookup runs locally and cannot verify delivery or guarantee coverage of new construction.
+
+To refresh, extract `Addresses/Address_46.csv` from the [National Address Register](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022022001-eng.htm) and export the [City of Winnipeg Addresses dataset](https://data.winnipeg.ca/City-Planning/Addresses/cam2-ii3u) as CSV. Run `.venv/bin/python -m core.data.build_manitoba /path/to/Address_46.csv /path/to/winnipeg.csv`. Update the reference date here and in `core/addresses.py`, check the [Statistics Canada open licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence) and city licence, run `.venv/bin/python manage.py test tests.test_addresses` and include the rebuilt file with the release.
 
 ## Handover readiness summary
 

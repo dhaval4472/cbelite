@@ -16,7 +16,8 @@ STREET_TYPES = {
 REGISTER = Path(__file__).with_name('data') / 'manitoba.tsv.gz'
 ATTRIBUTION = (
     'Adapted from Statistics Canada, National Address Register, December 2026. '
-    'This does not constitute an endorsement by Statistics Canada of this product.'
+    'This does not constitute an endorsement by Statistics Canada of this product. '
+    'Contains information licensed under the Open Government Licence – Winnipeg.'
 )
 
 
@@ -50,7 +51,7 @@ def manitoba_addresses(query, limit=10):
     query = query.strip().casefold()
     postal = _key(query).upper() if re.fullmatch(r'r\d[a-z](?:\s*\d(?:[a-z]\d?)?)?', query) else ''
     unit = number = ''
-    civic = re.match(r'^(?:#?(\w+)\s*-\s*)?(\d+[a-z]?(?: 1/2)?),?\s+', query)
+    civic = re.match(r'^(?:#?(\w+)\s*-\s*)?(\d+[a-z]?(?: 1/2[a-z]?)?),?\s+', query)
     if civic:
         unit, number = (value.upper() if value else '' for value in civic.groups())
         query = query[civic.end():]
@@ -96,6 +97,18 @@ def address_options(query, saved):
     # Prefer complete register matches. Preserve distinct cities, units and postal codes.
     def identity(row):
         return street_key(row['address']), _key(row['city']), _key(row['postal_code'])
+
+    # City-only matches have no postal code. Reuse one unambiguous code from
+    # this user's permitted addresses for the same unit, house, street and city.
+    for row in public:
+        if row['postal_code']:
+            continue
+        address, city, _ = identity(row)
+        codes = {code for street, town, code in map(identity, saved)
+                 if (street, town) == (address, city) and re.fullmatch(r'r\d[a-z]\d[a-z]\d', code)}
+        if len(codes) == 1:
+            code = codes.pop().upper()
+            row['postal_code'] = f'{code[:3]} {code[3:]}'
 
     seen = {identity(row) for row in public}
     other = [row for row in saved if identity(row) not in seen]

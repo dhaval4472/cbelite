@@ -8,6 +8,18 @@ from transactions.services import duplicate_address_matches
 
 
 class AddressLookupTests(SimpleTestCase):
+    def test_city_supplement_finds_new_roads_without_guessing_a_postal_code(self):
+        expected = {
+            'address': '89 Youngstown Road', 'city': 'Winnipeg', 'province': 'MB',
+            'postal_code': '', 'country': 'Canada',
+        }
+        for query in ('89 Young', '89 Youngstown', '89 Youngstown Rd.', '89 Youngstown Road, Winnipeg'):
+            with self.subTest(query=query):
+                self.assertEqual(manitoba_addresses(query), [expected])
+        self.assertIn(expected, manitoba_addresses('89 yo'))
+        self.assertEqual(manitoba_addresses('88 Youngstown'), [])
+        self.assertEqual(manitoba_addresses('277 moonlight')[0]['address'], '277 Moonlight Bay')
+
     def test_partial_street_full_name_city_and_postal_code(self):
         expected = {
             'address': '111 Nutley Circle', 'city': 'Winnipeg', 'province': 'MB',
@@ -56,6 +68,23 @@ class AddressSuggestionTests(TestCase):
         self.assertEqual(matches, [self.file])
         self.assertEqual(duplicate_address_matches('1-111 Nutley Circle'), [])
         self.assertEqual(duplicate_address_matches(result['address'], 'Brandon'), [])
+
+    def test_city_address_uses_only_unambiguous_authorized_postal_codes(self):
+        other = create_agent('second@example.test')
+        create_file(other, '89 Youngstown Rd', postal_code='R0A 0A0')
+        create_file(self.agent, '90 Youngstown Road', postal_code='R0B 0B0')
+        self.client.force_login(self.agent.user)
+        query = {'q': '89 Young'}
+        response = self.client.get(self.url, query).json()
+        self.assertIn('Open Government Licence – Winnipeg', response['attribution'])
+        self.assertEqual(response['results'], manitoba_addresses('89 Young'))
+        create_file(self.agent, '89 Youngstown Road', postal_code='R0C0C0')
+        rows = self.client.get(self.url, query).json()['results']
+        self.assertEqual([r['postal_code'] for r in rows], ['R0C 0C0'])
+        self.client.force_login(self.admin)
+        rows = self.client.get(self.url, query).json()['results']
+        self.assertEqual(rows[0]['postal_code'], '')
+        self.assertEqual(manitoba_addresses('89 Young')[0]['postal_code'], '')
 
     @override_settings(PORTAL_SHOW_COMPANY_SETTINGS=True)
     def test_address_entry_forms_have_suggestion_controls(self):
