@@ -185,7 +185,7 @@
               <a href="{% url 'crm_contact_detail' pk=contact.pk %}" class="font-semibold text-accent hover:underline">{{ contact.name }}</a>
               {% if contact.roles_display %}<p class="text-[11px] text-ink-3 mt-0.5">{{ contact.roles_display }}</p>{% endif %}
             </div>
-            <span class="badge badge-neutral shrink-0">{% if contact.database_level %}Label {{ contact.database_level }}{% else %}No Label{% endif %}</span>
+            <span class="badge {% if contact.database_level %}badge-neutral{% else %}badge-pending{% endif %} shrink-0">{% if contact.database_level %}Label {{ contact.database_level }}{% else %}No Label{% endif %}</span>
           </div>
           <div class="mt-2 flex flex-wrap gap-1.5">
             <span class="badge {{ contact.status_badge_class }}">CRM Status: {{ contact.get_classification_display }}</span>

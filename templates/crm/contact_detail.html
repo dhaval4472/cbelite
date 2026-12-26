@@ -13,7 +13,7 @@
     <div class="flex flex-wrap items-center gap-2">
       <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">{{ contact.name }}</h1>
       <span class="badge {{ contact.status_badge_class }}">CRM Status: {{ contact.get_classification_display }}</span>
-      {% if contact.database_level %}<span class="badge badge-neutral">Label {{ contact.database_level }}</span>{% endif %}
+      {% if contact.database_level %}<span class="badge badge-neutral">Label {{ contact.database_level }}</span>{% elif not contact.voided_at and not contact.archived_at %}<a class="badge badge-pending" href="{% url 'crm_contact_edit' contact.pk %}">Choose A–D label</a>{% endif %}
     </div>
     {% if contact.voided_at %}<span class="badge badge-void">Voided Contact</span>{% endif %}
     {% if contact.archived_at %}<span class="badge badge-neutral">Deleted — history retained</span>{% endif %}
@@ -25,7 +25,9 @@
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary">All contacts</a>
     {% if not contact.voided_at and not contact.archived_at %}
-      <a href="{% url 'crm_contact_activity_add' pk=contact.pk %}?next={{ request.path|urlencode }}" class="btn btn-secondary">Log activity</a>
+      <button type="button" data-open-dialog="log-activity" class="btn btn-secondary">Log activity</button>
+      <a href="{% url 'crm_contact_followup_add' pk=contact.pk %}" class="btn btn-secondary">Schedule follow-up</a>
+      <a href="?link=1" class="btn btn-secondary">Link file</a>
       {% if can_create_file %}<a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary">Create File</a>{% endif %}
       <a href="{% url 'crm_contact_edit' pk=contact.pk %}" class="btn btn-primary">Edit Contact</a>
       {% if can_void_contact %}<a href="{% url 'crm_contact_void' pk=contact.pk %}" class="btn btn-secondary text-rose-700">Void {{ contact.get_classification_display }}</a>{% endif %}
@@ -90,7 +92,7 @@
           <div class="detail-row"><dt>Phone</dt><dd class="detail-value">{{ contact.phone|default:'—' }}</dd></div>
           <div class="detail-row"><dt>Home address</dt><dd class="detail-value">{{ contact.address|default:'—' }}</dd></div>
           <div class="detail-row"><dt>Birthday</dt><dd class="detail-value">{{ contact.birthday_display }}</dd></div>
-          <div class="detail-row"><dt>House anniversary</dt><dd class="detail-value">{{ contact.house_anniversary|date:'M j, Y'|default:'—' }}</dd></div>
+          <div class="detail-row"><dt>House anniversary</dt><dd class="detail-value">{% if contact.bought_through_agent == False %}Not purchased through you{% else %}{{ contact.house_anniversary|date:'M j, Y'|default:'—' }}{% endif %}</dd></div>
           <div class="detail-row"><dt>Marriage anniversary</dt><dd class="detail-value">{{ contact.marriage_anniversary|date:'M j, Y'|default:'—' }}</dd></div>
           <div class="detail-row"><dt>Last contacted</dt><dd class="detail-value">{{ contact.last_contacted_at|date:'M j, Y'|default:'—' }}</dd></div>
           <div class="detail-row">
@@ -113,12 +115,14 @@
     </section>
 
     {% if not contact.voided_at and not contact.archived_at %}
-    <section class="card overflow-hidden" aria-label="Log completed activity">
-      <div class="card-head">
-        <div><h2 class="section-title">Log Activity</h2><p class="section-hint">Log a completed interaction.</p></div>
-        <a href="{% url 'crm_contact_followup_add' pk=contact.pk %}" class="btn btn-secondary btn-sm">Schedule follow-up</a>
+    {% if request.GET.link %}{% include 'crm/link_file.html' %}{% endif %}
+    <dialog class="app-dialog" id="log-activity" aria-label="Log completed activity" {% if activity_form.errors %}data-auto-open{% endif %}>
+    <section class="app-dialog-panel">
+      <div class="app-dialog-head">
+        <h2 class="section-title">Log Activity</h2>
+        <button type="button" class="btn btn-secondary btn-sm" data-dialog-close>Cancel</button>
       </div>
-      <div class="card-body">
+      <div class="app-dialog-body">
         {% include 'components/error_summary.html' with form=activity_form %}
         <form method="post" action="{% url 'crm_contact_activity_add' pk=contact.pk %}" class="grid md:grid-cols-2 gap-x-6 gap-y-5">
           {% csrf_token %}
@@ -133,7 +137,7 @@
         </form>
       </div>
     </section>
-
+    </dialog>
     {% endif %}
 
     <section class="card overflow-hidden" aria-label="Activity history">
@@ -272,6 +276,7 @@
     </section>
     {% endif %}
 
+    {% if leads %}
     <section class="card overflow-hidden">
       <div class="card-head"><div><h2 class="section-title">Historical linked leads</h2><p class="section-hint">Legacy records linked to this same person; activities appear in the timeline above.</p></div></div>
       <div class="card-body space-y-2">
@@ -280,13 +285,14 @@
         {% empty %}<p class="field-hint">No historical leads linked.</p>{% endfor %}
       </div>
     </section>
+    {% endif %}
     <section class="card overflow-hidden">
       <div class="card-head"><div><h2 class="section-title">Linked files</h2><p class="section-hint">Drafts, files under review and approved/void files linked to this contact.</p></div></div>
       <div class="card-body space-y-2">
         {% for file in files %}
           <a href="{% url 'agent_file_detail' pk=file.pk %}" class="block border border-line rounded-md p-3 hover:border-accent">
             <p class="text-sm font-semibold">{{ file.address }}</p>
-            <p class="text-xs text-ink-2">{{ file.file_number }} · {{ file.get_primary_crm_contact_role_display|default:'Primary contact' }}</p>
+            <p class="text-xs text-ink-2">{{ file.file_label }} · {{ file.contact_role|title }} · {% if file.billing_pushed_on %}Billing {{ file.billing_pushed_on|date:'M j, Y' }}{% else %}Created {{ file.created_at|date:'M j, Y' }}{% endif %}</p>
             <div class="mt-2 flex flex-wrap items-center gap-1.5">
               {% include 'components/status_badge.html' with status=file.status domain='agent' %}
               {% include 'components/review_status_badge.html' with review_status=file.review_status %}

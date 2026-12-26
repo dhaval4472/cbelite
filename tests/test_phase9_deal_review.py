@@ -20,7 +20,7 @@ class DealReviewCorrectionTests(TestCase):
 
     def _payload(self, **extra):
         payload = file_form_payload(
-            self.agent, address='50 Corrections Road', representation='buyer',
+            self.agent, address='50 Corrections Road', representation='buyer', acceptance_date='2026-11-02',
         )
         payload.update({
             'primary_crm_contact': self.crm_contact.pk,
@@ -55,7 +55,7 @@ class DealReviewCorrectionTests(TestCase):
         self.assertGreaterEqual(file.file_contacts.count(), 2)
 
     def test_primary_crm_contact_role_is_required_and_cannot_be_another_agents(self):
-        payload = self._payload(primary_crm_contact_role='')
+        payload = self._payload(representation='dual', primary_crm_contact_role='')
         response = self.client.post('/my-files/add/', payload)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Buyer or Seller')

@@ -76,11 +76,12 @@ class CrmDashboardLayoutTests(TestCase):
         # Active/Pending pipeline data is preserved internally, not displayed.
         self.assertEqual(self.customer.pipeline_status, 'pending')
         self.assertContains(home, 'aria-label="All Contacts: 5 contacts"')
-        self.assertContains(home, 'aria-label="Contact: 1 contact"')
+        self.assertContains(home, 'Closed This Year')
+        self.assertNotContains(home, 'aria-label="Contact: 1 contact"')
         self.assertContains(home, 'aria-label="Lead: 1 contact"')
         self.assertContains(home, 'aria-label="Customer: 1 contact"')
-        self.assertContains(home, 'aria-label="Closed: 1 contact"')
-        self.assertContains(home, 'aria-label="Cancelled: 1 contact"')
+        self.assertNotContains(home, 'aria-label="Closed: 1 contact"')
+        self.assertNotContains(home, 'aria-label="Cancelled: 1 contact"')
         self.assertNotContains(home, 'aria-label="Pipeline')
         self.assertContains(home, 'aria-label="Label A: 1 contact"')
         self.assertContains(home, 'aria-label="Label B: 1 contact"')
@@ -253,7 +254,7 @@ class CrmContactQuickEditTests(TestCase):
             'classification': 'closed', 'return_to': 'list',
             'next': '/crm/contacts/?sort=name',
         })
-        self.assertRedirects(response, '/crm/contacts/?sort=name')
+        self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/?link=1')
         self.contact.refresh_from_db()
         self.assertEqual(self.contact.classification, 'closed')
         self.assertEqual(self.contact.pipeline_status, 'closed')
@@ -299,7 +300,7 @@ class CrmContactQuickEditTests(TestCase):
                 'classification': 'customer', 'return_to': 'list',
             },
         )
-        self.assertRedirects(response, '/crm/contacts/')
+        self.assertRedirects(response, f'/crm/contacts/{legacy_pending.pk}/?link=1')
         legacy_pending.refresh_from_db()
         self.assertEqual(legacy_pending.classification, 'customer')
         self.assertEqual(legacy_pending.pipeline_status, 'pending')
@@ -568,7 +569,7 @@ class CrmDefaultAndTransitionTests(TestCase):
                 f'/crm/contacts/{contact_pk}/status/',
                 {'classification': status}, follow=True,
             )
-            self.assertRedirects(response, f'/crm/contacts/{contact_pk}/')
+            self.assertRedirects(response, f'/crm/contacts/{contact_pk}/?link=1')
             self.assertContains(response, f'CRM Status: {display}')
             contact.refresh_from_db()
             self.assertEqual(contact.pk, contact_pk)

@@ -318,7 +318,7 @@ class FileReviewConversationAndFinalizeTests(TestCase):
             self.agent, address=file.address, postal_code='R3C 9Z9',
             representation='buyer', primary_crm_contact='',
             primary_crm_contact_role='', offer_date='2026-11-01',
-            possession_date='2026-12-15',
+            acceptance_date='2026-11-02', possession_date='2026-12-15',
         )
         edit = agent_client.post(f'/my-files/{file.pk}/edit/', payload)
         self.assertRedirects(edit, f'/my-files/{file.pk}/')

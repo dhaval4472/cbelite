@@ -269,9 +269,10 @@ class AgentKitLayoutTests(TestCase):
         self.assertNotContains(page, 'name="file_number"')
         self.assertNotContains(page, 'name="status"')
         self.assertNotContains(page, 'Official file number')
-        self.assertContains(page, self.agent.full_name)
+        self.assertNotContains(page, 'data-agent-static-tag')
+        self.assertContains(page, 'name="agent"')
 
-        payload = file_form_payload(self.agent, address='90 Agent Draft Road', representation='buyer')
+        payload = file_form_payload(self.agent, address='90 Agent Draft Road', representation='buyer', acceptance_date='2026-11-02')
         payload.pop('status', None)
         payload.pop('file_number', None)
         save_response = self.client.post(

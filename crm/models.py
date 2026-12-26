@@ -44,6 +44,7 @@ CONTACT_LEVEL_CHOICES = DATABASE_LEVEL_CHOICES
 ROLE_TAG_CHOICES = [
     ('customer', 'Customer'),
     ('lawyer', 'Lawyer'),
+    ('investor', 'Investor'),
     ('insurance', 'Insurance'),
     ('bank_mortgage', 'Bank / mortgage professional'),
     ('other', 'Other'),
@@ -61,6 +62,7 @@ class CrmContact(models.Model):
     phone = models.CharField(max_length=40, blank=True)
     address = models.CharField('Home address', max_length=300, blank=True)
     birthday = models.DateField(null=True, blank=True)
+    bought_through_agent = models.BooleanField(null=True, blank=True)
     house_anniversary = models.DateField(
         'House anniversary', null=True, blank=True,
         help_text='Optional manual house anniversary. Never overwritten by a file date.',
@@ -564,6 +566,27 @@ class ContactRecurrenceAction(models.Model):
         return f'{self.contact.name} · {self.due_date} · {self.get_action_display()}'
 
 
+class ContactFileLink(models.Model):
+    """Private links in addition to the file's original primary contact."""
+    contact = models.ForeignKey(CrmContact, related_name='file_links', on_delete=models.CASCADE)
+    file = models.ForeignKey('transactions.TransactionFile', related_name='crm_links', on_delete=models.CASCADE)
+    role = models.CharField(max_length=6, choices=[('buyer', 'Buyer'), ('seller', 'Seller')])
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['contact', 'file'], name='unique_private_contact_file')]
+
+
+class OpenHouseEvent(models.Model):
+    agent = models.ForeignKey('agents.AgentProfile', on_delete=models.PROTECT)
+    property_address = models.CharField(max_length=200)
+    event_date = models.DateField()
+    start_time = models.TimeField('From')
+    end_time = models.TimeField('To')
+
+    class Meta:
+        ordering = ['-event_date', 'start_time', 'pk']
+
+
 class OpenHouseLog(models.Model):
     """Private per-agent open-house/lead-source log entry."""
 
@@ -584,6 +607,10 @@ class OpenHouseLog(models.Model):
     )
     event_date = models.DateField()
     property_address = models.CharField(max_length=200, blank=True)
+    event = models.ForeignKey(OpenHouseEvent, null=True, blank=True,
+                              related_name='visitors', on_delete=models.PROTECT)
+    represented = models.BooleanField(null=True, blank=True)
+    wants_listings = models.BooleanField(null=True, blank=True)
     visitor_name = models.CharField(max_length=150)
     email = models.EmailField(blank=True)
     phone = models.CharField(max_length=40, blank=True)

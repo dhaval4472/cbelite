@@ -547,8 +547,9 @@ def normalize_void_resulting_stage(value):
 
 
 def contact_linked_file_ids(contact):
-    """Files linked to a CRM contact through primary-file or legacy Lead links."""
+    """Files linked through primary, additional or legacy Lead links."""
     linked = set(contact.primary_files.values_list('pk', flat=True))
+    linked.update(contact.file_links.values_list('file_id', flat=True))
     linked.update(
         contact.leads.exclude(file__isnull=True).values_list('file_id', flat=True)
     )
@@ -957,7 +958,7 @@ def contact_reminder_box(agent, today=None, days=7):
                         f'?date={occurrence.isoformat()}&kind=marriage_anniversary'
                     ),
                 ))
-        if contact.house_anniversary:
+        if contact.house_anniversary and contact.bought_through_agent is not False:
             # Avoid duplicating an existing file-derived home anniversary for
             # the same contact/property/date.
             duplicates_file = any(

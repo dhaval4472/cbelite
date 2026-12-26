@@ -4,7 +4,7 @@ Every lead, contact, recurrence, open-house log and activity query is filtered
 by the signed-in agent's profile. Administrator access is limited to aggregate
 counts only. Hidden buttons are never the authorization boundary.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from django.contrib import messages
 from django.core.paginator import Paginator
@@ -21,11 +21,11 @@ from core.models import AuditLog
 from crm.forms import (
     ContactRecurrenceForm, ContactStatusForm, ContactVoidForm, CrmActivityForm,
     CrmContactActivityForm, CrmContactFollowupForm, CrmContactForm,
-    CrmLevelCalendarForm, LeadForm, OpenHouseLogForm,
+    CrmLevelCalendarForm, EventForm, LeadForm, OpenHouseLogForm, VisitorForm,
 )
 from crm.models import (
     ContactRecurrenceRule, CrmActivity, CrmContact, CrmImportBatch, CrmImportRow,
-    Lead, OpenHouseLog, ROLE_TAG_CHOICES,
+    ContactFileLink, Lead, OpenHouseEvent, OpenHouseLog, ROLE_TAG_CHOICES,
 )
 from crm.services import (
     active_contacts, admin_contact_lifecycle_summary, admin_lead_summary,
@@ -91,7 +91,14 @@ def crm_home(request):
         # Internal legacy compatibility counts; not rendered in the CRM UI.
         'active_contact_count': dashboard_counts['pipeline']['active'],
         'pipeline_counts': dashboard_counts['pipeline'],
-        'classification_choices': CrmContact._meta.get_field('classification').choices,
+        'classification_choices': [('lead', 'Lead'), ('customer', 'Customer')],
+        'closed_year_count': files_for_user(request.user).filter(
+            review_status='approved', status__in=['active', 'sold'],
+            billing_pushed_on__year=timezone.localdate().year,
+        ).count(),
+        'later_followups': contacts.filter(
+            next_follow_up_date__gt=timezone.localdate() + timedelta(days=7),
+        ).order_by('next_follow_up_date', 'name'),
         'recent_contacts': attach_next_follow_ups(
             contacts.order_by('-updated_at', '-pk')[:6],
         ),
@@ -761,32 +768,59 @@ def contact_create(request):
             'Private CRM contact created; contact details and notes are not audited.',
         )
         messages.success(request, 'Contact added to your private CRM.')
+        if contact.classification in {'lead', 'customer', 'closed'}:
+            return _file_prompt(contact)
         return redirect('crm_contact_detail', pk=contact.pk)
     return render(request, 'crm/contact_form.html', {
         'form': form, 'title': 'Add CRM Contact', 'agent': agent,
     })
 
 
-def _contact_authorized_files(user, contact, limit=10):
-    """Files linked to this private CRM contact that this agent may open.
-
-    Includes draft/under-review/approved/corrections files and the agent's own
-    created Void files; never exposes another agent's private files.
-    """
-    accessible_ids = set(
-        files_for_user(user).values_list('pk', flat=True)
-    )
-    accessible_ids.update(
-        TransactionFile.objects.filter(
-            primary_crm_contact=contact, created_by=user, status='void',
-        ).values_list('pk', flat=True)
-    )
+def _contact_authorized_files(user, contact, limit=None):
+    linked = dict(contact.file_links.values_list('file_id', 'role'))
+    accessible = files_for_user(user).values('pk')
     qs = TransactionFile.objects.filter(
-        primary_crm_contact=contact, pk__in=accessible_ids,
-    ).select_related('agent').order_by('-updated_at', '-pk')
-    if limit:
-        qs = qs[:limit]
-    return list(qs)
+        models.Q(pk__in=accessible) | models.Q(created_by=user, status='void'),
+    ).filter(
+        models.Q(primary_crm_contact=contact) | models.Q(pk__in=linked)
+    ).order_by('-updated_at', '-pk')
+    rows = list(qs[:limit])
+    for file in rows:
+        file.contact_role = linked.get(file.pk, file.primary_crm_contact_role)
+    return rows
+
+
+def _file_prompt(contact):
+    return redirect(reverse('crm_contact_detail', args=[contact.pk]) + '?link=1')
+
+
+@require_POST
+def contact_link_file(request, pk):
+    denied = _agent_redirect(request)
+    if denied:
+        return denied
+    contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
+    with transaction.atomic():
+        file_id = request.POST.get('file', '')
+        if not file_id.isdecimal() or len(file_id) > 18:
+            messages.error(request, 'Select a file.')
+            return _file_prompt(contact)
+        file = get_object_or_404(files_for_user(request.user), pk=file_id)
+        role = file.representation if file.representation != 'dual' else request.POST.get('role')
+        if role not in {'buyer', 'seller'}:
+            messages.error(request, 'Choose Buyer or Seller for this Dual file.')
+            return _file_prompt(contact)
+        if file.primary_crm_contact_id == contact.pk or contact.file_links.filter(file=file).exists():
+            messages.info(request, 'Already linked. Create a new file for a new transaction.')
+            return _file_prompt(contact)
+        ContactFileLink.objects.create(contact=contact, file=file, role=role)
+        AuditLog.record(request.user, 'CRM file linked', 'CRMContact', contact.pk,
+                        'Private contact linked to an assigned file.')
+    messages.success(request, 'File linked.')
+    return redirect('crm_contact_detail', pk=pk)
 
 
 def _contact_detail_context(
@@ -803,7 +837,10 @@ def _contact_detail_context(
         }),
         'next_follow_up_date': next_follow_up,
         'manual_next_follow_up_date': contact.next_follow_up_date,
-        'can_create_file': contact.classification == 'customer',
+        'can_create_file': True,
+        'file_choices': files_for_user(request.user).only(
+            'id', 'address', 'representation', 'status', 'file_number',
+        ).order_by('address', '-pk') if request.GET.get('link') else None,
         'recurrence_form': recurrence_form or ContactRecurrenceForm(
             initial={
                 'interval_value': getattr(contact.recurrence_rule, 'interval_value', 1)
@@ -858,6 +895,10 @@ def contact_detail(request, pk):
         next_follow_up=next_follow_up,
     )
     context['recurrence_rule'] = rule
+    if request.GET.get('link'):
+        linked_roles = {row.pk: row.contact_role for row in context['files']}
+        for row in context['file_choices']:
+            row.linked_role = linked_roles.get(row.pk)
     return render(request, 'crm/contact_detail.html', context)
 
 
@@ -882,6 +923,8 @@ def contact_edit(request, pk):
             'Private CRM contact updated; contact details and notes are not audited.',
         )
         messages.success(request, 'Contact updated.')
+        if 'classification' in form.changed_data and saved.classification in {'lead', 'customer', 'closed'}:
+            return _file_prompt(saved)
         return redirect(next_url)
     return render(request, 'crm/contact_form.html', {
         'form': form, 'title': 'Edit CRM Contact', 'contact': contact,
@@ -924,6 +967,8 @@ def contact_status_update(request, pk):
                         f"A–D label: {contact.database_level or 'No Label'}",
                     )
                 messages.success(request, 'Contact updated. ' + ' | '.join(parts))
+                if result['status_changed'] and contact.classification in {'lead', 'customer', 'closed'}:
+                    return _file_prompt(contact)
             else:
                 messages.info(request, 'No changes were saved.')
     else:
@@ -1183,13 +1228,83 @@ def open_house_list(request):
     if response:
         return response
     agent = _agent_profile(request)
-    logs = OpenHouseLog.objects.filter(agent=agent).select_related(
+    events = OpenHouseEvent.objects.filter(agent=agent)
+    form = EventForm(request.POST if request.method == 'POST' else None,
+                     initial={'event_date': timezone.localdate()})
+    if request.method == 'POST' and form.is_valid():
+        event = form.save(commit=False)
+        event.agent = agent
+        event.save()
+        AuditLog.record(request.user, 'Open house scheduled', 'OpenHouseEvent', event.pk, 'Private event created.')
+        messages.success(request, 'Open house saved.')
+        return redirect('crm_open_house_event', pk=event.pk)
+    query = request.GET.get('address', '').strip()
+    if query:
+        events = events.filter(property_address__icontains=query)
+    logs = OpenHouseLog.objects.filter(agent=agent, event=None, property_address__icontains=query).select_related(
         'file', 'crm_contact',
     ).order_by('-event_date', '-pk')
     return render(request, 'crm/open_house_list.html', {
-        'logs': logs,
+        'logs': logs, 'events': events, 'query': query, 'form': form,
+        'today': timezone.localdate(),
         'agent': agent,
     })
+
+
+def open_house_event(request, pk):
+    denied = _agent_redirect(request)
+    if denied:
+        return denied
+    event = get_object_or_404(OpenHouseEvent, pk=pk, agent=_agent_profile(request))
+    visitors = event.visitors.filter(agent=event.agent).order_by('created_at', 'pk')
+    return render(request, 'crm/event.html', {
+        'event': event,
+        'groups': [('Potential Leads', visitors.filter(represented=False, wants_listings=True)),
+                   ('Other Visitors', visitors.exclude(represented=False, wants_listings=True))],
+    })
+
+
+def visitor_sign_in(request, pk):
+    denied = _agent_redirect(request)
+    if denied:
+        return denied
+    agent = _agent_profile(request)
+    event = get_object_or_404(OpenHouseEvent, pk=pk, agent=agent)
+    form = VisitorForm(request.POST if request.method == 'POST' else None)
+    if request.method == 'POST' and form.is_valid():
+        data = form.cleaned_data
+        represented = data['represented'] == 'yes'
+        wants = None if represented else data['listings'] == 'yes'
+        with transaction.atomic():
+            contact = None
+            if wants:
+                # Reuse a unique exact match without overwriting a private profile.
+                matches = list(active_contacts(agent).filter(
+                    email__iexact=data['email'], phone=data['phone'], name__iexact=data['name'],
+                )[:2])
+                if len(matches) == 1:
+                    contact = matches[0]
+                else:
+                    contact = CrmContact.objects.create(
+                        agent=agent, name=data['name'], email=data['email'], phone=data['phone'],
+                        classification='database', source='open_house', created_by=request.user,
+                    )
+                    AuditLog.record(request.user, 'Open house contact created', 'CRMContact',
+                                    contact.pk, 'Private CRM contact created.')
+            entry = OpenHouseLog.objects.create(
+                event=event, agent=agent, event_date=event.event_date,
+                property_address=event.property_address, visitor_name=data['name'],
+                email=data['email'], phone=data['phone'], represented=represented,
+                wants_listings=wants, crm_contact=contact, created_by=request.user,
+            )
+            AuditLog.record(request.user, 'Open house visitor logged', 'OpenHouseLog',
+                            entry.pk, 'Private visitor recorded.')
+        return redirect(request.path + '?done=1')
+    response = render(request, 'crm/sign_in.html', {
+        'event': event, 'form': form, 'done': request.method == 'GET' and request.GET.get('done'),
+    })
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 def open_house_create(request):

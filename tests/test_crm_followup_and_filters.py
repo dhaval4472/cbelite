@@ -409,7 +409,7 @@ class FilterCountAndActiveFilterTests(TestCase):
                 'return_to': 'list',
             },
         )
-        self.assertRedirects(response, '/crm/contacts/')
+        self.assertRedirects(response, f'/crm/contacts/{self.lead_b.pk}/?link=1')
         self.lead_b.refresh_from_db()
         self.assertEqual(self.lead_b.classification, 'customer')
         self.assertEqual(self.lead_b.database_level, 'D')

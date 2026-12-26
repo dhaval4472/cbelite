@@ -21,8 +21,7 @@
     <h2 class="section-title">CRM Status</h2>
     {% include 'components/help_tip.html' with label='About CRM Status' tip='Contact: in your database. Lead: initial interest or active follow-up. Customer: actively buying, selling or moving toward a transaction. Closed: reached the intended closed state. Cancelled: the opportunity did not proceed. Void is separate from Closed and Cancelled.' %}
   </div>
-  <p class="section-hint mb-2">Contact → Lead → Customer → Closed / Cancelled. Void is separate and managed on the contact profile.</p>
-  <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
     <a href="{% url 'crm_contact_list' %}" class="card p-3 hover:border-accent/40 transition-colors focus:outline-none focus:ring-1 focus:ring-accent" aria-label="All Contacts: {{ contact_total_count }} contact{{ contact_total_count|pluralize }}">
       <p class="text-xs text-ink-2">All Contacts</p><p class="num text-2xl font-semibold mt-1">{{ contact_total_count }}</p>
     </a>
@@ -33,6 +32,9 @@
       </a>
       {% endwith %}
     {% endfor %}
+    <a class="card p-3 hover:border-accent/40" href="{% url 'agent_files' %}?closed_year=1" title="Files pushed to billing this year">
+      <p class="text-xs text-ink-2">Closed This Year</p><p class="num text-2xl font-semibold mt-1">{{ closed_year_count }}</p>
+    </a>
   </div>
 </section>
 
@@ -45,7 +47,6 @@
     {% for level, count in level_counts.items %}
       <a href="{% url 'crm_contact_list' %}?level={{ level }}" class="card p-3 hover:border-accent/40 transition-colors flex items-center justify-between gap-2" aria-label="Label {{ level }}: {{ count }} contact{{ count|pluralize }}">
         <div><p class="text-xs text-ink-2">Label {{ level }}</p><p class="num text-xl font-semibold mt-1">{{ count }}</p></div>
-        <span class="material-symbols-outlined text-[20px] text-ink-3" aria-hidden="true">folder_open</span>
       </a>
     {% endfor %}
   </div>
@@ -116,6 +117,12 @@
       {% else %}<p class="field-hint">No reminders in the next seven days.</p>{% endif %}
     </div>
   </div>
+  {% if later_followups %}
+  <details class="card-body border-t border-line">
+    <summary class="cursor-pointer text-sm font-semibold">Later follow-ups ({{ later_followups|length }})</summary>
+    {% for person in later_followups %}<a class="flex justify-between gap-3 py-2 text-sm text-accent" href="{% url 'crm_contact_detail' person.pk %}">{{ person.name }} <span>{{ person.next_follow_up_date }}</span></a>{% endfor %}
+  </details>
+  {% endif %}
 </section>
 
 <div class="grid lg:grid-cols-3 gap-5 mb-5">
@@ -184,7 +191,7 @@
               <p class="text-sm font-semibold">{{ contact.name }}</p>
               <span class="badge {{ contact.status_badge_class }} shrink-0">CRM Status: {{ contact.get_classification_display }}</span>
             </div>
-            <p class="text-xs text-ink-2 mt-1">{% if contact.database_level %}Label {{ contact.database_level }} · {% endif %}{{ contact.display_source }}</p>
+            <p class="text-xs text-ink-2 mt-1">{% if contact.database_level %}Label {{ contact.database_level }} · {% else %}<span class="text-amber-800">Needs label</span> · {% endif %}{{ contact.display_source }}</p>
             {% if contact.next_follow_up_display %}<p class="text-xs text-ink-3 mt-1">Next follow-up {{ contact.next_follow_up_display|date:'M j, Y' }}</p>{% endif %}
           </a>
         {% empty %}

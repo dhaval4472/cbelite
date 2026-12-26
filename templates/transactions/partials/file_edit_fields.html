@@ -71,14 +71,6 @@
       <div>
         {% include 'components/compact_field.html' with field=form.acceptance_date label='Offer accepted on (optional)' %}
       </div>
-      <div class="min-w-0">
-        <span class="block text-sm font-medium text-ink-2 mb-1">Conditions? *</span>
-        <div class="flex flex-wrap items-center gap-4 min-h-[40px]" role="radiogroup" aria-label="Conditions?">
-          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="conditions_status" value="yes" {% if form.conditions_status.errors %}aria-invalid="true"{% endif %} class="accent-accent" {% if form.conditions_status.value == 'yes' %}checked{% endif %}>Yes</label>
-          <label class="inline-flex items-center gap-1.5 text-[15px] text-ink cursor-pointer"><input type="radio" name="conditions_status" value="no" {% if form.conditions_status.errors %}aria-invalid="true"{% endif %} class="accent-accent" {% if form.conditions_status.value == 'no' %}checked{% endif %}>No</label>
-        </div>
-        {% for error in form.conditions_status.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
-      </div>
     </div>
 
     <div class="mt-4 border-t border-line pt-3" id="agents" data-representation-section aria-label="Side and agent assignment">

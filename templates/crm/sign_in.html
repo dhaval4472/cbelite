@@ -1,0 +1,44 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Open house sign-in · CB Elite</title>
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body class="bg-canvas text-ink font-sans p-4">
+<main class="card max-w-xl mx-auto mt-6 p-6 space-y-4">
+  <p class="dashboard-eyebrow">CB Elite · Open house</p>
+  <h1 class="text-2xl font-semibold">{{ event.property_address }}</h1>
+  <p class="text-ink-2">{{ event.event_date }} · {{ event.start_time }} – {{ event.end_time }}</p>
+  {% if done %}
+    <p>Thank you for visiting!</p>
+    <a href="{{ request.path }}" class="btn btn-primary">Next visitor</a>
+  {% else %}
+    <form method="post" autocomplete="off" class="space-y-4">
+      {% csrf_token %}
+      {% for field in form %}
+        {% if field.name == 'represented' or field.name == 'listings' %}
+          <fieldset id="{{ field.name }}">
+            <legend class="field-label">{{ field.label }}</legend>
+            <div class="flex gap-5">{% for choice in field %}<label>{{ choice.tag }} {{ choice.choice_label }}</label>{% endfor %}</div>
+            {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </fieldset>
+        {% else %}{% include 'components/form_field.html' %}{% endif %}
+      {% endfor %}
+      <div class="flex justify-end gap-3"><a href="{{ request.path }}" class="btn btn-secondary">Clear</a><button class="btn btn-primary">Sign in</button></div>
+    </form>
+    <script>
+      const form = document.querySelector('form');
+      function showConsent() {
+        const field = document.getElementById('listings');
+        field.disabled = field.hidden = form.elements.represented.value !== 'no';
+        if (field.hidden) field.querySelectorAll('input').forEach(input => input.checked = false);
+      }
+      form.addEventListener('change', showConsent);
+      showConsent();
+      window.addEventListener('pageshow', event => { if (event.persisted) location.replace(location.pathname); });
+    </script>
+  {% endif %}
+</main>
+</body></html>

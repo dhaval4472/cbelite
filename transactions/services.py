@@ -2492,13 +2492,15 @@ def file_calendar_date_events(transaction_file) -> list:
         })
     if getattr(transaction_file, 'pk', None):
         for condition in transaction_file.conditions.all():
+            if condition.actual_removal_date:
+                continue
             events.append({
                 'kind': f'condition_{condition.pk}',
                 'kind_label': condition.display_name,
                 'source_type': 'file_condition',
-                'source_key': f'file_condition:{transaction_file.pk}:{condition.pk}:{condition.deadline.isoformat()}',
+                'source_key': f'file_condition:{transaction_file.pk}:{condition.pk}:{condition.effective_deadline.isoformat()}',
                 'title': f'{condition.display_name} – {transaction_file.address}',
-                'event_date': condition.deadline,
+                'event_date': condition.effective_deadline,
                 'start_time': None,
                 'description': (
                     f'{condition.display_name} for file {transaction_file.file_number} — '

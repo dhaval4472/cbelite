@@ -141,7 +141,7 @@ class CrmPipelineStatusTests(TestCase):
             'last_contacted_at': '', 'next_follow_up_date': '', 'notes': '',
         }
         response = self.client.post(f'/crm/contacts/{self.contact.pk}/edit/', payload)
-        self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/')
+        self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/?link=1')
         self.contact.refresh_from_db()
         # Saving the unified CRM Status must not map/overwrite historical Pending.
         self.assertEqual((self.contact.classification, self.contact.pipeline_status),
@@ -162,7 +162,7 @@ class CrmPipelineStatusTests(TestCase):
             f'/crm/contacts/{self.contact.pk}/edit/',
             {**payload, 'classification': 'customer'},
         )
-        self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/')
+        self.assertRedirects(response, f'/crm/contacts/{self.contact.pk}/?link=1')
         self.contact.refresh_from_db()
         self.assertEqual((self.contact.classification, self.contact.pipeline_status),
                          ('customer', 'active'))
@@ -206,11 +206,12 @@ class CrmPipelineStatusTests(TestCase):
         self.assertNotContains(home, 'Pipeline Status')
         self.assertNotContains(home, 'aria-label="Pipeline')
         self.assertContains(home, 'aria-label="All Contacts: 4 contacts"')
-        self.assertContains(home, 'aria-label="Contact: 1 contact"')
+        self.assertContains(home, 'Closed This Year')
+        self.assertNotContains(home, 'aria-label="Contact: 1 contact"')
         self.assertContains(home, 'aria-label="Lead: 2 contacts"')
         self.assertContains(home, 'aria-label="Customer: 0 contacts"')
-        self.assertContains(home, 'aria-label="Closed: 1 contact"')
-        self.assertContains(home, 'aria-label="Cancelled: 0 contacts"')
+        self.assertNotContains(home, 'aria-label="Closed: 1 contact"')
+        self.assertNotContains(home, 'aria-label="Cancelled: 0 contacts"')
         self.assertContains(home, 'aria-label="Label A: 1 contact"')
         self.assertContains(home, 'aria-label="Label B: 1 contact"')
         self.assertContains(home, 'aria-label="Label C: 0 contacts"')
@@ -218,11 +219,9 @@ class CrmPipelineStatusTests(TestCase):
         self.assertNotContains(home, 'Active Contacts')
         self.assertNotContains(home, 'CRM contacts, not legacy leads')
         for filter_url in (
-            '/crm/contacts/?classification=database',
+            '/my-files/?closed_year=1',
             '/crm/contacts/?classification=lead',
             '/crm/contacts/?classification=customer',
-            '/crm/contacts/?classification=closed',
-            '/crm/contacts/?classification=cancelled',
             '/crm/contacts/?level=A',
             '/crm/contacts/?level=B',
             '/crm/contacts/?level=C',
@@ -460,7 +459,7 @@ class CreateFileFromCrmContactTests(TestCase):
         self.assertIn('>Seller</option>', role_html)
 
         response = self.client.post('/my-files/add/', self._payload(
-            address='74 Seller Role Road', primary_crm_contact_role='seller',
+            address='74 Seller Role Road', representation='seller', primary_crm_contact_role='seller',
         ))
         self.assertEqual(response.status_code, 302)
         from transactions.models import TransactionFile
@@ -472,7 +471,7 @@ class CreateFileFromCrmContactTests(TestCase):
         listing = self.client.get('/my-files/')
         self.assertContains(listing, '74 Seller Role Road')
 
-    def test_create_file_shortcut_is_only_for_customer_stage_contacts(self):
+    def test_create_file_shortcut_available_from_all_active_profiles(self):
         lead_contact = CrmContact.objects.create(
             agent=self.agent, name='Active Lead Person', classification='lead',
             pipeline_status='active',
@@ -485,10 +484,10 @@ class CreateFileFromCrmContactTests(TestCase):
         self.client.force_login(self.agent.user)
         for contact in (lead_contact, database_contact):
             profile = self.client.get(f'/crm/contacts/{contact.pk}/')
-            self.assertNotContains(
+            self.assertContains(
                 profile, f'/my-files/add/?crm_contact={contact.pk}',
             )
-            self.assertNotContains(profile, 'Create File')
+            self.assertContains(profile, 'Create File')
         listing = self.client.get('/crm/contacts/')
         self.assertNotContains(
             listing, f'/my-files/add/?crm_contact={lead_contact.pk}',

@@ -269,6 +269,10 @@ class AgentFileListView(AgentRequiredMixin, ListView):
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by',
         ).prefetch_related('agent_assignments__agent')
+        qs = qs.prefetch_related('conditions')
+        if self.request.GET.get('closed_year') == '1':
+            qs = qs.filter(review_status='approved', status__in=['active', 'sold'],
+                           billing_pushed_on__year=timezone.localdate().year)
         qs, self.filters = _filtered_files(self.request, qs, agent_mode=True)
         return qs
 
@@ -402,6 +406,13 @@ def _make_condition_formset(request, transaction_file=None):
     return FileConditionFormSet(queryset=queryset, prefix='conditions'), False
 
 
+def _refresh_condition_status(file):
+    status = 'yes' if file.conditions.exists() else 'no'
+    if file.conditions_status != status:
+        file.conditions_status = status
+        file.save(update_fields=['conditions_status'])
+
+
 def _sync_condition_formset(formset, transaction_file, actor):
     """Persist added/edited/removed condition rows and audit each change."""
     if formset is None:
@@ -423,7 +434,7 @@ def _sync_condition_formset(formset, transaction_file, actor):
                 )
             continue
         was_new = condition_form.instance.pk is None
-        previous_removed = None if was_new else condition_form.instance.actual_removal_date
+        previous_removed = condition_form.initial.get('actual_removal_date')
         condition = condition_form.save(commit=False)
         condition.file = transaction_file
         if not condition.created_by_id:
@@ -440,6 +451,8 @@ def _sync_condition_formset(formset, transaction_file, actor):
             f'; actual removal {condition.actual_removal_date}'
             if condition.actual_removal_date else '; not yet removed'
         )
+        if condition.extended_to or condition_form.initial.get('extended_to'):
+            removal_note += f'; extension {condition_form.initial.get("extended_to") or "none"} to {condition.extended_to or "none"}'
         if was_new:
             AuditLog.record(
                 actor, 'File condition added', 'FileCondition', condition.pk,
@@ -450,7 +463,7 @@ def _sync_condition_formset(formset, transaction_file, actor):
                 actor, 'File condition updated', 'FileCondition', condition.pk,
                 f'{transaction_file.file_label}: {condition.display_name} due {condition.deadline}{removal_note}.',
             )
-
+    _refresh_condition_status(transaction_file)
 
 def _file_message_label(transaction_file):
     return transaction_file.file_number or 'unnumbered draft'
@@ -481,36 +494,42 @@ def _condition_formset_rows(condition_formset):
     return rows
 
 
-def _validate_agent_condition_choice(form, condition_rows, *, require_choice=False):
-    """Agent drafts stay flexible; explicit Conditions answer is required to submit."""
-    status = form.cleaned_data.get('conditions_status')
-    if require_choice and status not in {'yes', 'no'}:
-        form.add_error('conditions_status', 'Choose Yes or No for conditions.')
-    elif status == 'no' and condition_rows:
-        form.add_error(
-            'conditions_status',
-            'Remove the condition rows or choose Yes. Saved conditions are never deleted silently.',
-        )
-    elif require_choice and status == 'yes' and not condition_rows:
-        form.add_error('conditions_status', 'Add at least one condition or choose Yes.')
+def _missing_review_dates(file):
+    missing = []
+    if not file.offer_date:
+        missing.append('Offer written date')
+    # The form may have cached the original profile before set_acceptance_date saved it.
+    if not TrustFileProfile.objects.filter(file=file, acceptance_date__isnull=False).exists():
+        missing.append('Offer accepted on')
+    if not file.possession_date:
+        missing.append('Possession date')
+    for condition in unresolved_file_conditions(file):
+        label = f'{condition.display_name} — actual removal date'
+        if condition.overdue:
+            label += f' (overdue since {condition.effective_deadline}, check for an extension)'
+        elif condition.extended_to:
+            label += f' (extended to {condition.extended_to})'
+        missing.append(label)
+    return missing
 
 
-def _agent_condition_submission_error(transaction_file):
-    if transaction_file.conditions_status not in {'yes', 'no'}:
-        return 'Choose Yes or No for Conditions before submitting for review.'
-    has_conditions = transaction_file.conditions.exists()
-    if transaction_file.conditions_status == 'yes' and not has_conditions:
-        return 'Add at least one condition or choose No before submitting for review.'
-    if transaction_file.conditions_status == 'no' and has_conditions:
-        return (
-            'Remove the condition rows or choose Yes before submitting for review. '
-            'Saved conditions are never deleted silently.'
-        )
-    return ''
+def _save_draft_details(form, file, actor):
+    form.sync_contacts(file)
+    _sync_trust_profile_deal_type(file)
+    if 'acceptance_date' in form.data:
+        set_acceptance_date(file, form.cleaned_data.get('acceptance_date'), actor=actor)
+    _refresh_condition_status(file)
+
+
+def _review_dates_redirect(file):
+    return redirect(reverse('agent_file_detail', args=[file.pk]) + '?missing=1')
 
 
 def _posted_unresolved_condition_count(condition_formset, file):
     existing = {item.pk: item for item in file.conditions.all()}
+    for form in condition_formset.forms:
+        if getattr(form, 'cleaned_data', {}).get('DELETE'):
+            existing.pop(form.instance.pk, None)
     overrides = {}
     new_unresolved = 0
     for form, data in _condition_formset_rows(condition_formset):
@@ -542,11 +561,7 @@ def file_create(request):
     next_url = _safe_next_url(request)
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         condition_rows = _condition_formset_rows(condition_formset) if has_conditions_data else []
-        if form.cleaned_data.get('conditions_status') == 'yes' and not condition_rows:
-            form.add_error('conditions_status', 'Add at least one condition or choose No.')
-        elif form.cleaned_data.get('conditions_status') == 'no' and condition_rows:
-            form.add_error('conditions_status', 'Remove the condition rows or choose Yes.')
-        elif form.cleaned_data.get('status') in {'active', 'sold'} and any(
+        if form.cleaned_data.get('status') in {'active', 'sold'} and any(
             not data.get('actual_removal_date') for _, data in condition_rows
         ):
             form.add_error(
@@ -570,7 +585,10 @@ def file_create(request):
                         form.cleaned_data.get('file_number') or allocate_file_number()
                     )
                     file.created_by = request.user
+                    file.conditions_status = 'no'
                     file.review_status = 'approved'
+                    if file.status == 'active' and file.billing_pushed_on is None:
+                        file.billing_pushed_on = timezone.localdate()
                     file.deal_type_review_flagged = False
                     if file.status == 'pending' and file.pending_date is None:
                         file.pending_date = timezone.localdate()
@@ -634,6 +652,8 @@ def file_edit(request, pk):
         )
         return redirect(f'{file.get_absolute_url()}?tab=details')
     previous_sale_price = file.sale_price_cents
+    previous_status = file.status
+    previous_status_label = file.get_status_display()
     form = TransactionFileForm(
         request.POST or None, instance=file,
         allow_file_number_assignment=not file.file_number,
@@ -642,17 +662,7 @@ def file_edit(request, pk):
     next_url = _safe_next_url(request)
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     if request.method == 'POST' and form.is_valid() and conditions_valid:
-        condition_rows = _condition_formset_rows(condition_formset) if has_conditions_data else []
-        remaining_count = (
-            len(condition_rows) if has_conditions_data else file.conditions.count()
-        )
-        if form.cleaned_data.get('conditions_status') not in {'yes', 'no'}:
-            form.add_error('conditions_status', 'Choose Yes or No for conditions.')
-        elif form.cleaned_data.get('conditions_status') == 'yes' and remaining_count == 0:
-            form.add_error('conditions_status', 'Add at least one condition or choose No.')
-        elif form.cleaned_data.get('conditions_status') == 'no' and remaining_count:
-            form.add_error('conditions_status', 'Remove the condition rows or choose Yes.')
-        if form.cleaned_data.get('status') in {'active', 'sold'} and form.cleaned_data.get('status') != file.status:
+        if form.cleaned_data.get('status') in {'active', 'sold'} and form.cleaned_data.get('status') != previous_status:
             prospective_unresolved = _posted_unresolved_condition_count(condition_formset, file)
             if prospective_unresolved:
                 form.add_error(
@@ -665,10 +675,11 @@ def file_edit(request, pk):
                 (form.cleaned_data.get('file_number') or '').strip()
                 if 'file_number' in form.fields else ''
             )
-            previous_status = file.status
-            previous_status_label = file.get_status_display()
             file = form.save()
             if file.status != previous_status:
+                if file.status == 'active' and file.billing_pushed_on is None:
+                    file.billing_pushed_on = timezone.localdate()
+                    file.save(update_fields=['billing_pushed_on', 'updated_at'])
                 if file.status == 'pending' and file.pending_date is None:
                     file.pending_date = timezone.localdate()
                     file.save(update_fields=['pending_date', 'updated_at'])
@@ -685,7 +696,9 @@ def file_edit(request, pk):
                 )
             if has_conditions_data:
                 _sync_condition_formset(condition_formset, file, request.user)
-            if form.cleaned_data.get('acceptance_date') != (
+            else:
+                _refresh_condition_status(file)
+            if 'acceptance_date' in request.POST and form.cleaned_data.get('acceptance_date') != (
                 file.trust_profile.acceptance_date if hasattr(file, 'trust_profile') else None
             ):
                 set_acceptance_date(
@@ -910,7 +923,7 @@ def agent_file_create(request):
     initial = {}
     if request.method == 'GET':
         raw_contact = (request.GET.get('crm_contact') or '').strip()
-        if raw_contact.isdigit():
+        if raw_contact.isdecimal() and len(raw_contact) <= 18:
             prefilled_contact = CrmContact.objects.filter(
                 pk=int(raw_contact), agent=agent,
                 voided_at__isnull=True, archived_at__isnull=True,
@@ -920,23 +933,20 @@ def agent_file_create(request):
                 initial['primary_crm_contact_role'] = (
                     'seller' if request.GET.get('representation') == 'seller' else 'buyer'
                 )
+                initial['representation'] = initial['primary_crm_contact_role']
+                previous = request.GET.get('previous', '')
+                if previous.isdecimal() and len(previous) <= 18:
+                    old = files_for_user(request.user).filter(pk=previous).first()
+                    if old and (old.primary_crm_contact_id == prefilled_contact.pk or
+                                old.crm_links.filter(contact=prefilled_contact).exists()):
+                        initial.update(address=old.address, city=old.city, postal_code=old.postal_code)
     form = AgentDraftFileForm(request.POST or None, agent=agent, initial=initial)
     condition_formset, has_conditions_data = _make_condition_formset(request)
-    submit_for_review = (
-        request.method == 'POST' and request.POST.get('action') == 'submit_review'
-    )
     matches = []
     if request.method == 'POST':
         matches = _address_warning_matches(request, form)
     confirmed = request.POST.get('confirm_duplicate_address') == '1'
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
-    if request.method == 'POST' and form.is_valid() and conditions_valid:
-        condition_rows = (
-            _condition_formset_rows(condition_formset) if has_conditions_data else []
-        )
-        _validate_agent_condition_choice(
-            form, condition_rows, require_choice=submit_for_review,
-        )
     if request.method == 'POST' and form.is_valid() and conditions_valid and not form.errors:
         if matches and not confirmed:
             form.add_error(
@@ -962,7 +972,7 @@ def agent_file_create(request):
                 file.save()
                 if has_conditions_data:
                     _sync_condition_formset(condition_formset, file, request.user)
-                _sync_trust_profile_deal_type(file)
+                _save_draft_details(form, file, request.user)
                 _sync_agent_draft_assignments(file, agent, request.user)
                 ensure_billing_sides(file)
                 sync_agent_contacts(file, actor=request.user)
@@ -974,18 +984,7 @@ def agent_file_create(request):
                     request.user, 'Agent draft created', 'TransactionFile', file.pk,
                     f'Unnumbered draft — {file.address}',
                 )
-            if submit_for_review:
-                _submit_agent_file(file, request.user, agent)
-                messages.success(
-                    request,
-                    'File submitted for review. It is now read-only while an office administrator '
-                    'reviews it and assigns an official file number.',
-                )
-            else:
-                messages.success(
-                    request,
-                    'Draft saved. You can edit it until you submit it for office review.',
-                )
+            messages.success(request, 'Draft saved. You can edit it until you submit it for office review.')
             return redirect('agent_file_detail', pk=file.pk)
     if request.method != 'GET' and not has_conditions_data:
         condition_formset, _ = _make_condition_formset(request)
@@ -1023,13 +1022,6 @@ def agent_file_edit(request, pk):
     )
     condition_formset, has_conditions_data = _make_condition_formset(request, transaction_file)
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
-    if request.method == 'POST' and form.is_valid() and conditions_valid:
-        condition_rows = (
-            _condition_formset_rows(condition_formset) if has_conditions_data else []
-        )
-        _validate_agent_condition_choice(
-            form, condition_rows, require_choice=submit_for_review,
-        )
     if request.method == 'POST' and form.is_valid() and conditions_valid and not form.errors:
         with transaction.atomic():
             file = form.save()
@@ -1041,7 +1033,7 @@ def agent_file_edit(request, pk):
             file.save(update_fields=['file_number', 'updated_at'])
             if has_conditions_data:
                 _sync_condition_formset(condition_formset, file, request.user)
-            _sync_trust_profile_deal_type(file)
+            _save_draft_details(form, file, request.user)
             _sync_agent_draft_assignments(file, agent, request.user)
             ensure_billing_sides(file)
             sync_agent_contacts(file, actor=request.user)
@@ -1058,6 +1050,8 @@ def agent_file_edit(request, pk):
                 f'{file.file_label} — {file.address}',
             )
         if submit_for_review:
+            if _missing_review_dates(file):
+                return _review_dates_redirect(file)
             _submit_agent_file(file, request.user, agent)
             messages.success(
                 request,
@@ -1139,10 +1133,9 @@ def agent_file_submit(request, pk):
     if transaction_file.review_status not in {'draft', 'corrections_requested'}:
         messages.error(request, 'This file has already been submitted for review.')
         return redirect('agent_file_detail', pk=transaction_file.pk)
-    condition_error = _agent_condition_submission_error(transaction_file)
-    if condition_error:
-        messages.error(request, condition_error)
-        return redirect('agent_file_detail', pk=transaction_file.pk)
+    if _missing_review_dates(transaction_file):
+        return _review_dates_redirect(transaction_file)
+    _refresh_condition_status(transaction_file)
     agent = getattr(request.user, 'agent_profile', None)
     with transaction.atomic():
         _submit_agent_file(transaction_file, request.user, agent)
@@ -1888,6 +1881,7 @@ def file_review_finalize(request, pk):
                     'file_number': candidate.file_number,
                     'sale_price_cents': candidate.sale_price_cents,
                     'expected_agent_payout_cents': candidate.expected_agent_payout_cents,
+                    'multiple_offers': candidate.multiple_offers,
                     'pending_date': candidate.pending_date,
                     'close_date': candidate.close_date,
                     'payout_date': candidate.payout_date,
@@ -1905,7 +1899,8 @@ def file_review_finalize(request, pk):
                 'Review and billing states were recorded separately; no cap, trust or payment was posted.',
             )
             return redirect(f'{file.get_absolute_url()}?tab=details')
-    messages.error(request, 'Please correct the office review fields below before finalizing.')
+    if request.method == 'POST':
+        messages.error(request, 'Please correct the office review fields below before finalizing.')
     context = _detail_context(request, file, False)
     context.update({
         'tab': 'details',
@@ -1989,6 +1984,7 @@ def file_condition_add(request, pk):
         condition.file = file
         condition.created_by = request.user
         condition.save()
+        _refresh_condition_status(file)
         AuditLog.record(
             request.user, 'File condition added', 'FileCondition', condition.pk,
             f'{file.file_number}: {condition.display_name} due {condition.deadline}.',
@@ -2008,6 +2004,7 @@ def file_condition_delete(request, pk, condition_pk):
     label = condition.display_name
     deadline = condition.deadline
     condition.delete()
+    _refresh_condition_status(file)
     AuditLog.record(
         request.user, 'File condition removed', 'TransactionFile', file.pk,
         f'{file.file_number}: removed condition {label} due {deadline}.',
@@ -2024,7 +2021,7 @@ def file_condition_update(request, pk, condition_pk):
         return denied
     condition = get_object_or_404(FileCondition, pk=condition_pk, file=file)
     data = request.POST.copy()
-    for field_name in ('condition_type', 'custom_label', 'deadline', 'actual_removal_date', 'notes'):
+    for field_name in ('condition_type', 'custom_label', 'deadline', 'extended_to', 'actual_removal_date', 'notes'):
         if field_name not in data:
             current = getattr(condition, field_name)
             data[field_name] = current.isoformat() if hasattr(current, 'isoformat') else (current or '')
@@ -2040,9 +2037,10 @@ def file_condition_update(request, pk, condition_pk):
             updated.actual_removed_by = None
             updated.actual_removed_at = None
         updated.save()
+        _refresh_condition_status(file)
         AuditLog.record(
             request.user, 'File condition updated', 'FileCondition', updated.pk,
-            f'{file.file_label}: {updated.display_name} due {updated.deadline}.',
+            f'{file.file_label}: {updated.display_name} due {updated.deadline}, extension {updated.extended_to}.',
         )
         messages.success(request, f'Condition “{updated.display_name}” updated.')
     else:
@@ -5937,7 +5935,7 @@ def _detail_context(request, file, read_only):
         'payout_recorded': payout_recorded if not read_only else False,
         'agent_payment_update': agent_payment_update,
         'file_acceptance_date': (
-            None if read_only or trust_profile is None else trust_profile.acceptance_date
+            getattr(getattr(file, 'trust_profile', None), 'acceptance_date', None)
         ),
         'status_transition_choices': [
             choice for choice in editable_file_status_choices()
@@ -5953,8 +5951,14 @@ def _detail_context(request, file, read_only):
             and file.status in {'pending', 'active', 'sold'}
             and not file.is_completed
         ),
-        'has_unresolved_conditions': bool(
-            not read_only and unresolved_file_conditions(file).exists()
+        'has_unresolved_conditions': any(not c.actual_removal_date for c in file_conditions),
+        'missing_review_dates': (
+            _missing_review_dates(file) if read_only and file.created_by_id == request.user.pk
+            and file.review_status in ('draft', 'corrections_requested') else []
+        ),
+        'additional_contacts': (
+            file.crm_links.filter(contact__agent__user=request.user).select_related('contact')
+            if read_only else []
         ),
         'can_finalize_now': bool(
             not read_only and file.review_status == 'approved'

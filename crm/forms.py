@@ -8,7 +8,7 @@ from django.utils import timezone
 from core.money import from_cents, to_cents
 from crm.models import (
     CONTACT_CLASSIFICATION_CHOICES, CrmActivity,
-    CrmContact, Lead, ROLE_TAG_CHOICES,
+    CrmContact, Lead, OpenHouseEvent, ROLE_TAG_CHOICES,
 )
 from transactions.services import files_for_user
 
@@ -18,6 +18,11 @@ TEXTAREA = 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-
 
 
 class CrmContactForm(forms.ModelForm):
+    bought_through_agent = forms.TypedChoiceField(
+        label='Did they buy this home through you?', required=False,
+        choices=[('True', 'Yes'), ('False', 'No')], coerce=lambda v: v == 'True',
+        empty_value=None, widget=forms.RadioSelect,
+    )
     role_tags = forms.MultipleChoiceField(
         choices=ROLE_TAG_CHOICES, required=False,
         widget=forms.CheckboxSelectMultiple,
@@ -28,7 +33,7 @@ class CrmContactForm(forms.ModelForm):
         model = CrmContact
         fields = [
             'name', 'email', 'phone', 'address', 'birthday',
-            'house_anniversary', 'marriage_anniversary', 'classification',
+            'bought_through_agent', 'house_anniversary', 'marriage_anniversary', 'classification',
             'database_level', 'source', 'referred_by', 'last_contacted_at',
             'next_follow_up_date', 'notes',
         ]
@@ -135,6 +140,10 @@ class CrmContactForm(forms.ModelForm):
         # database). They are agent-chosen labels and never required or derived.
         if not cleaned.get('source'):
             cleaned['source'] = 'personal'
+        if 'bought_through_agent' not in self.data:
+            cleaned['bought_through_agent'] = self.instance.bought_through_agent
+        if cleaned.get('bought_through_agent') is False:
+            cleaned['house_anniversary'] = self.instance.house_anniversary
         previous_stage = self.instance.classification if self.instance.pk else 'database'
         previous_pipeline = self.instance.pipeline_status if self.instance.pk else 'active'
         chosen_stage = cleaned.get('classification') or previous_stage
@@ -665,3 +674,39 @@ class CrmLevelCalendarForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields['title'].initial = f'Level {self.level} – Event'
         self.fields['event_date'].initial = timezone.localdate()
+
+
+class EventForm(forms.ModelForm):
+    class Meta:
+        model = OpenHouseEvent
+        fields = ['property_address', 'event_date', 'start_time', 'end_time']
+        widgets = {
+            'property_address': forms.TextInput(attrs={'class': INPUT}),
+            'event_date': forms.DateInput(attrs={'type': 'date', 'class': INPUT}),
+            'start_time': forms.TimeInput(format='%H:%M', attrs={'type': 'time', 'class': INPUT}),
+            'end_time': forms.TimeInput(format='%H:%M', attrs={'type': 'time', 'class': INPUT}),
+        }
+
+    def clean(self):
+        data = super().clean()
+        if data.get('start_time') and data.get('end_time') and data['start_time'] >= data['end_time']:
+            self.add_error('end_time', 'Choose an end time after the start time.')
+        return data
+
+
+class VisitorForm(forms.Form):
+    name = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': INPUT}))
+    phone = forms.CharField(max_length=40, widget=forms.TextInput(attrs={'class': INPUT, 'type': 'tel'}))
+    email = forms.EmailField(widget=forms.EmailInput(attrs={'class': INPUT}))
+    represented = forms.ChoiceField(label='Are you working with a Realtor?',
+                                    choices=[('yes', 'Yes'), ('no', 'No')], widget=forms.RadioSelect)
+    listings = forms.ChoiceField(
+        label='Would you like to receive further information about available listings in this area?',
+        choices=[('yes', 'Yes'), ('no', 'No')], widget=forms.RadioSelect, required=False,
+    )
+
+    def clean(self):
+        data = super().clean()
+        if data.get('represented') == 'no' and not data.get('listings'):
+            self.add_error('listings', 'Please choose Yes or No.')
+        return data

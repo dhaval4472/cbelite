@@ -181,8 +181,14 @@
       </div>
       <div class="calculation-row px-5">
         <span class="text-ink-2">Office Split (inc GST)</span>
-        <span class="num font-semibold">{{ office_breakdown.office_split|cad_amount }}</span>
+        <span class="num font-semibold"{% if office_breakdown.split_before_gst_cents != None %} title="Percentage split before GST: {{ office_breakdown.split_before_gst_cents|cad_cents }}"{% endif %}>{{ office_breakdown.office_split|cad_amount }}</span>
       </div>
+      {% if office_breakdown.split_before_gst_cents != None %}
+      <div class="calculation-row px-5 text-xs text-ink-3">
+        <span>Percentage split before GST</span>
+        <span class="num">{{ office_breakdown.split_before_gst_cents|cad_cents }}</span>
+      </div>
+      {% endif %}
       <div class="settlement-row">
         <div>
           <p class="text-xs text-white/70">Final pay{% if office_breakdown.deduction_cents %} (after deduction){% endif %}</p>
@@ -248,7 +254,7 @@
         <div class="mt-2 text-xs text-ink-2 leading-5 space-y-1">
           <p>Total commission includes GST for {{ office_breakdown.sides_label }}.</p>
           {% if office_breakdown.plan == 'split' %}
-            <p>Office split: {{ office_breakdown.split_percentage|percentage }} of total, subject to the annual cap.</p>
+            <p>Office split: {{ office_breakdown.split_percentage|percentage }} of {% if office_breakdown.legacy_inclusive %}total including GST (historical posting){% else %}commission before GST. GST on the split does not count toward the annual cap{% endif %}.</p>
           {% else %}
             <p>Office split: fixed fee {{ office_breakdown.fixed_fee_cents|cad_cents }}.</p>
           {% endif %}

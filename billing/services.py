@@ -381,10 +381,7 @@ def finalization_cap_contribution(transaction_file, breakdown: dict) -> Decimal:
     agent = breakdown['agent']
     if agent.plan != 'split' or active_split_waivers(transaction_file, agent):
         return Decimal('0.00')
-    if breakdown.get('split_percentage') is not None and breakdown['split_percentage'] != agent.split_percentage:
-        return from_cents(max(0, breakdown['cap_after_cents'] - breakdown['cap_before_cents']))
-    preview = cap_preview(agent, breakdown['commission'])
-    return round_money(preview['contribution'])
+    return from_cents(max(0, breakdown['cap_after_cents'] - breakdown['cap_before_cents']))
 
 
 def cap_summary(agent: AgentProfile) -> dict:
@@ -926,21 +923,39 @@ def side_completion_reason() -> str:
     return ''
 
 
-def legacy_cap_before_file(transaction_file, agent):
+def legacy_cap_position(transaction_file, agent):
     """The current balance already includes this file once Billing has posted."""
     posting = FileCapPosting.objects.filter(file_id=transaction_file.pk, agent=agent).first()
     if posting and posting.cap_before_cents is not None:
-        return posting.cap_before_cents
+        return posting.cap_before_cents, posting
     current = effective_cap_accumulated(agent)
     if not posting:
-        return current
+        return current, None
     # Older postings have no opening snapshot. Exclude this and later postings
     # from the current period without changing any historical ledger row.
     from django.db.models import Sum
     later = FileCapPosting.objects.filter(
         agent=agent, pk__gte=posting.pk,
     ).aggregate(total=Sum('amount_cents'))['total']
-    return max(0, current - (later or 0))
+    return max(0, current - (later or 0)), posting
+
+
+def percentage_office_split(agent, accumulated, percentage, gross, total, *, historical):
+    """Return the inclusive fee, amount toward cap and cap status, in cents.
+
+    The percentage component alone accrues to the cap. Prior postings used
+    an inclusive base and must retain their original split and cap treatment.
+    """
+    room = max(0, agent.annual_cap_cents - accumulated)
+    if not room:
+        return agent.fee_after_cap_cents, 0, 'after_cap'
+    base = total if historical else gross
+    charge = to_cents(apply_percentage(from_cents(base), percentage))
+    contribution = min(room, charge)
+    gst = 0 if historical else to_cents(round_money(from_cents(contribution) * GST_RATE))
+    if charge > room:
+        return contribution + gst + agent.fee_after_cap_cents, contribution, 'crossing'
+    return contribution + gst, contribution, 'at_cap' if charge == room else 'before_cap'
 
 
 def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -> dict:
@@ -972,6 +987,7 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
 
     commission_cents = 0
     chargeable_commission_cents = 0
+    taxable_base_cents = 0
     incomplete_sides = []
     waived_sides = active_split_waivers(transaction_file, agent) if transaction_file.pk else set()
     for side_name in ('buyer', 'seller'):
@@ -982,10 +998,13 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
             commission_cents += values['total_cents']
             if side_name not in waived_sides:
                 chargeable_commission_cents += values['total_cents']
+                taxable_base_cents += values['commission_cents']
         else:
             incomplete_sides.append(side_name)
 
-    accumulated = legacy_cap_before_file(transaction_file, agent)
+    accumulated, posting = legacy_cap_position(transaction_file, agent)
+    legacy_inclusive = posting is not None and not posting.excludes_gst
+    split_before_gst = None
     annual_cap = agent.annual_cap_cents
     after_cap = agent.fee_after_cap_cents
     represented_waived = bool(represented) and represented.issubset(waived_sides)
@@ -1011,21 +1030,16 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
         if (transaction_file.representation == 'seller' and (transaction_file.deal_type or 'resale') == 'resale'
                 and seller and seller.office_split_rate is not None):
             split_percentage = seller.office_split_rate
-        charge_cents = to_cents(apply_percentage(from_cents(chargeable_commission_cents), split_percentage))
-        room = max(0, annual_cap - accumulated)
-        if accumulated >= annual_cap:
-            split_cents = after_cap
-            projected_cap_cents = accumulated
-            cap_status = 'after_cap'
-        elif charge_cents <= room:
-            split_cents = charge_cents
-            projected_cap_cents = accumulated + charge_cents
-            cap_status = 'at_cap' if projected_cap_cents == annual_cap else 'before_cap'
-        else:
-            split_cents = room + after_cap
-            projected_cap_cents = annual_cap
-            cap_status = 'crossing'
+        split_cents, contribution, cap_status = percentage_office_split(
+            agent, accumulated, split_percentage, taxable_base_cents, chargeable_commission_cents,
+            historical=legacy_inclusive,
+        )
+        projected_cap_cents = accumulated + contribution
+        if not legacy_inclusive and accumulated < annual_cap:
+            split_before_gst = contribution
 
+    if posting:
+        projected_cap_cents = accumulated + posting.amount_cents
     final_pay_cents = commission_cents - split_cents
     deduction = monthly_due_deduction_for(transaction_file, agent)
     deduction_cents = deduction.amount_cents if deduction else 0
@@ -1051,6 +1065,8 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
         'complete': bool(represented) and not incomplete_sides,
         'commission_cents': commission_cents,
         'office_split_cents': split_cents,
+        'split_before_gst_cents': split_before_gst,
+        'legacy_inclusive': legacy_inclusive,
         'final_pay_cents': final_pay_cents,
         'commission': from_cents(commission_cents),
         'office_split': from_cents(split_cents),
@@ -1430,6 +1446,7 @@ def apply_file_cap_charge(transaction_file, breakdown=None, actor=None) -> dict:
                 defaults={
                     'amount_cents': to_cents(contribution),
                     'cap_before_cents': item['cap_before_cents'],
+                    'excludes_gst': True,
                 },
             )
             AuditLog.record(

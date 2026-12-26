@@ -210,7 +210,7 @@ class FilePermissionAndCreationRequirementTests(TestCase):
     def test_new_agent_file_uses_need_review_after_submission(self):
         self.client.force_login(self.agent.user)
         response = self.client.post('/my-files/add/', file_form_payload(
-            self.agent, address='43 Need Review Road',
+            self.agent, address='43 Need Review Road', acceptance_date='2026-11-02',
         ))
         self.assertEqual(response.status_code, 302)
         file = TransactionFile.objects.get(address='43 Need Review Road')

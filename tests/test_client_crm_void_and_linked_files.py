@@ -453,7 +453,11 @@ class AgentFileVoidTests(TestCase):
         self.assertEqual(customer_two.database_level, 'A')
 
     def test_submitted_finalized_and_posted_files_are_protected_from_agent_void(self):
-        submitted = self._draft('25 Submitted Void Road', conditions_status='no')
+        from django.utils import timezone
+        from transactions.deal_sheet import set_acceptance_date
+        submitted = self._draft('25 Submitted Void Road', conditions_status='no',
+                                offer_date=timezone.localdate(), possession_date=timezone.localdate())
+        set_acceptance_date(submitted, timezone.localdate())
         submit = self.client.post(f'/my-files/{submitted.pk}/submit/')
         self.assertEqual(submit.status_code, 302)
         blocked = self.client.post(f'/my-files/{submitted.pk}/void/', {'reason': 'Try'})

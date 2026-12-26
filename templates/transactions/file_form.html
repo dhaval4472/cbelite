@@ -46,7 +46,7 @@
         </ul>
       {% endif %}
       <label class="mt-2 flex items-start gap-2 cursor-pointer text-xs">
-        <input type="checkbox" name="confirm_duplicate_address" value="1" class="mt-0.5 accent-accent" {% if request.POST.confirm_duplicate_address == '1' %}checked{% endif %}>
+        <input type="checkbox" name="confirm_duplicate_address" form="deal-sheet-form" value="1" class="mt-0.5 accent-accent" {% if request.POST.confirm_duplicate_address == '1' %}checked{% endif %}>
         <span>Confirm this is a separate transaction for the same property.</span>
       </label>
     </div>

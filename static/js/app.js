@@ -924,7 +924,7 @@
           if (!items.length) {
             var empty = document.createElement('div');
             empty.className = 'typeahead-empty';
-            empty.textContent = 'No matches';
+            empty.textContent = 'No saved match. Enter the address manually.';
             menu.appendChild(empty);
             menu.classList.remove('hidden');
             setTypeaheadOpen(input, menu, true);
@@ -1551,10 +1551,12 @@
           var matches = !term || (opt.textContent || '').toLowerCase().indexOf(term) !== -1;
           if (matches || opt.value === selectedValue) {
             select.add(opt.cloneNode(true));
-            visible += 1;
+            if (opt.value && matches) visible += 1;
           }
         });
         select.value = selectedValue;
+        select.size = term && visible ? Math.min(6, Math.max(2, select.options.length)) : 1;
+        select.style.height = select.size > 1 ? 'auto' : '';
         if (count) {
           count.textContent = visible + ' contact option' + (visible === 1 ? '' : 's') + ' shown' + (term ? ' for “' + input.value + '”' : '');
         }
@@ -1569,6 +1571,10 @@
         });
       }
       input.addEventListener('input', applyFilter);
+      select.addEventListener('change', function () {
+        input.value = '';
+        applyFilter();
+      });
       applyFilter();
     });
 
@@ -1911,27 +1917,96 @@
       }
     });
 
-    // Explicit Conditions? Yes/No controls the existing condition editor.
-    var agentConditionEditors = document.querySelectorAll('[data-condition-editor]');
-    if (agentConditionEditors.length) {
-      var conditionControls = document.querySelectorAll('input[name="conditions_status"], select[name="conditions_status"]');
-      function currentConditionsStatus() {
-        var checked = document.querySelector('input[name="conditions_status"]:checked');
-        if (checked) return checked.value;
-        var select = document.querySelector('select[name="conditions_status"]');
-        return select ? select.value : '';
+    document.querySelectorAll('[data-link-file]').forEach(function (form) {
+      var search = form.querySelector('[data-file-search]');
+      if (!search) return;
+      var files = form.elements.file;
+      var role = form.querySelector('[data-link-role]');
+      var notice = form.querySelector('[data-link-notice]');
+      var sale = form.querySelector('[data-repeat-sale]');
+      var base = sale.href;
+      function updateFile() {
+        var selected = files.selectedOptions[0];
+        var linked = selected && selected.dataset.linked;
+        role.hidden = !selected || selected.dataset.side !== 'dual' || !!linked;
+        form.elements.role.required = !role.hidden;
+        notice.hidden = !linked;
+        sale.hidden = linked !== 'buyer';
+        form.querySelector('[type="submit"]').disabled = !!linked;
+        if (linked) {
+          notice.textContent = linked === 'buyer'
+            ? 'Already linked as Buyer. Are they now selling this home?'
+            : 'Already linked as Seller. Choose another file or create a new transaction if their role has changed.';
+          sale.href = base + '&previous=' + encodeURIComponent(selected.value);
+        }
       }
-      function syncConditionEditors() {
-        var showEditor = currentConditionsStatus() === 'yes';
-        agentConditionEditors.forEach(function (editor) {
-          editor.hidden = !showEditor;
+      search.addEventListener('input', function () {
+        var term = search.value.trim().toLowerCase();
+        var count = 0;
+        files.value = '';
+        Array.from(files.options).forEach(function (option) {
+          option.hidden = !!option.value && !option.textContent.toLowerCase().includes(term);
+          if (!option.hidden && option.value) count++;
+        });
+        files.options[0].textContent = count ? 'Select a file' : 'No matching files';
+        files.size = term && count ? Math.min(6, count + 1) : 1;
+        files.style.height = files.size > 1 ? 'auto' : '';
+        updateFile();
+      });
+      files.addEventListener('change', updateFile);
+      updateFile();
+    });
+
+    document.querySelectorAll('[data-dual-contact-role]').forEach(function (role) {
+      var draft = role.closest('form');
+      var side = draft.elements.representation;
+      var groups = document.querySelectorAll('[data-extra-contacts]');
+      var previousSide = side.value;
+      function syncRoles() {
+        // Move selected people with their side when switching to or from Dual.
+        if (side.value !== previousSide) {
+          var from = previousSide === 'dual' ? 'additional_sellers'
+            : previousSide === 'seller' && side.value === 'dual' ? 'additional_contacts' : '';
+          if (from) {
+            var to = from === 'additional_sellers' ? 'additional_contacts' : 'additional_sellers';
+            draft.querySelectorAll('input[name="' + from + '"]:checked').forEach(function (box) {
+              var destination = draft.querySelector('input[name="' + to + '"][value="' + box.value + '"]');
+              if (destination) {
+                destination.checked = true;
+                destination.closest('details').open = true;
+                box.checked = false;
+              }
+            });
+          }
+          if (side.value === 'dual' && draft.elements.primary_crm_contact.value) {
+            role.querySelector('select').value = previousSide;
+          }
+          previousSide = side.value;
+        }
+        role.hidden = side.value !== 'dual';
+        role.querySelector('select').disabled = role.hidden;
+        groups.forEach(function (group) {
+          var sellers = group.dataset.extraContacts === 'seller';
+          group.hidden = sellers && role.hidden;
+          group.querySelector('[data-role-label]').textContent =
+            sellers || side.value === 'seller' ? 'Sellers' : 'Buyers';
+          group.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
+            box.disabled = group.hidden;
+          });
         });
       }
-      conditionControls.forEach(function (control) {
-        control.addEventListener('change', syncConditionEditors);
+      groups.forEach(function (group) {
+        var search = group.querySelector('[type="search"]');
+        search.addEventListener('input', function () {
+          var term = search.value.trim().toLowerCase();
+          group.querySelectorAll('label').forEach(function (item) {
+            item.hidden = !item.textContent.toLowerCase().includes(term) && !item.querySelector('input').checked;
+          });
+        });
       });
-      syncConditionEditors();
-    }
+      side.addEventListener('change', syncRoles);
+      syncRoles();
+    });
 
     // Internal office conversation: post independently without saving the transaction form.
     document.querySelectorAll('[data-internal-comment-form]').forEach(function (form) {

@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
-from core.money import apply_percentage, format_cad_cents, from_cents, round_money, to_cents
+from core.money import format_cad_cents, from_cents, round_money, to_cents
 from core.models import AuditLog, BusinessConfig
 
 
@@ -353,7 +353,7 @@ def _breakdown_for_amounts(transaction_file, agent, gross_before_cents, gst_cent
     Shows pre-GST/GST/total and the legacy office split/net calculation. It
     does not post anything; cap treatment stays separately displayed.
     """
-    from billing.services import legacy_cap_before_file
+    from billing.services import legacy_cap_position, percentage_office_split
     total_cents = gross_before_cents + gst_cents
     if waived:
         office_split = 0
@@ -362,17 +362,12 @@ def _breakdown_for_amounts(transaction_file, agent, gross_before_cents, gst_cent
         office_split = min(agent.fixed_fee_cents, total_cents) if total_cents else 0
         cap_status = 'fixed'
     else:
-        charge = to_cents(apply_percentage(from_cents(total_cents), agent.split_percentage))
-        room = max(0, agent.annual_cap_cents - legacy_cap_before_file(transaction_file, agent))
-        if agent.annual_cap_cents and room <= 0:
-            office_split = min(agent.fee_after_cap_cents, total_cents) if total_cents else 0
-            cap_status = 'after_cap'
-        elif charge <= room:
-            office_split = charge
-            cap_status = 'before_cap'
-        else:
-            office_split = min(room + agent.fee_after_cap_cents, total_cents) if total_cents else 0
-            cap_status = 'crossing'
+        before, posting = legacy_cap_position(transaction_file, agent)
+        split, _, cap_status = percentage_office_split(
+            agent, before, agent.split_percentage, gross_before_cents, total_cents,
+            historical=posting is not None and not posting.excludes_gst,
+        )
+        office_split = min(split, total_cents)
     return office_split, max(0, total_cents - office_split), cap_status
 
 

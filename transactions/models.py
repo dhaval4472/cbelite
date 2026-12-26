@@ -1989,6 +1989,20 @@ class FileCondition(models.Model):
         max_length=200, blank=True, help_text='Required when condition type is Other.',
     )
     deadline = models.DateField()
+    extended_to = models.DateField(null=True, blank=True)
+
+    @property
+    def effective_deadline(self):
+        return self.extended_to or self.deadline
+
+    @property
+    def overdue(self):
+        return not self.actual_removal_date and self.effective_deadline < timezone.localdate()
+
+    @property
+    def removed_late(self):
+        return self.actual_removal_date and self.actual_removal_date > self.effective_deadline
+
     notes = models.CharField(max_length=300, blank=True)
     actual_removal_date = models.DateField(
         null=True, blank=True,

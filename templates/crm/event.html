@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% block title %}Open house · {{ event.property_address }}{% endblock %}
+{% block content %}
+<header class="flex flex-wrap items-center justify-between gap-4 mb-5">
+  <div><a class="text-sm text-accent" href="{% url 'crm_open_house_list' %}">Open House Log</a>
+    <h1 class="text-2xl font-semibold">{{ event.property_address }}</h1>
+    <p class="text-sm text-ink-2">{{ event.event_date }} · {{ event.start_time }} – {{ event.end_time }}</p>
+  </div>
+  <a class="btn btn-primary" href="{% url 'crm_visitor_sign_in' event.pk %}" target="_blank" rel="noopener">Open sign-in</a>
+</header>
+{% for title, entries in groups %}
+<section class="card mb-5 overflow-hidden">
+  <div class="card-head"><h2 class="section-title">{{ title }}</h2><span class="badge badge-neutral">{{ entries|length }}</span></div>
+  <div class="overflow-x-auto">
+    <table class="data-table">
+      <thead><tr><th>Arrival</th><th>Visitor</th><th>Phone</th><th>Email</th><th>Has Realtor</th><th>Wants listings</th></tr></thead>
+      <tbody>{% for entry in entries %}
+        <tr><td>{{ entry.created_at|date:"g:i a" }}</td>
+          <td>{% if entry.crm_contact_id %}<a class="text-accent" href="{% url 'crm_contact_detail' entry.crm_contact_id %}">{{ entry.visitor_name }}</a>{% else %}{{ entry.visitor_name }}{% endif %}</td>
+          <td>{{ entry.phone }}</td><td>{{ entry.email }}</td><td>{{ entry.represented|yesno:"Yes,No,—" }}</td><td>{{ entry.wants_listings|yesno:"Yes,No,—" }}</td>
+        </tr>
+      {% empty %}<tr><td colspan="6">No visitors yet.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

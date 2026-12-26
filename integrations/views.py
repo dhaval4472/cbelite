@@ -248,7 +248,16 @@ def calendar_events(request):
             )
     elif connection and connection.is_connected and not connection.has_calendar_scope:
         calendar_error = 'Reconnect Google to grant read-only Calendar access.'
+    from agents.reminders import EVENT_CONDITION, file_date_events
+
+    profile = getattr(request.user, 'agent_profile', None)
+    today = timezone.localdate()
+    file_dates = [
+        event for event in file_date_events(profile)
+        if event['date'] >= today or event['kind'] == EVENT_CONDITION
+    ] if profile else []
     return render(request, 'integrations/calendar.html', {
+        'file_dates': file_dates,
         'connection': connection,
         'configured': google_api.google_configured(),
         'events': events,

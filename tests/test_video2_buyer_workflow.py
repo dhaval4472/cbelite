@@ -142,7 +142,6 @@ class DealSheetCreationTests(Video2Base):
     def test_missing_each_required_creation_item_is_rejected(self):
         required_cases = [
             {'multiple_offers': ''},
-            {'conditions_status': ''},
         ]
         for index, override in enumerate(required_cases):
             with self.subTest(override=override):
@@ -155,12 +154,13 @@ class DealSheetCreationTests(Video2Base):
                 self.assertFalse(
                     TransactionFile.objects.filter(address=f'511 Missing {index} Road').exists()
                 )
-        # Conditions yes without a row is rejected; No with a row is rejected.
+        # The saved rows override stale condition flags from older forms.
         payload = file_form_payload(self.agent, address='512 Cond Yes Road')
         payload['conditions_status'] = 'yes'
-        self.assertEqual(self.client.post('/files/add/', payload).status_code, 200)
+        self.assertEqual(self.client.post('/files/add/', payload).status_code, 302)
+        self.assertEqual(TransactionFile.objects.get(address='512 Cond Yes Road').conditions_status, 'no')
         payload = file_form_payload(
-            self.agent, address='513 Cond No Road', conditions_status='no',
+            self.agent, status='pending', address='513 Cond No Road', conditions_status='no',
             **{
                 'conditions-TOTAL_FORMS': '1', 'conditions-INITIAL_FORMS': '0',
                 'conditions-MIN_NUM_FORMS': '0', 'conditions-MAX_NUM_FORMS': '1000',
@@ -169,7 +169,8 @@ class DealSheetCreationTests(Video2Base):
                 'conditions-0-notes': '',
             },
         )
-        self.assertEqual(self.client.post('/files/add/', payload).status_code, 200)
+        self.assertEqual(self.client.post('/files/add/', payload).status_code, 302)
+        self.assertEqual(TransactionFile.objects.get(address='513 Cond No Road').conditions_status, 'yes')
 
     def test_agent_draft_still_allowed_without_admin_creation_requirements(self):
         agent_client = Client()
@@ -208,7 +209,7 @@ class FileOverviewEditConditionTests(Video2Base):
         self.assertContains(edit_page, 'id="file-edit-modal-form"')
         self.assertContains(edit_page, 'name="mls_no"')
         self.assertContains(edit_page, 'name="possession_date"')
-        self.assertContains(edit_page, 'name="conditions_status"')
+        self.assertNotContains(edit_page, 'name="conditions_status"')
         self.assertNotContains(edit_page, 'name="payout_date"')
         self.assertNotContains(edit_page, 'name="commission_note"')
 
@@ -925,18 +926,18 @@ class BrokerApprovalPayoutChequeTests(Video2Base):
 
     def test_posted_cap_is_not_charged_again_in_billing_or_payout(self):
         from billing.services import apply_file_cap_charge, refresh_file_commission
-        self.agent.annual_cap_cents = 141750
+        self.agent.annual_cap_cents = 135000
         self.agent.save(update_fields=['annual_cap_cents'])
         file = self._ready_seller()
         refresh_file_commission(file)
         self.assertTrue(apply_file_cap_charge(file)['posted'])
         self.agent.refresh_from_db()
         file.refresh_from_db()
-        self.assertEqual(self.agent.cap_accumulated_cents, 141750)
+        self.assertEqual(self.agent.cap_accumulated_cents, 135000)
         for _ in range(2):
             breakdown, record = refresh_file_commission(file)
             self.assertEqual(breakdown['cap_before_cents'], 0)
-            self.assertEqual(breakdown['cap_after_cents'], 141750)
+            self.assertEqual(breakdown['cap_after_cents'], 135000)
             self.assertEqual(record.office_split_cents, 141750)
             self.assertEqual(record.final_pay_cents, 908250)
             self.assertEqual(payout_push_preview(file)['rows'][0]['net_payout_cents'], 908250)
@@ -961,8 +962,8 @@ class BrokerApprovalPayoutChequeTests(Video2Base):
             breakdown = office_breakdown_summary(file)
             self.assertEqual(breakdown['cap_before_cents'], 900000)
             self.assertEqual(breakdown['cap_after_cents'], 1000000)
-            self.assertEqual(breakdown['office_split_cents'], 125000)
-            self.assertEqual(payout_push_preview(file)['rows'][0]['net_payout_cents'], 925000)
+            self.assertEqual(breakdown['office_split_cents'], 130000)
+            self.assertEqual(payout_push_preview(file)['rows'][0]['net_payout_cents'], 920000)
 
     def test_only_broker_can_approve_and_stale_approval_blocks_payout(self):
         file = self._ready_seller()

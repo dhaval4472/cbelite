@@ -42,7 +42,10 @@
               <td>{{ file.assigned_agents_label }}</td>
               <td>
                 <span data-file-status-badge>{% include 'components/status_badge.html' with status=file.status %}</span>
-                {% if show_review_status %}<span class="block mt-1.5">{% include 'components/review_status_badge.html' with review_status=file.review_status %}</span>{% endif %}
+                {% if show_review_status %}<span class="block mt-1.5">{% include 'components/review_status_badge.html' with review_status=file.review_status %}
+                {% for row in file.conditions.all %}{% if row.overdue and file.status != 'cancelled' and file.status != 'sold' %}
+                  <a class="block text-xs font-semibold text-orange-700" href="{{ detail_url }}#conditions" title="Was an extension agreed? Check the condition.">{{ row.display_name }} overdue · {{ row.effective_deadline|date:'M j, Y' }}</a>
+                {% endif %}{% endfor %}</span>{% endif %}
               </td>
             </tr>
           {% endfor %}
@@ -79,7 +82,10 @@
               <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Linked Contact</span><span class="font-medium">{% if file.primary_crm_contact %}{{ file.primary_crm_contact.name }}{% if file.primary_crm_contact_role %} · {{ file.get_primary_crm_contact_role_display }}{% endif %}{% else %}—{% endif %}</span></div>
             {% endif %}
             {% if show_review_status %}
-              <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Review</span>{% include 'components/review_status_badge.html' with review_status=file.review_status %}</div>
+              <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">Review</span>{% include 'components/review_status_badge.html' with review_status=file.review_status %}
+                {% for row in file.conditions.all %}{% if row.overdue and file.status != 'cancelled' and file.status != 'sold' %}
+                  <a class="block text-xs font-semibold text-orange-700" href="{{ detail_url }}#conditions" title="Was an extension agreed? Check the condition.">{{ row.display_name }} overdue · {{ row.effective_deadline|date:'M j, Y' }}</a>
+                {% endif %}{% endfor %}</div>
             {% endif %}
             {% if has_date_filter %}
               <div><span class="block text-[10px] font-bold uppercase tracking-wide text-ink-3">{{ date_field_label }}</span><span class="font-medium num">{{ file|field_value:date_field|date:"M j, Y"|default:"—" }}</span></div>

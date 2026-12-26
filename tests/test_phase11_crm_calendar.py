@@ -50,7 +50,7 @@ class ContactLifecycleTests(TestCase):
     def test_levels_work_for_any_lifecycle_status_and_fields_save(self):
         response = self.client.post('/crm/contacts/add/', self.contact_payload())
         contact = CrmContact.objects.get(name='Dhaval Contact')
-        self.assertRedirects(response, f'/crm/contacts/{contact.pk}/')
+        self.assertRedirects(response, f'/crm/contacts/{contact.pk}/?link=1')
         self.assertEqual(contact.classification, 'lead')
         self.assertEqual(contact.database_level, 'B')
         self.assertEqual(contact.house_anniversary, date(2020, 7, 1))
@@ -163,7 +163,7 @@ class ContactLifecycleTests(TestCase):
         response = self.client.post(f'/crm/contacts/{contact.pk}/status/', {
             'classification': 'customer',
         })
-        self.assertRedirects(response, f'/crm/contacts/{contact.pk}/')
+        self.assertRedirects(response, f'/crm/contacts/{contact.pk}/?link=1')
         contact.refresh_from_db()
         self.assertEqual(contact.classification, 'customer')
         self.assertEqual(contact.role_tags, ['customer', 'lawyer'])
@@ -912,8 +912,8 @@ class FileDateFieldsTests(TestCase):
             'other_condition_date': '2026-12-04', 'other_condition_text': 'Survey',
             'conditions_status': 'yes', 'conditions-TOTAL_FORMS': '1',
             'conditions-INITIAL_FORMS': '0', 'conditions-0-condition_type': 'mortgage',
-            'conditions-0-deadline': '2026-12-01',
-            'possession_date': '2026-12-15', 'list_date': '',
+            'conditions-0-deadline': '2026-12-01', 'conditions-0-actual_removal_date': '2026-11-28',
+            'acceptance_date': '2026-11-02', 'possession_date': '2026-12-15', 'list_date': '',
         })
         self.assertEqual(response.status_code, 302)
         draft = self.file.__class__.objects.get(address='99 Draft Date Road')

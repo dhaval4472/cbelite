@@ -500,8 +500,11 @@
     @apply inline-flex h-9 items-center rounded-full px-3 text-[15px] font-medium text-accent hover:bg-accent-soft;
   }
   .condition-row {
-    @apply inline-flex flex-wrap items-center gap-1 rounded-full border border-accent/15 bg-accent-soft pl-4 pr-1.5 py-1 text-accent;
+    @apply relative inline-flex flex-wrap items-center gap-x-3 gap-y-1 max-w-full rounded-xl border border-accent/15 bg-accent-soft pl-3 pr-10 py-2 text-accent;
   }
+  .condition-row [data-condition-delete-wrap] { @apply absolute top-2 right-1.5; }
+  .condition-row details[open] { @apply w-full space-y-1; }
+  .condition-row details[open] input[type="text"] { @apply mt-1; }
   .condition-row [data-condition-custom][hidden] { display: none !important; }
   .condition-row select.condition-type-hidden {
     @apply sr-only;

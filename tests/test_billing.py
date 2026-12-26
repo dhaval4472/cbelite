@@ -625,8 +625,8 @@ class OfficeBreakdownTests(TestCase):
         breakdown = preview.context['office_breakdown']
         self.assertEqual(breakdown['cap_status'], 'crossing')
         self.assertEqual(breakdown['cap_after_cents'], 1_000_000)
-        self.assertEqual(breakdown['office_split_cents'], 30_000)
-        self.assertContains(preview, '$300.00 CAD')
+        self.assertEqual(breakdown['office_split_cents'], 30_250)
+        self.assertContains(preview, '$302.50 CAD')
 
         page = self._save_drafts(file, buyer='1000')
         self.assertContains(page, 'Cap posted')
@@ -902,9 +902,9 @@ class FinalizationAndCapPostingTests(TestCase):
         self._save_drafts('', '1000')
         self.agent.refresh_from_db()
         self.file.refresh_from_db()
-        self.assertEqual(self.agent.cap_accumulated_cents, 14_175)
+        self.assertEqual(self.agent.cap_accumulated_cents, 13_500)
         self.assertTrue(self.file.cap_posting_done)
-        self.assertEqual(CapContribution.objects.get().amount_cents, 14_175)
+        self.assertEqual(CapContribution.objects.get().amount_cents, 13_500)
 
     def test_dual_file_waits_for_both_represented_sides(self):
         dual = create_file(
@@ -921,7 +921,7 @@ class FinalizationAndCapPostingTests(TestCase):
         dual.refresh_from_db()
         self.agent.refresh_from_db()
         self.assertTrue(dual.cap_posting_done)
-        self.assertEqual(CapContribution.objects.get().amount_cents, 21_263)
+        self.assertEqual(CapContribution.objects.get().amount_cents, 20_250)
 
     def test_complete_split_draft_posts_the_capped_charge_once(self):
         self._finalize()
@@ -930,7 +930,7 @@ class FinalizationAndCapPostingTests(TestCase):
         contribution = CapContribution.objects.get()
         self.assertEqual(contribution.agent, self.agent)
         self.assertEqual(contribution.transaction, self.file)
-        self.assertEqual(contribution.amount_cents, 14_175)
+        self.assertEqual(contribution.amount_cents, 13_500)
         self.assertEqual(
             contribution.idempotency_key,
             f'file-cap-{self.file.pk}-{self.agent.pk}',
@@ -938,7 +938,7 @@ class FinalizationAndCapPostingTests(TestCase):
 
         self.agent.refresh_from_db()
         self.file.refresh_from_db()
-        self.assertEqual(self.agent.cap_accumulated_cents, 14_175)
+        self.assertEqual(self.agent.cap_accumulated_cents, 13_500)
         self.assertTrue(self.file.cap_posting_done)
 
         page = self.client.get(f'/files/{self.file.pk}/?tab=billing')
@@ -947,7 +947,7 @@ class FinalizationAndCapPostingTests(TestCase):
         self._save_complete_drafts()
         self.assertEqual(CapContribution.objects.count(), 1)
         self.agent.refresh_from_db()
-        self.assertEqual(self.agent.cap_accumulated_cents, 14_175)
+        self.assertEqual(self.agent.cap_accumulated_cents, 13_500)
 
     def test_fixed_plan_saving_draft_does_not_affect_the_cap(self):
         agent = create_agent('fixed.cap.post@cbelite.ca', plan='fixed')
@@ -1010,9 +1010,9 @@ class FinalizationCommissionTests(TestCase):
         self.assertEqual(record.commission_cents, 525_000)
         self.assertEqual(record.office_split_cents, 70_875)
         self.assertEqual(record.final_pay_cents, 454_125)
-        self.assertEqual(self.agent.cap_accumulated_cents, 70_875)
+        self.assertEqual(self.agent.cap_accumulated_cents, 67_500)
         self.assertTrue(file.cap_posting_done)
-        self.assertEqual(CapContribution.objects.get().amount_cents, 70_875)
+        self.assertEqual(CapContribution.objects.get().amount_cents, 67_500)
 
         page = self.client.get(f'/agents/{self.agent.pk}/edit/')
         self.assertContains(page, 'Commission earnings — draft')
@@ -1034,7 +1034,7 @@ class FinalizationCommissionTests(TestCase):
 
         file.refresh_from_db()
         self.assertTrue(file.cap_posting_done)
-        self.assertEqual(CapContribution.objects.get().amount_cents, 14_175)
+        self.assertEqual(CapContribution.objects.get().amount_cents, 13_500)
 
     def test_finalize_without_billing_lists_the_file_as_awaiting_figures(self):
         file = self._pending_file('31 Awaiting Road')
@@ -1058,7 +1058,7 @@ class FinalizationCommissionTests(TestCase):
         self.assertEqual(AgentCommissionRecord.objects.count(), 1)
         self.assertEqual(CapContribution.objects.count(), 1)
         self.agent.refresh_from_db()
-        self.assertEqual(self.agent.cap_accumulated_cents, 70_875)
+        self.assertEqual(self.agent.cap_accumulated_cents, 67_500)
 
     def test_fixed_plan_finalize_records_earnings_without_touching_cap(self):
         agent = create_agent('finalize.fixed@cbelite.ca', 'Fixed', 'Final', plan='fixed')
@@ -1198,7 +1198,7 @@ class DualAgentBillingTests(TestCase):
         self.file.refresh_from_db()
         self.buyer_agent.refresh_from_db()
         self.seller_agent.refresh_from_db()
-        self.assertEqual(self.buyer_agent.cap_accumulated_cents, 14_175)
+        self.assertEqual(self.buyer_agent.cap_accumulated_cents, 13_500)
         self.assertEqual(self.seller_agent.cap_accumulated_cents, 0)
         self.assertFalse(self.file.cap_posting_done)
         self.assertTrue(FileCapPosting.objects.filter(
@@ -1211,7 +1211,7 @@ class DualAgentBillingTests(TestCase):
         self._save_drafts('1000', '500')
         self.file.refresh_from_db()
         self.seller_agent.refresh_from_db()
-        self.assertEqual(self.seller_agent.cap_accumulated_cents, 7_088)
+        self.assertEqual(self.seller_agent.cap_accumulated_cents, 6_750)
         self.assertTrue(self.file.cap_posting_done)
         self.assertEqual(CapContribution.objects.count(), 2)
 
@@ -1219,8 +1219,8 @@ class DualAgentBillingTests(TestCase):
         self.assertEqual(CapContribution.objects.count(), 2)
         self.buyer_agent.refresh_from_db()
         self.seller_agent.refresh_from_db()
-        self.assertEqual(self.buyer_agent.cap_accumulated_cents, 14_175)
-        self.assertEqual(self.seller_agent.cap_accumulated_cents, 7_088)
+        self.assertEqual(self.buyer_agent.cap_accumulated_cents, 13_500)
+        self.assertEqual(self.seller_agent.cap_accumulated_cents, 6_750)
 
     def test_each_agent_earnings_only_include_their_own_record(self):
         self.client.post(f'/files/{self.file.pk}/finalize/')

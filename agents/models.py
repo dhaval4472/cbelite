@@ -375,6 +375,8 @@ class FileCapPosting(models.Model):
     )
     amount_cents = models.BigIntegerField(default=0)
     cap_before_cents = models.PositiveBigIntegerField(null=True, blank=True)
+    # Preserve the original inclusive calculation for already posted files.
+    excludes_gst = models.BooleanField(default=False)
     posted_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

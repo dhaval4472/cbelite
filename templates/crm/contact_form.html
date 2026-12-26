@@ -25,7 +25,22 @@
         <div>{% include 'components/form_field.html' with field=form.email %}</div>
         <div>{% include 'components/form_field.html' with field=form.phone %}</div>
         <div>{% include 'components/form_field.html' with field=form.birthday %}</div>
-        <div>{% include 'components/form_field.html' with field=form.house_anniversary %}</div>
+        <div>
+          <fieldset><legend class="field-label">{{ form.bought_through_agent.label }}</legend>
+            <div class="flex gap-4 text-sm">{% for option in form.bought_through_agent %}<label>{{ option.tag }} {{ option.choice_label }}</label>{% endfor %}</div>
+            {{ form.bought_through_agent.errors }}
+          </fieldset>
+          <div class="max-w-xs mt-2" id="manual-anniversary">{% include 'components/form_field.html' with field=form.house_anniversary %}</div>
+          <script>
+            const anniversary = document.getElementById('manual-anniversary');
+            function showAnniversary() {
+              anniversary.hidden = !!document.querySelector('[name=bought_through_agent][value=False]:checked');
+              anniversary.querySelector('input').disabled = anniversary.hidden;
+            }
+            document.querySelectorAll('[name=bought_through_agent]').forEach(el => el.addEventListener('change', showAnniversary));
+            showAnniversary();
+          </script>
+        </div>
         <div>{% include 'components/form_field.html' with field=form.marriage_anniversary %}</div>
         <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.address %}</div>
       </div>

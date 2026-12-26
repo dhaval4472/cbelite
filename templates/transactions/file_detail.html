@@ -130,10 +130,14 @@
   {% elif file.created_by_id == request.user.id and file.review_status == 'draft' and not is_void %}
     <div class="flex flex-wrap items-center gap-2 lg:justify-end">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Draft</a>
+      {% if missing_review_dates %}
+        <button type="button" data-open-dialog="review-dates" class="btn btn-primary">Submit for Review</button>
+      {% else %}
       <form method="post" action="{% url 'agent_file_submit' pk=file.pk %}">
         {% csrf_token %}
         <button type="submit" class="btn btn-primary" data-confirm="Submit this draft for review? You will not be able to edit or delete it after submission." data-confirm-label="Submit for review"><span class="material-symbols-outlined text-[18px]">send</span>Submit for Review</button>
       </form>
+      {% endif %}
       {% if agent_can_void_file %}<a href="{% url 'agent_file_void' pk=file.pk %}" class="btn btn-secondary text-rose-700"><span class="material-symbols-outlined text-[18px]">block</span>Void File</a>{% endif %}
       <form method="post" action="{% url 'agent_file_delete' pk=file.pk %}">
         {% csrf_token %}
@@ -143,10 +147,14 @@
   {% elif file.created_by_id == request.user.id and file.review_status == 'corrections_requested' and not is_void %}
     <div class="flex flex-wrap items-center gap-2 lg:justify-end">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit after corrections</a>
+      {% if missing_review_dates %}
+        <button type="button" data-open-dialog="review-dates" class="btn btn-primary">Submit for Review</button>
+      {% else %}
       <form method="post" action="{% url 'agent_file_submit' pk=file.pk %}">
         {% csrf_token %}
         <button type="submit" class="btn btn-primary" data-confirm="Resubmit this file for review? It will become read-only again." data-confirm-label="Resubmit for review"><span class="material-symbols-outlined text-[18px]">send</span>Resubmit for Review</button>
       </form>
+      {% endif %}
     </div>
   {% endif %}
 </header>
@@ -270,7 +278,27 @@
   </div>
 {% endif %}
 
-{% if file.primary_crm_contact %}
+{% if missing_review_dates %}
+  <dialog class="app-dialog" id="review-dates" aria-labelledby="review-dates-heading" {% if request.GET.missing %}data-auto-open{% endif %}>
+    <section class="app-dialog-panel">
+      <header class="app-dialog-head"><h2 id="review-dates-heading" class="section-title">Add dates before submitting for review</h2></header>
+      <div class="app-dialog-body space-y-3">
+        <p>Your draft is saved. Complete these items before sending it to the office.</p>
+        <ul class="list-disc pl-5">{% for label in missing_review_dates %}<li>{{ label }}</li>{% endfor %}</ul>
+        <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-primary">Add dates</a>
+        <button type="button" class="btn btn-secondary" data-dialog-close>Keep draft</button>
+      </div>
+    </section>
+  </dialog>
+{% endif %}
+{% if additional_contacts %}
+  <div class="notice notice-info mb-4 flex-wrap">
+    {% for link in additional_contacts %}
+      <a href="{% url 'crm_contact_detail' link.contact_id %}" class="hover:underline">{{ link.contact.name }} · {{ link.get_role_display }}</a>
+    {% endfor %}
+  </div>
+{% endif %}
+{% if file.primary_crm_contact and not read_only or file.primary_crm_contact.agent_id == request.user.agent_profile.pk and file.primary_crm_contact %}
   <div class="notice notice-info mb-4">
     <span class="material-symbols-outlined text-[18px] mt-0.5">person_pin</span>
     <span>Primary CRM contact: <strong>{{ file.primary_crm_contact.name }}</strong>{% if file.primary_crm_contact_role %} — {{ file.get_primary_crm_contact_role_display }}{% endif %}. <span class="text-xs">Private CRM notes are not shown here.</span></span>
@@ -305,7 +333,7 @@
   {% endif %}
 </nav>
 
-<div class="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
+<div class="grid {% if not read_only or tab == 'details' and file.is_agent_created or tab == 'details' and review_comments %} lg:grid-cols-[minmax(0,1fr)_minmax(280px,25%)] {% endif %} gap-5 items-start">
   <div class="min-w-0 space-y-5">
 
 {% if tab == 'details' %}
@@ -345,7 +373,7 @@
           <div class="detail-row">
             <dt>Offer accepted on</dt>
             <dd class="detail-value flex flex-wrap items-center gap-2">
-              <span>{% if trust_profile and trust_profile.acceptance_date %}{{ trust_profile.acceptance_date|date:'M j, Y' }}{% else %}Not recorded{% endif %}</span>
+              <span>{% if file_acceptance_date %}{{ file_acceptance_date|date:'M j, Y' }}{% else %}Not recorded{% endif %}</span>
               {% if not read_only and tab == 'details' %}
                 <a href="?tab=trust&amp;acceptance=1" data-modal-link class="text-[11px] font-semibold text-accent hover:underline">Edit acceptance date</a>
               {% endif %}
@@ -360,7 +388,7 @@
           {% if file.billing_pushed_on %}<div class="detail-row"><dt>Billing handoff</dt><dd class="detail-value">{{ file.billing_pushed_on|date:'M j, Y' }}</dd></div>{% endif %}
         </dl>
       </div>
-      <div class="mt-5 border-t border-line pt-4" aria-label="Actual file conditions">
+      <div class="mt-5 border-t border-line pt-4" id="conditions" aria-label="Actual file conditions">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-xs font-bold uppercase tracking-wide text-ink-3">Conditions</h3>
           {% if not read_only and not is_void and not is_cancelled and not file.is_completed %}
@@ -379,6 +407,10 @@
                 </div>
                 <div class="text-right text-xs">
                   <p>Deadline <span class="num font-semibold">{{ condition.deadline|date:'M j, Y' }}</span></p>
+                  {% if condition.extended_to %}<p>Extended to {{ condition.extended_to|date:'M j, Y' }}</p>{% endif %}
+                  {% if condition.overdue or condition.removed_late %}
+                    <p class="text-orange-700 font-semibold">{% if condition.removed_late %}Removed late.{% else %}Overdue.{% endif %} Check for an extension and record it with the condition.</p>
+                  {% endif %}
                   {% if condition.actual_removal_date %}
                     <p class="text-emerald-700 font-semibold">Actual removal <span class="num">{{ condition.actual_removal_date|date:'M j, Y' }}</span></p>
                   {% else %}
@@ -415,83 +447,6 @@
             <button type="submit" class="btn btn-primary" data-confirm="Approve this review and finalize the file for billing? Agents will no longer be able to edit deal amounts, dates or assignments.">Approve &amp; Finalize for Billing</button>
           </div>
         </form>
-      </div>
-    </section>
-  {% endif %}
-
-  {% if review_comments or file.is_agent_created %}
-    <section class="card overflow-hidden mb-4" id="review-conversation" aria-label="File review conversation">
-      <div class="card-head">
-        <div>
-          <h2 class="section-title">File review conversation</h2>
-          <p class="section-hint">Office review messages and correction requests for authorized participants. Office-only Internal Comments and commission notes are separate and never shown here.</p>
-        </div>
-        {% if can_reply_review %}
-          <a href="#review-composer" class="btn btn-secondary btn-sm">Reply / message</a>
-        {% elif not read_only and file.is_agent_created and not is_void and not is_cancelled %}
-          <a href="#review-composer" class="btn btn-secondary btn-sm">Reply / message</a>
-        {% endif %}
-      </div>
-      <div class="card-body space-y-3">
-        {% for comment in review_comments %}
-          <article class="rounded-xl border p-4 {% if comment.is_correction_request and not comment.is_resolved %}border-amber-300 bg-amber-50{% else %}border-line bg-white{% endif %}" data-review-comment="{{ comment.pk }}">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-2">
-                <p class="text-sm font-semibold">{{ comment.reviewer_name }}</p>
-                <span class="badge badge-neutral">{{ comment.author_role_label }}</span>
-                {% if comment.is_correction_request %}<span class="badge badge-pending">Corrections requested</span>{% endif %}
-                {% if comment.is_resolved %}
-                  <span class="badge badge-active">Addressed</span>
-                {% else %}
-                  <span class="badge badge-pending">Needs attention</span>
-                {% endif %}
-              </div>
-              <p class="text-[11px] text-ink-3">{{ comment.created_at|date:'M j, Y g:i a' }}</p>
-            </div>
-            <p class="text-sm mt-2 whitespace-pre-line">{{ comment.body }}</p>
-            {% if comment.is_resolved and comment.resolved_at %}
-              <p class="text-[11px] text-ink-3 mt-2">Marked addressed {{ comment.resolved_at|date:'M j, Y g:i a' }}{% if comment.resolved_by %} by {{ comment.resolved_by.get_full_name|default:comment.resolved_by.username }}{% endif %}</p>
-            {% endif %}
-            {% if not read_only and not comment.is_resolved %}
-              <form method="post" action="{% url 'file_review_comment_resolve' pk=file.pk comment_pk=comment.pk %}" class="mt-2">
-                {% csrf_token %}
-                <button type="submit" class="btn btn-secondary btn-sm">Mark addressed</button>
-              </form>
-            {% endif %}
-          </article>
-        {% empty %}
-          <p class="field-hint">No review conversation messages yet.</p>
-        {% endfor %}
-
-        {% if read_only and can_reply_review %}
-          <form method="post" action="{% url 'file_review_reply' pk=file.pk %}" class="border-t border-line pt-4 space-y-2" id="review-composer">
-            {% csrf_token %}
-            <label class="field-label" for="agent-review-reply">Reply to the office</label>
-            <textarea id="agent-review-reply" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Add your response to the review conversation." required></textarea>
-            <div class="flex justify-end"><button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Send reply</span></button></div>
-          </form>
-        {% elif not read_only and file.is_agent_created and not is_void and not is_cancelled %}
-          <form method="post" action="{% url 'file_review_comment' pk=file.pk %}" class="border-t border-line pt-4 space-y-3" id="review-composer">
-            {% csrf_token %}
-            <label class="field-label" for="office-review-message">Office review message</label>
-            <textarea id="office-review-message" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Write a message for the assigned agent(s)." required></textarea>
-            {% if file.review_status == 'under_review' %}
-              <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="request_corrections" value="1" class="mt-0.5 accent-accent"><span>Request corrections — returns this file to the agent for editing and resubmission. Leave unchecked for a review message only.</span></label>
-            {% endif %}
-            <div class="flex justify-end"><button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Send message</span></button></div>
-          </form>
-        {% endif %}
-
-        {% if submission_actions %}
-          <div class="border-t border-line pt-3 mt-3">
-            <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Submission history</p>
-            <ul class="space-y-1 text-xs text-ink-2">
-              {% for action in submission_actions %}
-                <li>{{ action.get_action_display }} · {{ action.created_at|date:'M j, Y g:i a' }}{% if action.snapshot.address %} · {{ action.snapshot.address }}{% endif %}{% if action.actor %} · {{ action.actor.get_full_name|default:action.actor.email }}{% endif %}</li>
-              {% endfor %}
-            </ul>
-          </div>
-        {% endif %}
       </div>
     </section>
   {% endif %}
@@ -953,9 +908,90 @@
 {% endif %}
 
   </div>
-  {% if not read_only %}
-    <aside class="min-w-0">
+  {% if not read_only or tab == 'details' and file.is_agent_created or tab == 'details' and review_comments %}
+    <aside class="min-w-0 space-y-4">
+    {% if tab == 'details' %}
+  {% if review_comments or file.is_agent_created %}
+    <section class="card overflow-hidden mb-4" id="review-conversation" aria-label="File review conversation">
+      <div class="card-head flex-wrap gap-2">
+        <div>
+          <h2 class="section-title">File review conversation</h2>
+          <p class="section-hint">Shared with the office and assigned agent.</p>
+        </div>
+        {% if can_reply_review %}
+          <a href="#review-composer" class="btn btn-secondary btn-sm">Reply / message</a>
+        {% elif not read_only and file.is_agent_created and not is_void and not is_cancelled %}
+          <a href="#review-composer" class="btn btn-secondary btn-sm">Reply / message</a>
+        {% endif %}
+      </div>
+      <div class="card-body space-y-3 break-words">
+        {% for comment in review_comments %}
+          <article class="rounded-xl border p-3 {% if comment.is_correction_request and not comment.is_resolved %}border-amber-300 bg-amber-50{% else %}border-line bg-white{% endif %}" data-review-comment="{{ comment.pk }}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-semibold">{{ comment.reviewer_name }}</p>
+                <span class="badge badge-neutral">{{ comment.author_role_label }}</span>
+                {% if comment.is_correction_request %}<span class="badge badge-pending">Corrections requested</span>{% endif %}
+                {% if comment.is_resolved %}
+                  <span class="badge badge-active">Addressed</span>
+                {% else %}
+                  <span class="badge badge-pending">Needs attention</span>
+                {% endif %}
+              </div>
+              <p class="text-[11px] text-ink-3">{{ comment.created_at|date:'M j, Y g:i a' }}</p>
+            </div>
+            <p class="text-sm mt-2 whitespace-pre-line">{{ comment.body }}</p>
+            {% if comment.is_resolved and comment.resolved_at %}
+              <p class="text-[11px] text-ink-3 mt-2">Marked addressed {{ comment.resolved_at|date:'M j, Y g:i a' }}{% if comment.resolved_by %} by {{ comment.resolved_by.get_full_name|default:comment.resolved_by.username }}{% endif %}</p>
+            {% endif %}
+            {% if not read_only and not comment.is_resolved %}
+              <form method="post" action="{% url 'file_review_comment_resolve' pk=file.pk comment_pk=comment.pk %}" class="mt-2">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-secondary btn-sm">Mark addressed</button>
+              </form>
+            {% endif %}
+          </article>
+        {% empty %}
+          <p class="field-hint">No review conversation messages yet.</p>
+        {% endfor %}
+
+        {% if read_only and can_reply_review %}
+          <form method="post" action="{% url 'file_review_reply' pk=file.pk %}" class="border-t border-line pt-4 space-y-2" id="review-composer">
+            {% csrf_token %}
+            <label class="field-label" for="agent-review-reply">Reply to the office</label>
+            <textarea id="agent-review-reply" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Add your response to the review conversation." required></textarea>
+            <div class="flex justify-end"><button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Send reply</span></button></div>
+          </form>
+        {% elif not read_only and file.is_agent_created and not is_void and not is_cancelled %}
+          <form method="post" action="{% url 'file_review_comment' pk=file.pk %}" class="border-t border-line pt-4 space-y-3" id="review-composer">
+            {% csrf_token %}
+            <label class="field-label" for="office-review-message">Office review message</label>
+            <textarea id="office-review-message" name="comment" rows="3" class="w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm" placeholder="Write a message for the assigned agent(s)." required></textarea>
+            {% if file.review_status == 'under_review' %}
+              <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="request_corrections" value="1" class="mt-0.5 accent-accent"><span>Request corrections — returns this file to the agent for editing and resubmission. Leave unchecked for a review message only.</span></label>
+            {% endif %}
+            <div class="flex justify-end"><button type="submit" class="btn btn-primary" data-submit-button><span data-submit-label>Send message</span></button></div>
+          </form>
+        {% endif %}
+
+        {% if submission_actions %}
+          <div class="border-t border-line pt-3 mt-3">
+            <p class="text-xs font-bold uppercase tracking-wide text-ink-3 mb-2">Submission history</p>
+            <ul class="space-y-1 text-xs text-ink-2">
+              {% for action in submission_actions %}
+                <li>{{ action.get_action_display }} · {{ action.created_at|date:'M j, Y g:i a' }}{% if action.snapshot.address %} · {{ action.snapshot.address }}{% endif %}{% if action.actor %} · {{ action.actor.get_full_name|default:action.actor.email }}{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+
+    {% endif %}
+    {% if not read_only %}
       {% include 'transactions/partials/internal_notes_panel.html' with file=file internal_comments=internal_comments legacy_internal_note=legacy_internal_note sticky=True %}
+    {% endif %}
     </aside>
   {% endif %}
 </div>

@@ -31,7 +31,7 @@ class NumberingAndSubmissionWorkflowTests(TestCase):
         self.client.force_login(self.agent.user)
 
     def _draft_payload(self, address='250 Tanager Trail', **extra):
-        payload = file_form_payload(self.agent, address=address, representation='buyer')
+        payload = file_form_payload(self.agent, address=address, representation='buyer', acceptance_date='2026-11-02')
         payload.pop('status', None)
         payload.update(extra)
         return payload

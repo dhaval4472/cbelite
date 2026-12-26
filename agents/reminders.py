@@ -22,6 +22,7 @@ EVENT_HOME_ANNIVERSARY = 'home_anniversary'
 EVENT_HOUSE_ANNIVERSARY = 'house_anniversary'
 EVENT_MARRIAGE_ANNIVERSARY = 'marriage_anniversary'
 EVENT_MSC = 'msc_renewal'
+EVENT_POSSESSION = 'possession'
 EVENT_CONDITION = 'condition_removal'
 EVENT_ACTIVITY = 'activity'
 EVENT_CONTACT_FOLLOWUP = 'contact_followup'
@@ -36,6 +37,7 @@ EVENT_LABELS = {
     EVENT_MARRIAGE_ANNIVERSARY: 'Marriage anniversary',
     EVENT_MSC: 'MSC renewal',
     EVENT_CONDITION: 'Condition removal',
+    EVENT_POSSESSION: 'Possession date',
     EVENT_ACTIVITY: 'CRM activity',
     EVENT_CONTACT_FOLLOWUP: 'Contact follow-up',
     EVENT_LEAD_FOLLOWUP: 'Lead follow-up',
@@ -164,6 +166,8 @@ def _crm_contact_anniversary_events(agent, year, month):
             value = getattr(contact, field)
             if value is None or value.month != month:
                 continue
+            if field == 'house_anniversary' and contact.bought_through_agent is False:
+                continue
             if field == 'house_anniversary':
                 duplicate_file = any(
                     transaction_file.possession_date
@@ -253,6 +257,28 @@ def _agent_date_events(profiles, year, month):
     return events
 
 
+def _followup_files(user):
+    return files_for_user(user).filter(
+        Q(review_status='approved') |
+        Q(created_by=user, review_status__in=['draft', 'corrections_requested', 'under_review'])
+    ).exclude(status__in=['sold', 'cancelled']).prefetch_related('conditions')
+
+
+def file_date_events(agent):
+    """Assigned file dates, independent of the optional Google connection."""
+    events = []
+    for file in _followup_files(agent.user):
+        dates = [(file.possession_date, EVENT_POSSESSION, 'Possession')]
+        if agent.notify_condition_reminders:
+            dates.extend((row.effective_deadline, EVENT_CONDITION, row.display_name)
+                         for row in file.conditions.all() if not row.actual_removal_date)
+        for due, kind, label in dates:
+            if due:
+                events.append(_event(kind, due, f'{label} — {file.address}',
+                                     file.file_label, url=f'/my-files/{file.pk}/'))
+    return sorted(events, key=lambda event: (event['date'], event['title']))
+
+
 def month_events(user, on_date=None):
     """All reminder events this month, scoped to an agent or the brokerage.
 
@@ -271,6 +297,8 @@ def month_events(user, on_date=None):
         if profile is not None:
             events.extend(_crm_contact_birthday_events(profile, year, month))
             events.extend(_crm_contact_anniversary_events(profile, year, month))
+            events.extend(event for event in file_date_events(profile)
+                          if (event['date'].year, event['date'].month) == (year, month))
             allowed = {
                 EVENT_BIRTHDAY: profile.notify_birthdays,
                 EVENT_WORK_ANNIVERSARY: profile.notify_work_anniversaries,
@@ -361,7 +389,7 @@ def agent_action_items(agent, today=None, horizon_days=60):
     )
 
     if agent.notify_condition_reminders:
-        for transaction_file in files:
+        for transaction_file in _followup_files(agent.user):
             if transaction_file.status in {'sold', 'void', 'cancelled'}:
                 continue
             for field_name, label, short_name in CONDITION_DATE_FIELDS:
@@ -392,7 +420,9 @@ def agent_action_items(agent, today=None, horizon_days=60):
                     condition_label=display_label,
                 )
             for condition in transaction_file.conditions.all():
-                due = condition.deadline
+                if condition.actual_removal_date:
+                    continue
+                due = condition.effective_deadline
                 if due is None or due > horizon:
                     continue
                 key = f'file_condition:{transaction_file.pk}:{condition.pk}:{due.isoformat()}'
@@ -400,7 +430,7 @@ def agent_action_items(agent, today=None, horizon_days=60):
                     EVENT_CONDITION, key,
                     f'{condition.display_name} — {transaction_file.address}',
                     due,
-                    detail=f'File {transaction_file.file_number}; condition deadline.',
+                    detail=f'{transaction_file.file_label} · condition deadline.',
                     url=f'/my-files/{transaction_file.pk}/',
                     source_type='file_condition',
                     source_id=transaction_file.pk,
@@ -570,6 +600,8 @@ def agent_action_items(agent, today=None, horizon_days=60):
                 value = getattr(contact, field)
                 if value is None:
                     continue
+                if field == 'house_anniversary' and contact.bought_through_agent is False:
+                    continue
                 if field == 'house_anniversary' and any(
                     transaction_file.possession_date
                     and transaction_file.possession_date.month == value.month
@@ -667,10 +699,7 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
         ):
             file_items.append(item)
 
-    files = list(
-        files_for_user(agent.user).filter(review_status='approved')
-        .exclude(status__in=['sold', 'void', 'cancelled'])
-    )
+    files = _followup_files(agent.user)
     for transaction_file in files:
         date_rows = list(CONDITION_DATE_FIELDS) + [
             ('close_date', 'Closing date', 'closing'),
@@ -702,7 +731,7 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
                 'kind_label': display_label,
                 'key': key,
                 'title': f'{display_label} — {transaction_file.address}',
-                'detail': f'File {transaction_file.file_number}',
+                'detail': transaction_file.file_label,
                 'due_date': due,
                 'url': f'/my-files/{transaction_file.pk}/',
                 'overdue': due < today,
@@ -711,7 +740,9 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
             })
         if agent.notify_condition_reminders:
             for condition in transaction_file.conditions.all():
-                due = condition.deadline
+                if condition.actual_removal_date:
+                    continue
+                due = condition.effective_deadline
                 if due is None or due > horizon or due < earliest:
                     continue
                 key = f'file_condition:{transaction_file.pk}:{condition.pk}:{due.isoformat()}'
@@ -722,7 +753,7 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
                     'kind_label': condition.display_name,
                     'key': key,
                     'title': f'{condition.display_name} — {transaction_file.address}',
-                    'detail': f'File {transaction_file.file_number}',
+                    'detail': transaction_file.file_label,
                     'due_date': due,
                     'url': f'/my-files/{transaction_file.pk}/',
                     'overdue': due < today,
@@ -734,7 +765,7 @@ def home_followup_groups(agent, action_items, today=None, horizon_days=60):
     from transactions.models import WorkspaceTask
 
     tasks = WorkspaceTask.objects.filter(
-        file__in=files,
+        file__in=files.filter(review_status='approved'),
         status__in=['pending', 'in_review'],
         due_date__isnull=False,
         due_date__gte=earliest,

@@ -3,6 +3,7 @@ from django.urls import path
 from crm import views
 
 urlpatterns = [
+    path('contacts/<int:pk>/link-file/', views.contact_link_file, name='crm_contact_link_file'),
     path('', views.crm_home, name='crm_home'),
     path('contacts/', views.contact_list, name='crm_contact_list'),
     path('contacts/add/', views.contact_create, name='crm_contact_add'),
@@ -36,6 +37,8 @@ urlpatterns = [
     ),
     path('levels/<str:level>/calendar/', views.level_calendar, name='crm_level_calendar'),
     path('open-houses/', views.open_house_list, name='crm_open_house_list'),
+    path('open-houses/<int:pk>/', views.open_house_event, name='crm_open_house_event'),
+    path('open-houses/<int:pk>/sign-in/', views.visitor_sign_in, name='crm_visitor_sign_in'),
     path('open-houses/add/', views.open_house_create, name='crm_open_house_add'),
     path(
         'contacts/import/google/', views.google_contacts_import_start,

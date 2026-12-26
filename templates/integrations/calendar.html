@@ -17,6 +17,20 @@
   </div>
 </header>
 
+{% if file_dates %}
+  <section class="card mb-5 overflow-hidden" aria-label="My file dates">
+    <div class="card-head"><h2 class="section-title">My file dates</h2><span class="field-hint">Saved in CB Elite</span></div>
+    <div class="card-body max-h-64 overflow-auto divide-y divide-line">
+      {% for item in file_dates %}
+        <a href="{{ item.url }}" class="flex flex-wrap justify-between gap-2 py-2 text-sm text-accent">
+          <span>{{ item.title }}</span>
+          <span class="num {% if item.date < today %}text-orange-700{% endif %}">{% if item.date < today %}Overdue · {% endif %}{{ item.date|date:'M j, Y' }}</span>
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+
 {% if calendar_error %}
   <div class="notice notice-warn mb-5" role="alert">
     <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>

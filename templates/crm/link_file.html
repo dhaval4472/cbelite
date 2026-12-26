@@ -1,0 +1,29 @@
+<dialog class="app-dialog" id="link-file" data-auto-open data-dialog-close-url="{{ request.path }}" aria-labelledby="link-heading">
+  <section class="app-dialog-panel">
+    <header class="app-dialog-head">
+      <h2 id="link-heading" class="section-title">{% if files %}New deal with {{ contact.name }}?{% else %}Assign a file to {{ contact.name }}?{% endif %}</h2>
+      <button type="button" class="btn btn-secondary btn-sm" data-dialog-close>Skip</button>
+    </header>
+    <form class="app-dialog-body space-y-4" method="post" action="{% url 'crm_contact_link_file' contact.pk %}" data-link-file>
+      {% csrf_token %}
+      {% if file_choices %}
+        <label class="block">Find a file by property address
+          <input type="search" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink" autocomplete="off" data-file-search>
+        </label>
+        <select name="file" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink" aria-label="Your files" required>
+          <option value="">Select a file</option>
+          {% for row in file_choices %}
+            <option value="{{ row.pk }}" data-side="{{ row.representation }}" data-linked="{{ row.linked_role|default:'' }}">{{ row.address }} · {{ row.file_label }} · {{ row.get_status_display }} · {{ row.get_representation_display }}</option>
+          {% endfor %}
+        </select>
+        <label data-link-role>Role on Dual files
+          <select class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink" name="role"><option value="">Choose role</option><option value="buyer">Buyer</option><option value="seller">Seller</option></select>
+        </label>
+        <p class="notice notice-warn" data-link-notice hidden></p>
+        <a class="btn btn-primary" data-repeat-sale hidden href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}&amp;representation=seller">Yes, start a new sale</a>
+        <button class="btn btn-primary" type="submit">Link file</button>
+      {% endif %}
+      <a class="btn btn-secondary" href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}">Create File</a>
+    </form>
+  </section>
+</dialog>

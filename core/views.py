@@ -112,7 +112,7 @@ def address_suggestions(request):
     else:
         from contacts.models import FileContact
         from transactions.services import files_for_user
-        files_qs = files_for_user(request.user).filter(review_status='approved')
+        files_qs = files_for_user(request.user)
         contact_ids = FileContact.objects.filter(
             file__in=files_for_user(request.user),
         ).values_list('contact_id', flat=True)
@@ -128,6 +128,11 @@ def address_suggestions(request):
     )[:10]
 
     rows = [dict(row) for row in list(file_rows) + list(contact_rows)]
+    if request.user.role == 'agent':
+        from crm.models import CrmContact
+        rows.extend(CrmContact.objects.filter(
+            agent__user=request.user, voided_at=None, archived_at=None, address__icontains=q,
+        ).values('address')[:10])
     rows.sort(key=lambda row: bool(row.get('postal_code')), reverse=True)
 
     # One suggestion per address. File rows carry no province/country, so a

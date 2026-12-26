@@ -16,7 +16,7 @@ class AgentFileCreationTests(TestCase):
     def _payload(self, **extra):
         payload = file_form_payload(
             self.agent, address='40 Draft Street', representation='buyer',
-            sale_price='400000',
+            sale_price='400000', acceptance_date='2026-11-02',
         )
         payload.update(extra)
         return payload

@@ -14,13 +14,35 @@
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary">Contacts</a>
-    <a href="{% url 'crm_open_house_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add Open House Entry</a>
+    <button class="btn btn-primary" data-open-dialog="new-event">Create sign-in form</button>
   </div>
 </header>
 
+<dialog class="app-dialog" id="new-event" {% if form.errors %}data-auto-open{% endif %} aria-label="Schedule open house">
+  <form method="post" class="app-dialog-panel">
+    {% csrf_token %}
+    <div class="app-dialog-head"><h2 class="section-title">Schedule open house</h2></div>
+    <div class="app-dialog-body grid sm:grid-cols-2 gap-4">
+      {% for field in form %}{% include 'components/form_field.html' %}{% endfor %}
+    </div>
+    <div class="app-dialog-foot"><button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button><button class="btn btn-primary">Save</button></div>
+  </form>
+</dialog>
+<section class="card overflow-hidden mb-5">
+  <div class="card-head flex-wrap gap-2"><h2 class="section-title">Open houses</h2>
+    <form class="flex items-center gap-2"><input type="search" name="address" aria-label="Search property address" value="{{ query }}" placeholder="Property address" class="rounded-md border border-line px-3 py-2 text-sm"><button class="btn btn-secondary btn-sm">Search</button></form>
+  </div>
+  {% for event in events %}
+    <div class="card-body flex flex-wrap items-center justify-between gap-3 border-b border-line">
+      <a class="font-semibold text-accent" href="{% url 'crm_open_house_event' event.pk %}">{{ event.property_address }}</a>
+      <span class="text-sm">{% if event.event_date == today %}<strong class="text-accent">Today · </strong>{% endif %}{{ event.event_date }} · {{ event.start_time }} – {{ event.end_time }}</span>
+      <a class="btn btn-secondary btn-sm" href="{% url 'crm_visitor_sign_in' event.pk %}" target="_blank" rel="noopener">Open sign-in</a>
+    </div>
+  {% empty %}<p class="card-body text-sm text-ink-3">No open houses found.</p>{% endfor %}
+</section>
+{% if logs %}
 <section class="card overflow-hidden">
   <div class="card-head"><div><h2 class="section-title">Logged Visitors</h2></div><span class="badge badge-neutral">{{ logs|length }} entr{{ logs|length|pluralize:"y,ies" }}</span></div>
-  {% if logs %}
     <div class="overflow-x-auto">
       <table class="data-table min-w-[820px]">
         <thead><tr><th>Event date</th><th>Visitor</th><th>Source</th><th>Property / file</th><th>CRM contact</th><th>Notes</th></tr></thead>
@@ -38,8 +60,6 @@
         </tbody>
       </table>
     </div>
-  {% else %}
-    <div class="card-body">{% include 'components/empty_state.html' with title='No open house entries yet' description='Log an open house visitor to link or add them to your private CRM.' action_url='/crm/open-houses/add/' action_label='Add Open House Entry' %}</div>
-  {% endif %}
 </section>
+{% endif %}
 {% endblock %}

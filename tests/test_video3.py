@@ -43,7 +43,7 @@ class SellerResaleTests(TestCase):
         breakdown = office_breakdown_summary(self.file)
         self.assertEqual(breakdown['office_split_cents'], 116025)
         self.agent.refresh_from_db()
-        self.assertEqual(self.agent.cap_accumulated_cents, 116025)
+        self.assertEqual(self.agent.cap_accumulated_cents, 110500)
         self.assertEqual(self.agent.split_percentage, Decimal('13.5'))
         response = self.client.post(self.url + 'trust/deposit/', {
             'amount': '10000', 'method': 'cheque', 'reference': '001', 'payer': 'Buyer',

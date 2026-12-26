@@ -1,4 +1,4 @@
-<div class="condition-row" data-condition-row>
+<div class="condition-row" data-condition-row {% if form.DELETE.value %}hidden{% endif %}>
   {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
   <span class="text-[15px] font-bold" data-condition-label>{% if form.condition_type.value == 'mortgage' %}Mortgage{% elif form.condition_type.value == 'inspection' %}Inspection{% elif form.condition_type.value == 'lawyer' %}Lawyer Approval{% elif form.condition_type.value == 'other' %}{{ form.custom_label.value|default:'Other' }}{% endif %}</span>
   <select name="{{ form.condition_type.html_name }}" id="{{ form.condition_type.id_for_label }}" class="condition-type-hidden" aria-label="Condition type">
@@ -11,19 +11,26 @@
   <div class="min-w-0" data-condition-custom{% if form.condition_type.value != 'other' %} hidden{% endif %}>
     <input type="text" name="{{ form.custom_label.html_name }}" id="{{ form.custom_label.id_for_label }}"
            value="{{ form.custom_label.value|default:'' }}" placeholder="Condition name"
-           class="condition-custom-input" aria-label="Other condition name">
+           class="condition-custom-input" aria-label="Other condition name" {% if form.custom_label.errors %}aria-invalid="true"{% endif %}>
   </div>
-  <label class="sr-only" for="{{ form.deadline.id_for_label }}">Condition deadline</label>
-  <span class="condition-date-wrap">{{ form.deadline }}</span>
-  <label class="text-[11px] text-ink-3 flex items-center gap-1" title="Record when the condition was actually removed/satisfied">
+  <label class="text-[11px] text-ink-2 flex items-center gap-1" for="{{ form.deadline.id_for_label }}">
+    <span>Deadline</span><span class="condition-date-wrap">{{ form.deadline }}</span>
+  </label>
+  <label class="text-[11px] text-ink-2 flex items-center gap-1" title="Record when the condition was actually removed/satisfied">
     <span>Actual removal</span>
     {{ form.actual_removal_date }}
   </label>
-  {{ form.notes.as_hidden }}
-  <label class="inline-flex items-center" data-condition-delete-wrap>
-    <input type="checkbox" name="{{ form.DELETE.html_name }}" id="{{ form.DELETE.id_for_label }}" class="sr-only" data-condition-delete>
-    <button type="button" class="condition-remove" data-condition-remove aria-label="Remove condition" title="Remove condition">−</button>
-  </label>
+  <details class="text-xs" {% if form.extended_to.value or form.notes.value or form.extended_to.errors or form.notes.errors %}open{% endif %}>
+    <summary class="cursor-pointer text-accent">Extension / notes</summary>
+    <label class="block">Extended to {{ form.extended_to }}</label>
+    <label class="block">Notes {{ form.notes }}</label>
+    {% for error in form.extended_to.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+    {% for error in form.notes.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+  </details>
+  <span class="inline-flex items-center" data-condition-delete-wrap>
+    <input type="checkbox" name="{{ form.DELETE.html_name }}" id="{{ form.DELETE.id_for_label }}" {% if form.DELETE.value %}checked{% endif %} hidden data-condition-delete>
+    <button type="button" class="condition-remove" data-condition-remove aria-label="Remove condition" title="Remove condition"><span class="material-symbols-outlined text-[18px]">delete</span></button>
+  </span>
   {% for error in form.non_field_errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   {% for error in form.condition_type.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   {% for error in form.custom_label.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
