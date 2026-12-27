@@ -1,4 +1,4 @@
-"""Build review-only Winnipeg suggestions from the public register, never from private files."""
+"""Build optional Winnipeg suggestions from the register and reviewed public address evidence."""
 import csv
 import gzip
 import json
@@ -7,7 +7,7 @@ import sys
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
-from core.addresses import POSSIBLE, REGISTER
+from core.addresses import POSSIBLE, POSTAL_CODE, REGISTER
 
 
 def street_suggestions(homes):
@@ -40,20 +40,40 @@ def street_suggestions(homes):
             yield number, unit, next(iter(codes))
 
 
-def build(exclusions=None):
+def build(exclusions=None, additions=None):
     skip = set()
     if exclusions:
         with open(exclusions, encoding='utf-8-sig', newline='') as source:
             skip = {row['Address'] for row in csv.DictReader(source)}
+    reviewed = defaultdict(set)
+    if additions:
+        with open(additions, encoding='utf-8-sig', newline='') as source:
+            for row in csv.DictReader(source):
+                code = row['Possible postal code'].upper().replace(' ', '')
+                if POSTAL_CODE.fullmatch(code):
+                    reviewed[row['Address']].add(code)
+
     with gzip.open(REGISTER, 'rt', encoding='utf-8') as register, gzip.GzipFile(POSSIBLE, 'wb', mtime=0) as out:
         for line in register:
             street, city, homes = line.split('\t')
             if city != 'Winnipeg':
                 continue
-            for number, unit, code in street_suggestions(json.loads(homes)):
-                address = f'{unit + "-" if unit else ""}{number} {street}'
-                if address not in skip:
-                    out.write(f'{address}\t{code}\n'.encode())
+            homes = json.loads(homes)
+            # Never use a reviewed estimate as evidence for another property or unit.
+            nearby = {(number, unit): code for number, unit, code in street_suggestions(homes)}
+            for number, entries in homes.items():
+                known = {code for _, code in entries if code}
+                for unit, postal in entries:
+                    if postal:
+                        continue
+                    address = f'{unit + "-" if unit else ""}{number} {street}'
+                    if address in skip:
+                        continue
+                    options = set(reviewed.get(address, ()))
+                    if candidate := nearby.get((number, unit)):
+                        options.add(candidate)
+                    if len(options) == 1 and not known - options:
+                        out.write(f'{address}\t{options.pop()}\n'.encode())
 
 
 if __name__ == '__main__':

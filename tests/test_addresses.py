@@ -3,11 +3,13 @@ import json
 from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from core.addresses import _streets, address_options, manitoba_addresses
+from core.data import build_possible_codes
 from core.data.build_manitoba import add_winnipeg, civic_codes
 from core.data.build_possible_codes import street_suggestions
 from core.models import AuditLog, ConfirmedPostalCode
@@ -17,6 +19,35 @@ from transactions.services import duplicate_address_matches
 
 
 class AddressLookupTests(SimpleTestCase):
+    def test_additional_block_and_unit_hints_require_an_explicit_choice(self):
+        for address, code in [('1 Oakfield Place', 'R3R 2Z6'), ('211-1152 Court Avenue', 'R2P 2S9')]:
+            with self.subTest(address=address):
+                result = address_options(address, [])['results'][0]
+                self.assertEqual(result['address'], address)
+                self.assertEqual(result['postal_code'], '')
+                self.assertEqual(result['possible_code'], code)
+                saved = dict(result, postal_code=code)
+                self.assertEqual(address_options(address, [saved])['results'], [result])
+        self.assertNotIn('possible_code', address_options('42 Shrike Street', [])['results'][0])
+
+    def test_reviewed_estimates_only_apply_to_matching_gaps_without_conflicts(self):
+        homes = {'10': [['1', ''], ['2', '']], '11': [['', 'R3Y0B2']],
+                 '12': [['', '']], '13': [['', '']], '14': [['', '']], '16': [['', 'R3Y0B2'], ['3', '']]}
+        with TemporaryDirectory() as root:
+            register, output, skip, additions = [Path(root, name) for name in ('in.gz', 'out.gz', 'skip.csv', 'add.csv')]
+            with gzip.open(register, 'wt') as source:
+                source.write(f'Example Road\tWinnipeg\t{json.dumps(homes)}\n')
+            skip.write_text('Address\n12 Example Road\n')
+            additions.write_text(
+                'Address,Possible postal code\n1-10 Example Road,r3y 0b2\n11 Example Road,R2G2B9\n'
+                '12 Example Road,R3Y0B2\n13 Example Road,R3Y0B2\n13 Example Road,R2G2B9\n'
+                '14 Example Road,M5V3A8\n3-16 Example Road,R2G2B9\n999 Example Road,R3Y0B2\n'
+            )
+            with patch.multiple(build_possible_codes, REGISTER=register, POSSIBLE=output):
+                build_possible_codes.build(skip, additions)
+            with gzip.open(output, 'rt') as result:
+                self.assertEqual(result.readlines(), ['1-10 Example Road\tR3Y0B2\n'])
+
     def test_possible_codes_require_consistent_evidence_and_never_chain(self):
         homes = {
             '2': [['', 'R3Y0B2']], '3': [['', 'R3Y0B1']], '4': [['', ''], ['2', '']],
