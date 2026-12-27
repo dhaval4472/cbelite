@@ -1,3 +1,5 @@
+import gzip
+import json
 from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -5,7 +7,7 @@ from tempfile import TemporaryDirectory
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from core.addresses import address_options, manitoba_addresses
+from core.addresses import _streets, address_options, manitoba_addresses
 from core.data.build_manitoba import add_winnipeg, civic_codes
 from crm.models import CrmContact
 from tests.helpers import create_admin, create_agent, create_file
@@ -24,9 +26,32 @@ class AddressLookupTests(SimpleTestCase):
                 self.assertEqual(manitoba_addresses(query), [expected])
         self.assertIn(expected, manitoba_addresses('89 yo'))
         self.assertEqual(manitoba_addresses('88 Youngstown'), [])
-        self.assertEqual(manitoba_addresses('90 Youngstown')[0]['postal_code'], '')
+        self.assertEqual(manitoba_addresses('42 Abbeydale')[0]['postal_code'], '')
         self.assertEqual(manitoba_addresses('277 moonlight')[0]['postal_code'], 'R3Y 2N1')
         self.assertEqual(manitoba_addresses('277 moonlight')[0]['address'], '277 Moonlight Bay')
+
+    def test_local_verified_codes_only_fill_matching_blank_addresses_and_units(self):
+        with TemporaryDirectory() as root:
+            register = Path(root, 'register.gz')
+            verified = Path(root, 'verified.csv')
+            homes = {'10': [['', ''], ['1', ''], ['2', '']], '11': [['', 'R3Y2L9']],
+                     '12': [['', '']], '13': [['', '']], '14': [['', '']]}
+            with gzip.open(register, 'wt') as out:
+                for city in ('Winnipeg', 'Brandon'):
+                    out.write(f'Example Road\t{city}\t{json.dumps(homes)}\n')
+            self.assertEqual(json.loads(_streets(register, Path(root, 'missing.csv'))[0][-1]), homes)
+            verified.write_text(
+                'Address,City,Province,Postal Code\n'
+                '10 Example Road,Winnipeg,MB,R3N 1P3\n1-10 Example Road,Winnipeg,MB,R2N1S2\n'
+                '11 Example Road,Winnipeg,MB,R3N1P3\n12 Example Road,Winnipeg,MB,R2N1S2\n'
+                '12 Example Road,Winnipeg,MB,R3N1P3\n13 Example Road,Brandon,MB,R2N1S2\n'
+                '14 Example Road,Winnipeg,MB,invalid\n15 Example Road,Winnipeg,MB,R2N1S2\n'
+            )
+            winnipeg, brandon = _streets(register, verified)
+            self.assertEqual(json.loads(brandon[-1]), homes)
+            self.assertEqual(json.loads(winnipeg[-1]), {
+                **homes, '10': [['', 'R3N1P3'], ['1', 'R2N1S2'], ['2', '']],
+            })
 
     def test_city_codes_ignore_blanks_conflicts_and_invalid_postal_codes(self):
         with TemporaryDirectory() as root:
@@ -158,19 +183,19 @@ class AddressSuggestionTests(TestCase):
 
     def test_city_address_uses_only_unambiguous_authorized_postal_codes(self):
         other = create_agent('second@example.test')
-        create_file(other, '90 Youngstown Rd', postal_code='R0A 0A0')
-        create_file(self.agent, '82 Youngstown Road', postal_code='R0B 0B0')
+        create_file(other, '42 Abbeydale Cres', postal_code='R0A 0A0')
+        create_file(self.agent, '86 Abbeydale Crescent', postal_code='R0B 0B0')
         self.client.force_login(self.agent.user)
-        query = {'q': '90 Young'}
+        query = {'q': '42 Abbey'}
         response = self.client.get(self.url, query).json()
-        self.assertEqual(response, {'results': manitoba_addresses('90 Young')})
-        create_file(self.agent, '90 Youngstown Road', postal_code='R0C0C0')
+        self.assertEqual(response, {'results': manitoba_addresses('42 Abbey')})
+        create_file(self.agent, '42 Abbeydale Crescent', postal_code='R0C0C0')
         rows = self.client.get(self.url, query).json()['results']
         self.assertEqual([r['postal_code'] for r in rows], ['R0C 0C0'])
         self.client.force_login(self.admin)
         rows = self.client.get(self.url, query).json()['results']
         self.assertEqual(rows[0]['postal_code'], '')
-        self.assertEqual(manitoba_addresses('90 Young')[0]['postal_code'], '')
+        self.assertEqual(manitoba_addresses('42 Abbey')[0]['postal_code'], '')
 
     @override_settings(PORTAL_SHOW_COMPANY_SETTINGS=True)
     def test_address_entry_forms_have_suggestion_controls(self):

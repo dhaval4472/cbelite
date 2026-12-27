@@ -1,4 +1,5 @@
 """Offline Manitoba address suggestions. No private search terms leave CB Elite."""
+import csv
 import gzip
 import json
 import re
@@ -15,6 +16,7 @@ STREET_TYPES = {
 }
 
 REGISTER = Path(__file__).with_name('data') / 'manitoba.tsv.gz'
+VERIFIED = REGISTER.with_name('winnipeg_verified.csv')
 UNIT = r'[\w&./-]+'
 CIVIC = re.compile(
     rf'^(?:(?:#?({UNIT})\s*-\s*)|(?:(?:unit|suite|apt\.?)\s*#?|#)({UNIT}),?\s+)?'
@@ -35,13 +37,42 @@ def street_key(text):
     return ' '.join(STREET_TYPES.get(word.upper(), word).casefold() for word in words)
 
 
+def _verified_codes(path):
+    """Read office-verified matches in the local missing-address CSV format."""
+    codes = defaultdict(dict)
+    if not path.is_file():
+        return codes
+    with path.open(encoding='utf-8-sig', newline='') as source:
+        for row in csv.DictReader(source):
+            if row.get('City') != 'Winnipeg' or row.get('Province') != 'MB':
+                continue
+            code = (row.get('Postal Code') or '').upper().replace(' ', '')
+            address = (row.get('Address') or '').strip().casefold()
+            civic = CIVIC.match(address)
+            if not civic or not re.fullmatch(r'R[0-9](?:[ABCEGHJ-NPRSTVWXYZ][0-9]){2}', code):
+                continue
+            street = codes[address[civic.end():]]
+            key = (civic[3].upper(), civic[1] or civic[2] or '')
+            street[key] = code if street.get(key, code) == code else ''
+    return codes
+
+
 @cache
-def _streets():
-    # Cache only the public street index. Never cache a user's search or results.
+def _streets(register=REGISTER, verified=VERIFIED):
+    # Never cache a user's search or results. Fill only existing blank entries,
+    # before indexing, so a postal-code search finds the same address.
+    corrections = _verified_codes(verified)
     streets = []
-    with gzip.open(REGISTER, 'rt', encoding='utf-8') as source:
+    with gzip.open(register, 'rt', encoding='utf-8') as source:
         for line in source:
             street, city, homes = line.split('\t')
+            if city == 'Winnipeg' and (codes := corrections.get(street.casefold())):
+                numbers = json.loads(homes)
+                for (number, unit), code in codes.items():
+                    for entry in numbers.get(number, ()):
+                        if not entry[1] and entry[0].casefold() == unit:
+                            entry[1] = code
+                homes = json.dumps(numbers, separators=(',', ':'))
             short = street.rsplit(' ', 1)[0] if street.split()[-1] in STREET_TYPES.values() else street
             key = street_key(street).replace(' ', '') + _key(city)
             streets.append((key, _key(short + city), street, city, homes))
@@ -58,7 +89,7 @@ def _street_groups():
     return groups
 
 
-# Typing more letters often looks up the same streets. Cache public data only.
+# Typing more letters often looks up the same streets. Cache index data only.
 @lru_cache(maxsize=16)
 def _homes(data):
     return json.loads(data)

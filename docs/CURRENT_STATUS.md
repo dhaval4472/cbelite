@@ -83,6 +83,8 @@ The December 27, 2026 build covers all 245,876 City rows at the civic address or
 
 The national register takes priority. The builder fills gaps from City Public Works records only when the number, suffix, street, type, direction and unit match and the codes agree. It never applies a building's code to a suite or copies a neighbour's code. A permitted saved address can still supply an unambiguous missing code for the same address and unit. Search accepts both `1-188 Centennial St` and `188 Centennial St Unit 1`, as well as spaced civic suffixes such as `3311 A Roblin Blvd`.
 
+The optional private file `core/data/winnipeg_verified.csv` fills remaining blanks for exact Winnipeg addresses and units. Use the missing-address export columns `Address,City,Province,Postal Code` with the address as displayed. Include only individually verified matches approved for internal use. Conflicting codes are skipped. This file stays outside Git and survives register rebuilds. Keep a protected copy with the installation, restore it on a new host with read access for the application user, and restart the service after changes. A fresh clone without the file uses the public snapshot. Never include client details.
+
 To refresh, extract `Addresses/Address_46.csv` from the [National Address Register](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022022001-eng.htm). Download complete CSV exports of the City's [Addresses](https://data.winnipeg.ca/d/cam2-ii3u), [Spring Cleanup Status](https://data.winnipeg.ca/d/gfsw-xge2) and [Snow Clearing Status](https://data.winnipeg.ca/d/g3p4-h83y) datasets. Use the address and postal columns only. Run the following from the repository root.
 
 ```bash
