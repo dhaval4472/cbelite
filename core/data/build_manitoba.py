@@ -24,6 +24,12 @@ def city_rows(source):
         yield from rows
 
 
+def _civic_key(address):
+    # Public Works writes ST MARY'S where the address file uses ST MARYS.
+    # Retain separators in suite identifiers (1-2, 1&2 and 12 are distinct).
+    return ' '.join(address.upper().replace("'", '').replace('’', '').split())
+
+
 def civic_codes(sources):
     """Keep only unambiguous property codes from Winnipeg's two street services."""
     codes = {}
@@ -32,19 +38,20 @@ def civic_codes(sources):
             code = row['postal_code'].replace(' ', '').upper()
             if not re.fullmatch(r'R[0-9](?:[ABCEGHJ-NPRSTVWXYZ][0-9]){2}', code):
                 continue
-            address = ' '.join(row['address'].upper().split())
+            address = _civic_key(row['address'])
             codes[address] = code if codes.get(address, code) == code else ''
     return codes
 
 
 def add_winnipeg(streets, source, codes):
     # Keep the national spelling and postal codes for existing addresses.
-    names = {street_key(s): s for s, city in streets if city == 'Winnipeg'}
+    # Address searches ignore spacing (e.g. Briar Cliff Bay / Briarcliff Bay).
+    names = {street_key(s).replace(' ', ''): s for s, city in streets if city == 'Winnipeg'}
     for row in city_rows(source):
         if not row['street_number'] or not row['street_name']:
             continue
         street = street_name(row['street_name'].title(), row['street_type'], row['street_direction'])
-        street = names.setdefault(street_key(street), street)
+        street = names.setdefault(street_key(street).replace(' ', ''), street)
         suffix = row['street_number_suffix']
         number = row['street_number'] + (' ' if suffix.startswith('1/2') else '') + suffix
         units = streets[street, 'Winnipeg'][number]
@@ -52,11 +59,13 @@ def add_winnipeg(streets, source, codes):
         unit = row['unit_number'].upper() if row['unit_type'].casefold() == 'unit' else ''
         if any(existing.upper() == unit and postal for existing, postal in units):
             continue
-        # Public Works uses civic numbers, including suffix and street direction,
-        # without apartment numbers. Never apply a building code to a suite.
+        # Some Public Works rows explicitly identify a unit. Never fall back
+        # to a building's postal code when looking up a suite.
         address = ' '.join(filter(None, (number, row['street_name'], row['street_type'],
-                                         row['street_direction']))).upper()
-        code = codes.get(address, '') if not unit else ''
+                                         row['street_direction'])))
+        if unit:
+            address += f' UNIT {unit}'
+        code = codes.get(_civic_key(address), '')
         units.discard((unit, ''))
         units.add((unit, code))
 

@@ -1,3 +1,4 @@
+from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -5,7 +6,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from core.addresses import address_options, manitoba_addresses
-from core.data.build_manitoba import civic_codes
+from core.data.build_manitoba import add_winnipeg, civic_codes
 from crm.models import CrmContact
 from tests.helpers import create_admin, create_agent, create_file
 from transactions.services import duplicate_address_matches
@@ -39,6 +40,57 @@ class AddressLookupTests(SimpleTestCase):
         self.assertNotIn('3 MAIN ST', codes)
         self.assertNotIn('4 MAIN ST', codes)
         self.assertEqual(codes.get('4A MAIN ST'), 'R3Y2L9')
+
+    def test_public_works_codes_require_the_same_unit_and_direction(self):
+        streets = defaultdict(lambda: defaultdict(set))
+        suites = streets["St. Mary's Road W", 'Winnipeg']['10']
+        suites.add(('4', 'R3Y2L9'))
+        with TemporaryDirectory() as root:
+            addresses = Path(root, 'addresses.csv')
+            addresses.write_text(
+                'street_number,street_number_suffix,street_name,street_type,street_direction,unit_type,unit_number\n'
+                '10,,ST MARYS,RD,W,,\n'
+                + ''.join(f'10,,ST MARYS,RD,W,Unit,{unit}\n' for unit in ('1', '2', '3', '4', '1-2'))
+            )
+            public = Path(root, 'public.csv')
+            public.write_text(
+                "address,postal_code\n10 ST MARY'S RD W,R2N 1S2\n"
+                "10 ST MARY'S RD W UNIT 1,R3N 1P3\n10 ST MARYS RD E UNIT 2,R3N 1P3\n"
+                "10 ST MARY'S RD W UNIT 3,R3N 1P3\n10 ST MARYS RD W UNIT 3,R2N 1S2\n"
+                "10 ST MARY'S RD W UNIT 4,R3N 1P3\n10 ST MARYS RD W UNIT 1&2,R3N 1P3\n"
+            )
+            add_winnipeg(streets, addresses, civic_codes([public]))
+        self.assertEqual(suites, {('', 'R2N1S2'), ('1', 'R3N1P3'), ('2', ''), ('3', ''),
+                                  ('4', 'R3Y2L9'), ('1-2', '')})
+
+    def test_city_and_mailing_address_formats_select_the_same_unit(self):
+        for query in ('1-188 Centennial St', 'Unit 1, 188 Centennial Street', '#1 188 Centennial',
+                      '188 Centennial St Unit 1', '188 Centennial St, Apt. 1, Winnipeg, MB, Canada'):
+            with self.subTest(query=query):
+                row = address_options(query, [])['results'][0]
+                self.assertEqual((row['address'], row['postal_code']), ('1-188 Centennial Street', 'R3N 1P3'))
+        self.assertEqual(manitoba_addresses('1-188 Centennial St Unit 2'), [])
+        saved = dict(manitoba_addresses('1-4-100 Bismarck Street')[0],
+                     address='1&4-100 Bismarck Street', postal_code='R3Y 2L9')
+        self.assertEqual(address_options('1-4-100 Bismarck', [saved])['results'][0]['postal_code'], '')
+
+    def test_exact_street_direction_suffix_and_compound_suite_searches(self):
+        for query, address, code in (
+            ('108 Harvard Ave W', '108 Harvard Avenue W', 'R2C 1Y2'),
+            ('108 Harvard Avenue West', '108 Harvard Avenue W', 'R2C 1Y2'),
+            ('108 Harvard Avenue', '108 Harvard Avenue', 'R3M 0K4'),
+            ('3311 A Roblin Blvd', '3311A Roblin Boulevard', 'R3R 0C2'),
+            ('89 1/2 Helmsdale Ave', '89 1/2 Helmsdale Avenue', 'R2K 0V6'),
+            ('7&8-45 Beghin Ave', '7&8-45 Beghin Avenue', 'R2J 4B9'),
+            ('1-2-1361 Border St', '1-2-1361 Border Street', 'R3H 0N1'),
+            ('15 Coopers Town Rd', "15 Cooper's Town Road", 'R3Y 2E3'),
+            ('2 Briar Cliff Bay', '2 Briarcliff Bay', 'R3T 3H7'),
+            ('101-155 des Hivernants Boul N', '101-155 des Hivernants Boulevard N', 'R3X 0L9'),
+        ):
+            with self.subTest(query=query):
+                rows = address_options(query, [])['results']
+                self.assertEqual((rows[0]['address'], rows[0]['postal_code']), (address, code))
+                self.assertEqual(sum(row['address'] == address for row in rows), 1)
 
     def test_winnipeg_public_results_keep_permitted_saved_addresses(self):
         self.assertFalse(address_options('304 10th Street Brandon', [])['results'])

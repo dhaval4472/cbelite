@@ -3,17 +3,24 @@ import gzip
 import json
 import re
 import unicodedata
-from functools import cache
+from collections import defaultdict
+from functools import cache, lru_cache
 from pathlib import Path
 
 STREET_TYPES = {
-    'AVE': 'Avenue', 'BLVD': 'Boulevard', 'CIR': 'Circle', 'CRES': 'Crescent',
+    'AVE': 'Avenue', 'BLVD': 'Boulevard', 'BOUL': 'Boulevard', 'CIR': 'Circle', 'CRES': 'Crescent',
     'CRT': 'Court', 'DR': 'Drive', 'HWY': 'Highway', 'PKY': 'Parkway',
     'PL': 'Place', 'RD': 'Road', 'ST': 'Street', 'TERR': 'Terrace',
     'GDNS': 'Gardens', 'SQ': 'Square', 'PT': 'Point', 'PK': 'Park',
 }
 
 REGISTER = Path(__file__).with_name('data') / 'manitoba.tsv.gz'
+UNIT = r'[\w&./-]+'
+CIVIC = re.compile(
+    rf'^(?:(?:#?({UNIT})\s*-\s*)|(?:(?:unit|suite|apt\.?)\s*#?|#)({UNIT}),?\s+)?'
+    r'(\d+(?: ?[a-z]| 1/2[a-z]?)?),?\s+'
+)
+TRAILING_UNIT = re.compile(rf',?\s+(?:(?:unit|suite|apt\.?)\s*#?|#)({UNIT})(?=,|$)')
 
 
 def _key(text):
@@ -41,6 +48,22 @@ def _streets():
     return streets
 
 
+@cache
+def _street_groups():
+    groups = defaultdict(list)
+    for row in _streets():
+        key, short = row[:2]
+        for prefix in {key[:3], short[:3]}:
+            groups[prefix].append(row)
+    return groups
+
+
+# Typing more letters often looks up the same streets. Cache public data only.
+@lru_cache(maxsize=16)
+def _homes(data):
+    return json.loads(data)
+
+
 def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
     """Look up an exact civic number with a partial street, unit or postal code."""
     query = query.strip().casefold()
@@ -49,16 +72,25 @@ def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
                    'winnipeg', query)
     postal = _key(query).upper() if re.fullmatch(r'r\d[a-z](?:\s*\d(?:[a-z]\d?)?)?', query) else ''
     unit = number = ''
-    civic = re.match(r'^(?:#?(\w+)\s*-\s*)?(\d+[a-z]?(?: 1/2[a-z]?)?),?\s+', query)
+    civic = CIVIC.match(query)
     if civic:
-        unit, number = (value.upper() if value else '' for value in civic.groups())
+        unit = (civic[1] or civic[2] or '').upper()
+        number = re.sub(r' (?=[A-Z])', '', civic[3].upper())
         query = query[civic.end():]
+        trailing = TRAILING_UNIT.search(query)
+        if trailing:
+            if unit and unit != trailing[1].upper():
+                return []
+            unit = trailing[1].upper()
+            query = query[:trailing.start()] + query[trailing.end():]
+    query = re.sub(r' (north|east|south|west)(?=,|$)', lambda m: ' ' + m[1][0], query)
     prefix = street_key(query).replace(' ', '')
     if not prefix or prefix.isdigit():
         return []
     results = []
     more_units = []
-    for key, short, street, city, homes in _streets():
+    streets = _streets() if postal or len(prefix) < 3 else _street_groups().get(prefix[:3], ())
+    for key, short, street, city, homes in streets:
         if winnipeg_only and city != 'Winnipeg':
             # The builder groups Winnipeg first.
             break
@@ -67,9 +99,12 @@ def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
                 continue
         elif not key.startswith(prefix) and not short.startswith(prefix):
             continue
+        # A trailing W is a street direction, not the start of "Winnipeg".
+        if city == 'Winnipeg' and query.endswith(' w') and key.removesuffix('winnipeg') == prefix[:-1]:
+            continue
         if number and f'"{number}":' not in homes:
             continue
-        homes = json.loads(homes)
+        homes = _homes(homes)
         for house in ([number] if number else homes):
             first = True
             for suite, code in homes[house]:
@@ -97,7 +132,14 @@ def address_options(query, saved):
 
     # Prefer complete register matches. Preserve distinct cities, units and postal codes.
     def identity(row):
-        return street_key(row['address']), _key(row['city']), _key(row['postal_code'])
+        # Keep punctuation inside a unit number when comparing saved addresses.
+        address = row['address'].strip().casefold()
+        civic = CIVIC.match(address)
+        if civic:
+            address = (civic[1] or civic[2] or '', civic[3], street_key(address[civic.end():]))
+        else:
+            address = street_key(address)
+        return address, _key(row['city']), _key(row['postal_code'])
 
     # For remaining gaps, reuse one unambiguous code from
     # this user's permitted addresses for the same unit, house, street and city.
