@@ -2132,6 +2132,168 @@
       syncRoles();
     });
 
+    // Update the existing bell and open histories without replacing either composer.
+    const alerts = document.querySelector('[data-message-alerts]');
+    if (alerts && alerts.dataset.viewer) {
+      const bell = document.querySelector('.notification-fab');
+      const dot = bell.querySelector('.notification-fab-dot');
+      const empty = document.querySelector('[data-notifications-empty]');
+      const chat = document.querySelector('[data-review-history]');
+      const notes = document.querySelector('[data-internal-comment-list]');
+      const composer = document.getElementById('review-composer');
+      const headers = {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'};
+      let polling = false;
+      let reading = false;
+      let sending = false;
+      let stopped = false;
+      let previousAlerts;
+
+      function updateBell() {
+        const count = Number(alerts.dataset.otherCount) + alerts.childElementCount;
+        alerts.hidden = !alerts.childElementCount;
+        if (empty) empty.hidden = count > 0;
+        dot.hidden = !count;
+        dot.textContent = count > 9 ? '9+' : String(count);
+        bell.setAttribute('aria-label', count ? 'Notifications (' + count + ')' : 'Notifications');
+      }
+      function atBottom(list) {
+        return list.scrollHeight - list.scrollTop - list.clientHeight < 12;
+      }
+      function updateHistory(list, html, forceScroll) {
+        const follow = forceScroll || atBottom(list);
+        const top = list.scrollTop;
+        list.innerHTML = html;
+        list.scrollTop = follow ? list.scrollHeight : top;
+      }
+      async function readVisibleMessages() {
+        if (!chat || alerts.hidden || reading || stopped || document.hidden || !document.hasFocus()
+            || activePanel || document.querySelector('dialog[open]')) return;
+        const viewport = chat.getBoundingClientRect();
+        const unread = alerts.querySelectorAll('[data-message-file="' + chat.dataset.file + '"]');
+        const visible = Array.from(unread).find(item => {
+          const message = chat.querySelector('[data-review-comment="' + item.dataset.messageId + '"]');
+          if (!message) return false;
+          const bounds = message.getBoundingClientRect();
+          return bounds.top < Math.min(viewport.bottom, window.innerHeight)
+            && bounds.bottom > Math.max(viewport.top, 0);
+        });
+        if (!visible) return;
+        reading = true;
+        try {
+          const body = new FormData();
+          body.set('through', visible.dataset.messageId);
+          body.set('csrfmiddlewaretoken', document.querySelector('[name="csrfmiddlewaretoken"]').value);
+          const response = await fetch(chat.dataset.readUrl, {method: 'POST', headers, body});
+          if (!response.ok || response.redirected) return;
+          const data = await response.json();
+          data.read.forEach(id => alerts.querySelector('[data-message-id="' + id + '"]')?.remove());
+          previousAlerts = undefined;
+          updateBell();
+        } catch (error) {
+          // The unread alert stays until the next successful acknowledgement.
+        } finally {
+          reading = false;
+        }
+      }
+      async function refreshMessages() {
+        if (document.hidden || polling || stopped || reading || sending) return;
+        polling = true;
+        const url = new URL(alerts.dataset.updatesUrl, location.origin);
+        url.searchParams.set('viewer', alerts.dataset.viewer);
+        if (chat || notes) url.searchParams.set('file', (chat || notes).dataset.file);
+        if (chat) {
+          url.searchParams.set('messages', chat.querySelectorAll('[data-review-comment]').length);
+          url.searchParams.set('addressed', chat.querySelectorAll('[data-addressed]').length);
+        }
+        if (notes) url.searchParams.set('notes', notes.querySelectorAll('[data-internal-comment]').length);
+        try {
+          const response = await fetch(url, {headers, cache: 'no-store'});
+          if (response.redirected || response.status === 403 || response.status === 404) {
+            stopped = true;
+            alerts.replaceChildren();
+            updateBell();
+            if (chat) chat.replaceChildren();
+            if (notes) notes.replaceChildren();
+            if (composer) composer.hidden = true;
+            return;
+          }
+          if (!response.ok) return;
+          const data = await response.json();
+          if (data.alerts !== previousAlerts && !reading) {
+            previousAlerts = data.alerts;
+            alerts.innerHTML = data.alerts;
+            updateBell();
+          }
+          if (data.messages && !sending && chat.querySelectorAll('[data-review-comment]').length
+              === Number(url.searchParams.get('messages'))) updateHistory(chat, data.messages);
+          if (data.notes && notes.querySelectorAll('[data-internal-comment]').length
+              === Number(url.searchParams.get('notes'))) updateHistory(notes, data.notes);
+          readVisibleMessages();
+        } catch (error) {
+          // A temporary connection issue should leave the current page usable.
+        } finally {
+          polling = false;
+        }
+      }
+      if (composer) composer.addEventListener('submit', async function (event) {
+        const field = composer.elements.comment;
+        const button = composer.querySelector('button[type="submit"]');
+        const error = composer.querySelector('[data-message-error]');
+        error.hidden = true;
+        if (!field.value.trim()) {
+          event.preventDefault();
+          error.textContent = 'Write a message before sending.';
+          error.hidden = false;
+          field.focus();
+          return;
+        }
+        // Returning a file for corrections changes the rest of the page too.
+        if (!sending && composer.elements.request_corrections?.checked) return;
+        event.preventDefault();
+        if (sending) return;
+        sending = true;
+        button.disabled = true;
+        field.readOnly = true;
+        try {
+          const response = await fetch(composer.action, {method: 'POST', headers, body: new FormData(composer)});
+          if (!response.ok || response.redirected) throw new Error();
+          const data = await response.json();
+          updateHistory(chat, data.messages, true);
+          composer.reset();
+          field.focus();
+        } catch (err) {
+          error.textContent = 'Could not confirm delivery. Check the conversation before sending again.';
+          error.hidden = false;
+        } finally {
+          sending = false;
+          button.disabled = false;
+          field.readOnly = false;
+        }
+      });
+      if (notes) notes.scrollTop = notes.scrollHeight;
+      if (chat) {
+        chat.scrollTop = chat.scrollHeight;
+        alerts.addEventListener('click', function (event) {
+          const item = event.target.closest('[data-message-file="' + chat.dataset.file + '"]');
+          if (!item || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          const message = chat.querySelector('[data-review-comment="' + item.dataset.messageId + '"]');
+          if (!message) return;
+          event.preventDefault();
+          closeSidePanels(false);
+          chat.focus({preventScroll: true});
+          message.scrollIntoView({block: 'center'});
+          readVisibleMessages();
+        });
+        chat.addEventListener('scroll', readVisibleMessages, {passive: true});
+        window.addEventListener('scroll', readVisibleMessages, {passive: true});
+        window.requestAnimationFrame(readVisibleMessages);
+      }
+      bell.addEventListener('click', refreshMessages);
+      document.addEventListener('visibilitychange', refreshMessages);
+      window.addEventListener('focus', refreshMessages);
+      window.setInterval(refreshMessages, chat || notes ? 8000 : 20000);
+    }
+
     // Internal office conversation: post independently without saving the transaction form.
     document.querySelectorAll('[data-internal-comment-form]').forEach(function (form) {
       form.addEventListener('submit', function (event) {
@@ -2171,7 +2333,9 @@
             if (empty) empty.remove();
             var holder = document.createElement('div');
             holder.innerHTML = result.data.html.trim();
-            if (holder.firstElementChild) list.appendChild(holder.firstElementChild);
+            if (holder.firstElementChild && !list.querySelector('[data-internal-comment="' + result.data.comment.id + '"]')) {
+              list.appendChild(holder.firstElementChild);
+            }
             list.scrollTop = list.scrollHeight;
           }
           form.reset();

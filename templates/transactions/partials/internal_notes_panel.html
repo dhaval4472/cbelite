@@ -1,8 +1,9 @@
 {% load portal_tags %}
 <section class="card flex flex-col{% if sticky %} lg:sticky lg:top-24{% endif %}" id="internal-notes" data-internal-notes aria-label="Internal notes conversation">
-  <div class="flex items-start justify-between gap-3 px-6 pt-6 md:px-7">
+  <div class="flex items-start justify-between gap-3 px-4 pt-4">
     <div>
-      <h2 class="text-[21px] font-bold tracking-tight text-ink">Internal notes</h2>
+      <h2 class="section-title">Internal notes</h2>
+      <p class="section-hint flex items-center gap-1"><span class="material-symbols-outlined text-[14px]" aria-hidden="true">lock</span>Office only</p>
       <span class="sr-only">Internal Notes Internal Comments history</span>
       {% if legacy_internal_note %}<p class="sr-only">Historical Internal Comments are preserved below.</p>{% endif %}
     </div>
@@ -24,22 +25,18 @@
         <p class="text-xs text-ink-2 whitespace-pre-line mt-1">{{ legacy_internal_note }}</p>
       </div>
     {% endif %}
-    <div class="max-h-[330px] overflow-y-auto pr-1" data-internal-comment-list aria-live="polite" tabindex="0" aria-label="Internal conversation history">
-      {% for comment in internal_comments %}
-        {% include 'transactions/partials/internal_comment.html' with comment=comment file=file %}
-      {% empty %}
-        {% if not legacy_internal_note %}<p class="field-hint" data-internal-empty>No internal notes yet.</p>{% endif %}
-      {% endfor %}
+    <div class="max-h-[330px] overflow-y-auto pr-1 break-words" data-internal-comment-list data-file="{{ file.pk }}" aria-live="polite" tabindex="0" aria-label="Internal conversation history">
+      {% include 'transactions/partials/internal_comments.html' %}
     </div>
     <form method="post" action="{% url 'file_internal_comment_post' pk=file.pk %}" class="mt-auto pt-5" data-internal-comment-form>
       {% csrf_token %}
-      <label class="sr-only" for="internal-comment-body-{{ file.pk }}">Write a comment</label>
+      <label class="sr-only" for="internal-comment-body-{{ file.pk }}">Write an office note</label>
       <textarea id="internal-comment-body-{{ file.pk }}" name="body" rows="2" required
                 class="internal-composer w-full resize-none"
-                placeholder="Write a comment…"></textarea>
+                placeholder="Write a private office note…"></textarea>
       <p class="field-error" data-internal-comment-error role="alert" hidden></p>
       <div class="mt-4 flex items-center justify-between gap-2">
-        <select name="priority" aria-label="Comment priority" class="rounded-md border border-line text-sm">
+        <select name="priority" aria-label="Comment priority" class="min-w-0 rounded-md border border-line text-sm">
           <option value="general">General</option>
           <option value="attention">Needs attention</option>
           <option value="urgent">Urgent</option>

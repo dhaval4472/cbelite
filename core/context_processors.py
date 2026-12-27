@@ -42,6 +42,7 @@ def portal(request):
     is_office_account = bool(user and user.is_authenticated and is_office_user(user))
 
     notifications = []
+    file_messages = []
     notification_count = 0
     pending_agent_review_count = 0
     payment_notifications = []
@@ -163,6 +164,9 @@ def portal(request):
             1 for item in notification_rows if item['unread']
         )
     if user and user.is_authenticated:
+        from transactions.services import unread_file_messages
+
+        file_messages = list(unread_file_messages(user))
         if role == 'agent' and profile is not None:
             # Reuse the real Today's Actions/reminder engine for the sidebar
             # notification drawer; only this agent's own items are returned.
@@ -212,7 +216,9 @@ def portal(request):
         'portal_greeting': greeting,
         'portal_greeting_name': greeting_name,
         'sidebar_notifications': notifications,
-        'sidebar_notification_count': notification_count,
+        'unread_file_messages': file_messages,
+        'other_notification_count': notification_count,
+        'sidebar_notification_count': notification_count + len(file_messages),
         'pending_agent_review_count': pending_agent_review_count,
         'can_add_agents': role == 'admin',
         'can_manage_administrators': can_manage_admins,

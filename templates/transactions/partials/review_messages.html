@@ -1,0 +1,26 @@
+{% for comment in review_comments %}
+  <article data-review-comment="{{ comment.pk }}"{% if comment.is_resolved %} data-addressed{% endif %}
+           class="w-fit max-w-[94%] rounded-2xl px-3 py-2 {% if comment.author_id == request.user.pk %}ml-auto rounded-br-sm bg-accent-soft{% else %}mr-auto rounded-bl-sm bg-inset{% endif %}">
+    <div class="flex flex-wrap items-baseline gap-x-1.5 text-xs">
+      <span class="font-semibold">{{ comment.reviewer_name }}</span>
+      <span class="text-ink-2">{{ comment.author_role_label }}</span>
+    </div>
+    <time class="block mt-0.5 text-[11px] text-ink-2" datetime="{{ comment.created_at|date:'c' }}">{{ comment.created_at|date:'M j, Y g:i a' }}</time>
+    {% if comment.is_correction_request %}
+      <span class="badge badge-pending mt-1">Corrections requested</span>
+    {% endif %}
+    <p class="mt-1.5 text-sm whitespace-pre-line">{{ comment.body }}</p>
+    {% if comment.is_resolved %}
+      <p class="mt-1 text-[11px] text-ink-2">Addressed{% if comment.resolved_at %} {{ comment.resolved_at|date:'M j, Y g:i a' }}{% endif %}{% if comment.resolved_by %} by {{ comment.resolved_by.get_full_name }}{% endif %}</p>
+    {% elif not read_only %}
+      <form method="post" action="{% url 'file_review_comment_resolve' pk=file.pk comment_pk=comment.pk %}" class="mt-1">
+        {% csrf_token %}
+        <button type="submit" class="py-1 text-xs font-semibold text-accent hover:underline">Mark addressed</button>
+      </form>
+    {% elif comment.author.role == 'admin' %}
+      <span class="block mt-1 text-[11px] font-medium text-amber-800">Needs attention</span>
+    {% endif %}
+  </article>
+{% empty %}
+  <p class="field-hint p-1">No messages yet.</p>
+{% endfor %}

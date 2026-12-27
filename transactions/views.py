@@ -4,13 +4,15 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import ListView
 
@@ -97,6 +99,7 @@ from transactions.services import (
     allocate_file_number, agent_payout_progress_summary, apply_task_template,
     buyer_commission_collection_summary, commission_payout_summary,
     duplicate_address_matches, file_calendar_date_events, files_for_user,
+    notify_file_message, unread_file_messages,
     pending_agent_review_queryset, price_comparison, validate_file_number,
     listing_brokerage_transfer_applies, record_trust_payout,
     recalculate_commission_payout, record_workspace_event, side_agent_lists,
@@ -1678,13 +1681,81 @@ def _file_review_redirect(file):
     return redirect(f'{file.get_absolute_url()}?tab=details')
 
 
+def _conversation_file(user, pk):
+    if is_office_user(user):
+        return get_object_or_404(TransactionFile, pk=pk)
+    if user.is_authenticated and user.role == 'agent':
+        return get_object_or_404(files_for_user(user), pk=pk)
+    raise PermissionDenied
+
+
+def _review_history(request, file):
+    return render_to_string('transactions/partials/review_messages.html', {
+        'file': file, 'request': request, 'csrf_token': get_token(request),
+        'read_only': request.user.role == 'agent',
+        'review_comments': file.review_comments.select_related('author__agent_profile', 'resolved_by'),
+    })
+
+
+@never_cache
+@require_GET
+def file_message_updates(request):
+    """Refresh only the bell and changed histories, never the user's open forms."""
+    user = request.user
+    if not user.is_authenticated or request.GET.get('viewer', str(user.pk)) != str(user.pk):
+        raise PermissionDenied
+    data = {}
+    if 'file' in request.GET:
+        pk = request.GET['file']
+        if not (pk.isascii() and pk.isdecimal() and len(pk) <= 18):
+            raise Http404
+        file = _conversation_file(user, pk)
+        if 'messages' in request.GET:
+            counts = file.review_comments.aggregate(
+                total=Count('pk'), addressed=Count('pk', filter=Q(is_resolved=True)),
+            )
+            if (request.GET['messages'] != str(counts['total'])
+                    or request.GET.get('addressed') != str(counts['addressed'])):
+                data['messages'] = _review_history(request, file)
+        if (is_office_user(user) and 'notes' in request.GET
+                and request.GET['notes'] != str(file.internal_comments.count())):
+            data['notes'] = render_to_string('transactions/partials/internal_comments.html', {
+                'internal_comments': file.internal_comments.select_related('author'),
+                'legacy_internal_note': file.comments,
+            })
+
+    alerts = list(unread_file_messages(user))
+    data['alerts'] = render_to_string('transactions/partials/message_alerts.html', {
+        'unread_file_messages': alerts, 'is_agent_user': user.role == 'agent',
+    })
+    return JsonResponse(data)
+
+
+@require_POST
+def file_messages_read(request, pk):
+    """Acknowledge only this recipient's messages through the last one displayed."""
+    file = _conversation_file(request.user, pk)
+    through = request.POST.get('through', '')
+    if not (through.isascii() and through.isdecimal() and len(through) <= 18):
+        return JsonResponse({'error': 'Choose a message on this file.'}, status=400)
+    last = get_object_or_404(file.review_comments, pk=through)
+    unread = request.user.unread_file_messages
+    ids = list(unread.filter(file=file, pk__lte=last.pk).values_list('pk', flat=True))
+    if ids:
+        unread.remove(*ids)
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'read': ids})
+    route = 'agent_file_detail' if request.user.role == 'agent' else 'file_detail'
+    return redirect(reverse(route, args=[file.pk]) + '?tab=details#review-conversation')
+
+
 @require_POST
 def file_request_corrections(request, pk):
     """Admin requests corrections; the agent can edit and resubmit."""
     file, denied = _admin_agent_file(request, pk)
     if denied:
         return denied
-    if file.review_status != 'under_review':
+    if file.status in {'void', 'cancelled'} or file.review_status != 'under_review':
         messages.error(request, 'Only a file under review can be returned for corrections.')
         return _file_review_redirect(file)
     body = (request.POST.get('comment') or '').strip()
@@ -1696,6 +1767,7 @@ def file_request_corrections(request, pk):
         comment = FileReviewComment.objects.create(
             file=file, author=request.user, body=body, is_correction_request=True,
         )
+        notify_file_message(comment, request)
         file.review_status = 'corrections_requested'
         file.corrections_requested_at = timezone.now()
         file.reviewed_by = request.user
@@ -1723,9 +1795,9 @@ def file_request_corrections(request, pk):
 @require_POST
 def file_review_comment(request, pk):
     """Admin posts a review-conversation message, optionally requesting corrections."""
-    file, denied = _admin_agent_file(request, pk)
-    if denied:
-        return denied
+    if not is_office_user(request.user):
+        return redirect('admin_login')
+    file = get_object_or_404(TransactionFile.objects.select_related('created_by'), pk=pk)
     if file.status in {'void', 'cancelled'}:
         messages.error(request, 'Review messages are not available on void or cancelled files.')
         return _file_review_redirect(file)
@@ -1734,7 +1806,7 @@ def file_review_comment(request, pk):
         messages.error(request, 'Enter a comment before saving.')
         return _file_review_redirect(file)
     want_corrections = request.POST.get('request_corrections') in {'1', 'on', 'true'}
-    if want_corrections and file.review_status != 'under_review':
+    if want_corrections and (not file.is_agent_created or file.review_status != 'under_review'):
         messages.error(request, 'Only a file under review can be returned for corrections.')
         return _file_review_redirect(file)
     agent = getattr(file.created_by, 'agent_profile', None) or file.agent
@@ -1744,6 +1816,7 @@ def file_review_comment(request, pk):
             file=file, author=request.user, body=body,
             is_correction_request=want_corrections,
         )
+        notify_file_message(comment, request)
         if want_corrections:
             file.review_status = 'corrections_requested'
             file.corrections_requested_at = now
@@ -1772,11 +1845,15 @@ def file_review_comment(request, pk):
                 detail='Office review message added to conversation.',
             )
             AuditLog.record(
-                request.user, 'Agent-created file office comment added',
+                request.user, 'Agent-created file office comment added' if file.is_agent_created
+                else 'Office file message added',
                 'TransactionFile', file.pk,
                 f'{file.file_number} office review comment added.',
             )
-            messages.success(request, 'Review message added to the file conversation.')
+    if not want_corrections:
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'messages': _review_history(request, file)})
+        messages.success(request, 'Review message added to the file conversation.')
     return _file_review_redirect(file)
 
 
@@ -1837,9 +1914,10 @@ def file_review_reply(request, pk):
         return redirect('agent_file_detail', pk=file.pk)
     agent = getattr(request.user, 'agent_profile', None)
     with transaction.atomic():
-        FileReviewComment.objects.create(
+        comment = FileReviewComment.objects.create(
             file=file, author=request.user, body=body, is_correction_request=False,
         )
+        notify_file_message(comment, request)
         AgentFileAction.record(
             file, 'comment_added', actor=request.user, agent=agent,
             detail='Agent reply added to the file review conversation.',
@@ -1848,6 +1926,8 @@ def file_review_reply(request, pk):
             request.user, 'Agent file review reply added', 'TransactionFile', file.pk,
             f'{file.file_number} review conversation reply added by assigned agent.',
         )
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'messages': _review_history(request, file)})
     messages.success(request, 'Reply added to the file review conversation.')
     return redirect('agent_file_detail', pk=file.pk)
 
@@ -4972,7 +5052,7 @@ def _detail_context(request, file, read_only):
         tab = 'details'
         messages.info(request, 'Billing opens after this file is finalized.')
     review_comments = list(
-        file.review_comments.select_related('author', 'resolved_by').all()
+        file.review_comments.select_related('author__agent_profile', 'resolved_by').all()
     )
     internal_comments = (
         [] if read_only else list(

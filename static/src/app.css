@@ -541,15 +541,7 @@
   @media (max-width: 639px) {
     .notification-fab { @apply bottom-4 right-4 h-14 w-14; }
   }
-  .internal-comment + .internal-comment { @apply mt-5; }
-  .internal-comment-time {
-    @apply opacity-0 transition-opacity duration-100;
-  }
-  .internal-comment:hover .internal-comment-time,
-  .internal-comment:focus-within .internal-comment-time { @apply opacity-100; }
-  @media (hover: none) {
-    .internal-comment-time { @apply opacity-100; }
-  }
+  .internal-comment + .internal-comment { @apply mt-3 border-t border-line pt-3; }
   .file-search-shell {
     @apply flex flex-wrap items-center gap-3;
   }
@@ -595,10 +587,10 @@
     line-height: 1rem;
     margin-bottom: 2px;
   }
-  .internal-notes-body { @apply flex flex-1 flex-col px-6 pb-6 pt-5 md:px-7; }
+  .internal-notes-body { @apply flex flex-1 flex-col p-4; }
   .file-table tbody td { @apply py-5; }
   .file-table thead th { @apply py-4; }
-  .internal-composer { @apply mt-5 rounded-2xl border-0 bg-canvas px-4 py-3 text-[15px] text-ink placeholder:text-ink-3 focus:bg-white focus:ring-1 focus:ring-accent focus:outline-none; }
+  .internal-composer { @apply rounded-xl border border-line bg-canvas px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus:bg-white focus:ring-1 focus:ring-accent focus:outline-none; }
 }
 
 /* --------------------------------------------------------------------------

@@ -39,6 +39,8 @@ These areas exist in the codebase with targeted Django test modules (see `docs/C
 
 ## Implemented but live/manual verification still needed
 
+Video 5 adds an unread-recipient table in `transactions.0045_file_message_recipients`. Existing conversations stay in place and do not generate retroactive notifications. Release with the usual backup and migration process. Test file messages through `tests.test_video5`. With the default Gmail SMTP host and no credentials, messages and in-app alerts still work and the portal skips email delivery. Live SMTP delivery remains unverified.
+
 These are code-complete (with targeted tests) but not proven in the live environment or without manual review:
 
 1. **Google OAuth, Calendar, Contacts live flow** — no live credentials/consent/API verification during handover; only mocked tests. Existing connections/scopes may need reconnect for optional calendar event writes.

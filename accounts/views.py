@@ -7,6 +7,7 @@ from django.db import transaction
 from django.http import Http404
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.views.generic import ListView, TemplateView
@@ -57,8 +58,19 @@ def _login_candidate(role, identifier):
     ).first()
 
 
+def _agent_login_destination(request):
+    # Email alerts can only return to an assigned file, never an arbitrary URL.
+    file_id = request.GET.get('conversation', '')
+    if (file_id.isascii() and file_id.isdecimal() and len(file_id) <= 18
+            and files_for_user(request.user).filter(pk=file_id).exists()):
+        return redirect(reverse('agent_file_detail', args=[file_id]) + '?tab=details#review-conversation')
+    return redirect('agent_home')
+
+
 def _login_view(request, role, template_name):
     if request.user.is_authenticated and request.user.role == role:
+        if role == 'agent' and request.GET.get('conversation'):
+            return _agent_login_destination(request)
         return redirect('home')
 
     if role == 'agent':
@@ -118,7 +130,7 @@ def _login_view(request, role, template_name):
                 throttling.clear_failures(identifier)
                 login(request, user)
                 messages.success(request, f'Welcome, {user.get_short_name()}.')
-                return redirect('overview' if role == 'admin' else 'agent_home')
+                return redirect('overview') if role == 'admin' else _agent_login_destination(request)
 
     return render(request, template_name, context)
 

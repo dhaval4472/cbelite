@@ -1,9 +1,11 @@
+import logging
 import re
 from calendar import monthrange
 from datetime import date, timedelta
 
 from django.db import transaction
 from django.db.models import Q
+from django.urls import reverse
 from django.utils import timezone
 
 from core.addresses import street_key
@@ -28,6 +30,67 @@ def pending_agent_review_queryset():
 
 def pending_agent_review_count() -> int:
     return pending_agent_review_queryset().count()
+
+
+def notify_file_message(comment, request):
+    """Record the recipients at send time, without copying the conversation."""
+    from accounts.models import User
+    from accounts.tokens import absolute_url
+
+    active = User.objects.filter(is_active=True)
+    if comment.author.role == 'agent':
+        comment.unread_by.add(*active.filter(role='admin').values_list('pk', flat=True))
+        return
+
+    agents = active.filter(
+        role='agent', agent_profile__status='active',
+        pk__in=[agent.user_id for agent in comment.file.assigned_agent_list],
+    )
+    comment.unread_by.add(*agents.values_list('pk', flat=True))
+    link = absolute_url(request, reverse('agent_login') + f'?conversation={comment.file_id}')
+    transaction.on_commit(lambda: _email_file_message(comment, link))
+
+
+def _email_file_message(comment, link):
+    """Only send a sign-in link. Keep addresses and message text inside the portal."""
+    from django.conf import settings
+
+    from accounts.emails import send_message
+
+    # An unconfigured installation defaults to Gmail. Avoid waiting for its
+    # SMTP timeout on chat posts, while still supporting local mail relays.
+    if (settings.EMAIL_BACKEND == 'django.core.mail.backends.smtp.EmailBackend'
+            and settings.EMAIL_HOST == 'smtp.gmail.com'
+            and not (settings.EMAIL_HOST_USER and settings.EMAIL_HOST_PASSWORD)):
+        return
+
+    recipients = comment.unread_by.filter(
+        is_active=True, role='agent', agent_profile__status='active',
+        email_verified_at__isnull=False,
+    )
+    for user in recipients:
+        if not user.email_verified or not files_for_user(user).filter(pk=comment.file_id).exists():
+            continue
+        try:
+            send_message(
+                subject='New file message from your CB Elite office',
+                template_base='file_message', to=user.email, context={'link': link},
+            )
+        except Exception:
+            # Delivery failures must not invite a duplicate chat post or log private data.
+            logging.getLogger(__name__).warning('File message email delivery failed.')
+
+
+def unread_file_messages(user):
+    """Recheck access so a previous assignment cannot keep exposing previews."""
+    unread = user.unread_file_messages.exclude(file__status__in=['void', 'cancelled'])
+    if user.role == 'agent':
+        unread = unread.filter(file__in=files_for_user(user))
+    return unread.select_related('file', 'author__agent_profile').only(
+        'body', 'is_correction_request', 'created_at', 'file__address',
+        'author__role', 'author__first_name', 'author__last_name',
+        'author__agent_profile__first_name', 'author__agent_profile__last_name',
+    ).order_by('-pk')
 
 
 def create_agent_payout_notification(payout):

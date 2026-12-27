@@ -1,0 +1,4 @@
+Your office sent you a new message about a file in CB Elite.
+
+Sign in to read the conversation and reply.
+{{ link }}

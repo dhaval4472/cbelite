@@ -1,0 +1,13 @@
+{% for message in unread_file_messages %}
+  <li data-message-id="{{ message.pk }}" data-message-file="{{ message.file_id }}">
+    <a href="{% if is_agent_user %}{% url 'agent_file_detail' pk=message.file_id %}{% else %}{% url 'file_detail' pk=message.file_id %}{% endif %}?tab=details#review-conversation"
+       class="block rounded-xl border border-accent/30 p-4 break-words hover:bg-accent-soft">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="badge badge-active">{% if message.is_correction_request %}Corrections requested{% elif is_agent_user %}Office message{% else %}Agent reply{% endif %}</span>
+        <time class="text-[11px] text-ink-2" datetime="{{ message.created_at|date:'c' }}">{{ message.created_at|date:'M j, Y g:i a' }}</time>
+      </div>
+      <p class="mt-2 text-sm font-semibold text-ink">{{ message.file.address }}</p>
+      <p class="mt-1 text-xs leading-5 text-ink-2"><strong>{{ message.reviewer_name }}</strong> · {{ message.body|truncatechars:150 }}</p>
+    </a>
+  </li>
+{% endfor %}

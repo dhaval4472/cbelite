@@ -541,6 +541,10 @@ class FileReviewComment(models.Model):
         related_name='+',
     )
     body = models.TextField()
+    # Reading a message is personal. It must never resolve a review or payout issue.
+    unread_by = models.ManyToManyField(
+        settings.AUTH_USER_MODEL, related_name='unread_file_messages', blank=True,
+    )
     is_correction_request = models.BooleanField(default=False)
     is_resolved = models.BooleanField(default=False)
     resolved_at = models.DateTimeField(null=True, blank=True)

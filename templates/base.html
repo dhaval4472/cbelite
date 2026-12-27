@@ -9,9 +9,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="preload" href="{% static 'fonts/material-symbols-outlined.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
-  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=file-messages">
   <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
-  <script src="{% static 'js/app.js' %}?v=postal-possible" defer></script>
+  <script src="{% static 'js/app.js' %}?v=file-messages" defer></script>
 </head>
 <body class="bg-canvas font-sans text-ink antialiased">
 <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-navy-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a>
@@ -174,7 +174,7 @@
 
 <button type="button" class="notification-fab" data-panel-toggle="notifications-panel" aria-controls="notifications-panel" aria-expanded="false" aria-label="Notifications{% if sidebar_notification_count %} ({{ sidebar_notification_count }}){% endif %}" title="Notifications">
   <span class="material-symbols-outlined" aria-hidden="true">notifications</span>
-  {% if sidebar_notification_count %}<span class="notification-fab-dot" aria-hidden="true">{% if sidebar_notification_count > 9 %}9+{% else %}{{ sidebar_notification_count }}{% endif %}</span>{% endif %}
+  <span class="notification-fab-dot" aria-hidden="true"{% if not sidebar_notification_count %} hidden{% endif %}>{% if sidebar_notification_count > 9 %}9+{% else %}{{ sidebar_notification_count }}{% endif %}</span>
 </button>
 
 <div id="side-panel-backdrop" class="side-panel-backdrop" data-panel-close hidden></div>
@@ -182,13 +182,16 @@
   <div class="flex items-center justify-between border-b border-line px-5 py-4">
     <div>
       <h2 id="notifications-title" class="text-base font-semibold tracking-tight text-ink">Notifications</h2>
-      <p class="mt-0.5 text-xs text-ink-3">{% if is_agent_user %}Payment updates and follow-ups{% else %}Items needing attention{% endif %}</p>
+      <p class="mt-0.5 text-xs text-ink-3">{% if is_agent_user %}Messages, payment updates and follow-ups{% else %}Messages and items needing attention{% endif %}</p>
     </div>
     <button type="button" class="icon-btn" data-panel-close aria-label="Close notifications">
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
     </button>
   </div>
   <div class="flex-1 overflow-y-auto p-4">
+    <ul class="space-y-2.5 mb-2.5" data-message-alerts data-updates-url="{% url 'file_message_updates' %}"
+        data-viewer="{{ request.user.pk }}" data-other-count="{{ other_notification_count }}"
+        aria-label="Unread file messages"{% if not unread_file_messages %} hidden{% endif %}>{% include 'transactions/partials/message_alerts.html' %}</ul>
     {% if sidebar_notifications %}
       <ul class="space-y-2.5">
         {% for item in sidebar_notifications %}
@@ -229,7 +232,7 @@
         {% endfor %}
       </ul>
     {% else %}
-      <div class="empty-state !border-0 !bg-inset !py-10">
+      <div class="empty-state !border-0 !bg-inset !py-10" data-notifications-empty{% if unread_file_messages %} hidden{% endif %}>
         <span class="material-symbols-outlined text-[30px] text-accent" aria-hidden="true">notifications_none</span>
         <h3 class="mt-2 text-sm font-semibold text-ink">{% if is_agent_user %}You're all caught up{% else %}No items need attention{% endif %}</h3>
         <p class="mx-auto mt-1.5 max-w-xs text-xs leading-5 text-ink-2">{% if is_agent_user %}No follow-ups or reminders are due right now. New items will appear here and on your home page.{% else %}Nothing in the review queue needs attention right now.{% endif %}</p>

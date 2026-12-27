@@ -1,0 +1,5 @@
+{% for comment in internal_comments %}
+  {% include 'transactions/partials/internal_comment.html' %}
+{% empty %}
+  {% if not legacy_internal_note %}<p class="field-hint" data-internal-empty>No internal notes yet.</p>{% endif %}
+{% endfor %}

@@ -1,0 +1,51 @@
+<section class="card overflow-hidden scroll-mt-5" id="review-conversation" aria-labelledby="conversation-title">
+  <header class="p-4 border-b border-line">
+    <h2 class="section-title" id="conversation-title">File review conversation</h2>
+    <p class="section-hint">Shared with the office and assigned agents.</p>
+  </header>
+  <div class="p-3 space-y-3 max-h-[360px] overflow-y-auto break-words" role="log" tabindex="0"
+       aria-label="Shared messages"{% if not is_void %} data-review-history data-file="{{ file.pk }}"{% endif %}
+       data-read-url="{% url 'file_messages_read' pk=file.pk %}">
+    {% include 'transactions/partials/review_messages.html' %}
+  </div>
+  {% if review_comments and not is_void %}
+    <noscript>
+      <form method="post" action="{% url 'file_messages_read' pk=file.pk %}">
+        {% csrf_token %}
+        <button class="btn btn-ghost btn-sm" name="through" value="{{ review_comments.last.pk }}">Mark messages read</button>
+      </form>
+    </noscript>
+  {% endif %}
+  {% if can_reply_review or not read_only and not is_void and not is_cancelled %}
+    <form method="post" id="review-composer" class="p-3 space-y-2 border-t border-line"
+          action="{% if read_only %}{% url 'file_review_reply' pk=file.pk %}{% else %}{% url 'file_review_comment' pk=file.pk %}{% endif %}">
+      {% csrf_token %}
+      <label class="sr-only" for="file-message">{% if read_only %}Reply to the office{% else %}Message assigned agents{% endif %}</label>
+      <textarea id="file-message" class="internal-composer w-full" name="comment" rows="2" required
+                placeholder="{% if read_only %}Message the office…{% else %}Message assigned agents…{% endif %}"></textarea>
+      <p class="field-error" data-message-error role="alert" hidden></p>
+      {% if not read_only and file.is_agent_created and file.review_status == 'under_review' %}
+        <label class="flex items-start gap-2 text-xs text-ink-2">
+          <input type="checkbox" name="request_corrections" value="1" class="mt-0.5 accent-accent">
+          <span>Request corrections and return this file to the agent for editing.</span>
+        </label>
+      {% endif %}
+      <button type="submit" class="btn btn-primary btn-sm">
+        {% if read_only %}Send reply{% else %}Send message{% endif %}
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">send</span>
+      </button>
+    </form>
+  {% endif %}
+  {% if submission_actions %}
+    <details class="border-t border-line p-3 text-xs text-ink-2">
+      <summary class="cursor-pointer flex items-center justify-between font-semibold">Submission history
+        <span class="material-symbols-outlined text-[18px]" data-details-chevron aria-hidden="true">expand_more</span>
+      </summary>
+      <ul class="mt-2 space-y-2 break-words">
+        {% for action in submission_actions %}
+          <li>{{ action.get_action_display }} · {{ action.created_at|date:'M j, Y g:i a' }}{% if action.snapshot.address %} · {{ action.snapshot.address }}{% endif %}{% if action.actor %} · {{ action.actor.get_full_name|default:action.actor.email }}{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endif %}
+</section>
