@@ -1,6 +1,7 @@
 <div class="relative" data-typeahead data-suggest-url="{% url 'address_suggestions' %}">
   {{ field }}
   <div class="typeahead-menu hidden" data-typeahead-menu></div>
+  <button hidden type="button" class="text-xs text-accent underline" data-postal-possible></button>
   <a hidden data-postal-check class="text-xs text-accent underline" target="_blank" rel="noopener noreferrer"
      href="https://www.canadapost-postescanada.ca/cpc/en/tools/find-a-postal-code.page">Copy address &amp; look up postal code ↗</a>
   {% if request.user.role == 'admin' %}

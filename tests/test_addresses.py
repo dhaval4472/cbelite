@@ -9,6 +9,7 @@ from django.urls import reverse
 
 from core.addresses import _streets, address_options, manitoba_addresses
 from core.data.build_manitoba import add_winnipeg, civic_codes
+from core.data.build_possible_codes import street_suggestions
 from core.models import AuditLog, ConfirmedPostalCode
 from crm.models import CrmContact
 from tests.helpers import create_admin, create_agent, create_file
@@ -16,6 +17,18 @@ from transactions.services import duplicate_address_matches
 
 
 class AddressLookupTests(SimpleTestCase):
+    def test_possible_codes_require_consistent_evidence_and_never_chain(self):
+        homes = {
+            '2': [['', 'R3Y0B2']], '3': [['', 'R3Y0B1']], '4': [['', ''], ['2', '']],
+            '6': [['', 'R3Y0B2']], '6A': [['', '']], '7': [['', '']],
+            '8': [['', '']], '10': [['', 'R3Y0B1']], '12': [['1', 'R3Y0B2'], ['2', 'R3Y0B1'], ['3', '']],
+            '14': [['', 'R3Y0B1'], ['1', '']], '16': [['', '']], '120': [['', 'R3Y0B1']],
+        }
+        self.assertEqual(list(street_suggestions(homes)), [
+            ('4', '', 'R3Y0B2'), ('6A', '', 'R3Y0B2'), ('14', '1', 'R3Y0B1'),
+        ])
+        self.assertEqual(homes['4'][0][1], '')
+
     def test_city_supplement_finds_new_roads_without_guessing_a_postal_code(self):
         expected = {
             'address': '89 Youngstown Road', 'city': 'Winnipeg', 'province': 'MB',
@@ -245,14 +258,34 @@ class AddressSuggestionTests(TestCase):
         self.client.force_login(self.agent.user)
         query = {'q': '42 Abbey'}
         response = self.client.get(self.url, query).json()
-        self.assertEqual(response, {'results': manitoba_addresses('42 Abbey')})
+        self.assertEqual(response, {'results': [dict(manitoba_addresses('42 Abbey')[0], possible_code='R3Y 0B2')]})
         create_file(self.agent, '42 Abbeydale Crescent', postal_code='R0C0C0')
         rows = self.client.get(self.url, query).json()['results']
         self.assertEqual([r['postal_code'] for r in rows], ['R0C 0C0'])
         self.client.force_login(self.admin)
         rows = self.client.get(self.url, query).json()['results']
         self.assertEqual(rows[0]['postal_code'], '')
+        self.assertNotIn('possible_code', rows[0])
         self.assertEqual(manitoba_addresses('42 Abbey')[0]['postal_code'], '')
+
+    def test_using_a_possible_code_does_not_publish_or_confirm_it(self):
+        query = {'q': '42 Abbey'}
+        create_file(self.agent, '42 Abbeydale Cres', postal_code='R3Y0B2')
+        for user in (self.agent.user, self.admin):
+            self.client.force_login(user)
+            rows = self.client.get(self.url, query).json()['results']
+            self.assertEqual(len(rows), 1)
+            self.assertEqual((rows[0]['postal_code'], rows[0]['possible_code']), ('', 'R3Y 0B2'))
+            self.assertNotIn('possible_code', self.client.get(self.url, {'q': '89 Young'}).json()['results'][0])
+            self.assertNotIn('possible_code', self.client.get(self.url, {'q': '110-1008 Adamar'}).json()['results'][0])
+        self.assertFalse(ConfirmedPostalCode.objects.exists())
+        self.assertEqual(self.client.post(reverse('confirm_postal_code'), {
+            'address': '42 Abbeydale Crescent', 'city': 'Winnipeg', 'postal_code': 'R3Y 0B2',
+        }).status_code, 200)
+        self.client.force_login(self.agent.user)
+        row = self.client.get(self.url, query).json()['results'][0]
+        self.assertEqual(row['postal_code'], 'R3Y 0B2')
+        self.assertNotIn('possible_code', row)
 
     def test_saved_codes_match_full_address_abbreviation_and_unit_order(self):
         create_file(self.agent, '42 Abbeydale Cres', postal_code='R0A0A0')
@@ -287,6 +320,7 @@ class AddressSuggestionTests(TestCase):
                     self.assertContains(page, 'data-suggest-url="/address-suggestions/"')
                     self.assertContains(page, 'data-typeahead-menu')
                     self.assertContains(page, 'data-postal-check')
+                    self.assertContains(page, 'data-postal-possible')
                     if user == self.admin:
                         self.assertContains(page, 'data-postal-confirm')
                     else:

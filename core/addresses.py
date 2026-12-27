@@ -17,6 +17,7 @@ STREET_TYPES = {
 
 REGISTER = Path(__file__).with_name('data') / 'manitoba.tsv.gz'
 VERIFIED = REGISTER.with_name('winnipeg_verified.csv')
+POSSIBLE = REGISTER.with_name('winnipeg_possible.tsv.gz')
 UNIT = r'[\w&./-]+'
 CIVIC = re.compile(
     rf'^(?:(?:#?({UNIT})\s*-\s*)|(?:(?:unit|suite|apt\.?)\s*#?|#)({UNIT}),?\s+)?'
@@ -170,6 +171,13 @@ def _address_key(address):
     return unit, number, street_key(street)
 
 
+@cache
+def _possible_codes():
+    # Kept out of _streets so estimates cannot become postal searches or verified matches.
+    with gzip.open(POSSIBLE, 'rt', encoding='utf-8') as source:
+        return {_address_key(address): code for address, code in csv.reader(source, delimiter='\t')}
+
+
 def winnipeg_gap(address):
     """Only accept an exact displayed address that still lacks a public code."""
     return next((row for row in manitoba_addresses(address, winnipeg_only=True)
@@ -179,19 +187,26 @@ def winnipeg_gap(address):
 def address_options(query, saved, *, find_saved=None, public=None):
     if public is None:
         public = manitoba_addresses(query, winnipeg_only=True)
-    if not public:
-        return {'results': saved}
-
     # Prefer complete register matches. Preserve distinct cities, units and postal codes.
     def identity(row):
         return _address_key(row['address']), _key(row['city']), _key(row['postal_code'])
+
+    def review_only(row):
+        # Using a possible code on a file does not confirm it for future searches.
+        address, city, code = identity(row)
+        return city == 'winnipeg' and code and _possible_codes().get(address) == code.upper()
+
+    saved = [row for row in saved if not review_only(row)]
+    if not public:
+        return {'results': saved}
 
     missing = [row for row in public if not row['postal_code']]
     # The displayed list is limited and filtered by the literal search text.
     # Look up all permitted variants before deciding that a code is unique.
     candidates = list(saved)
     if missing and find_saved:
-        candidates.extend(find_saved({_address_key(row['address']) for row in missing}))
+        candidates.extend(row for row in find_saved({_address_key(row['address']) for row in missing})
+                          if not review_only(row))
     codes = defaultdict(set)
     for address, city, code in map(identity, candidates):
         if POSTAL_CODE.fullmatch(code.upper()):
@@ -212,6 +227,8 @@ def address_options(query, saved, *, find_saved=None, public=None):
         if len(matches) == 1:
             code = next(iter(matches))
             row['postal_code'] = f'{code[:3]} {code[3:]}'
+        elif not matches and (possible := _possible_codes().get(address)):
+            row['possible_code'] = f'{possible[:3]} {possible[3:]}'
 
     seen = {identity(row) for row in public}
     # Omit an incomplete duplicate when the public address now has a code.
