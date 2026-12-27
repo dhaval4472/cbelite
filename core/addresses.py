@@ -14,11 +14,6 @@ STREET_TYPES = {
 }
 
 REGISTER = Path(__file__).with_name('data') / 'manitoba.tsv.gz'
-ATTRIBUTION = (
-    'Adapted from Statistics Canada, National Address Register, December 2026. '
-    'This does not constitute an endorsement by Statistics Canada of this product. '
-    'Contains information licensed under the Open Government Licence – Winnipeg.'
-)
 
 
 def _key(text):
@@ -120,4 +115,4 @@ def address_options(query, saved):
     # Omit an incomplete duplicate when the public address now has a code.
     seen |= {(street, city, '') for street, city, _ in seen}
     other = [row for row in saved if identity(row) not in seen]
-    return {'results': (public[:7] + other + public[7:])[:10], 'attribution': ATTRIBUTION}
+    return {'results': (public[:7] + other + public[7:])[:10]}

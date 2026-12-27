@@ -84,8 +84,7 @@ class AddressSuggestionTests(TestCase):
             self.client.force_login(user)
             response = self.client.get(self.url, {'q': '111   Nut'})
             self.assertIn('no-store', response['Cache-Control'])
-            self.assertIn('Statistics Canada', response.json()['attribution'])
-            self.assertEqual(response.json()['results'], manitoba_addresses('111 Nut'))
+            self.assertEqual(response.json(), {'results': manitoba_addresses('111 Nut')})
             self.assertEqual(self.client.get(self.url, {'q': 'Nu'}).json()['results'], [])
             self.assertEqual(self.client.get(self.url, {'q': 'x' * 301}).json()['results'], [])
 
@@ -112,8 +111,7 @@ class AddressSuggestionTests(TestCase):
         self.client.force_login(self.agent.user)
         query = {'q': '90 Young'}
         response = self.client.get(self.url, query).json()
-        self.assertIn('Open Government Licence – Winnipeg', response['attribution'])
-        self.assertEqual(response['results'], manitoba_addresses('90 Young'))
+        self.assertEqual(response, {'results': manitoba_addresses('90 Young')})
         create_file(self.agent, '90 Youngstown Road', postal_code='R0C0C0')
         rows = self.client.get(self.url, query).json()['results']
         self.assertEqual([r['postal_code'] for r in rows], ['R0C 0C0'])
@@ -137,5 +135,7 @@ class AddressSuggestionTests(TestCase):
                     self.assertContains(page, 'data-address-suggest')
                     self.assertContains(page, 'data-suggest-url="/address-suggestions/"')
                     self.assertContains(page, 'data-typeahead-menu')
+                    self.assertNotContains(page, 'Statistics Canada')
+                    self.assertNotContains(page, 'Open Government Licence')
                     self.assertNotContains(page, 'data-map-fallback')
                     self.assertNotContains(page, 'Check Google Maps')

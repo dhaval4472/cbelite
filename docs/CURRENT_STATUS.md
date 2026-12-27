@@ -88,7 +88,7 @@ To refresh, extract `Addresses/Address_46.csv` from the [National Address Regist
 .venv/bin/python manage.py test tests.test_addresses
 ```
 
-Check the [Statistics Canada open licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence) and city licence, update the reference dates and coverage here and in `core/addresses.py`, and include the compressed file with the release. The portal does not fetch data on startup.
+Check the [Statistics Canada open licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence) and city licence, update coverage here and the reference date in `static/licences.html`, and include the compressed file with the release. The profile menu links to **Licences** so suggestions contain only addresses. The portal does not fetch data on startup.
 
 ## Handover readiness summary
 

@@ -953,12 +953,6 @@
             });
             menu.appendChild(button);
           });
-          if (data.attribution) {
-            var source = document.createElement('div');
-            source.className = 'typeahead-empty';
-            source.textContent = data.attribution;
-            menu.appendChild(source);
-          }
           menu.classList.remove('hidden');
           setTypeaheadOpen(input, menu, true);
         }).catch(function (error) {

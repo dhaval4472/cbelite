@@ -11,7 +11,7 @@
   <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
   <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
-  <script src="{% static 'js/app.js' %}?v=winnipeg-local" defer></script>
+  <script src="{% static 'js/app.js' %}?v=plain-addresses" defer></script>
 </head>
 <body class="bg-canvas font-sans text-ink antialiased">
 <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-navy-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a>
@@ -160,6 +160,7 @@
         <a href="{% url 'settings_home' %}" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">settings</span>{% if is_broker_user %}Settings{% else %}Settings / Deal Types{% endif %}</a>
       {% endif %}
     {% endif %}
+    <a href="{% static 'licences.html' %}" target="_blank" rel="noopener noreferrer" class="profile-menu-item" role="menuitem"><span class="material-symbols-outlined text-[18px] text-ink-3" aria-hidden="true">info</span>Licences</a>
   </div>
   <div class="border-t border-line p-1.5">
     <form method="post" action="{% url 'logout' %}">
