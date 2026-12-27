@@ -23,6 +23,10 @@ CIVIC = re.compile(
     r'(\d+(?: ?[a-z]| 1/2[a-z]?)?),?\s+'
 )
 TRAILING_UNIT = re.compile(rf',?\s+(?:(?:unit|suite|apt\.?)\s*#?|#)({UNIT})(?=,|$)')
+WINNIPEG = re.compile(
+    r'\bwinnipeg,?\s+(?:mb|manitoba)\b(?:\s+(r\d[a-z] ?\d[a-z]\d))?(?:,? canada)?$'
+)
+POSTAL_CODE = re.compile(r'R[0-9](?:[ABCEGHJ-NPRSTVWXYZ][0-9]){2}')
 
 
 def _key(text):
@@ -49,7 +53,7 @@ def _verified_codes(path):
             code = (row.get('Postal Code') or '').upper().replace(' ', '')
             address = (row.get('Address') or '').strip().casefold()
             civic = CIVIC.match(address)
-            if not civic or not re.fullmatch(r'R[0-9](?:[ABCEGHJ-NPRSTVWXYZ][0-9]){2}', code):
+            if not civic or not POSTAL_CODE.fullmatch(code):
                 continue
             street = codes[address[civic.end():]]
             key = (civic[3].upper(), civic[1] or civic[2] or '')
@@ -95,13 +99,8 @@ def _homes(data):
     return json.loads(data)
 
 
-def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
-    """Look up an exact civic number with a partial street, unit or postal code."""
-    query = query.strip().casefold()
-    # A user may paste a complete address copied from the suggestion list.
-    query = re.sub(r'\bwinnipeg,?\s+(?:mb|manitoba)\b(?:\s+r\d[a-z] ?\d[a-z]\d)?(?:,? canada)?$',
-                   'winnipeg', query)
-    postal = _key(query).upper() if re.fullmatch(r'r\d[a-z](?:\s*\d(?:[a-z]\d?)?)?', query) else ''
+def _split_civic(query):
+    """Keep unit, civic number, and street separate in searches and saved matches."""
     unit = number = ''
     civic = CIVIC.match(query)
     if civic:
@@ -111,10 +110,20 @@ def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
         trailing = TRAILING_UNIT.search(query)
         if trailing:
             if unit and unit != trailing[1].upper():
-                return []
+                return '', '', ''
             unit = trailing[1].upper()
             query = query[:trailing.start()] + query[trailing.end():]
     query = re.sub(r' (north|east|south|west)(?=,|$)', lambda m: ' ' + m[1][0], query)
+    return unit, number, query
+
+
+def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
+    """Look up an exact civic number with a partial street, unit or postal code."""
+    query = ' '.join(query.casefold().split())
+    # A user may paste a complete address copied from the suggestion list.
+    query = WINNIPEG.sub('winnipeg', query)
+    postal = _key(query).upper() if re.fullmatch(r'r\d[a-z](?:\s*\d(?:[a-z]\d?)?)?', query) else ''
+    unit, number, query = _split_civic(query)
     prefix = street_key(query).replace(' ', '')
     if not prefix or prefix.isdigit():
         return []
@@ -156,32 +165,52 @@ def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
     return (results + more_units)[:limit]
 
 
-def address_options(query, saved):
-    public = manitoba_addresses(query, winnipeg_only=True)
+def _address_key(address):
+    unit, number, street = _split_civic(' '.join(address.casefold().split()))
+    return unit, number, street_key(street)
+
+
+def winnipeg_gap(address):
+    """Only accept an exact displayed address that still lacks a public code."""
+    return next((row for row in manitoba_addresses(address, winnipeg_only=True)
+                 if row['address'] == address and not row['postal_code']), None)
+
+
+def address_options(query, saved, *, find_saved=None, public=None):
+    if public is None:
+        public = manitoba_addresses(query, winnipeg_only=True)
     if not public:
         return {'results': saved}
 
     # Prefer complete register matches. Preserve distinct cities, units and postal codes.
     def identity(row):
-        # Keep punctuation inside a unit number when comparing saved addresses.
-        address = row['address'].strip().casefold()
-        civic = CIVIC.match(address)
-        if civic:
-            address = (civic[1] or civic[2] or '', civic[3], street_key(address[civic.end():]))
-        else:
-            address = street_key(address)
-        return address, _key(row['city']), _key(row['postal_code'])
+        return _address_key(row['address']), _key(row['city']), _key(row['postal_code'])
 
-    # For remaining gaps, reuse one unambiguous code from
-    # this user's permitted addresses for the same unit, house, street and city.
-    for row in public:
-        if row['postal_code']:
-            continue
+    missing = [row for row in public if not row['postal_code']]
+    # The displayed list is limited and filtered by the literal search text.
+    # Look up all permitted variants before deciding that a code is unique.
+    candidates = list(saved)
+    if missing and find_saved:
+        candidates.extend(find_saved({_address_key(row['address']) for row in missing}))
+    codes = defaultdict(set)
+    for address, city, code in map(identity, candidates):
+        if POSTAL_CODE.fullmatch(code.upper()):
+            codes[address, city].add(code.upper())
+
+    # Preserve a postal code supplied with an exact pasted Winnipeg address
+    # for this selection only. Never apply it to a partial match or another unit.
+    text = ' '.join(query.casefold().split())
+    location = WINNIPEG.search(text)
+    if location and location[1]:
+        code = location[1].replace(' ', '').upper()
+        if POSTAL_CODE.fullmatch(code):
+            address = _address_key(text[:location.start()].rstrip(', '))
+            codes[address, 'winnipeg'].add(code)
+    for row in missing:
         address, city, _ = identity(row)
-        codes = {code for street, town, code in map(identity, saved)
-                 if (street, town) == (address, city) and re.fullmatch(r'r\d[a-z]\d[a-z]\d', code)}
-        if len(codes) == 1:
-            code = codes.pop().upper()
+        matches = codes[address, city]
+        if len(matches) == 1:
+            code = next(iter(matches))
             row['postal_code'] = f'{code[:3]} {code[3:]}'
 
     seen = {identity(row) for row in public}

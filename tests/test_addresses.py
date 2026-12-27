@@ -4,11 +4,12 @@ from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from core.addresses import _streets, address_options, manitoba_addresses
 from core.data.build_manitoba import add_winnipeg, civic_codes
+from core.models import AuditLog, ConfirmedPostalCode
 from crm.models import CrmContact
 from tests.helpers import create_admin, create_agent, create_file
 from transactions.services import duplicate_address_matches
@@ -144,6 +145,16 @@ class AddressLookupTests(SimpleTestCase):
         self.assertEqual(manitoba_addresses('99999999 Nutley'), [])
         self.assertLessEqual(len(manitoba_addresses('123 ma')), 10)
 
+    def test_pasted_code_is_scoped_to_an_exact_missing_address_and_one_request(self):
+        pasted = '110-1008 ADAMAR RD\nWINNIPEG MB R0A 0A0'
+        row = address_options(pasted, [])['results'][0]
+        self.assertEqual((row['address'], row['postal_code']), ('110-1008 Adamar Road', 'R0A 0A0'))
+        self.assertEqual(address_options('110-1008 Adamar', [])['results'][0]['postal_code'], '')
+        self.assertEqual(address_options('89 Youngstown Rd, Winnipeg MB R0A 0A0', [])['results'][0]['postal_code'],
+                         'R3Y 2L9')
+        for query in ('42 Abbeydale, Winnipeg MB R0A 0A0', '42 Abbeydale Cres, Winnipeg MB R0D 0D0'):
+            self.assertEqual(address_options(query, [])['results'][0]['postal_code'], '')
+
 
 class AddressSuggestionTests(TestCase):
     @classmethod
@@ -174,6 +185,52 @@ class AddressSuggestionTests(TestCase):
             self.assertEqual(self.client.get(self.url, {'q': '99999 Imaginary Road'}).json(), {'results': []})
             self.assertEqual(self.client.post('/address-suggestions/google/').status_code, 404)
 
+    def test_confirmation_requires_an_office_user_csrf_and_an_exact_public_gap(self):
+        url = reverse('confirm_postal_code')
+        data = dict(address='42 Abbeydale Crescent', city='Winnipeg', postal_code='R0A 0A0')
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.client.force_login(self.agent.user)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.admin)
+        self.assertEqual(csrf.post(url, data).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(url, data).status_code, 405)
+        for invalid in (dict(city='Brandon'), dict(postal_code='R0D 0D0'), dict(postal_code='M5V 3A8'),
+                        dict(address='42 Abbeydale'), dict(address='99999 Imaginary Road'),
+                        dict(address='89 Youngstown Road'), dict(address='12345-1008 Adamar Road')):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.post(url, {**data, **invalid}).status_code, 400)
+        self.assertFalse(ConfirmedPostalCode.objects.exists())
+
+    def test_office_confirmation_is_exact_audited_idempotent_and_does_not_edit_saved_records(self):
+        url = reverse('confirm_postal_code')
+        self.client.force_login(self.admin)
+        data = dict(address='110-1008 Adamar Road', city='Winnipeg', postal_code='r0a0a0', previous_code='')
+        original = create_file(self.agent, '110-1008 Adamar Road', postal_code='R0B 0B0')
+        query = {'q': '1008 Adamar Rd Unit 110'}
+        first = self.client.get(self.url, query).json()['results'][0]
+        self.assertEqual((first['confirmed_code'], first['postal_code']), ('', 'R0B 0B0'))
+        for _ in range(2):
+            self.assertEqual(self.client.post(url, data).json(), {'postal_code': 'R0A 0A0'})
+        entry = ConfirmedPostalCode.objects.get()
+        self.assertEqual(entry.confirmed_by, self.admin)
+        audit = AuditLog.objects.get(action='postal_code_confirmed')
+        self.assertNotIn('Adamar', audit.summary)
+        first = self.client.get(self.url, query).json()['results'][0]
+        self.assertEqual(first['confirmed_code'], 'R0A 0A0')
+        data['postal_code'] = 'R0C 0C0'
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertEqual(self.client.post(url, {**data, 'previous_code': 'R0A 0A0'}).status_code, 200)
+        original.refresh_from_db()
+        self.assertEqual(original.postal_code, 'R0B 0B0')
+        self.client.force_login(create_agent('another@example.test').user)
+        row = self.client.get(self.url, query).json()['results'][0]
+        self.assertEqual(row, dict(manitoba_addresses(query['q'])[0], postal_code='R0C 0C0'))
+        self.assertIn(row, self.client.get(self.url, {'q': 'r0c0c0'}).json()['results'])
+        other = self.client.get(self.url, {'q': '111-1008 Adamar Road'}).json()['results']
+        self.assertEqual(other, manitoba_addresses('111-1008 Adamar Road'))
+
     def test_autofill_keeps_the_duplicate_warning_for_abbreviated_saved_addresses(self):
         result = manitoba_addresses('111 Nutley')[0]
         matches = duplicate_address_matches(result['address'], result['city'], result['postal_code'])
@@ -197,6 +254,23 @@ class AddressSuggestionTests(TestCase):
         self.assertEqual(rows[0]['postal_code'], '')
         self.assertEqual(manitoba_addresses('42 Abbey')[0]['postal_code'], '')
 
+    def test_saved_codes_match_full_address_abbreviation_and_unit_order(self):
+        create_file(self.agent, '42 Abbeydale Cres', postal_code='R0A0A0')
+        create_file(self.agent, '42 Abbeydale Crescent', status='void', postal_code='R0B0B0')
+        create_file(self.agent, '1008 Adamar Rd Unit 110', postal_code='R0C0C0')
+        create_file(self.agent, '1008 Adamar Road', postal_code='R0E0E0')
+        create_file(self.agent, '111-1008 Adamar Road', postal_code='R0G0G0')
+        other = create_agent('other-postal@example.test')
+        create_file(other, 'Unit 110, 1008 Adamar Road', postal_code='R0H0H0')
+        self.client.force_login(self.agent.user)
+        for query, expected in (('42 Abbeydale Crescent, Winnipeg, MB, Canada', 'R0A 0A0'),
+                                ('110-1008 Adamar Road', 'R0C 0C0'), ('1008 Adamar Rd #110', 'R0C 0C0')):
+            rows = self.client.get(self.url, {'q': query}).json()['results']
+            self.assertEqual([row['postal_code'] for row in rows], [expected])
+        self.client.force_login(self.admin)
+        rows = self.client.get(self.url, {'q': '110-1008 Adamar Road'}).json()['results']
+        self.assertEqual(rows[0]['postal_code'], '')
+
     @override_settings(PORTAL_SHOW_COMPANY_SETTINGS=True)
     def test_address_entry_forms_have_suggestion_controls(self):
         for user, urls in (
@@ -212,6 +286,11 @@ class AddressSuggestionTests(TestCase):
                     self.assertContains(page, 'data-address-suggest')
                     self.assertContains(page, 'data-suggest-url="/address-suggestions/"')
                     self.assertContains(page, 'data-typeahead-menu')
+                    self.assertContains(page, 'data-postal-check')
+                    if user == self.admin:
+                        self.assertContains(page, 'data-postal-confirm')
+                    else:
+                        self.assertNotContains(page, 'data-postal-confirm')
                     self.assertNotContains(page, 'Statistics Canada')
                     self.assertNotContains(page, 'Open Government Licence')
                     self.assertNotContains(page, 'data-map-fallback')

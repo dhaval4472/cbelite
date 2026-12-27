@@ -34,6 +34,15 @@ class AuditLog(models.Model):
         )
 
 
+class ConfirmedPostalCode(models.Model):
+    """Office-confirmed code for an exact public Winnipeg address, including its unit."""
+
+    address = models.CharField(max_length=300, unique=True)
+    postal_code = models.CharField(max_length=7)
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    confirmed_at = models.DateTimeField(auto_now=True)
+
+
 class FileNumberSequence(models.Model):
     """An insert-only sequence table.
 

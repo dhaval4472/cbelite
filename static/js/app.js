@@ -1004,19 +1004,96 @@
       var wrapper = input.closest('[data-typeahead]');
       var url = wrapper ? wrapper.getAttribute('data-suggest-url') : '';
       if (!url) return;
+      // A single-line input otherwise joins the street and city on a multiline paste.
+      input.addEventListener('paste', function (event) {
+        var text = event.clipboardData && event.clipboardData.getData('text/plain');
+        if (!text || !/[\r\n]/.test(text)) return;
+        event.preventDefault();
+        input.setRangeText(text.trim().replace(/\s+/g, ' '), input.selectionStart, input.selectionEnd, 'end');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
       function fullAddress(item) {
         return [item.address, item.city, [item.province, item.postal_code].filter(Boolean).join(' '),
                 item.country].filter(Boolean).join(', ');
       }
+      // Keep each address scoped to its form, including contact dialogs.
+      var fields = input.form.elements;
+      var prefix = input.name.replace(/(property_)?address$/, '');
+      var city = fields.namedItem(prefix + 'city');
+      var postal = fields.namedItem(prefix + 'postal_code');
+      var lookup = wrapper.querySelector('[data-postal-check]');
+      var confirmCode = wrapper.querySelector('[data-postal-confirm]');
+      var status = wrapper.querySelector('[data-postal-status]');
+      var selected = null;
+
+      function updatePostalControls() {
+        if (!lookup) return;
+        status.textContent = '';
+        var winnipeg = city ? /^winnipeg$/i.test(city.value.trim()) : selected && selected.city === 'Winnipeg';
+        var code = postal ? postal.value.toUpperCase().replace(/\s/g, '') : selected && selected.postal_code;
+        lookup.hidden = !(winnipeg && !code && input.value.trim() && (selected || input !== document.activeElement));
+        if (confirmCode) {
+          confirmCode.hidden = !(winnipeg && postal && selected && selected.address === input.value &&
+            typeof selected.confirmed_code === 'string' && selected.confirmed_code.replace(' ', '') !== code &&
+            /^R\d([ABCEGHJ-NPRSTVWXYZ]\d){2}$/.test(code));
+        }
+      }
+      if (lookup) {
+        input.addEventListener('input', function () { selected = null; updatePostalControls(); });
+        input.addEventListener('blur', updatePostalControls);
+        if (city) city.addEventListener('input', updatePostalControls);
+        if (postal) postal.addEventListener('input', updatePostalControls);
+        updatePostalControls();
+        lookup.addEventListener('click', function () {
+          // Never send the search to the external site or read the clipboard.
+          var address = city ? input.value.trim() + ', Winnipeg, MB' : input.value.trim();
+          status.textContent = 'Enter the address in the lookup, then copy the code back here.';
+          if (navigator.clipboard) navigator.clipboard.writeText(address).then(function () {
+            status.textContent = 'Address copied. Paste it in the lookup, then copy the code back here.';
+          }).catch(function () {});
+        });
+      }
+      if (confirmCode && postal && city) {
+        confirmCode.addEventListener('click', async function () {
+          var item = selected;
+          if (!item || confirmCode.hidden) return;
+          var code = postal.value.trim().toUpperCase();
+          if (!window.confirm('Use ' + code + ' for ' + item.address +
+              ', Winnipeg in future searches by all staff and agents? Existing records will stay unchanged.')) return;
+          confirmCode.disabled = true;
+          try {
+            var response = await fetch(confirmCode.dataset.postalConfirm, {
+              method: 'POST',
+              body: new URLSearchParams({
+                csrfmiddlewaretoken: fields.namedItem('csrfmiddlewaretoken').value,
+                address: item.address, city: city.value, postal_code: code, previous_code: item.confirmed_code
+              })
+            });
+            var result = await response.json();
+            if (selected !== item) return;
+            if (!response.ok) {
+              status.textContent = result.error || 'Could not confirm this code. Select the address again.';
+              return;
+            }
+            item.confirmed_code = result.postal_code;
+            if (postal.value.trim().toUpperCase() === code) postal.value = result.postal_code;
+            updatePostalControls();
+            status.textContent = result.postal_code + ' confirmed for future searches.';
+          } catch (error) {
+            if (selected === item) status.textContent = 'Confirmation failed. Please try again.';
+          } finally {
+            confirmCode.disabled = false;
+          }
+        });
+      }
       attachTypeahead(input, url, fullAddress, function (item) {
-        // A file and its contact dialog can both contain the same field names.
-        var fields = input.form.elements;
-        var prefix = input.name.replace(/(property_)?address$/, '');
-        input.value = fields.namedItem(prefix + 'city') ? item.address : fullAddress(item);
+        selected = item;
+        input.value = city ? item.address : fullAddress(item);
         ['city', 'postal_code', 'province', 'country'].forEach(function (name) {
           var field = fields.namedItem(prefix + name);
           if (field) field.value = item[name] || '';
         });
+        updatePostalControls();
         input.dispatchEvent(new Event('change', { bubbles: true }));
       });
     });

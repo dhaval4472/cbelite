@@ -17,9 +17,9 @@ from django.views.generic import TemplateView, View
 from agents.models import AgentProfile
 from agents.reminders import month_event_counts, month_events
 from contacts.models import Contact
-from core.addresses import address_options
+from core.addresses import POSTAL_CODE, address_options, manitoba_addresses, winnipeg_gap
 from core.mixins import AdminRequiredMixin
-from core.models import AuditLog, BusinessConfig
+from core.models import AuditLog, BusinessConfig, ConfirmedPostalCode
 from core.money import from_cents
 from transactions.models import TransactionFile
 from transactions.services import pending_agent_review_queryset
@@ -115,9 +115,10 @@ def address_suggestions(request):
         ).values_list('contact_id', flat=True)
         contacts_qs = Contact.objects.filter(pk__in=contact_ids)
 
+    files_qs = files_qs.exclude(status='void')
     file_rows = files_qs.filter(
         Q(address__icontains=q) | Q(city__icontains=q) | Q(postal_code__icontains=q)
-    ).exclude(status='void').exclude(address='').values('address', 'city', 'postal_code')[:10]
+    ).exclude(address='').values('address', 'city', 'postal_code')[:10]
     contact_rows = contacts_qs.filter(
         Q(address__icontains=q) | Q(city__icontains=q) | Q(postal_code__icontains=q)
     ).exclude(address='').values(
@@ -158,7 +159,72 @@ def address_suggestions(request):
             'postal_code': postal_code,
             'country': country,
         }
-    return JsonResponse(address_options(q, list(by_key.values())))
+
+    def find_saved(addresses):
+        # Use the same file/contact permissions as the visible suggestions.
+        # Narrow the query here, then require the exact unit and street in address_options.
+        prefixes = {f'{number} {street[:2]}' for _, number, street in addresses if number and street}
+        if not prefixes:
+            return
+        candidates = Q()
+        for prefix in prefixes:
+            candidates |= Q(address__icontains=prefix)
+        for source in (files_qs, contacts_qs):
+            yield from source.filter(candidates, city__iexact='Winnipeg').exclude(
+                postal_code='',
+            ).order_by().values('address', 'city', 'postal_code').distinct()
+
+    public = manitoba_addresses(q, winnipeg_only=True)
+    code = q.upper().replace(' ', '')
+    if POSTAL_CODE.fullmatch(code) and len(public) < 10:
+        # Recheck the register in case a newer snapshot now supplies its own code.
+        for address in ConfirmedPostalCode.objects.filter(
+            postal_code=f'{code[:3]} {code[3:]}',
+        ).values_list('address', flat=True)[:10]:
+            if row := winnipeg_gap(address):
+                public.append(row)
+
+    gaps = [row for row in public if not row['postal_code']]
+    if gaps:
+        confirmed = dict(ConfirmedPostalCode.objects.filter(
+            address__in=[row['address'] for row in gaps],
+        ).values_list('address', 'postal_code'))
+        for row in gaps:
+            row['postal_code'] = confirmed.get(row['address'], '')
+            if _is_admin(request):
+                # Keep the original value separate from any permitted saved or pasted code.
+                row['confirmed_code'] = row['postal_code']
+    return JsonResponse(address_options(q, list(by_key.values()), find_saved=find_saved, public=public))
+
+
+@never_cache
+@require_POST
+def confirm_postal_code(request):
+    if not _is_admin(request):
+        return JsonResponse({}, status=403)
+    address = request.POST.get('address', '').strip()
+    code = request.POST.get('postal_code', '').strip().upper().replace(' ', '')
+    if (request.POST.get('city', '').strip().casefold() != 'winnipeg'
+            or not POSTAL_CODE.fullmatch(code) or not 3 <= len(address) <= 300
+            or not winnipeg_gap(address)):
+        return JsonResponse({'error': 'Select a Winnipeg address missing a postal code and check the code.'}, status=400)
+
+    formatted = f'{code[:3]} {code[3:]}'
+    with transaction.atomic():
+        entry, created = ConfirmedPostalCode.objects.get_or_create(
+            address=address, defaults={'postal_code': formatted, 'confirmed_by': request.user},
+        )
+        if not created:
+            if entry.postal_code == formatted:
+                return JsonResponse({'postal_code': formatted})
+            if entry.postal_code != request.POST.get('previous_code'):
+                return JsonResponse({'error': 'The office changed this code. Select the address again.'}, status=409)
+            entry.postal_code = formatted
+            entry.confirmed_by = request.user
+            entry.save()
+        AuditLog.record(request.user, 'postal_code_confirmed', 'ConfirmedPostalCode', entry.pk,
+                        'Confirmed Winnipeg postal code for future searches.')
+    return JsonResponse({'postal_code': formatted})
 
 
 class OverviewView(AdminRequiredMixin, TemplateView):
