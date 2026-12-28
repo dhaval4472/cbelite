@@ -252,9 +252,7 @@
               {% if contact.classification == 'customer' %}
                 <a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary btn-sm justify-start">Create File</a>
               {% endif %}
-              {% if contact.classification == 'database' or contact.classification == 'lead' or contact.classification == 'customer' %}
-                <a href="{% url 'crm_contact_void' pk=contact.pk %}" class="btn btn-secondary btn-sm justify-start text-rose-700">Void Contact</a>
-              {% endif %}
+              <a href="{% url 'crm_contact_delete' pk=contact.pk %}" class="btn btn-secondary btn-sm justify-start text-rose-700">Delete Contact</a>
             </div>
           </div>
         </div>

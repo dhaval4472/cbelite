@@ -37,20 +37,24 @@
             <thead><tr><th>Received date</th><th>Type</th><th>Payer / reference</th><th class="cell-amount">Amount</th></tr></thead>
             <tbody>
               {% for receipt in non_trust_receipts %}
-                <tr>
-                  <td>{{ receipt.received_on|date:'M j, Y'|default:'—' }}
+                <tr{% if can_manage_receipts %} data-row-href="?tab=trust&amp;commission=1&amp;receipt={{ receipt.pk }}&amp;from=billing" tabindex="0" class="cursor-pointer hover:bg-inset"{% endif %}>
+                  <td>{{ receipt.received_on|date:'M j, Y'|default:'—' }}{% if receipt.received_time %} · {{ receipt.received_time|time:"g:i a" }}{% endif %}
                     {% if receipt.cheque_date %}<div class="text-xs text-ink-2">Cheque {{ receipt.cheque_date|date:'M j, Y' }}</div>{% endif %}
                     {% if receipt.deposited_on %}<div class="text-xs text-ink-2">Deposited {{ receipt.deposited_on|date:'M j, Y' }}</div>{% endif %}</td>
                   <td>{% if receipt.source == 'buyer_commission' %}<span class="font-semibold">Buyer commission</span>{% else %}Other non-trust receipt{% endif %}</td>
                   <td class="text-xs">{{ receipt.payer|default:'—' }}{% if receipt.reference %} · {{ receipt.reference }}{% endif %}{% if receipt.scan %} · {% include 'components/financial_proof.html' with file=file kind='non_trust' entry=receipt only %}{% endif %}</td>
-                  <td class="cell-amount num font-semibold">{{ receipt.amount_cents|money }}</td>
+                  <td class="cell-amount num font-semibold">{{ receipt.amount_cents|money }}
+                    {% if can_manage_receipts %}
+                      <a href="?tab=trust&amp;commission=1&amp;receipt={{ receipt.pk }}&amp;from=billing" data-modal-link class="text-xs text-accent underline ml-2" aria-label="Edit receipt for {{ receipt.amount_cents|money }}">Edit</a>
+                    {% endif %}
+                  </td>
                 </tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
       {% endif %}
-      {% if collection_open %}
+      {% if can_manage_receipts %}
         <div class="flex flex-wrap items-center justify-end gap-2">
           <a href="?tab=trust&amp;commission=1&amp;from=billing" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission</a>
         </div>

@@ -18,7 +18,7 @@ from core.money import format_cad_cents, from_cents
 from core.models import AuditLog, BusinessConfig
 from transactions.models import (
     BusinessHoliday, BusinessHolidayCalendarReview, NonTrustReceipt,
-    QuickBooksReconciliation, QuickBooksReconciliationHistory,
+    QuickBooksReconciliation, QuickBooksReconciliationHistory, TransactionFile,
     TrustBalancePayment, TrustDeposit, TrustFileProfile,
     TrustMigrationReview, TrustPeriodLock, TrustPayout, TrustReceiptCounter,
 )
@@ -3350,17 +3350,34 @@ def release_trust_hold(transaction_file, reason, actor=None):
     return profile
 
 
+def chequing_receipts_editable(file):
+    return (
+        file.representation == 'buyer' and file.deal_type != 'new_home'
+        and file.status in {'active', 'sold'} and file.review_status == 'approved'
+        and not file.is_completed and not file.is_payout_locked
+    )
+
+
+@transaction.atomic
 def record_non_trust_receipt(transaction_file, *, amount_cents, received_on,
                              source='buyer_commission', reference='', notes='',
                              payer='', method='', scan=None, actor=None,
-                             cheque_date=None, deposited_on=None):
+                             cheque_date=None, deposited_on=None, received_time=None):
     """Record money received directly to chequing; never a trust entry."""
     _require_admin_actor(actor)
+    transaction_file = TransactionFile.objects.select_for_update().get(pk=transaction_file.pk)
+    if transaction_file.status == 'cancelled' or (
+        transaction_file.representation == 'buyer' and transaction_file.is_payout_locked
+    ):
+        raise ValueError('Receipts are locked after payout or cancellation.')
     if amount_cents is None or amount_cents <= 0:
         raise ValueError('Enter a non-trust receipt amount greater than zero.')
     if received_on is None:
         raise ValueError('Enter the date the non-trust money was received.')
     _check_not_future(received_on, 'Received date')
+    now = timezone.localtime()
+    if received_on == now.date() and received_time and received_time > now.time():
+        raise ValueError('Received time cannot be in the future.')
     if method != 'cheque':
         cheque_date = None
     _check_not_future(cheque_date, 'Cheque date for a confirmed receipt')
@@ -3386,40 +3403,58 @@ def record_non_trust_receipt(transaction_file, *, amount_cents, received_on,
             'A matching non-trust commission receipt was already recorded; '
             'this looks like a duplicate submission.'
         )
-    with transaction.atomic():
-        fields = {
-            'file': transaction_file,
-            'source': source,
-            'amount_cents': amount_cents,
-            'received_on': received_on,
-            'cheque_date': cheque_date,
-            'deposited_on': deposited_on,
-            'reference': (reference or '').strip(),
-            'notes': (notes or '').strip(),
-            'created_by': actor,
-        }
-        model_field_names = {
-            field.name for field in NonTrustReceipt._meta.get_fields()
-        }
-        if 'payer' in model_field_names:
-            fields['payer'] = (payer or '').strip()
-        if 'payment_method' in model_field_names:
-            fields['payment_method'] = (method or '').strip()
-        if 'scan' in model_field_names and scan:
-            fields['scan'] = scan
-        receipt = NonTrustReceipt.objects.create(**fields)
-        AuditLog.record(
-            actor, 'Non-trust receipt recorded', 'NonTrustReceipt', receipt.pk,
-            f'{transaction_file.file_number}: {amount_cents} cents received outside trust '
-            f'({receipt.get_source_display()}).',
+    receipt = NonTrustReceipt.objects.create(
+        file=transaction_file, source=source, amount_cents=amount_cents,
+        received_on=received_on, received_time=received_time,
+        cheque_date=cheque_date, deposited_on=deposited_on,
+        payer=(payer or '').strip(), payment_method=(method or '').strip(),
+        reference=(reference or '').strip(), notes=(notes or '').strip(),
+        scan=scan or '', created_by=actor,
+    )
+    AuditLog.record(
+        actor, 'Non-trust receipt recorded', 'NonTrustReceipt', receipt.pk,
+        f'{transaction_file.file_number}: {amount_cents} cents received outside trust '
+        f'({receipt.get_source_display()}).',
+    )
+    if source == 'buyer_commission':
+        from transactions.services import notify_brokerage_commission_received
+        notify_brokerage_commission_received(
+            transaction_file,
+            event_reference=f'commission-received:non-trust:{receipt.pk}',
         )
-        if source == 'buyer_commission':
-            from transactions.services import notify_brokerage_commission_received
-            notify_brokerage_commission_received(
-                transaction_file,
-                event_reference=f'commission-received:non-trust:{receipt.pk}',
-            )
-        return receipt
+    return receipt
+
+
+@transaction.atomic
+def correct_chequing_receipt(file, receipt_pk, *, actor, changes=None):
+    """Retire one current entry and optionally post its corrected replacement."""
+    _require_admin_actor(actor)
+    file = TransactionFile.objects.select_for_update().get(pk=file.pk)
+    if not chequing_receipts_editable(file):
+        raise ValueError('This file is locked for receipt changes.')
+    original = NonTrustReceipt.objects.select_for_update().filter(file=file, pk=receipt_pk).first()
+    if not original:
+        raise ValueError('This receipt has already changed. Reload the file.')
+    if not NonTrustReceipt.objects.filter(file=file, pk=original.pk).update(removed_at=timezone.now()):
+        raise ValueError('This receipt has already changed. Reload the file.')
+    replacement = None
+    if changes is not None:
+        replacement = record_non_trust_receipt(
+            file, actor=actor, source=original.source, payer=original.payer,
+            method=original.payment_method, reference=original.reference,
+            notes=original.notes, scan=original.scan.name,
+            amount_cents=changes['amount_cents'], received_on=changes['received_on'],
+            received_time=changes.get('received_time'), cheque_date=changes.get('cheque_date'),
+            deposited_on=changes.get('deposited_on'),
+        )
+    AuditLog.record(
+        actor, 'Chequing receipt edited' if replacement else 'Chequing receipt deleted',
+        'NonTrustReceipt', original.pk,
+        f'{file.file_number}: {original.amount_cents} cents removed from collection.'
+        + (f' Replaced by receipt #{replacement.pk} for {replacement.amount_cents} cents.'
+           if replacement else ''),
+    )
+    return replacement
 
 
 # -- reports (all read-only, based on existing trust rows) -----------------

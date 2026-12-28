@@ -223,55 +223,6 @@ class ContactStatusForm(forms.Form):
         return cleaned
 
 
-class ContactVoidForm(forms.Form):
-    """Agent void form for a Contact, Lead or Customer.
-
-    For a Lead or Customer the agent must choose the ongoing person stage
-    (Contact or Lead). A Contact record is marked Void separately and may then
-    be soft-deleted. A–D labels and history are never changed by this form.
-    """
-
-    resulting_stage = forms.ChoiceField(
-        label='Ongoing CRM Status',
-        required=False,
-        choices=[
-            ('', 'Choose Contact or Lead'),
-            ('contact', 'Contact'),
-            ('lead', 'Lead'),
-        ],
-        help_text=(
-            'Required when voiding a Lead or Customer. The same person and all '
-            'history stay unchanged.'
-        ),
-        error_messages={
-            'required': 'Choose whether the ongoing person record should be a Contact or a Lead.',
-        },
-        widget=forms.Select(attrs={'class': SELECT}),
-    )
-    reason = forms.CharField(
-        label='Reason (optional)',
-        required=False,
-        max_length=1000,
-        help_text='Private to you.',
-        widget=forms.Textarea(attrs={
-            'class': TEXTAREA, 'rows': 3, 'autocomplete': 'off',
-            'placeholder': 'Optional private note about this void.',
-        }),
-    )
-
-    def __init__(self, *args, require_choice=False, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields['resulting_stage'].required = bool(require_choice)
-
-    def clean_resulting_stage(self):
-        value = (self.cleaned_data.get('resulting_stage') or '').strip().lower()
-        if value in {'contact', 'database'}:
-            return 'contact'
-        if value == 'lead':
-            return 'lead'
-        return ''
-
-
 class ContactRecurrenceForm(forms.Form):
     interval_value = forms.IntegerField(
         label='Every', min_value=1, max_value=365,

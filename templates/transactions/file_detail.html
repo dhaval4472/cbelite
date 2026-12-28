@@ -572,7 +572,7 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="section-title text-base">Billing</h2>
-      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.{% if file.status == 'sold' and not collection_open %} Read-only financial history.{% elif file.status == 'sold' %} Billing terms are final. Record collections and payouts below.{% elif billing_is_draft %} Draft figures only.{% endif %}</p>
+      <p class="section-hint">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.{% if file.status == 'sold' and not collection_open and not can_manage_receipts %} Read-only financial history.{% elif file.status == 'sold' %} Billing terms are final. Record collections and payouts below.{% elif billing_is_draft %} Draft figures only.{% endif %}</p>
     </div>
     {% if billing_terms_open %}
       <div class="flex flex-wrap items-center gap-2">

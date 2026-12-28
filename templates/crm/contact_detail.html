@@ -30,9 +30,8 @@
       <a href="?link=1" class="btn btn-secondary">Link file</a>
       {% if can_create_file %}<a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary">Create File</a>{% endif %}
       <a href="{% url 'crm_contact_edit' pk=contact.pk %}" class="btn btn-primary">Edit Contact</a>
-      {% if can_void_contact %}<a href="{% url 'crm_contact_void' pk=contact.pk %}" class="btn btn-secondary text-rose-700">Void {{ contact.get_classification_display }}</a>{% endif %}
     {% endif %}
-    {% if can_delete_voided_contact %}<a href="{% url 'crm_contact_delete' pk=contact.pk %}" class="btn btn-danger-solid">Delete voided Contact</a>{% endif %}
+    {% if not contact.archived_at %}<a href="{% url 'crm_contact_delete' pk=contact.pk %}" class="btn btn-danger-solid">Delete Contact</a>{% endif %}
   </div>
 </header>
 
@@ -46,7 +45,7 @@
     <span class="material-symbols-outlined text-[18px] mt-0.5">block</span>
     <div>
       <p class="font-semibold">This Contact is Void.</p>
-      <p class="mt-1 text-xs">Void is separate from Closed and Cancelled. Its A–D label, notes, activities, referrals and linked files are unchanged. It is read-only and can be deleted as a voided Contact from this profile.</p>
+      <p class="mt-1 text-xs">Void is separate from Closed and Cancelled. Its A–D label, notes, activities, referrals and linked files are unchanged. It is read-only.</p>
       {% if contact.void_reason %}<p class="mt-1 text-xs"><span class="font-semibold">Reason:</span> {{ contact.void_reason }}</p>{% endif %}
     </div>
   </div>

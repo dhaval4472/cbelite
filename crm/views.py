@@ -19,7 +19,7 @@ from django.views.decorators.http import require_POST
 
 from core.models import AuditLog
 from crm.forms import (
-    ContactNoteForm, ContactRecurrenceForm, ContactStatusForm, ContactVoidForm, CrmActivityForm,
+    ContactNoteForm, ContactRecurrenceForm, ContactStatusForm, CrmActivityForm,
     CrmContactActivityForm, CrmContactFollowupForm, CrmContactForm,
     CrmLevelCalendarForm, EventForm, LeadForm, OpenHouseLogForm, VisitorForm,
 )
@@ -30,11 +30,11 @@ from crm.models import (
 from crm.services import (
     active_contacts, admin_contact_lifecycle_summary, admin_lead_summary,
     attach_next_follow_ups, contact_dashboard_counts, contact_level_counts,
-    contact_linked_file_ids, contact_next_follow_up, contact_reminder_box,
-    contact_timeline_activities, delete_voided_crm_contact,
+    contact_next_follow_up, contact_reminder_box,
+    contact_timeline_activities, delete_crm_contact,
     find_crm_duplicates, next_follow_up_map, overdue_activities,
     pipeline_counts, process_recurrence_action, update_contact_quick_fields,
-    upcoming_activities, void_crm_contact,
+    unfinished_contact_files, upcoming_activities,
 )
 from integrations import google_api, services as google_services
 from integrations.calendar_actions import (
@@ -862,14 +862,6 @@ def _contact_detail_context(
         'activities': activities,
         'referrals': contact.referrals.all().order_by('name', 'pk'),
         'files': _contact_authorized_files(request.user, contact),
-        'can_void_contact': (
-            contact.classification in {'database', 'lead', 'customer'}
-            and not contact.voided_at and not contact.archived_at
-        ),
-        'can_delete_voided_contact': (
-            contact.classification == 'database'
-            and contact.voided_at is not None and not contact.archived_at
-        ),
         'open_house_entries': contact.open_house_entries.select_related('file')[:5],
         'calendar_write_available': google_write_available(request.user)[0],
         'calendar_write_reason': google_write_available(request.user)[1],
@@ -982,110 +974,28 @@ def contact_status_update(request, pk):
     return redirect('crm_contact_detail', pk=contact.pk)
 
 
-def contact_void(request, pk):
-    """Agent workflow to void a Contact, Lead or Customer without erasing history."""
-    response = _agent_redirect(request)
-    if response:
-        return response
-    contact = _owned_contact(request, pk)
-    if contact.archived_at is not None:
-        messages.error(request, 'This contact has already been deleted.')
-        return redirect('crm_contact_detail', pk=contact.pk)
-    if contact.voided_at is not None:
-        messages.info(request, 'This Contact is already voided.')
-        return redirect('crm_contact_detail', pk=contact.pk)
-    if contact.classification not in {'database', 'lead', 'customer'}:
-        messages.error(
-            request,
-            'Only Contact, Lead or Customer records can be voided. Closed and '
-            'Cancelled records keep their existing status controls.',
-        )
-        return redirect('crm_contact_detail', pk=contact.pk)
-    requires_choice = contact.classification in {'lead', 'customer'}
-    linked_file_count = len(contact_linked_file_ids(contact))
-    if request.method == 'POST':
-        form = ContactVoidForm(request.POST, require_choice=requires_choice)
-        if form.is_valid():
-            try:
-                result = void_crm_contact(
-                    contact, request.user,
-                    resulting_stage=form.cleaned_data.get('resulting_stage') or '',
-                    reason=form.cleaned_data.get('reason') or '',
-                )
-            except (ValueError, PermissionError) as exc:
-                form.add_error(None, str(exc))
-            else:
-                if result['voided_contact']:
-                    messages.success(
-                        request,
-                        f'{contact.name} is marked Void as a Contact. Its A–D label, '
-                        'notes, activities, referrals and linked files are unchanged. '
-                        'You can delete this voided Contact from its profile.',
-                    )
-                else:
-                    messages.success(
-                        request,
-                        f'{contact.name} was voided from the previous CRM Status. The ongoing '
-                        f'person record is now {result["resulting_stage_label"]}; its A–D '
-                        'label, notes, activities, referrals and linked files are unchanged.',
-                    )
-                return redirect('crm_contact_detail', pk=contact.pk)
-    else:
-        form = ContactVoidForm(require_choice=requires_choice)
-    return render(request, 'crm/contact_void.html', {
-        'contact': contact,
-        'form': form,
-        'requires_choice': requires_choice,
-        'linked_file_count': linked_file_count,
-    })
-
-
 def contact_delete(request, pk):
-    """Soft-delete a voided Contact with a linked-file warning/block."""
-    response = _agent_redirect(request)
-    if response:
-        return response
+    denied = _agent_redirect(request)
+    if denied:
+        return denied
     contact = _owned_contact(request, pk)
-    if contact.archived_at is not None:
-        messages.info(request, 'This contact has already been deleted.')
+    if contact.archived_at:
         return redirect('crm_contact_list')
-    if contact.classification != 'database' or contact.voided_at is None:
-        messages.error(
-            request,
-            'Only a voided Contact can be deleted. Void the Contact first; Lead and '
-            'Customer void actions keep the ongoing person record.',
-        )
-        return redirect('crm_contact_detail', pk=contact.pk)
-    linked_ids = contact_linked_file_ids(contact)
-    accessible_ids = set(files_for_user(request.user).values_list('pk', flat=True))
-    accessible_ids.update(
-        TransactionFile.objects.filter(
-            created_by=request.user, status='void',
-        ).values_list('pk', flat=True)
-    )
-    visible_linked_files = list(
-        TransactionFile.objects.filter(
-            pk__in=linked_ids & accessible_ids,
-        ).order_by('file_number')
-    )
-    if request.method == 'POST':
+    if request.method == 'POST' and request.POST.get('confirm') == 'delete':
         try:
-            delete_voided_crm_contact(contact, request.user)
+            delete_crm_contact(contact, request.user)
         except (ValueError, PermissionError) as exc:
             messages.error(request, str(exc))
         else:
-            messages.success(
-                request,
-                f'{contact.name} was soft-deleted (archived). Its history remains '
-                'available and no linked file was changed.',
-            )
+            messages.success(request, 'Contact deleted from CRM. File contacts were kept.')
             return redirect('crm_contact_list')
+    blocked = unfinished_contact_files(contact)
     return render(request, 'crm/contact_delete.html', {
         'contact': contact,
-        'linked_file_count': len(linked_ids),
-        'linked_files': visible_linked_files,
-        'has_hidden_linked_files': len(linked_ids) > len(visible_linked_files),
+        'blocked': blocked.exists(),
+        'linked_files': files_for_user(request.user).filter(pk__in=blocked.values('pk')),
     })
+
 
 @require_POST
 def contact_note_add(request, pk):

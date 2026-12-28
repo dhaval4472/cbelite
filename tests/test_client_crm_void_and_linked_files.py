@@ -1,12 +1,13 @@
-"""Client requirements: A-D independence, CRM/file void, soft delete, linked drafts."""
+"""Client requirements: A-D independence, private CRM deletion, file void, linked drafts."""
 from datetime import timedelta
 
 from django.test import Client, TestCase
 from django.utils import timezone
 
 from core.models import AuditLog
-from crm.models import CrmActivity, CrmContact, Lead
-from crm.services import contact_reminder_box
+from contacts.models import Contact, FileContact
+from crm.models import ContactFileLink, CrmActivity, CrmContact, Lead
+from crm.services import contact_reminder_box, delete_crm_contact
 from tests.helpers import create_admin, create_agent, create_file
 from transactions.models import AgentFileAction, TransactionFile, TrustDeposit
 
@@ -109,176 +110,81 @@ class AdLabelIndependenceTests(TestCase):
         self.assertEqual(contact_reminder_box(self.agent)['total_count'], 1)
 
 
-class CrmVoidAndDeleteTests(TestCase):
+class CrmDeleteTests(TestCase):
     def setUp(self):
         self.admin = create_admin()
         self.agent = create_agent('voidcrm@cbelite.ca', 'Void', 'Crm')
         self.other = create_agent('other.voidcrm@cbelite.ca', 'Other', 'Agent')
         self.client.force_login(self.agent.user)
 
-    def test_agent_can_void_contact_then_soft_delete_without_losing_history(self):
-        referrer = CrmContact.objects.create(
-            agent=self.agent, name='Referrer Person', classification='database',
-        )
-        contact = CrmContact.objects.create(
-            agent=self.agent, name='Void Contact', classification='database',
-            pipeline_status='active', database_level='A',
-            notes='History note', referred_by=referrer,
-        )
-        activity = CrmActivity.objects.create(
-            agent=self.agent, crm_contact=contact, kind='call',
-            subject='Original call', completed_on=timezone.localdate(),
-        )
-        page = self.client.get(f'/crm/contacts/{contact.pk}/void/')
-        self.assertEqual(page.status_code, 200)
-        self.assertContains(page, 'Void this Contact')
-        response = self.client.post(f'/crm/contacts/{contact.pk}/void/', {
-            'reason': 'No longer relevant',
-        })
-        self.assertRedirects(response, f'/crm/contacts/{contact.pk}/')
-        contact.refresh_from_db()
-        self.assertIsNotNone(contact.voided_at)
-        self.assertEqual(contact.voided_by, self.agent.user)
-        self.assertEqual(contact.classification, 'database')
-        self.assertEqual(contact.pipeline_status, 'active')
-        self.assertEqual(contact.database_level, 'A')
-        self.assertEqual(contact.notes, 'History note')
-        self.assertEqual(contact.referred_by, referrer)
-        self.assertEqual(contact.void_reason, 'No longer relevant')
-        self.assertTrue(AuditLog.objects.filter(
-            action='CRM contact voided', object_id=str(contact.pk),
-        ).exists())
-        self.assertTrue(CrmActivity.objects.filter(pk=activity.pk, crm_contact=contact).exists())
+    def test_delete_requires_owner_confirmation_and_only_removes_private_data(self):
+        for stage in ('database', 'lead', 'customer', 'closed', 'cancelled'):
+            with self.subTest(stage=stage):
+                person = CrmContact.objects.create(
+                    agent=self.agent, name='Private Client', classification=stage,
+                )
+                note = person.private_notes.create(body='Private note')
+                lead = Lead.objects.create(agent=self.agent, name='Private Lead', crm_contact=person)
+                activity = CrmActivity.objects.create(agent=self.agent, crm_contact=person,
+                                                       subject='Call back')
+                url = f'/crm/contacts/{person.pk}/delete/'
+                profile = self.client.get(f'/crm/contacts/{person.pk}/')
+                self.assertContains(profile, url)
+                self.assertNotContains(profile, f'/crm/contacts/{person.pk}/void/')
+                self.assertContains(self.client.get(url), 'permanently lost')
+                self.client.post(url, {})
+                self.assertTrue(CrmContact.objects.filter(pk=person.pk).exists())
+                for actor in (self.other.user, self.admin):
+                    outsider = Client()
+                    outsider.force_login(actor)
+                    self.assertIn(outsider.post(url, {'confirm': 'delete'}).status_code, (302, 404))
+                    with self.assertRaises(PermissionError):
+                        delete_crm_contact(person, actor)
+                self.assertRedirects(self.client.post(url, {'confirm': 'delete'}), '/crm/contacts/')
+                for row in (person, lead, note, activity):
+                    self.assertFalse(type(row).objects.filter(pk=row.pk).exists())
+                self.assertEqual(self.client.post(url, {'confirm': 'delete'}).status_code, 404)
+                log = AuditLog.objects.get(action='CRM contact deleted', object_id=str(person.pk))
+                self.assertNotIn('Private Client', log.summary)
 
-        # Voided Contact is visible in its own section, read-only, and deletable.
-        listing = self.client.get('/crm/contacts/')
-        self.assertContains(listing, 'Voided contacts')
-        self.assertContains(listing, 'Void Contact')
-        profile = self.client.get(f'/crm/contacts/{contact.pk}/')
-        self.assertContains(profile, 'This Contact is Void')
-        self.assertContains(profile, f'/crm/contacts/{contact.pk}/delete/')
-        self.assertNotContains(profile, f'/crm/contacts/{contact.pk}/edit/')
-        edit_attempt = self.client.post(
-            f'/crm/contacts/{contact.pk}/edit/',
-            contact_form_payload(contact, database_level='D'),
+    def test_block_every_open_link_and_preserve_closed_file_snapshot(self):
+        shared = Contact.objects.create(first_name='File', last_name='Person')
+        person = CrmContact.objects.create(
+            agent=self.agent, name='Private Name', linked_contact=shared,
         )
-        self.assertRedirects(edit_attempt, f'/crm/contacts/{contact.pk}/')
-        contact.refresh_from_db()
-        self.assertEqual(contact.database_level, 'A')
-        self.assertEqual(contact.classification, 'database')
-
-        # Other agent cannot view, void or delete this private record.
-        other = Client()
-        other.force_login(self.other.user)
-        self.assertEqual(other.get(f'/crm/contacts/{contact.pk}/void/').status_code, 404)
-        self.assertEqual(other.post(f'/crm/contacts/{contact.pk}/void/', {}).status_code, 404)
-        self.assertEqual(other.get(f'/crm/contacts/{contact.pk}/delete/').status_code, 404)
-        self.assertEqual(other.post(f'/crm/contacts/{contact.pk}/delete/', {}).status_code, 404)
-
-        delete_page = self.client.get(f'/crm/contacts/{contact.pk}/delete/')
-        self.assertEqual(delete_page.status_code, 200)
-        self.assertContains(delete_page, 'Delete voided Contact')
-        response = self.client.post(f'/crm/contacts/{contact.pk}/delete/')
-        self.assertRedirects(response, '/crm/contacts/')
-        contact.refresh_from_db()
-        self.assertIsNotNone(contact.archived_at)
-        self.assertEqual(contact.archived_by, self.agent.user)
-        self.assertEqual(contact.database_level, 'A')
-        self.assertEqual(contact.notes, 'History note')
-        self.assertEqual(contact.referred_by, referrer)
-        self.assertTrue(CrmActivity.objects.filter(pk=activity.pk).exists())
-        self.assertTrue(AuditLog.objects.filter(
-            action='CRM contact deleted', object_id=str(contact.pk),
-        ).exists())
-        listing = self.client.get('/crm/contacts/')
-        self.assertNotIn(
-            contact.pk, [item.pk for item in listing.context['contacts']],
-        )
-        self.assertEqual(listing.context['voided_contact_count'], 0)
-        self.assertEqual(self.client.get(f'/crm/contacts/{contact.pk}/').status_code, 200)
-
-    def test_linked_file_warning_blocks_deletion_without_changing_file(self):
-        contact = CrmContact.objects.create(
-            agent=self.agent, name='Linked Void Contact', classification='database',
-        )
-        self.client.post(f'/crm/contacts/{contact.pk}/void/')
-        file = create_file(
-            self.agent, '11 Linked Contact Road', status='pending',
-            review_status='draft', created_by=self.agent.user,
-            primary_crm_contact=contact, primary_crm_contact_role='buyer',
-        )
-        page = self.client.get(f'/crm/contacts/{contact.pk}/delete/')
-        self.assertEqual(page.status_code, 200)
-        self.assertContains(page, 'linked to 1 transaction file')
-        self.assertContains(page, file.file_number)
-        response = self.client.post(f'/crm/contacts/{contact.pk}/delete/')
-        self.assertEqual(response.status_code, 200)
-        contact.refresh_from_db()
+        url = f'/crm/contacts/{person.pk}/delete/'
+        file = create_file(self.agent, status='sold', primary_crm_contact=person,
+                           primary_crm_contact_role='buyer')
+        link = FileContact.objects.create(file=file, contact=shared, role='buyer',
+                                          snapshot_first_name='Original', snapshot_email='kept@example.ca')
+        hidden = create_file(self.other, 'Hidden address')
+        ContactFileLink.objects.create(contact=person, file=hidden, role='buyer')
+        additional = create_file(self.agent)
+        Lead.objects.create(agent=self.agent, name='Legacy', crm_contact=person, file=additional)
+        shared_only = create_file(self.agent)
+        FileContact.objects.create(file=shared_only, contact=shared, role='seller')
+        for pending in (file, additional, shared_only, hidden):
+            page = self.client.get(url)
+            self.assertContains(page, 'paid out and closed')
+            self.assertNotContains(page, hidden.address)
+            self.assertNotContains(page, 'Delete permanently')
+            self.client.post(url, {'confirm': 'delete'})
+            self.assertTrue(CrmContact.objects.filter(pk=person.pk).exists())
+            TransactionFile.objects.filter(pk=pending.pk).update(completed_at=timezone.now())
+        self.assertContains(self.client.get(url), 'Delete permanently')
+        # Reopening between confirmation and POST must restore the block.
+        TransactionFile.objects.filter(pk=file.pk).update(completed_at=None)
+        self.client.post(url, {'confirm': 'delete'})
+        self.assertTrue(CrmContact.objects.filter(pk=person.pk).exists())
+        TransactionFile.objects.filter(pk=file.pk).update(completed_at=timezone.now())
+        self.assertRedirects(self.client.post(url, {'confirm': 'delete'}), '/crm/contacts/')
         file.refresh_from_db()
-        self.assertIsNone(contact.archived_at)
-        self.assertEqual(file.status, 'pending')
-        self.assertEqual(file.primary_crm_contact, contact)
-
-    def test_voiding_lead_or_customer_requires_ongoing_stage_choice_and_preserves_data(self):
-        referrer = CrmContact.objects.create(
-            agent=self.agent, name='Keep Referrer', classification='database',
-        )
-        lead_contact = CrmContact.objects.create(
-            agent=self.agent, name='Lead Void Person', classification='lead',
-            database_level='B', notes='Lead note', referred_by=referrer,
-        )
-        CrmActivity.objects.create(
-            agent=self.agent, crm_contact=lead_contact, kind='note',
-            subject='Lead history',
-        )
-        no_choice = self.client.post(f'/crm/contacts/{lead_contact.pk}/void/', {
-            'reason': 'Needs choice',
-        })
-        self.assertEqual(no_choice.status_code, 200)
-        self.assertContains(no_choice, 'Contact or a Lead')
-        lead_contact.refresh_from_db()
-        self.assertEqual(lead_contact.classification, 'lead')
-        self.assertFalse(AuditLog.objects.filter(
-            action='CRM contact voided', object_id=str(lead_contact.pk),
-        ).exists())
-
-        response = self.client.post(f'/crm/contacts/{lead_contact.pk}/void/', {
-            'resulting_stage': 'contact', 'reason': 'Back to contact',
-        })
-        self.assertRedirects(response, f'/crm/contacts/{lead_contact.pk}/')
-        lead_contact.refresh_from_db()
-        self.assertEqual(lead_contact.classification, 'database')
-        self.assertEqual(lead_contact.pipeline_status, 'active')
-        self.assertEqual(lead_contact.database_level, 'B')
-        self.assertIsNone(lead_contact.voided_at)
-        self.assertEqual(lead_contact.notes, 'Lead note')
-        self.assertEqual(lead_contact.referred_by, referrer)
-        self.assertTrue(lead_contact.activities.filter(subject='Lead history').exists())
-        audit = AuditLog.objects.filter(
-            action='CRM contact voided', object_id=str(lead_contact.pk),
-        ).latest('pk')
-        self.assertIn('ongoing person record set to Contact', audit.summary)
-
-        customer = CrmContact.objects.create(
-            agent=self.agent, name='Customer Void Person', classification='customer',
-            database_level='C', notes='Customer note',
-        )
-        linked_file = create_file(
-            self.agent, '12 Customer Void File Road', status='pending',
-            review_status='draft', created_by=self.agent.user,
-            primary_crm_contact=customer, primary_crm_contact_role='seller',
-        )
-        response = self.client.post(f'/crm/contacts/{customer.pk}/void/', {
-            'resulting_stage': 'lead',
-        })
-        self.assertRedirects(response, f'/crm/contacts/{customer.pk}/')
-        customer.refresh_from_db()
-        linked_file.refresh_from_db()
-        self.assertEqual(customer.classification, 'lead')
-        self.assertEqual(customer.database_level, 'C')
-        self.assertEqual(customer.notes, 'Customer note')
-        self.assertEqual(linked_file.status, 'pending')
-        self.assertEqual(linked_file.primary_crm_contact, customer)
+        link.refresh_from_db()
+        self.assertIsNone(file.primary_crm_contact_id)
+        self.assertEqual(link.contact, shared)
+        self.assertEqual(link.snapshot_first_name, 'Original')
+        self.assertEqual(link.snapshot_email, 'kept@example.ca')
+        self.assertContains(self.client.get(f'/my-files/{file.pk}/?tab=contacts'), 'Original')
 
 
 class AgentFileVoidTests(TestCase):
@@ -515,9 +421,7 @@ class VoidedContactFileSelectorTests(TestCase):
             email='voided.selector@example.ca', classification='database',
             pipeline_status='active', database_level='B',
         )
-        self.client.post(f'/crm/contacts/{self.voided.pk}/void/', {})
-        # Consume the flash message so later page assertions check only content.
-        self.client.get('/crm/contacts/')
+        CrmContact.objects.filter(pk=self.voided.pk).update(voided_at=timezone.now())
 
     def _payload(self, **extra):
         payload = {
@@ -563,7 +467,7 @@ class VoidedContactFileSelectorTests(TestCase):
             review_status='draft', created_by=self.agent.user,
             primary_crm_contact=self.active, primary_crm_contact_role='buyer',
         )
-        self.client.post(f'/crm/contacts/{self.active.pk}/void/', {})
+        CrmContact.objects.filter(pk=self.active.pk).update(voided_at=timezone.now())
         self.active.refresh_from_db()
         self.assertIsNotNone(self.active.voided_at)
         page = self.client.get(f'/my-files/{draft.pk}/edit/')
@@ -622,39 +526,13 @@ class LinkedFilesAndLegacyPreservationTests(TestCase):
         self.assertEqual(other.get(f'/crm/contacts/{customer.pk}/').status_code, 404)
         self.assertEqual(other.get(f'/my-files/{draft.pk}/').status_code, 404)
 
-    def test_existing_legacy_lead_and_linked_data_survive_void_and_soft_delete(self):
+    def test_previously_archived_legacy_contacts_remain_read_only(self):
         contact = CrmContact.objects.create(
-            agent=self.agent, name='Legacy Linked Person', classification='customer',
-            pipeline_status='active', database_level='B', notes='Contact history',
+            agent=self.agent, name='Legacy Linked Person', archived_at=timezone.now(),
+            voided_at=timezone.now(),
         )
-        legacy = Lead.objects.create(
-            agent=self.agent, name='Legacy Linked Person', status='active',
-            email='legacy@example.ca', notes='Legacy notes', crm_contact=contact,
-        )
-        self.client.post(f'/crm/contacts/{contact.pk}/void/', {
-            'resulting_stage': 'contact',
-        })
-        contact.refresh_from_db()
+        legacy = Lead.objects.create(agent=self.agent, name='Legacy', crm_contact=contact)
+        self.client.post(f'/crm/contacts/{contact.pk}/delete/', {'confirm': 'delete'})
         legacy.refresh_from_db()
-        self.assertEqual(contact.classification, 'database')
-        self.assertEqual(Lead.objects.filter(agent=self.agent).count(), 1)
-        self.assertEqual(legacy.notes, 'Legacy notes')
         self.assertEqual(legacy.crm_contact, contact)
-        self.assertEqual(legacy.status, 'active')
-
-        # Void the now-Contact record and soft-delete it; legacy lead survives.
-        self.client.post(f'/crm/contacts/{contact.pk}/void/', {'reason': 'Done'})
-        self.client.post(f'/crm/contacts/{contact.pk}/delete/')
-        contact.refresh_from_db()
-        legacy.refresh_from_db()
-        self.assertIsNotNone(contact.archived_at)
-        self.assertEqual(contact.database_level, 'B')
-        self.assertTrue(Lead.objects.filter(pk=legacy.pk).exists())
-        self.assertEqual(legacy.crm_contact, contact)
-        self.assertContains(self.client.get('/crm/leads/'), 'Legacy Linked Person')
-        self.assertEqual(
-            self.client.get(f'/crm/leads/{legacy.pk}/').status_code, 200,
-        )
-        other = Client()
-        other.force_login(self.other.user)
-        self.assertEqual(other.get(f'/crm/leads/{legacy.pk}/').status_code, 404)
+        self.assertContains(self.client.get(f'/crm/contacts/{contact.pk}/'), 'Read-only history')

@@ -55,9 +55,7 @@ class CrmActivityHistoryLockTests(TestCase):
             contact, subject='Open history activity', completed_on=None,
             due_date=self.today - timedelta(days=1),
         )
-        self.client.post(f'/crm/contacts/{contact.pk}/void/', {
-            'reason': 'Void for history test',
-        })
+        CrmContact.objects.filter(pk=contact.pk).update(voided_at=timezone.now())
         contact.refresh_from_db()
         self.assertIsNotNone(contact.voided_at)
 
@@ -155,10 +153,8 @@ class CrmActivityHistoryLockTests(TestCase):
             pipeline_status='active',
         )
         activity = self._activity(contact, subject='Archived contact call')
-        self.client.post(f'/crm/contacts/{contact.pk}/void/', {
-            'reason': 'Void then delete',
-        })
-        self.client.post(f'/crm/contacts/{contact.pk}/delete/')
+        CrmContact.objects.filter(pk=contact.pk).update(voided_at=timezone.now())
+        CrmContact.objects.filter(pk=contact.pk).update(archived_at=timezone.now())
         contact.refresh_from_db()
         self.assertIsNotNone(contact.archived_at)
 
@@ -275,8 +271,8 @@ class CrmActivityHistoryLockTests(TestCase):
             None, lead=lead, subject='Open legacy history', completed_on=None,
             due_date=self.today - timedelta(days=1),
         )
-        self.client.post(f'/crm/contacts/{contact.pk}/void/', {'reason': 'Archive test'})
-        self.client.post(f'/crm/contacts/{contact.pk}/delete/')
+        CrmContact.objects.filter(pk=contact.pk).update(voided_at=timezone.now())
+        CrmContact.objects.filter(pk=contact.pk).update(archived_at=timezone.now())
         contact.refresh_from_db()
         self.assertIsNotNone(contact.archived_at)
 
@@ -321,7 +317,7 @@ class CrmActivityHistoryLockTests(TestCase):
             classification='database', pipeline_status='active',
         )
         activity = self._activity(contact)
-        self.client.post(f'/crm/contacts/{contact.pk}/void/', {})
+        CrmContact.objects.filter(pk=contact.pk).update(voided_at=timezone.now())
         other = Client()
         other.force_login(self.other.user)
         edit_url = f'/crm/activities/{activity.pk}/edit/'

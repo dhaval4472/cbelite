@@ -543,13 +543,15 @@
   <section class="card overflow-hidden" aria-label="Commission received into chequing">
     <div class="card-head">
       <div><h2 class="section-title">Commission received into chequing</h2><p class="section-hint">Buyer-side commission receipts received into chequing, not trust.</p></div>
-      {% if collection_open %}<a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-secondary btn-sm">Record Receipt</a>{% endif %}
+      {% if can_manage_receipts %}<a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-secondary btn-sm">Record Receipt</a>{% endif %}
     </div>
     <div class="card-body space-y-2 text-xs">
       {% for receipt in non_trust_receipts %}
-        <div class="flex flex-wrap items-center justify-between gap-2 border border-line rounded-md p-2.5">
-          <div><p class="font-semibold">{{ receipt.get_source_display }}</p><p class="text-ink-3">{{ receipt.received_on|date:'M j, Y' }} · {{ receipt.payer|default:receipt.reference|default:'—' }} · {{ receipt.payment_method|default:'' }}</p></div>
-          <span class="num font-semibold">{{ receipt.amount_cents|money }}</span>
+        <div class="flex flex-wrap items-center justify-between gap-2 border border-line rounded-md p-2.5{% if can_manage_receipts %} cursor-pointer hover:bg-inset{% endif %}"{% if can_manage_receipts %} data-row-href="?tab=trust&amp;commission=1&amp;receipt={{ receipt.pk }}" tabindex="0"{% endif %}>
+          <div><p class="font-semibold">{{ receipt.get_source_display }}</p><p class="text-ink-3">{{ receipt.received_on|date:'M j, Y' }}{% if receipt.received_time %} · {{ receipt.received_time|time:"g:i a" }}{% endif %} · {{ receipt.payer|default:receipt.reference|default:'—' }} · {{ receipt.payment_method|default:'' }}</p></div>
+          <span class="num font-semibold">{{ receipt.amount_cents|money }}
+            {% if can_manage_receipts %}<a href="?tab=trust&amp;commission=1&amp;receipt={{ receipt.pk }}" data-modal-link class="text-accent underline ml-2">Edit</a>{% endif %}
+          </span>
         </div>
       {% empty %}<p class="field-hint">No commission received into chequing recorded.</p>{% endfor %}
     </div>
@@ -557,32 +559,55 @@
 
   {% endif %}
   {% if not read_only and non_trust_form %}
+    {% with receipt=non_trust_form.receipt %}
     <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab={% if request.GET.from == 'billing' or request.POST.from == 'billing' %}billing{% else %}trust{% endif %}" aria-labelledby="non-trust-dialog-title">
       <div class="app-dialog-panel">
         <div class="app-dialog-head">
-          <div><h2 id="non-trust-dialog-title" class="section-title">Record Commission Received into Chequing</h2><p class="section-hint">Not a trust deposit; does not change Current Trust.</p></div>
+          <div><h2 id="non-trust-dialog-title" class="section-title">{% if receipt %}Edit chequing receipt{% else %}Record Commission Received into Chequing{% endif %}</h2>
+            <p class="section-hint">{% if receipt %}{{ receipt.payer|default:receipt.get_source_display }} · {{ receipt.reference|default:"—" }} · {{ receipt.amount_cents|money }}{% else %}Current Trust stays unchanged.{% endif %}</p></div>
           <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span></button>
         </div>
         <div class="app-dialog-body">
           {% if non_trust_form.non_field_errors %}{% for error in non_trust_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}{% endif %}
-          <form id="non-trust-form" data-trust-deposit-form method="post" action="{% url 'trust_non_trust_receipt_save' pk=file.pk %}" enctype="multipart/form-data" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+          <form id="non-trust-form" data-trust-deposit-form method="post" action="{% if receipt %}{% url 'chequing_receipt_change' pk=file.pk receipt_pk=receipt.pk %}{% else %}{% url 'trust_non_trust_receipt_save' pk=file.pk %}{% endif %}" enctype="multipart/form-data" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
             {% csrf_token %}
             {% if request.GET.from == 'billing' or request.POST.from == 'billing' %}<input type="hidden" name="from" value="billing">{% endif %}
-            <div>{% include 'components/form_field.html' with field=non_trust_form.source %}</div>
+            {% if not receipt %}
+              <div>{% include 'components/form_field.html' with field=non_trust_form.source %}</div>
+            {% endif %}
             <div>{% include 'components/form_field.html' with field=non_trust_form.amount %}</div>
-            <div>{% include 'components/form_field.html' with field=non_trust_form.payer %}</div>
-            <div>{% include 'components/form_field.html' with field=non_trust_form.payment_method %}</div>
-            <div data-cheque-only>{% include 'components/form_field.html' with field=non_trust_form.cheque_date %}</div>
+            {% if not receipt %}
+              <div>{% include 'components/form_field.html' with field=non_trust_form.payer %}</div>
+              <div>{% include 'components/form_field.html' with field=non_trust_form.payment_method %}</div>
+            {% endif %}
+            {% if non_trust_form.cheque_date %}
+              <div data-cheque-only>{% include 'components/form_field.html' with field=non_trust_form.cheque_date %}</div>
+            {% endif %}
             <div>{% include 'components/form_field.html' with field=non_trust_form.received_on %}</div>
+            <div>{% include 'components/form_field.html' with field=non_trust_form.received_time %}</div>
             <div>{% include 'components/form_field.html' with field=non_trust_form.deposited_on %}</div>
-            <div>{% include 'components/form_field.html' with field=non_trust_form.reference %}</div>
-            <div class="md:col-span-2">{% include 'components/form_field.html' with field=non_trust_form.notes %}</div>
-            <div class="md:col-span-2">{% include 'components/form_field.html' with field=non_trust_form.scan %}</div>
+            {% if not receipt %}
+              <div>{% include 'components/form_field.html' with field=non_trust_form.reference %}</div>
+              <div class="md:col-span-2">{% include 'components/form_field.html' with field=non_trust_form.notes %}</div>
+              <div class="md:col-span-2">{% include 'components/form_field.html' with field=non_trust_form.scan %}</div>
+            {% endif %}
           </form>
         </div>
-        <div class="app-dialog-foot"><button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button><button type="submit" form="non-trust-form" class="btn btn-primary" data-submit-button><span data-submit-label>Save Commission Received</span></button></div>
+        <div class="app-dialog-foot">
+          {% if receipt %}
+            <form method="post" action="{% url 'chequing_receipt_change' pk=file.pk receipt_pk=receipt.pk %}" class="mr-auto">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="delete">
+              {% if request.GET.from == 'billing' or request.POST.from == 'billing' %}<input type="hidden" name="from" value="billing">{% endif %}
+              <button type="submit" class="btn btn-danger-solid" data-confirm="Delete the {{ receipt.amount_cents|money }} receipt dated {{ receipt.received_on|date:'M j, Y' }}? This will update the collected amount." data-confirm-title="Delete receipt?" data-confirm-label="Delete receipt">Delete</button>
+            </form>
+          {% endif %}
+          <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+          <button type="submit" form="non-trust-form" class="btn btn-primary" data-submit-button><span data-submit-label>{% if receipt %}Save changes{% else %}Save Commission Received{% endif %}</span></button>
+        </div>
       </div>
     </dialog>
+    {% endwith %}
   {% endif %}
   {% endif %}
 

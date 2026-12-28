@@ -220,7 +220,7 @@ class NextFollowUpDisplayTests(TestCase):
         self.contact.save(update_fields=[
             'classification', 'next_follow_up_date', 'updated_at',
         ])
-        self.client.post(f'/crm/contacts/{self.contact.pk}/void/', {})
+        CrmContact.objects.filter(pk=self.contact.pk).update(voided_at=timezone.now())
         self.contact.refresh_from_db()
         self.assertIsNotNone(self.contact.voided_at)
         self.assertEqual(
@@ -661,7 +661,7 @@ class ContactSpecificFollowupSchedulingTests(TestCase):
             agent=self.agent, name='Voidable Followup Contact',
             classification='database',
         )
-        self.client.post(f'/crm/contacts/{voidable.pk}/void/', {})
+        CrmContact.objects.filter(pk=voidable.pk).update(voided_at=timezone.now())
         voidable.refresh_from_db()
         self.assertIsNotNone(voidable.voided_at)
         blocked = self.client.get(

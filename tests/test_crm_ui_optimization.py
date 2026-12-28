@@ -191,7 +191,7 @@ class CrmContactQuickEditTests(TestCase):
         self.assertContains(page, 'View Contact')
         self.assertContains(page, 'Edit Contact')
         self.assertContains(page, 'Schedule Follow-up')
-        self.assertContains(page, 'Void Contact')
+        self.assertContains(page, 'Delete Contact')
         self.assertContains(page, 'md:hidden')
         self.assertContains(page, 'CRM Status: Lead')
         self.assertNotContains(page, 'Create File')
@@ -697,9 +697,9 @@ class CrmDefaultAndTransitionTests(TestCase):
             classification='database', pipeline_status='active',
             database_level='A',
         )
-        self.client.post(f'/crm/contacts/{contact.pk}/void/', {})
+        CrmContact.objects.filter(pk=contact.pk).update(voided_at=timezone.now())
         self.assertEqual(contact_dashboard_counts(self.agent)['total'], 0)
-        self.client.post(f'/crm/contacts/{contact.pk}/delete/')
+        CrmContact.objects.filter(pk=contact.pk).update(archived_at=timezone.now())
         self.assertEqual(contact_dashboard_counts(self.agent)['total'], 0)
         page = self.client.get('/crm/contacts/')
         self.assertEqual(page.context['filtered_contact_count'], 0)

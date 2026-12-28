@@ -150,6 +150,10 @@ urlpatterns = [
         views.trust_non_trust_receipt_save, name='trust_non_trust_receipt_save',
     ),
     path(
+        '<int:pk>/trust/commission-receipt/<int:receipt_pk>/',
+        views.trust_non_trust_receipt_save, name='chequing_receipt_change',
+    ),
+    path(
         '<int:pk>/trust/receipt/<str:kind>/<int:entry_pk>/',
         views.trust_receipt, name='trust_receipt',
     ),

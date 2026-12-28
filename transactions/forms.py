@@ -1934,11 +1934,12 @@ class NonTrustReceiptForm(forms.ModelForm):
     class Meta:
         model = NonTrustReceipt
         fields = [
-            'source', 'amount', 'received_on', 'cheque_date', 'deposited_on', 'payer', 'payment_method',
+            'source', 'amount', 'received_on', 'received_time', 'cheque_date', 'deposited_on', 'payer', 'payment_method',
             'reference', 'notes', 'scan',
         ]
         widgets = {
             'source': forms.Select(attrs={'class': SELECT}),
+            'received_time': forms.TimeInput(format='%H:%M', attrs={'class': INPUT, 'type': 'time'}),
             'received_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'deposited_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
@@ -1951,6 +1952,7 @@ class NonTrustReceiptForm(forms.ModelForm):
         labels = {
             'source': 'Receipt type',
             'received_on': 'Received date',
+            'received_time': 'Received time (optional)',
             'deposited_on': 'Date deposited (optional)',
             'cheque_date': 'Cheque date (optional)',
             'payer': 'Payer',
@@ -1959,8 +1961,18 @@ class NonTrustReceiptForm(forms.ModelForm):
             'scan': 'Supporting attachment',
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, receipt=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.receipt = receipt
+        if receipt:
+            for name in ('source', 'payer', 'payment_method', 'reference', 'notes', 'scan'):
+                del self.fields[name]
+            self.initial['amount'] = from_cents(receipt.amount_cents)
+            for name in ('received_on', 'received_time', 'cheque_date', 'deposited_on'):
+                self.initial[name] = getattr(receipt, name)
+            if receipt.payment_method != 'cheque':
+                del self.fields['cheque_date']
+            return
         self.fields['payment_method'].widget.attrs['data-trust-method'] = '1'
         self.fields['source'].choices = [
             ('buyer_commission', 'Commission received into chequing'),
@@ -1978,7 +1990,12 @@ class NonTrustReceiptForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        if cleaned.get('payment_method') != 'cheque':
+        now = timezone.localtime()
+        if (cleaned.get('received_on') == now.date() and cleaned.get('received_time')
+                and cleaned['received_time'] > now.time()):
+            self.add_error('received_time', 'Received time cannot be in the future.')
+        method = self.receipt.payment_method if self.receipt else cleaned.get('payment_method')
+        if method != 'cheque':
             cleaned['cheque_date'] = None
         elif cleaned.get('cheque_date') and cleaned['cheque_date'] > timezone.localdate():
             self.add_error('cheque_date', 'Record a post-dated cheque once it has been deposited into chequing.')
@@ -1988,6 +2005,8 @@ class NonTrustReceiptForm(forms.ModelForm):
                 self.add_error('deposited_on', 'Deposit date cannot be in the future.')
             elif any(day and deposited < day for day in (cleaned.get('received_on'), cleaned.get('cheque_date'))):
                 self.add_error('deposited_on', 'Deposit date cannot precede receipt or the cheque date.')
+        if self.receipt:
+            return cleaned
         if not (cleaned.get('payer') or '').strip():
             self.add_error('payer', 'Enter the payer for the commission received.')
         if not (cleaned.get('payment_method') or '').strip():

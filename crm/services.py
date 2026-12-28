@@ -13,7 +13,7 @@ from django.utils import timezone
 from agents.models import AgentProfile
 from core.models import AuditLog
 from crm.models import (
-    ContactRecurrenceAction, ContactRecurrenceRule, CrmActivity, CrmContact, Lead,
+    ContactRecurrenceAction, ContactRecurrenceRule, CrmActivity, CrmContact, CrmImportRow, Lead,
     PIPELINE_STATUS_CHOICES,
 )
 
@@ -548,130 +548,56 @@ def normalize_void_resulting_stage(value):
     return None
 
 
-def contact_linked_file_ids(contact):
-    """Files linked through primary, additional or legacy Lead links."""
-    linked = set(contact.primary_files.values_list('pk', flat=True))
-    linked.update(contact.file_links.values_list('file_id', flat=True))
-    linked.update(
-        contact.leads.exclude(file__isnull=True).values_list('file_id', flat=True)
-    )
-    return linked
+def unfinished_contact_files(contact):
+    """Check every explicit link, even when the owner cannot open that file.
 
-
-def _require_owning_agent(contact, actor):
-    if actor is None or getattr(actor, 'role', None) != 'agent':
-        raise PermissionError('Only the owning agent can change this private CRM record.')
-    profile = getattr(actor, 'agent_profile', None)
-    if profile is None or profile.pk != contact.agent_id:
-        raise PermissionError('Only the owning agent can change this private CRM record.')
-
-
-def void_crm_contact(contact, actor, *, resulting_stage='', reason=''):
-    """Void a Contact, Lead or Customer without deleting history or changing files.
-
-    - Contact (stored as database): marked voided separately from Closed/Cancelled;
-      A-D label, notes, activities, referrals and linked files stay unchanged;
-      the record can later be soft-deleted by the owning agent.
-    - Lead / Customer: the agent must choose the ongoing person record stage
-      Contact (database) or Lead. The record continues with that stage; the
-      void action is audited and all other data/labels/links stay unchanged.
+    completed_at is set by complete_file only after required payouts reconcile.
+    Neither a Sold status nor a payout by itself closes a file.
     """
-    _require_owning_agent(contact, actor)
-    if contact.archived_at is not None:
-        raise ValueError('This contact has already been deleted.')
-    if contact.voided_at is not None:
-        raise ValueError('This contact is already voided.')
-    stage = contact.classification
-    reason = (reason or '').strip()
-    if stage == 'database':
-        now = timezone.now()
-        with transaction.atomic():
-            contact.voided_at = now
-            contact.voided_by = actor
-            contact.void_reason = reason
-            contact.save(update_fields=[
-                'voided_at', 'voided_by', 'void_reason', 'updated_at',
-            ])
-            summary = (
-                'Contact voided (stored stage database); A–D label, notes, '
-                'activities, referrals and linked files preserved. '
-                'Private contact content and reason are not recorded.'
-            )
-            AuditLog.record(
-                actor, 'CRM contact voided', 'CRMContact', contact.pk, summary,
-            )
-        return {
-            'voided_contact': True,
-            'resulting_stage': 'database',
-            'resulting_stage_label': 'Contact (voided)',
-        }
-    if stage not in {'lead', 'customer'}:
-        raise ValueError(
-            'Only Contact, Lead or Customer records can be voided. '
-            'Closed and Cancelled records keep their existing status controls.'
-        )
-    target = normalize_void_resulting_stage(resulting_stage)
-    if target not in {'database', 'lead'}:
-        raise ValueError(
-            'Choose whether the ongoing person record should be a Contact or a Lead.'
-        )
-    previous_pipeline = contact.pipeline_status
-    new_pipeline = (
-        previous_pipeline if previous_pipeline in {'active', 'pending'} else 'active'
+    from transactions.models import TransactionFile
+
+    linked = (
+        Q(primary_crm_contact=contact) | Q(crm_links__contact=contact)
+        | Q(crm_leads__crm_contact=contact) | Q(crm_activities__crm_contact=contact)
+        | Q(crm_activities__lead__crm_contact=contact)
+        | Q(open_house_logs__crm_contact=contact)
     )
-    with transaction.atomic():
-        contact.classification = target
-        contact.pipeline_status = new_pipeline
-        contact.save(update_fields=['classification', 'pipeline_status', 'updated_at'])
-        if stage == 'lead' and target != 'lead':
-            ContactRecurrenceRule.objects.filter(
-                contact=contact, active=True,
-            ).update(active=False, updated_at=timezone.now())
-        target_label = 'Contact' if target == 'database' else 'Lead'
-        summary = (
-            f'Voided {stage} stage; ongoing person record set to {target_label}. '
-            'A–D label, notes, activities, referrals and linked files preserved. '
-            'Private contact content and reason are not recorded.'
-        )
-        AuditLog.record(
-            actor, 'CRM contact voided', 'CRMContact', contact.pk, summary,
-        )
-    return {
-        'voided_contact': False,
-        'resulting_stage': target,
-        'resulting_stage_label': target_label,
-    }
+    if contact.linked_contact_id:
+        linked |= Q(file_contacts__contact_id=contact.linked_contact_id)
+    return TransactionFile.objects.filter(linked, completed_at__isnull=True).distinct()
 
 
-def delete_voided_crm_contact(contact, actor):
-    """Soft-delete (archive) a voided Contact; never hard-delete history.
+@transaction.atomic
+def delete_crm_contact(contact, actor):
+    """Permanently remove one agent's private records, retaining file parties."""
+    if getattr(actor, 'role', None) != 'agent' or contact.agent.user_id != actor.pk:
+        raise PermissionError('Only the owning agent can delete this CRM contact.')
+    contact = CrmContact.objects.select_for_update().filter(
+        pk=contact.pk, agent__user=actor, archived_at__isnull=True,
+    ).first()
+    if not contact:
+        raise ValueError('This CRM contact is no longer available.')
+    if unfinished_contact_files(contact).exists():
+        raise ValueError('All linked files must be paid out and closed before deletion.')
 
-    Linked files are presently blocked with an explicit warning because the
-    owner has not confirmed whether linked files should block deletion or only
-    require a warning.
-    """
-    _require_owning_agent(contact, actor)
-    if contact.archived_at is not None:
-        raise ValueError('This contact has already been deleted.')
-    if contact.classification != 'database' or contact.voided_at is None:
-        raise ValueError('Only a voided Contact can be deleted. Void the Contact first.')
-    linked_ids = contact_linked_file_ids(contact)
-    if linked_ids:
-        raise ValueError(
-            f'This contact is linked to {len(linked_ids)} transaction file(s). '
-            'Deletion is unavailable while linked files exist. '
-            'No linked file or contact data was changed.'
-        )
-    with transaction.atomic():
-        contact.archived_at = timezone.now()
-        contact.archived_by = actor
-        contact.save(update_fields=['archived_at', 'archived_by', 'updated_at'])
-        AuditLog.record(
-            actor, 'CRM contact deleted', 'CRMContact', contact.pk,
-            'Voided Contact soft-deleted (archived); history, notes, activities '
-            'and referrals preserved. No linked file changed. Private content is not recorded.',
-        )
-    return contact
+    # Shared Contact and FileContact snapshots have their own history. Never
+    # delete or refresh them from the agent’s private CRM during deletion.
+    agent_id = contact.agent_id
+    record_id = contact.pk
+    contact.activities.filter(agent_id=agent_id).delete()
+    contact.leads.filter(agent_id=agent_id).delete()
+    contact.open_house_entries.filter(agent_id=agent_id).delete()
+    CrmImportRow.objects.filter(
+        batch__agent_id=agent_id, imported_contact=contact,
+    ).delete()
+    # Notes, reminder rules and private file links cascade. Referrals and the
+    # optional primary CRM pointer are detached, leaving their parent rows.
+    contact.delete()
+    AuditLog.record(
+        actor, 'CRM contact deleted', 'CRMContact', record_id,
+        'Private CRM record deleted. File contacts retained.',
+    )
+
 
 def process_recurrence_action(rule, action, actor, *, due_date=None, note=''):
     """Idempotently complete/pass/opt-out one recurring reminder occurrence.

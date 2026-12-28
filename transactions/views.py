@@ -78,6 +78,7 @@ from transactions.trust_workflow import (
     create_refund_allocations, mark_balance_payment_cleared,
     mark_deposit_cleared, mark_payout_cleared, period_is_locked,
     post_trust_payout, reconcile_to_quickbooks, record_non_trust_receipt,
+    chequing_receipts_editable, correct_chequing_receipt,
     refund_deposit_for_payee, refund_plan_for_payment, refund_primary_fields,
     release_trust_hold, reviewed_workflow_enabled, reverse_balance_payment,
     correct_trust_deposit, reverse_deposit_nsf, reverse_payout, set_trust_hold,
@@ -3741,41 +3742,49 @@ def trust_payout_clear(request, pk, payout_pk):
 
 
 @require_POST
-def trust_non_trust_receipt_save(request, pk):
+@transaction.atomic
+def trust_non_trust_receipt_save(request, pk, receipt_pk=None):
     file, denied = _trust_admin_file(request, pk)
     if denied:
         return denied
-    if file.status == 'cancelled':
-        messages.error(request, 'Receipts cannot be recorded on a cancelled file.')
-        return redirect(f'{file.get_absolute_url()}?tab=trust')
-    form = NonTrustReceiptForm(request.POST, request.FILES or None)
+    tab = 'billing' if request.POST.get('from') == 'billing' else 'trust'
+    url = f'{file.get_absolute_url()}?tab={tab}'
+    if not chequing_receipts_editable(file):
+        messages.error(request, 'This file is locked for receipt changes.')
+        return redirect(url)
+    receipt = get_object_or_404(NonTrustReceipt, pk=receipt_pk, file=file) if receipt_pk is not None else None
+    if receipt and request.POST.get('action') == 'delete':
+        try:
+            correct_chequing_receipt(file, receipt.pk, actor=request.user)
+        except (ValueError, PermissionError) as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, 'Chequing receipt deleted.')
+        return redirect(url)
+    form = NonTrustReceiptForm(request.POST, request.FILES or None, receipt=receipt)
     if form.is_valid():
         data = form.cleaned_data
+        figures = {
+            'amount_cents': to_cents(data['amount']),
+            'received_on': data['received_on'],
+            'received_time': data.get('received_time'),
+            'cheque_date': data.get('cheque_date'),
+            'deposited_on': data.get('deposited_on'),
+        }
         try:
-            receipt = record_non_trust_receipt(
-                file,
-                amount_cents=to_cents(data['amount']),
-                received_on=data['received_on'],
-                cheque_date=data.get('cheque_date'),
-                deposited_on=data.get('deposited_on'),
-                source=data.get('source') or 'buyer_commission',
-                reference=data.get('reference') or '',
-                notes=data.get('notes') or '',
-                payer=data.get('payer') or '',
-                method=data.get('payment_method') or '',
-                scan=data.get('scan'),
-                actor=request.user,
-            )
+            if receipt:
+                correct_chequing_receipt(file, receipt.pk, actor=request.user, changes=figures)
+            else:
+                record_non_trust_receipt(
+                    file, **figures, source=data['source'], reference=data['reference'],
+                    notes=data['notes'], payer=data['payer'], method=data['payment_method'],
+                    scan=data.get('scan'), actor=request.user,
+                )
         except (ValueError, PermissionError) as exc:
             form.add_error(None, str(exc))
         else:
-            messages.success(
-                request,
-                'Commission received into chequing recorded. It is not a trust receipt '
-                'and did not change any trust balance.',
-            )
-            tab = 'billing' if request.POST.get('from') == 'billing' else 'trust'
-            url = f"{file.get_absolute_url()}?tab={tab}"
+            messages.success(request, 'Chequing receipt updated.' if receipt else
+                             'Commission received into chequing recorded. Current Trust is unchanged.')
             if request.headers.get('X-Trust-Upload'):
                 return JsonResponse({'redirect': url})
             return redirect(url)
@@ -5173,11 +5182,19 @@ def _detail_context(request, file, read_only):
     billing_totals = billing_totals_summary(file, sides)
     billing_gaps = billing_completion_messages(file, billing_totals)
     buyer_summary = _buyer_trust_summary(file, billing_totals)
+    can_manage_receipts = not read_only and chequing_receipts_editable(file)
     non_trust_form = None
-    if not read_only and not is_void and not file.is_completed and request.GET.get('commission') == '1':
-        brokerages = list(file.file_contacts.filter(role='opposite_brokerage')[:2])
-        payer = brokerages[0].snapshot_company if len(brokerages) == 1 else ''
-        non_trust_form = NonTrustReceiptForm(initial={'payer': payer})
+    if can_manage_receipts and request.GET.get('commission') == '1':
+        if 'receipt' in request.GET:
+            receipt_id = request.GET['receipt']
+            if not receipt_id.isdecimal() or len(receipt_id) > 18:
+                raise Http404
+            receipt = get_object_or_404(NonTrustReceipt, file=file, pk=receipt_id)
+            non_trust_form = NonTrustReceiptForm(receipt=receipt)
+        else:
+            brokerages = list(file.file_contacts.filter(role='opposite_brokerage')[:2])
+            payer = brokerages[0].snapshot_company if len(brokerages) == 1 else ''
+            non_trust_form = NonTrustReceiptForm(initial={'payer': payer})
     deposits = list(file.trust_deposits.all())
     balance_payments = list(file.trust_balance_payments.all())
     payouts = list(file.trust_payouts.all())
@@ -5905,6 +5922,7 @@ def _detail_context(request, file, read_only):
             [] if read_only else list(file.commission_snapshots.all())
         ),
         'non_trust_form': non_trust_form,
+        'can_manage_receipts': can_manage_receipts,
         'non_trust_editing': not read_only and request.GET.get('commission') == '1',
         'trust_credit_cents': sum(row['credit_cents'] or 0 for row in trust_rows),
         'trust_debit_cents': sum(row['debit_cents'] or 0 for row in trust_rows),

@@ -53,7 +53,7 @@ class PostedFinancialRecordMixin:
     def _stored_record(self):
         if not self.pk:
             return None
-        return type(self).objects.filter(pk=self.pk).first()
+        return type(self)._base_manager.filter(pk=self.pk).first()
 
     def save(self, *args, **kwargs):
         previous = self._stored_record()
@@ -1117,12 +1117,24 @@ class TrustRefundAllocation(models.Model):
         return f'Refund payout #{self.payout_id} → {source} ({self.amount_cents} cents)'
 
 
+class CurrentReceiptManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(removed_at__isnull=True)
+
+
 class NonTrustReceipt(PostedFinancialRecordMixin, models.Model):
     """Money received outside trust (for example buyer-side commission to chequing).
 
     This record is deliberately not part of the trust ledger and never changes
     any trust balance or trial balance.
     """
+
+    # Edits post a replacement. The original financial facts and proof stay
+    # immutable, but never contribute twice to collections or payout checks.
+    objects = CurrentReceiptManager()
+    history = models.Manager()
+    removed_at = models.DateTimeField(null=True, blank=True)
+    received_time = models.TimeField(null=True, blank=True)
 
     SOURCE_CHOICES = [
         ('buyer_commission', 'Buyer-side commission received to chequing'),
@@ -1151,7 +1163,7 @@ class NonTrustReceipt(PostedFinancialRecordMixin, models.Model):
 
     immutable_financial_fields = (
         'file_id', 'source', 'amount_cents', 'received_on', 'cheque_date', 'deposited_on',
-        'payer', 'payment_method',
+        'payer', 'payment_method', 'received_time', 'removed_at',
         'reference', 'notes', 'scan', 'created_by_id',
     )
     is_posted = True
