@@ -17,7 +17,10 @@ from django.views.generic import TemplateView, View
 from agents.models import AgentProfile
 from agents.reminders import month_event_counts, month_events
 from contacts.models import Contact
-from core.addresses import POSTAL_CODE, address_options, manitoba_addresses, winnipeg_gap
+from core.addresses import (
+    POSTAL_CODE, address_options, exact_winnipeg_match, mailing_fields, manitoba_addresses,
+    winnipeg_gap, winnipeg_street_match,
+)
 from core.mixins import AdminRequiredMixin
 from core.models import AuditLog, BusinessConfig, ConfirmedPostalCode
 from core.money import from_cents
@@ -128,9 +131,9 @@ def address_suggestions(request):
     rows = [dict(row) for row in list(file_rows) + list(contact_rows)]
     if request.user.role == 'agent':
         from crm.models import CrmContact
-        rows.extend(CrmContact.objects.filter(
+        rows.extend(mailing_fields(address) for address in CrmContact.objects.filter(
             agent__user=request.user, voided_at=None, archived_at=None, address__icontains=q,
-        ).values('address')[:10])
+        ).values_list('address', flat=True)[:10])
     rows.sort(key=lambda row: bool(row.get('postal_code')), reverse=True)
 
     # One suggestion per address. File rows carry no province/country, so a
@@ -194,7 +197,14 @@ def address_suggestions(request):
             if _is_admin(request):
                 # Keep the original value separate from any permitted saved or pasted code.
                 row['confirmed_code'] = row['postal_code']
-    return JsonResponse(address_options(q, list(by_key.values()), find_saved=find_saved, public=public))
+    options = address_options(q, list(by_key.values()), find_saved=find_saved, public=public)
+    if request.GET.get('exact') == '1':
+        match = exact_winnipeg_match(q, options['results'])
+        return JsonResponse({'results': [match] if match else []})
+    if not public and not any(row['city'] for row in options['results']):
+        if street := winnipeg_street_match(q):
+            options['results'] = [street]
+    return JsonResponse(options)
 
 
 @never_cache

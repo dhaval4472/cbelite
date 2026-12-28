@@ -865,18 +865,10 @@ def monthly_due_deduction_for(transaction_file, agent):
     ).first()
 
 
-def set_monthly_due_deduction(transaction_file, agent, amount_cents, comment, actor=None):
-    """Create or replace one agent's monthly due deduction.
-
-    Validation lives here so the view cannot bypass it: the amount must be
-    positive, comments are optional and agent-visible, the billing figures
-    must be complete, and the deduction cannot exceed the final pay before it.
-    """
-    comment = (comment or '').strip()
+def preview_monthly_due_deduction(breakdown, amount_cents, comment):
+    """Apply a proposed deduction to one calculated breakdown, without posting."""
     if amount_cents is None or amount_cents <= 0:
         raise ValidationError('Enter a monthly due deduction greater than zero.')
-    # Routine explanation is optional; the amount and audit record remain clear.
-    breakdown = office_breakdown_summary(transaction_file, agent=agent)
     if not breakdown['complete']:
         raise ValidationError('Enter this agent\'s billing figures before deducting a monthly due.')
     if amount_cents > breakdown['final_pay_cents']:
@@ -884,6 +876,16 @@ def set_monthly_due_deduction(transaction_file, agent, amount_cents, comment, ac
             'The deduction cannot exceed the final pay of '
             f'{format_cad_cents(breakdown["final_pay_cents"])}.'
         )
+    net = breakdown['final_pay_cents'] - amount_cents
+    breakdown.update(deduction_cents=amount_cents, deduction=from_cents(amount_cents),
+                     deduction_comment=(comment or '').strip(), net_pay_cents=net, net_pay=from_cents(net))
+
+
+def set_monthly_due_deduction(transaction_file, agent, amount_cents, comment, actor=None):
+    """Revalidate against saved Billing before changing the agent's deduction."""
+    comment = (comment or '').strip()
+    breakdown = office_breakdown_summary(transaction_file, agent=agent)
+    preview_monthly_due_deduction(breakdown, amount_cents, comment)
 
     deduction, created = FileMonthlyDueDeduction.objects.update_or_create(
         file=transaction_file, agent=agent,

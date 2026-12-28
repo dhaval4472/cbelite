@@ -18,7 +18,7 @@ from billing.services import (
     billing_totals_summary, cap_deal_panel_data,
     cap_posted, cap_spec_mode,
     clear_monthly_due_deduction, clear_trust_account_state, ensure_billing_sides,
-    office_breakdown_summary, office_breakdowns, refresh_file_commission,
+    office_breakdown_summary, office_breakdowns, preview_monthly_due_deduction, refresh_file_commission,
     represented_sides, save_billing_side_draft, save_cap_deal_override, set_monthly_due_deduction,
     side_completion_reason,
 )
@@ -32,6 +32,31 @@ from transactions.services import (
 from core.models import AuditLog
 from core.money import format_cad_cents, from_cents, to_cents
 from transactions.models import TransactionFile
+
+
+def _edit_deductions(file, breakdowns, data):
+    """Keep each represented agent's inputs outside the live preview replacement."""
+    forms = []
+    represented = {agent.pk for agent in agent_sides(file)}
+    for row in breakdowns:
+        agent = row['agent']
+        if not agent or agent.pk not in represented:
+            continue
+        prefix = f'dues-{agent.pk}'
+        form = MonthlyDueDeductionForm(
+            data if f'{prefix}-amount' in data else None, prefix=prefix,
+            initial={'amount': row['deduction'] or None, 'comment': row['deduction_comment']},
+            empty_permitted=not row['deduction_cents'], use_required_attribute=False,
+        )
+        if form.is_bound and form.is_valid() and form.cleaned_data:
+            try:
+                preview_monthly_due_deduction(
+                    row, to_cents(form.cleaned_data['amount']), form.cleaned_data['comment'],
+                )
+            except ValidationError as error:
+                form.add_error('amount', error)
+        forms.append((agent, form))
+    return forms
 
 
 @transaction.atomic
@@ -57,6 +82,7 @@ def billing_edit(request, pk):
     )
 
     quick_side = request.POST.get('quick_side')
+    popup = request.GET.get('dialog') == '1' and not quick_side
     if quick_side is not None and (
         quick_side not in ('buyer', 'seller') or (quick_side == 'seller' and not show_seller_side)
     ):
@@ -71,16 +97,39 @@ def billing_edit(request, pk):
         forms[side_name] = BillingSideForm(
             request.POST or None, instance=instance, prefix=side_name, file=file,
             side=side_name, represented=side_name in represented, commission_only=bool(quick_side),
+            auto_id='id_edit_%s' if popup else 'id_%s',
         )
 
-    if request.method == 'POST' and all(form.is_valid() for form in forms.values()):
-        for side_name, form in forms.items():
-            old_rate = form.instance.office_split_rate
-            instance = form.save(commit=False)
-            if old_rate != instance.office_split_rate:
-                AuditLog.record(request.user, 'File office split changed', 'BillingSide', instance.pk,
-                                f'{file.file_number} — {old_rate} to {instance.office_split_rate}')
-            save_billing_side_draft(instance, file, request.user)
+    preview = billing_preview_sides(file, request.POST) if request.POST and not quick_side else summary
+    breakdowns = office_breakdowns(file, preview)
+    deductions = [] if quick_side else _edit_deductions(file, breakdowns, request.POST)
+    valid = (request.method == 'POST' and all(form.is_valid() for form in forms.values())
+             and not any(form.errors for _, form in deductions))
+    if valid:
+        # A deduction can depend on the new commission. Save both or neither.
+        with transaction.atomic():
+            for side_name, form in forms.items():
+                old_rate = form.instance.office_split_rate
+                instance = form.save(commit=False)
+                if old_rate != instance.office_split_rate:
+                    AuditLog.record(request.user, 'File office split changed', 'BillingSide', instance.pk,
+                                    f'{file.file_number} — {old_rate} to {instance.office_split_rate}')
+                save_billing_side_draft(instance, file, request.user)
+            for agent, deduction in deductions:
+                if not deduction.is_bound or not deduction.has_changed():
+                    continue
+                try:
+                    set_monthly_due_deduction(
+                        file, agent, to_cents(deduction.cleaned_data['amount']),
+                        deduction.cleaned_data['comment'], actor=request.user,
+                    )
+                except ValidationError as error:
+                    deduction.add_error('amount', error)
+                    valid = False
+                    transaction.set_rollback(True)
+                    break
+
+    if valid:
         if file.billing_pushed_on is None:
             file.billing_pushed_on = timezone.localdate()
             file.save(update_fields=['billing_pushed_on', 'updated_at'])
@@ -107,13 +156,19 @@ def billing_edit(request, pk):
     if spec_mode:
         from agents.reconciliation import commission_reconciliation
         reconciliation = commission_reconciliation(file)
+    context = {}
+    if popup:
+        from transactions.views import _detail_context
+        context = _detail_context(request, file, False)
+        context.update(tab='billing', editor_base='transactions/file_detail.html')
     return render(request, 'billing/edit.html', {
+        **context, 'billing_popup': popup, 'deduction_forms': deductions,
         'file': file,
         'forms': forms,
-        'summary': summary,
-        'billing_totals': billing_totals_summary(file, summary),
-        'office_breakdown': office_breakdown_summary(file),
-        'office_breakdowns': office_breakdowns(file),
+        'summary': preview,
+        'billing_totals': billing_totals_summary(file, preview),
+        'office_breakdown': office_breakdown_summary(file, preview),
+        'office_breakdowns': breakdowns,
         'billing_incomplete_reason': side_completion_reason(),
         'cap_posted': cap_posted(file),
         'cap_spec_mode': spec_mode,
@@ -367,13 +422,16 @@ def billing_preview(request, pk):
         for side_name, side_data in sides.items()
         if side_name == 'buyer' or f'{side_name}-commission_mode' in request.POST
     }
+    breakdowns = office_breakdowns(file, sides)
+    deductions = _edit_deductions(file, breakdowns, request.POST)
     return render(request, 'billing/partials/live_preview.html', {
         'file': file,
         'preview_sides': sides,
+        'deduction_forms': deductions,
         'side_outputs': visible_side_outputs,
         'billing_totals': billing_totals_summary(file, sides),
         'office_breakdown': office_breakdown_summary(file, sides),
-        'office_breakdowns': office_breakdowns(file, sides),
+        'office_breakdowns': breakdowns,
         'cap_spec_mode': cap_spec_mode(),
         'billing_is_draft': billing_is_draft_state(file),
         'agent_monthly_dues': _monthly_dues_context(file),

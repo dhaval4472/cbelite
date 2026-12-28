@@ -5,6 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from contacts.models import Contact, FileContact
+from contacts.services import crm_file_fields
 from core.addresses import address_options
 from core.models import AuditLog
 from crm.forms import CrmContactForm
@@ -125,3 +126,33 @@ class VideoSixTests(TestCase):
         row = address_options('76 Gypsum Drive', [])['results'][0]
         self.assertEqual(row['postal_code'], '')
         self.assertEqual(row['possible_code'], 'R3X 0Z9')
+
+    def test_address_from_crm_is_split_and_filled_only_for_an_exact_match(self):
+        self.buyer.address = '108 North Town Rd, Winnipeg, MB, Canada'
+        self.buyer.save()
+        fields = crm_file_fields(self.buyer)
+        self.assertEqual((fields['address'], fields['city'], fields['postal_code']),
+                         ('108 North Town Road', 'Winnipeg', 'R3Y 0H2'))
+        options = self.client.get('/address-suggestions/', {'q': '108 North Town'}).json()['results']
+        self.assertEqual([r['address'] for r in options], ['108 North Town Road'])
+        self.buyer.address = '108 North Town Road, Brandon, MB, Canada'
+        self.assertEqual(crm_file_fields(self.buyer)['postal_code'], '')
+        self.buyer.address = '12 Ken Oblik Drive, Winnipeg, MB, Canada'
+        self.assertEqual(crm_file_fields(self.buyer)['postal_code'], '')
+
+    def test_street_match_never_confirms_an_unknown_number_or_supplies_a_code(self):
+        url = reverse('address_suggestions')
+        for user in [self.agent.user, self.admin]:
+            self.client.force_login(user)
+            row = self.client.get(url, {'q': '423 Bridge Lake Dr'}).json()['results'][0]
+            self.assertTrue(row['street_only'])
+            self.assertEqual((row['address'], row['city'], row['postal_code']),
+                             ('423 Bridge Lake Dr', 'Winnipeg', ''))
+            self.assertNotIn('possible_code', row)
+            self.assertNotIn('confirmed_code', row)
+            for q in ('1-423 Bridge Lake Dr', '99999 Bridge Lake Drive', '423 Imaginary Rd'):
+                self.assertEqual(self.client.get(url, {'q': q}).json()['results'], [])
+            for q in ('423 Bridge Lake Dr', '76 Gyp', '108 North Town'):
+                self.assertEqual(self.client.get(url, {'q': q, 'exact': '1'}).json()['results'], [])
+            row = self.client.get(url, {'q': '76 Gypsum Dr', 'exact': '1'}).json()['results'][0]
+            self.assertEqual((row['postal_code'], row['possible_code']), ('', 'R3X 0Z9'))

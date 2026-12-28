@@ -1,4 +1,4 @@
-{% extends 'base.html' %}
+{% extends editor_base|default:'base.html' %}
 {% load portal_tags %}
 {% block title %}Edit Billing — CB Elite{% endblock %}
 {% block breadcrumb %}
@@ -7,8 +7,18 @@
   <span class="font-semibold text-accent">Billing</span>
 {% endblock %}
 {% block content %}
+{% if billing_popup %}
+{{ block.super }}
+<dialog class="app-dialog billing-editor" data-auto-open data-billing-return="{{ file.get_absolute_url }}?tab=billing" aria-labelledby="billing-editor-title">
+  <div class="app-dialog-panel">
+    <div class="app-dialog-head">
+      <h2 class="section-title" id="billing-editor-title">Edit Billing · {{ file.address }}</h2>
+      <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined">close</span></button>
+    </div>
+    <div class="app-dialog-body">
+{% endif %}
 <header class="mb-6">
-  <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Billing — {{ file.address }}</h1>
+  {% if not billing_popup %}<h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Billing — {{ file.address }}</h1>{% endif %}
   <p class="text-sm text-ink-2 mt-1.5">Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span> · Deal type: <span class="font-semibold text-ink">{{ deal_type_label }}</span></p>
   {% if cap_spec_mode %}<p class="text-xs text-ink-2 mt-1.5">Forecast only — saving Billing does not post cap charges.</p>{% endif %}
   {% if file.representation == 'buyer' and file.deal_type == 'resale' and not file.is_completed %}
@@ -55,7 +65,7 @@
       hx-target="#billing-preview" hx-swap="innerHTML"
       hx-indicator=".preview-pending" hx-sync="this:abort">
   {% csrf_token %}
-  <div class="grid lg:grid-cols-2 gap-5">
+  <div class="grid {% if forms|length > 1 %}lg:grid-cols-2{% endif %} gap-5">
     {% for side_name, side_form in forms.items %}
       {% with data=summary|get_item:side_name %}
         <section class="card overflow-hidden">
@@ -98,8 +108,19 @@
     {% endfor %}
   </div>
 
+  {% for agent, deduction in deduction_forms %}
+    {% with dues=agent_monthly_dues|get_item:agent.pk %}
+      <details class="card p-4" {% if deduction.errors %}open{% endif %}>
+        <summary class="cursor-pointer text-sm font-semibold">Edit monthly dues deduction · {{ agent.full_name }}{% if dues %} · {{ dues.outstanding|cad_amount }} outstanding{% endif %}</summary>
+        <div class="grid sm:grid-cols-2 gap-4 mt-3">
+          {% include 'components/form_field.html' with field=deduction.amount %}
+          {% include 'components/form_field.html' with field=deduction.comment %}
+        </div>
+      </details>
+    {% endwith %}
+  {% endfor %}
   <div id="billing-preview" aria-live="polite" aria-busy="false" aria-label="Live billing calculation" class="space-y-5">
-    {% include 'components/billing_calculation.html' %}
+    {% include 'components/billing_calculation.html' with billing_terms_open=False %}
   </div>
   <div id="preview-error" class="notice notice-error mt-3" role="alert" hidden data-preview-error>
     <span class="material-symbols-outlined text-[18px] mt-0.5">error</span>
@@ -184,5 +205,10 @@
     </form>
   </div>
 </details>
+{% if billing_popup %}
+    </div>
+  </div>
+</dialog>
+{% endif %}
 {% endblock %}
 

@@ -462,6 +462,7 @@
           });
           if (window.AppUI && window.AppUI.clearUnsaved) window.AppUI.clearUnsaved();
         }
+        if (dialog.dataset.billingReturn) window.location.replace(dialog.dataset.billingReturn);
       });
     });
 
@@ -1024,10 +1025,19 @@
         });
       }
 
+      input.addEventListener('address-prefilled', close);
       input.addEventListener('input', function () {
         close();
         if (input.value.trim().length >= 3) timer = setTimeout(fetchSuggestions, 180);
       });
+      if (input.hasAttribute('data-address-suggest')) {
+        input.addEventListener('focus', function () {
+          if (input.value.trim().length < 3 || !input.form.elements.city ||
+              input.form.elements.city.value.trim()) return;
+          close();
+          timer = setTimeout(fetchSuggestions, 180);
+        });
+      }
       input.addEventListener('keydown', function (event) {
         if (event.key === 'Tab' || event.key === 'Escape') {
           if (event.key === 'Escape' && !menu.classList.contains('hidden')) event.preventDefault();
@@ -1091,6 +1101,7 @@
       var status = wrapper.querySelector('[data-postal-status]');
       var selected = null;
       var appliedCode = '';
+      var pendingAddress = null;
 
       function updatePostalControls() {
         if (!lookup) return;
@@ -1104,10 +1115,13 @@
           possible.textContent = possible.hidden ? '' : 'Possible postal code ' + hint + ' · Use this code';
         }
         if (unverified) status.textContent = 'Possible code only. Check before saving.';
+        if (winnipeg && selected && selected.street_only) {
+          status.textContent = 'Street matched. Check the house number and postal code.';
+        }
         lookup.hidden = !(winnipeg && (!code || unverified) && input.value.trim() &&
           (selected || input !== document.activeElement));
         if (confirmCode) {
-          confirmCode.hidden = !(winnipeg && postal && selected && selected.address === input.value &&
+          confirmCode.hidden = !(winnipeg && postal && selected && (selected.inputAddress || selected.address) === input.value &&
             typeof selected.confirmed_code === 'string' && selected.confirmed_code.replace(' ', '') !== code &&
             /^R\d([ABCEGHJ-NPRSTVWXYZ]\d){2}$/.test(code));
         }
@@ -1116,7 +1130,7 @@
         possible.addEventListener('click', function () {
           if (possible.hidden || !selected || !selected.possible_code) return;
           if (postal) {
-            if (postal.value.trim() || input.value !== selected.address) return;
+            if (postal.value.trim() || input.value !== (selected.inputAddress || selected.address)) return;
             postal.value = selected.possible_code;
             postal.dispatchEvent(new Event('input', { bubbles: true }));
             postal.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1131,6 +1145,7 @@
       }
       if (lookup) {
         function clearPossibleCode() {
+          if (pendingAddress) pendingAddress.abort();
           if (postal && appliedCode && postal.value === appliedCode) postal.value = '';
           appliedCode = '';
         }
@@ -1188,8 +1203,42 @@
           }
         });
       }
-      attachTypeahead(input, url, fullAddress, function (item) {
-        appliedCode = '';
+      // Saved contacts populate fields without typing in the street input.
+      // Restore exact matches and suggestions without replacing a manual entry.
+      async function checkPrefilledAddress(event) {
+        if (pendingAddress) pendingAddress.abort();
+        selected = null;
+        appliedCode = event && postal ? postal.value : '';
+        updatePostalControls();
+        var address = input.value.trim();
+        if (!city || !postal || !address || postal.value.trim() ||
+            (city.value && city.value.trim().toLowerCase() !== 'winnipeg')) return;
+        pendingAddress = new AbortController();
+        var signal = pendingAddress.signal;
+        try {
+          var response = await fetch(url + '?exact=1&q=' + encodeURIComponent(address), { signal: signal });
+          if (!response.ok) return;
+          var item = (await response.json()).results[0];
+          if (signal.aborted || !item || input.value.trim() !== address || postal.value.trim()) return;
+          selected = item;
+          selected.inputAddress = input.value;
+          if (event) {
+            ['city', 'province', 'country', 'postal_code'].forEach(function (name) {
+              var field = fields.namedItem(prefix + name);
+              if (field && !field.value) field.value = item[name] || '';
+            });
+            appliedCode = postal.value;
+          }
+          updatePostalControls();
+        } catch (error) { /* Manual address entry remains available. */ }
+      }
+      input.addEventListener('address-prefilled', checkPrefilledAddress);
+      if (city && city.value && postal && !postal.value && input.value) checkPrefilledAddress();
+      attachTypeahead(input, url, function (item) {
+        return fullAddress(item) + (item.street_only ? ' · Street only, check house number' : '');
+      }, function (item) {
+        if (pendingAddress) pendingAddress.abort();
+        appliedCode = item.postal_code || '';
         selected = item;
         input.value = city ? item.address : fullAddress(item);
         ['city', 'postal_code', 'province', 'country'].forEach(function (name) {
@@ -1355,6 +1404,8 @@
           var value = option ? option.getAttribute('data-' + field.replace(/_/g, '-')) : '';
           input.value = value || '';
         });
+        var address = form.elements.namedItem('address');
+        if (address) address.dispatchEvent(new Event('address-prefilled'));
         form.dispatchEvent(new Event('input', { bubbles: true }));
       });
     });

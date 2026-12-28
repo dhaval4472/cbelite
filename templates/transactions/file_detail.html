@@ -576,7 +576,7 @@
     </div>
     {% if billing_terms_open %}
       <div class="flex flex-wrap items-center gap-2">
-        <a href="{% url 'billing_edit' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px] edit" aria-hidden="true">edit</span>Edit Billing</a>
+        <a href="{% url 'billing_edit' pk=file.pk %}?tab=billing&amp;dialog=1" class="btn btn-primary" data-modal-link><span class="material-symbols-outlined text-[18px] edit" aria-hidden="true">edit</span>Edit Billing</a>
       </div>
     {% endif %}
   </div>
@@ -586,7 +586,7 @@
     </p>
   {% endif %}
   {% if billing_incomplete_reason %}<div class="notice notice-warn" role="note"><span class="material-symbols-outlined text-[18px] mt-0.5">info</span><span>{{ billing_incomplete_reason }}</span></div>{% endif %}
-  {% if billing_totals.needs_sale_price and billing_terms_open and request.method == 'GET' %}
+  {% if billing_totals.needs_sale_price and billing_terms_open and request.method == 'GET' and not billing_popup %}
     <dialog class="app-dialog is-compact" data-auto-open aria-labelledby="billing-price-title">
       <div class="app-dialog-panel">
         <div class="app-dialog-head">

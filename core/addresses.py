@@ -171,6 +171,52 @@ def _address_key(address):
     return unit, number, street_key(street)
 
 
+def mailing_fields(address):
+    """Split a saved CRM mailing address without treating a suite as its building."""
+    address = (address or '').strip()
+    fields = dict(address=address, city='', province='', postal_code='', country='')
+    match = re.fullmatch(
+        r'(.+?),\s*([^,]+),\s*([a-z]{2}|Manitoba)(?:,?\s+([a-z]\d[a-z] ?\d[a-z]\d))?(?:,\s*Canada)?',
+        address, re.I,
+    )
+    if match:
+        code = (match[4] or '').upper().replace(' ', '')
+        fields.update(address=match[1], city=match[2], country='Canada',
+                      province=match[3], postal_code=f'{code[:3]} {code[3:]}' if code else '')
+        if code or match[2].casefold() != 'winnipeg' or match[3].casefold() not in ('mb', 'manitoba'):
+            return fields
+    elif ',' in address or not address:
+        return fields
+    return exact_winnipeg_match(fields['address'], manitoba_addresses(
+        fields['address'], winnipeg_only=True,
+    )) or fields
+
+
+def exact_winnipeg_match(address, rows):
+    key = _address_key(address)
+    matches = [r for r in rows if r['city'].casefold() == 'winnipeg'
+               and not r.get('street_only') and _address_key(r['address']) == key]
+    return matches[0] if len(matches) == 1 else None
+
+
+def winnipeg_street_match(query):
+    """Offer the city for a known street, never a postal code for an unknown house."""
+    unit, number, street = _address_key(query)
+    if unit or not number.isdecimal() or len(number) > 5 or len(street) < 4:
+        return None
+    for _, _, name, city, homes in _street_groups().get(street.replace(' ', '')[:3], ()):
+        if city != 'Winnipeg' or street_key(name) != street:
+            continue
+        numbers = _homes(homes)
+        if number in numbers:
+            return None
+        civic = [int(n) for n in numbers if n.isdecimal()]
+        if civic and min(civic) < int(number) < max(civic):
+            return dict(address=query, city=city, province='MB', country='Canada',
+                        postal_code='', street_only=True)
+    return None
+
+
 @cache
 def _possible_codes():
     # Kept out of _streets so estimates cannot become postal searches or verified matches.

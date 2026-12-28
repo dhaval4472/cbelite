@@ -1,8 +1,6 @@
 """File-contact services shared by the file create/edit views."""
-import re
-
 from contacts.models import Contact, FileContact
-from core.addresses import manitoba_addresses, street_key
+from core.addresses import mailing_fields
 from core.models import AuditLog
 
 ASSIGNED_AGENT_SOURCE = 'assigned_agent'
@@ -165,29 +163,12 @@ def sync_assigned_agent_contact(transaction_file, actor=None):
 def crm_file_fields(person):
     """Only the contact details an agent may share with a file."""
     name = person.name.strip().rsplit(None, 1)
-    address = (person.address or '').strip()
-    values = {
+    return {
         'first_name': name[0][:100] if name else '',
         'last_name': name[1][:100] if len(name) > 1 else '',
-        'phone': person.phone, 'email': person.email,
-        'company': '', 'address': address, 'city': '', 'country': '',
-        'province': '', 'postal_code': '',
+        'phone': person.phone, 'email': person.email, 'company': '',
+        **mailing_fields(person.address),
     }
-    # CRM stores one formatted address. Keep an unrecognised address intact.
-    match = re.fullmatch(
-        r'(.+?),\s*([^,]+),\s*([a-z]{2}|Manitoba)(?:\s+([a-z]\d[a-z] ?\d[a-z]\d))?(?:,\s*Canada)?',
-        address, re.I,
-    )
-    if match:
-        code = (match[4] or '').upper().replace(' ', '')
-        values.update(address=match[1], city=match[2], country='Canada',
-                      province=match[3], postal_code=f'{code[:3]} {code[3:]}' if code else '')
-    if not values['city'] and address and ',' not in address:
-        matches = [row for row in manitoba_addresses(address, winnipeg_only=True)
-                   if street_key(row['address']) == street_key(address)]
-        if len(matches) == 1:
-            values.update(matches[0])
-    return values
 
 
 def shared_crm_contact(person, fields):

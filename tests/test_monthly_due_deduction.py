@@ -47,6 +47,51 @@ class MonthlyDueDeductionTests(TestCase):
         payload.update(extra)
         return self.client.post(self._deduction_url(), payload)
 
+    def test_edit_billing_dialog_previews_and_saves_dues_with_commission(self):
+        url = f'/files/{self.file.pk}/billing/'
+        edit = url + 'edit/?tab=billing&dialog=1'
+        page = self.client.get(edit)
+        self.assertContains(page, 'data-billing-return=')
+        self.assertContains(page, 'Edit monthly dues deduction')
+        amount = f'dues-{self.agent.pk}-amount'
+        comment = f'dues-{self.agent.pk}-comment'
+        payload = {'buyer-commission_mode': '$', 'buyer-entered_value': '',
+                   'seller-commission_mode': '$', 'seller-entered_value': '6,000',
+                   amount: '350', comment: 'Monthly desk fee'}
+        preview = self.client.post(url + 'preview/', payload)
+        self.assertContains(preview, '$5,099.50 CAD')
+        self.assertFalse(FileMonthlyDueDeduction.objects.exists())
+        self.assertEqual(self.file.billing_sides.get(side='seller').commission_amount_cents, 500000)
+        invalid = self.client.post(edit, {**payload, amount: '6000'})
+        self.assertContains(invalid, 'The deduction cannot exceed')
+        self.assertContains(invalid, 'Monthly desk fee')
+        self.assertFalse(FileMonthlyDueDeduction.objects.exists())
+        self.assertEqual(self.file.billing_sides.get(side='seller').commission_amount_cents, 500000)
+        self.assertRedirects(self.client.post(edit, payload), f'/files/{self.file.pk}/?tab=billing')
+        self.assertEqual(self.file.billing_sides.get(side='seller').commission_amount_cents, 600000)
+        self.assertEqual(FileMonthlyDueDeduction.objects.get().amount_cents, 35000)
+        self.assertContains(self.client.get(edit), 'Monthly desk fee')
+        self.client.post(edit, payload)
+        self.assertEqual(AuditLog.objects.filter(action='Monthly due deduction recorded').count(), 1)
+        # Retaining the saved deduction is also invalid when the new pay is too low.
+        reduced = {**payload, 'seller-entered_value': '10'}
+        self.assertContains(self.client.post(url + 'preview/', reduced), 'The deduction cannot exceed')
+        self.assertContains(self.client.post(edit, reduced), 'The deduction cannot exceed')
+        self.assertEqual(self.file.billing_sides.get(side='seller').commission_amount_cents, 600000)
+
+    def test_blank_editor_dues_are_optional_and_scoped_to_represented_agents(self):
+        url = f'/files/{self.file.pk}/billing/edit/?tab=billing&dialog=1'
+        other = create_agent('other.due@example.test')
+        data = {'buyer-commission_mode': '$', 'seller-commission_mode': '$',
+                'seller-entered_value': '5000', f'dues-{self.agent.pk}-amount': '',
+                f'dues-{other.pk}-amount': '50'}
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertFalse(FileMonthlyDueDeduction.objects.exists())
+        self.client.force_login(self.agent.user)
+        data[f'dues-{self.agent.pk}-amount'] = '400'
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertFalse(FileMonthlyDueDeduction.objects.exists())
+
     def test_admin_sets_a_deduction_and_the_commission_record_updates(self):
         response = self._post_deduction('500.00', comment='November desk fee')
         self.assertRedirects(response, f'/files/{self.file.pk}/?tab=billing')
