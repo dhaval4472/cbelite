@@ -19,7 +19,7 @@ from django.views.decorators.http import require_POST
 
 from core.models import AuditLog
 from crm.forms import (
-    ContactRecurrenceForm, ContactStatusForm, ContactVoidForm, CrmActivityForm,
+    ContactNoteForm, ContactRecurrenceForm, ContactStatusForm, ContactVoidForm, CrmActivityForm,
     CrmContactActivityForm, CrmContactFollowupForm, CrmContactForm,
     CrmLevelCalendarForm, EventForm, LeadForm, OpenHouseLogForm, VisitorForm,
 )
@@ -832,6 +832,7 @@ def _contact_detail_context(
         next_follow_up = contact_next_follow_up(contact)
     return {
         'contact': contact,
+        'note_form': ContactNoteForm(),
         'status_form': ContactStatusForm(initial={
             'classification': contact.classification,
         }),
@@ -1085,6 +1086,28 @@ def contact_delete(request, pk):
         'linked_files': visible_linked_files,
         'has_hidden_linked_files': len(linked_ids) > len(visible_linked_files),
     })
+
+@require_POST
+def contact_note_add(request, pk):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
+    form = ContactNoteForm(request.POST)
+    if not form.is_valid():
+        context = _contact_detail_context(request, contact)
+        context['note_form'] = form
+        return render(request, 'crm/contact_detail.html', context)
+    with transaction.atomic():
+        contact.private_notes.create(body=form.cleaned_data['body'])
+        AuditLog.record(request.user, 'CRM note added', 'CRMContact', contact.pk,
+                        'Private note added.')
+    messages.success(request, 'Private note added.')
+    return redirect(reverse('crm_contact_detail', args=[pk]) + '#private-notes')
+
 
 def contact_activity_create(request, pk):
     response = _agent_redirect(request)

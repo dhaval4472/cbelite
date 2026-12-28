@@ -637,3 +637,13 @@ class OpenHouseLog(models.Model):
 
     def __str__(self):
         return f'{self.event_date} — {self.visitor_name}'
+
+
+class ContactNote(models.Model):
+    """A private note on a single agent-owned CRM contact."""
+    contact = models.ForeignKey(CrmContact, on_delete=models.CASCADE, related_name='private_notes')
+    body = models.TextField(max_length=4000)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'pk']

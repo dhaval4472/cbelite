@@ -1,5 +1,8 @@
 """File-contact services shared by the file create/edit views."""
+import re
+
 from contacts.models import Contact, FileContact
+from core.addresses import manitoba_addresses, street_key
 from core.models import AuditLog
 
 ASSIGNED_AGENT_SOURCE = 'assigned_agent'
@@ -69,7 +72,7 @@ def _sync_agent_link(transaction_file, agent, role, actor=None):
         # contact instead of showing a duplicate card.
         link = transaction_file.file_contacts.filter(
             contact=contact,
-        ).order_by('pk').first()
+        ).exclude(source='draft_crm').order_by('pk').first()
         if link is not None:
             changed = []
             if link.source != ASSIGNED_AGENT_SOURCE:
@@ -157,3 +160,70 @@ def sync_assigned_agent_contact(transaction_file, actor=None):
     """Backwards-compatible name for the per-agent contact sync."""
     links = sync_agent_contacts(transaction_file, actor=actor)
     return links[0] if links else None
+
+
+def crm_file_fields(person):
+    """Only the contact details an agent may share with a file."""
+    name = person.name.strip().rsplit(None, 1)
+    address = (person.address or '').strip()
+    values = {
+        'first_name': name[0][:100] if name else '',
+        'last_name': name[1][:100] if len(name) > 1 else '',
+        'phone': person.phone, 'email': person.email,
+        'company': '', 'address': address, 'city': '', 'country': '',
+        'province': '', 'postal_code': '',
+    }
+    # CRM stores one formatted address. Keep an unrecognised address intact.
+    match = re.fullmatch(
+        r'(.+?),\s*([^,]+),\s*([a-z]{2}|Manitoba)(?:\s+([a-z]\d[a-z] ?\d[a-z]\d))?(?:,\s*Canada)?',
+        address, re.I,
+    )
+    if match:
+        code = (match[4] or '').upper().replace(' ', '')
+        values.update(address=match[1], city=match[2], country='Canada',
+                      province=match[3], postal_code=f'{code[:3]} {code[3:]}' if code else '')
+    if not values['city'] and address and ',' not in address:
+        matches = [row for row in manitoba_addresses(address, winnipeg_only=True)
+                   if street_key(row['address']) == street_key(address)]
+        if len(matches) == 1:
+            values.update(matches[0])
+    return values
+
+
+def shared_crm_contact(person, fields):
+    """Reuse an explicit link. A CRM name alone is never a match."""
+    if person.linked_contact_id is None:
+        person.linked_contact = Contact.objects.create(**fields)
+        person.save(update_fields=['linked_contact', 'updated_at'])
+    return person.linked_contact
+
+
+def sync_draft_contacts(file, actor):
+    """Keep auto-attached buyers/sellers in sync, preserving manual links and snapshots."""
+    people = []
+    if file.primary_crm_contact_id:
+        people.append((file.primary_crm_contact, file.primary_crm_contact_role))
+    people.extend((link.contact, link.role) for link in
+                  file.crm_links.filter(contact__agent__user=actor).select_related('contact'))
+    keep = []
+    for person, role in people:
+        if person.agent_id != file.agent_id or role not in ('buyer', 'seller'):
+            continue
+        if person.voided_at or person.archived_at:
+            if person.linked_contact_id:
+                keep.extend(file.file_contacts.filter(contact_id=person.linked_contact_id)
+                            .values_list('pk', flat=True))
+            continue
+        fields = crm_file_fields(person)
+        contact = shared_crm_contact(person, fields)
+        link = file.file_contacts.filter(contact=contact, role=role).first()
+        if not link:
+            link = FileContact(file=file, contact=contact, role=role, source='draft_crm')
+            link.apply_snapshot(Contact(**fields))
+            link.save()
+            AuditLog.record(actor, 'Draft party attached', 'TransactionFile', file.pk, role)
+        keep.append(link.pk)
+    stale = file.file_contacts.filter(source='draft_crm').exclude(pk__in=keep)
+    for link in stale:
+        AuditLog.record(actor, 'Draft party detached', 'TransactionFile', file.pk, link.role)
+        link.delete()

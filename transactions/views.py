@@ -30,7 +30,7 @@ from company.permissions import (
     has_permission, is_broker, is_office_user,
 )
 from contacts.models import OFFICE_ROLE_CODES
-from contacts.services import sync_agent_contacts
+from contacts.services import sync_agent_contacts, sync_draft_contacts
 from crm.models import CrmContact
 from core.middleware import HIDDEN_WORKSPACE_TABS
 from core.mixins import AdminRequiredMixin, AgentRequiredMixin
@@ -518,6 +518,7 @@ def _missing_review_dates(file):
 
 def _save_draft_details(form, file, actor):
     form.sync_contacts(file)
+    sync_draft_contacts(file, actor)
     _sync_trust_profile_deal_type(file)
     if 'acceptance_date' in form.data:
         set_acceptance_date(file, form.cleaned_data.get('acceptance_date'), actor=actor)
@@ -1088,7 +1089,7 @@ def _submit_agent_file(transaction_file, actor, agent):
         'review_status', 'submitted_at', 'corrections_requested_at',
         'reviewed_by', 'reviewed_at', 'updated_at',
     ])
-    transaction_file.review_comments.filter(is_resolved=False).update(
+    transaction_file.review_comments.filter(is_resolved=False, is_correction_request=True).update(
         is_resolved=True, resolved_at=now, resolved_by=actor,
     )
     AgentFileAction.record(

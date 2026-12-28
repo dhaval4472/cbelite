@@ -1278,14 +1278,20 @@
     sourceSelects.forEach(function (sourceSelect) {
       sourceSelect.addEventListener('change', function () {
         var option = sourceSelect.options[sourceSelect.selectedIndex];
+        var form = sourceSelect.form;
+        form.querySelectorAll('[data-contact-source]').forEach(function (other) {
+          if (other !== sourceSelect) other.value = '';
+        });
+        form.elements.link_mode.value = sourceSelect.name === 'crm_source_contact' ? 'link_crm' : 'link';
+        var search = form.querySelector('[data-contact-picker-input]');
+        if (search) search.value = sourceSelect.value && option ? option.textContent.trim() : '';
         detailFields.forEach(function (field) {
-          var input = document.getElementById('id_' + field);
+          var input = form.elements.namedItem(field);
           if (!input) return;
           var value = option ? option.getAttribute('data-' + field.replace(/_/g, '-')) : '';
           input.value = value || '';
         });
-        var form = sourceSelect.closest('form');
-        if (form) form.dispatchEvent(new Event('input', { bubbles: true }));
+        form.dispatchEvent(new Event('input', { bubbles: true }));
       });
     });
 
@@ -1322,6 +1328,12 @@
       }
       input.addEventListener('input', function () {
         clearTimeout(timer);
+        if (source.value || source.form.elements.crm_source_contact?.value) {
+          var query = input.value;
+          source.value = '';
+          source.dispatchEvent(new Event('change', { bubbles: true }));
+          input.value = query;
+        }
         timer = setTimeout(fetchResults, 200);
       });
       input.addEventListener('focus', function () {
@@ -1330,16 +1342,20 @@
       results.addEventListener('click', function (event) {
         var button = event.target.closest('[data-select-contact]');
         if (!button || !source) return;
-        source.value = button.getAttribute('data-select-contact');
-        source.dispatchEvent(new Event('change', { bubbles: true }));
+        var target = button.hasAttribute('data-crm-match') ? source.form.elements.crm_source_contact : source;
+        target.value = button.getAttribute('data-select-contact');
+        target.dispatchEvent(new Event('change', { bubbles: true }));
         closeResults();
         var form = wrapper.closest('form');
         if (form) form.dispatchEvent(new Event('input', { bubbles: true }));
       });
       if (roleSelect) {
         roleSelect.addEventListener('change', function () {
-          source.value = '';
-          source.dispatchEvent(new Event('change', { bubbles: true }));
+          closeResults();
+          if (source.value) {
+            source.value = '';
+            source.dispatchEvent(new Event('change', { bubbles: true }));
+          }
           if (input.value.trim().length >= 2) fetchResults();
         });
       }
@@ -1375,6 +1391,28 @@
       if (ids.length) control.setAttribute('aria-describedby', ids.join(' '));
     });
     if (!document.querySelector('dialog[open]')) focusError(document);
+
+    // Leaving review must never approve a file just to save unsaved fields.
+    var review = document.querySelector('[data-office-review]');
+    if (review) {
+      var reviewStart = serializeForm(review);
+      var reviewing = true;
+      window.addEventListener('beforeunload', function (event) {
+        if (reviewing && reviewStart !== serializeForm(review)) {
+          event.preventDefault();
+          event.returnValue = '';
+        }
+      });
+      review.addEventListener('submit', function () { reviewing = false; });
+      var mode = review.elements.estimate_mode;
+      var estimateLabel = review.querySelector('label[for="id_expected_agent_payout"]');
+      function labelEstimate() {
+        if (estimateLabel) estimateLabel.textContent = 'Expected Agent Payout ' +
+          (mode.value === 'percent' ? '(% of sale price)' : '(CAD)');
+      }
+      mode.addEventListener('change', labelEstimate);
+      labelEstimate();
+    }
 
     // Unsaved-change tracking. Only real value changes count; ordinary focus,
     // blur or selecting an agent without changing the saved selection does not.
@@ -1690,6 +1728,7 @@
         clear.addEventListener('click', function () {
           input.value = '';
           select.value = '';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
           applyFilter();
           select.focus();
         });
@@ -1702,6 +1741,14 @@
       applyFilter();
     });
 
+    var reminders = document.getElementById('contact-reminders');
+    if (reminders && location.hash === '#reminder-box') reminders.open = true;
+    var profileStatus = document.getElementById('profile-status');
+    if (profileStatus) profileStatus.addEventListener('change', function () {
+      profileStatus.form.requestSubmit();
+    });
+    var historyList = document.querySelector('[data-private-history]');
+    if (historyList) historyList.scrollTop = historyList.scrollHeight;
     // Notes reveal on hover/focus (CSS) and click/tap toggle (JS).
     document.querySelectorAll('[data-note-reveal]').forEach(function (wrapper) {
       var button = wrapper.querySelector('[data-note-reveal-btn]');
@@ -2085,7 +2132,25 @@
       var draft = role.closest('form');
       var side = draft.elements.representation;
       var groups = document.querySelectorAll('[data-extra-contacts]');
+      var primary = draft.elements.primary_crm_contact;
       var previousSide = side.value;
+      function syncPeople() {
+        var chosen = new Set([primary.value]);
+        groups.forEach(function (group) {
+          group.querySelectorAll('input:checked').forEach(function (box) {
+            if (chosen.has(box.value)) box.checked = false;
+            else chosen.add(box.value);
+          });
+        });
+        groups.forEach(function (group) {
+          var term = group.querySelector('[type="search"]').value.trim().toLowerCase();
+          group.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
+            var label = box.closest('label');
+            box.disabled = group.hidden || (!box.checked && chosen.has(box.value));
+            label.hidden = box.disabled || (!box.checked && !label.textContent.toLowerCase().includes(term));
+          });
+        });
+      }
       function syncRoles() {
         // Move selected people with their side when switching to or from Dual.
         if (side.value !== previousSide) {
@@ -2120,16 +2185,13 @@
         });
       }
       groups.forEach(function (group) {
-        var search = group.querySelector('[type="search"]');
-        search.addEventListener('input', function () {
-          var term = search.value.trim().toLowerCase();
-          group.querySelectorAll('label').forEach(function (item) {
-            item.hidden = !item.textContent.toLowerCase().includes(term) && !item.querySelector('input').checked;
-          });
-        });
+        group.addEventListener('input', syncPeople);
       });
+      primary.addEventListener('change', syncPeople);
       side.addEventListener('change', syncRoles);
+      side.addEventListener('change', syncPeople);
       syncRoles();
+      syncPeople();
     });
 
     // Update the existing bell and open histories without replacing either composer.

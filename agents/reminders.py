@@ -459,7 +459,9 @@ def agent_action_items(agent, today=None, horizon_days=60):
             key = f'activity:{activity.pk}:{activity.due_date.isoformat()}'
             items[key] = _action_item(
                 EVENT_ACTIVITY, key, activity.subject, activity.due_date,
-                detail=activity.get_kind_display(),
+                detail=(f'{activity.crm_contact.name} · {activity.get_kind_display()}'
+                        if activity.crm_contact_id and activity.crm_contact.agent_id == agent.pk
+                        else activity.get_kind_display()),
                 url=f'/crm/activities/{activity.pk}/edit/',
                 source_type='activity',
                 source_id=activity.pk,

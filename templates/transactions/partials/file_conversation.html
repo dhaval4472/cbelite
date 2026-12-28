@@ -1,7 +1,6 @@
 <section class="card overflow-hidden scroll-mt-5" id="review-conversation" aria-labelledby="conversation-title">
   <header class="p-4 border-b border-line">
-    <h2 class="section-title" id="conversation-title">File review conversation</h2>
-    <p class="section-hint">Shared with the office and assigned agents.</p>
+    <h2 class="section-title" id="conversation-title" aria-label="File review conversation">File chat</h2>
   </header>
   <div class="p-3 space-y-3 max-h-[360px] overflow-y-auto break-words" role="log" tabindex="0"
        aria-label="Shared messages"{% if not is_void %} data-review-history data-file="{{ file.pk }}"{% endif %}

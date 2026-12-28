@@ -725,7 +725,7 @@ class AgentDraftFileForm(TransactionFileForm):
         )
 
         def contact_label(contact):
-            base = f'{contact.name} — {contact.email or contact.phone or "no email/phone"}'
+            base = ' — '.join(filter(None, (contact.name, contact.email, contact.phone)))
             if contact.archived_at is not None:
                 return f'{base} — Deleted Contact (history only)'
             if contact.voided_at is not None:
@@ -1974,7 +1974,8 @@ class FileConditionForm(forms.ModelForm):
             self.add_error('extended_to', 'Choose a date after the original deadline.')
         removed = cleaned.get('actual_removal_date')
         if removed and removed > timezone.localdate():
-            self.add_error('actual_removal_date', 'Actual removal date cannot be in the future.')
+            self.add_error('actual_removal_date', 'Actual removal date cannot be in the future. '
+                           'For an extension, enter Extended to and leave Actual removal blank.')
         return cleaned
 
 

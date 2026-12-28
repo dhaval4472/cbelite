@@ -17,6 +17,12 @@ SELECT = INPUT
 TEXTAREA = 'w-full px-3 py-2 rounded-md border border-line-strong bg-white text-sm text-ink focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none'
 
 
+class ContactNoteForm(forms.Form):
+    body = forms.CharField(max_length=4000, label='Private note', widget=forms.Textarea(
+        attrs={'rows': 2, 'class': 'internal-composer w-full', 'placeholder': 'Add a private note…'},
+    ))
+
+
 class CrmContactForm(forms.ModelForm):
     bought_through_agent = forms.TypedChoiceField(
         label='Did they buy this home through you?', required=False,
@@ -136,6 +142,10 @@ class CrmContactForm(forms.ModelForm):
         if self.instance.pk and cleaned.get('referred_by') and \
                 cleaned['referred_by'].pk == self.instance.pk:
             self.add_error('referred_by', 'A contact cannot be their own referrer.')
+        last = cleaned.get('last_contacted_at')
+        follow = cleaned.get('next_follow_up_date')
+        if last and follow and follow < last:
+            self.add_error('next_follow_up_date', 'Choose a date on or after the last contact.')
         # A–D labels are optional for every status, including Contact (stored as
         # database). They are agent-chosen labels and never required or derived.
         if not cleaned.get('source'):

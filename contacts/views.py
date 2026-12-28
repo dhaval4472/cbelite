@@ -10,6 +10,7 @@ from contacts.forms import (
 )
 from billing.services import ensure_billing_sides
 from contacts.models import Contact, FileContact
+from contacts.services import crm_file_fields, shared_crm_contact
 from crm.models import CrmContact
 from crm.services import find_crm_duplicates
 from core.mixins import AdminRequiredMixin
@@ -163,19 +164,7 @@ def build_contact_add_modal_context(request, pk, role_value=''):
         for contact in saved_contacts
     }
     saved_contact_form.fields['crm_source_contact'].widget.contact_details = {
-        str(contact.pk): {
-            'first_name': '',
-            'last_name': contact.name[:100],
-            'company': '',
-            'address': contact.address or '',
-            'city': '',
-            'country': '',
-            'province': '',
-            'postal_code': '',
-            'phone': contact.phone or '',
-            'email': contact.email or '',
-        }
-        for contact in crm_contacts
+        str(person.pk): crm_file_fields(person) for person in crm_contacts
     }
     return {
         'file': file,
@@ -231,6 +220,17 @@ def contact_picker(request, pk):
     q = request.GET.get('q', '').strip()
     role = (request.GET.get('role') or '').strip()
     contacts = _contacts_for_role(_contacts_visible_to(request, file), role)
+    people = []
+    if request.user.role == 'agent':
+        owned = CrmContact.objects.filter(agent=request.user.agent_profile,
+                                          voided_at=None, archived_at=None)
+        if q:
+            owned = owned.filter(Q(name__icontains=q) | Q(email__icontains=q) | Q(phone__icontains=q))
+            contacts = contacts.exclude(pk__in=owned.filter(linked_contact__isnull=False)
+                                        .values('linked_contact_id'))
+        else:
+            contacts = contacts.none()
+        people = list(owned.order_by('name', 'pk')[:20])
     if q:
         contacts = contacts.filter(
             Q(first_name__icontains=q) | Q(last_name__icontains=q)
@@ -238,7 +238,7 @@ def contact_picker(request, pk):
             | Q(phone__icontains=q) | Q(mobile__icontains=q)
         )
     return render(request, 'contacts/partials/contact_picker.html', {
-        'file': file, 'contacts': contacts.order_by(
+        'file': file, 'crm_matches': people, 'contacts': contacts.order_by(
             'company', 'last_name', 'first_name', 'pk',
         )[:20], 'q': q,
     })
@@ -289,21 +289,7 @@ def file_contact_add(request, pk):
         for contact in saved_contacts
     }
     saved_contact_form.fields['crm_source_contact'].widget.contact_details = {
-        str(contact.pk): {
-            'first_name': '',
-            'last_name': contact.name[:100],
-            'company': '',
-            'address': contact.address or '',
-            'city': '',
-            'country': '',
-            'province': '',
-            'postal_code': '',
-            'phone': contact.phone or '',
-            'mobile': '',
-            'email': contact.email or '',
-            'dob': contact.birthday.isoformat() if contact.birthday else '',
-        }
-        for contact in crm_contacts
+        str(person.pk): crm_file_fields(person) for person in crm_contacts
     }
 
     opposite_brokerage = role_value == 'opposite_brokerage'
@@ -322,7 +308,16 @@ def file_contact_add(request, pk):
     # C03: a chosen saved person prefills and attaches on Save in one step.
     linking_existing = source is not None and (not is_agent or link_mode != 'new')
     linking_crm = source is None and source_crm is not None and link_mode != 'new'
-    contact_valid = (linking_existing or linking_crm) or (
+    # A direct CRM link can be posted without the browser's prefill. When
+    # details are present, validate the edited snapshot before attaching.
+    edited_crm = False
+    if linking_crm and any(request.POST.get(field) for field in ContactFieldsForm.Meta.fields):
+        values = crm_file_fields(source_crm)
+        values.update({field: request.POST[field] for field in values if field in request.POST})
+        contact_form = ContactFieldsForm(values)
+        _configure_opposite_brokerage(contact_form, opposite_brokerage)
+        edited_crm = True
+    contact_valid = (linking_existing or (linking_crm and not edited_crm)) or (
         request.method == 'POST' and contact_form.is_valid()
     )
     forms_valid = role_valid and saved_valid and contact_valid
@@ -401,21 +396,8 @@ def file_contact_add(request, pk):
             if linking_existing:
                 contact = source
             elif linking_crm:
-                # Link to an existing shared contact when this CRM contact was
-                # already mapped, otherwise create a public shared copy with no
-                # private notes copied.
-                contact = source_crm.linked_contact
-                if contact is None:
-                    contact = Contact.objects.create(
-                        first_name='',
-                        last_name=source_crm.name[:100],
-                        email=source_crm.email,
-                        phone=source_crm.phone,
-                        address=source_crm.address,
-                        dob=source_crm.birthday,
-                    )
-                    source_crm.linked_contact = contact
-                    source_crm.save(update_fields=['linked_contact', 'updated_at'])
+                fields = contact_form.cleaned_data if edited_crm else crm_file_fields(source_crm)
+                contact = shared_crm_contact(source_crm, fields)
             else:
                 contact = contact_form.save()
                 if agent is not None:
@@ -441,7 +423,7 @@ def file_contact_add(request, pk):
                     )
 
             link = FileContact(file=file, contact=contact, role=role)
-            link.apply_snapshot()
+            link.apply_snapshot(Contact(**fields) if linking_crm else contact)
             link.save()
             changed_sides = ensure_billing_sides(file)
             detail = f'{link.get_role_display()} — {link.snapshot_display_name}'
@@ -465,22 +447,6 @@ def file_contact_add(request, pk):
     if request.POST.get('from_detail') == '1' or request.GET.get('from') == 'detail':
         from transactions.views import _detail_context
         context = _detail_context(request, file, is_agent)
-        saved_contact_form.fields['source_contact'].widget.contact_details = {
-            str(contact.pk): {
-                field: getattr(contact, field)
-                for field in ContactFieldsForm.Meta.fields
-            }
-            for contact in saved_contacts
-        }
-        saved_contact_form.fields['crm_source_contact'].widget.contact_details = {
-            str(contact.pk): {
-                'first_name': '', 'last_name': contact.name[:100], 'company': '',
-                'address': contact.address or '', 'city': '', 'country': '',
-                'province': '', 'postal_code': '', 'phone': contact.phone or '',
-                'email': contact.email or '',
-            }
-            for contact in crm_contacts
-        }
         context.update({
             'tab': 'contacts',
             'role_form': role_form,

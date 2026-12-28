@@ -14,19 +14,21 @@
            class="condition-custom-input" aria-label="Other condition name" {% if form.custom_label.errors %}aria-invalid="true"{% endif %}>
   </div>
   <label class="text-[11px] text-ink-2 flex items-center gap-1" for="{{ form.deadline.id_for_label }}">
-    <span>Deadline</span><span class="condition-date-wrap">{{ form.deadline }}</span>
+    <span>Original deadline</span><span class="condition-date-wrap">{{ form.deadline }}</span>
   </label>
-  <label class="text-[11px] text-ink-2 flex items-center gap-1" title="Record when the condition was actually removed/satisfied">
-    <span>Actual removal</span>
-    {{ form.actual_removal_date }}
+  <label class="text-[11px] text-ink-2 flex items-center gap-1">
+    <span>Extended to</span>{{ form.extended_to }}
   </label>
-  <details class="text-xs" {% if form.extended_to.value or form.notes.value or form.extended_to.errors or form.notes.errors %}open{% endif %}>
-    <summary class="cursor-pointer text-accent">Extension / notes</summary>
-    <label class="block">Extended to {{ form.extended_to }}</label>
+  <label class="text-[11px] text-ink-2 flex items-center gap-1">
+    <span>Actual removal</span>{{ form.actual_removal_date }}
+  </label>
+  <details class="text-xs" {% if form.notes.value or form.notes.errors %}open{% endif %}>
+    <summary class="cursor-pointer text-accent">Notes</summary>
     <label class="block">Notes {{ form.notes }}</label>
-    {% for error in form.extended_to.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
     {% for error in form.notes.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
   </details>
+  <p class="field-hint w-full">An extension moves the deadline. Leave Actual removal blank until the condition is satisfied.</p>
+  {% for error in form.extended_to.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   <span class="inline-flex items-center" data-condition-delete-wrap>
     <input type="checkbox" name="{{ form.DELETE.html_name }}" id="{{ form.DELETE.id_for_label }}" {% if form.DELETE.value %}checked{% endif %} hidden data-condition-delete>
     <button type="button" class="condition-remove" data-condition-remove aria-label="Remove condition" title="Remove condition"><span class="material-symbols-outlined text-[18px]">delete</span></button>

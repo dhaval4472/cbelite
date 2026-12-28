@@ -98,7 +98,9 @@ def next_follow_up_map(contacts):
     if not active:
         return result
     for contact in active:
-        if contact.next_follow_up_date:
+        if contact.next_follow_up_date and (
+            not contact.last_contacted_at or contact.next_follow_up_date >= contact.last_contacted_at
+        ):
             result[contact.pk] = contact.next_follow_up_date
     by_id = {contact.pk: contact for contact in active}
     contact_ids = list(by_id)

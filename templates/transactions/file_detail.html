@@ -15,7 +15,7 @@
 {% block content %}
 <div class="unsaved-bar" data-unsaved-bar><span class="material-symbols-outlined text-[18px]">edit_note</span><span>You have unsaved changes. Save or cancel before leaving this page.</span></div>
 
-<header class="mb-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:items-start">
+<header class="mb-5 grid gap-4 lg:grid-cols-2 lg:items-start">
   <div class="min-w-0">
     <div class="flex flex-wrap items-center gap-2">
       <h1 class="text-2xl md:text-3xl font-semibold tracking-tight break-words">{{ file.address }}</h1>
@@ -96,11 +96,11 @@
   </div>
 
   {% if not read_only %}
-    <div class="flex flex-wrap items-center gap-2 lg:justify-end">
+    <div class="flex flex-wrap items-center gap-2 lg:col-span-2">
       {% if can_view_file_history %}
         <a href="?tab=details&amp;file_history=1" data-modal-link class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">history</span>File History</a>
       {% endif %}
-      {% if can_assign_file_number %}
+      {% if can_assign_file_number and not review_finalize_mode %}
         <form method="post" action="{% url 'file_assign_number' pk=file.pk %}" class="flex items-center gap-1.5">
           {% csrf_token %}
           <label class="sr-only" for="assign-file-number">Official file number</label>
@@ -115,7 +115,7 @@
         </form>
       {% endif %}
       {% if file.is_agent_created and file.review_status == 'under_review' and file.status == 'pending' %}
-        <a href="{% url 'file_review_finalize' pk=file.pk %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">task_alt</span>Review &amp; Finalize for Billing</a>
+        <a href="{% if not review_finalize_mode %}{% url 'file_review_finalize' pk=file.pk %}{% endif %}#office-review" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]">task_alt</span>Review &amp; Finalize for Billing</a>
       {% endif %}
       {% if file.status == 'pending' and file.review_status == 'approved' %}
         <form method="post" action="{% url 'file_finalize' pk=file.pk %}">
@@ -128,7 +128,7 @@
       {% endif %}
     </div>
   {% elif file.created_by_id == request.user.id and file.review_status == 'draft' and not is_void %}
-    <div class="flex flex-wrap items-center gap-2 lg:justify-end">
+    <div class="flex flex-wrap items-center gap-2 lg:col-span-2">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Draft</a>
       {% if missing_review_dates %}
         <button type="button" data-open-dialog="review-dates" class="btn btn-primary">Submit for Review</button>
@@ -145,7 +145,7 @@
       </form>
     </div>
   {% elif file.created_by_id == request.user.id and file.review_status == 'corrections_requested' and not is_void %}
-    <div class="flex flex-wrap items-center gap-2 lg:justify-end">
+    <div class="flex flex-wrap items-center gap-2 lg:col-span-2">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit after corrections</a>
       {% if missing_review_dates %}
         <button type="button" data-open-dialog="review-dates" class="btn btn-primary">Submit for Review</button>
@@ -258,12 +258,7 @@
   </dialog>
 {% endif %}
 
-{% if file.review_status == 'under_review' %}
-  <div class="notice notice-info mb-4" role="status">
-    <span class="material-symbols-outlined text-[18px] mt-0.5">hourglass_top</span>
-    <span>{% if read_only %}Need Review{% if file.submitted_at %} on {{ file.submitted_at|date:'M j, Y g:i a' }}{% endif %}. This file is read-only while an administrator reviews it.{% else %}Need Review{% if file.submitted_at %} on {{ file.submitted_at|date:'M j, Y g:i a' }}{% endif %}. Approve it to add it to the main Files list.{% endif %}</span>
-  </div>
-{% elif file.review_status == 'draft' and not read_only %}
+{% if file.review_status == 'draft' and not read_only %}
   <div class="notice notice-warn mb-4" role="status">
     <span class="material-symbols-outlined text-[18px] mt-0.5">edit_note</span>
     <span>This is an agent-created draft. It is not in the main Files list until the agent submits it and an administrator approves it.</span>
@@ -299,10 +294,10 @@
   </div>
 {% endif %}
 {% if file.primary_crm_contact and not read_only or file.primary_crm_contact.agent_id == request.user.agent_profile.pk and file.primary_crm_contact %}
-  <div class="notice notice-info mb-4">
-    <span class="material-symbols-outlined text-[18px] mt-0.5">person_pin</span>
-    <span>Primary CRM contact: <strong>{{ file.primary_crm_contact.name }}</strong>{% if file.primary_crm_contact_role %} — {{ file.get_primary_crm_contact_role_display }}{% endif %}. <span class="text-xs">Private CRM notes are not shown here.</span></span>
-  </div>
+  <p class="text-sm mb-3" aria-label="Primary CRM contact">
+    {% if read_only %}<a class="text-accent" href="{% url 'crm_contact_detail' file.primary_crm_contact_id %}">{{ file.primary_crm_contact.name }}</a>{% else %}{{ file.primary_crm_contact.name }}{% endif %}
+    {% if file.primary_crm_contact_role %} · {{ file.get_primary_crm_contact_role_display }}{% endif %}
+  </p>
 {% endif %}
 
 {% if read_only and agent_payment_update %}
@@ -374,7 +369,9 @@
             <dt>Offer accepted on</dt>
             <dd class="detail-value flex flex-wrap items-center gap-2">
               <span>{% if file_acceptance_date %}{{ file_acceptance_date|date:'M j, Y' }}{% else %}Not recorded{% endif %}</span>
-              {% if not read_only and tab == 'details' %}
+              {% if read_only and can_edit_conditions %}
+                <a class="text-xs text-accent" href="{% url 'agent_file_edit' pk=file.pk %}#draft-dates">Edit dates</a>
+              {% elif not read_only and tab == 'details' %}
                 <a href="?tab=trust&amp;acceptance=1" data-modal-link class="text-[11px] font-semibold text-accent hover:underline">Edit acceptance date</a>
               {% endif %}
             </dd>
@@ -433,11 +430,11 @@
   </section>
 
   {% if review_finalize_mode and review_finalize_form %}
-    <section class="card overflow-hidden" aria-label="Review and finalize for billing">
+    <section class="card overflow-hidden scroll-mt-5" id="office-review" aria-label="Review and finalize for billing">
       <div class="card-head"><div><h2 class="section-title">Review &amp; Finalize for Billing</h2><p class="section-hint">Approve and move this file to Billing.</p></div></div>
       <div class="card-body">
         {% include 'components/error_summary.html' with form=review_finalize_form %}
-        <form method="post" action="{% url 'file_review_finalize' pk=file.pk %}" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+        <form method="post" data-office-review action="{% url 'file_review_finalize' pk=file.pk %}#office-review" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
           {% csrf_token %}
           {% for field in review_finalize_form %}
             <div class="{% if field.name == 'comments' or field.name == 'commission_note' %}md:col-span-2{% endif %}">{% include 'components/form_field.html' with field=field %}</div>
@@ -504,7 +501,7 @@
   {% endif %}
 
   {% if contact_modal_mode == 'add' %}
-    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=contacts" aria-labelledby="contact-modal-title">
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{% if read_only %}{% url 'agent_file_detail' file.pk %}{% else %}{{ file.get_absolute_url }}{% endif %}?tab=contacts" aria-labelledby="contact-modal-title">
       <div class="app-dialog-panel">
         <div class="app-dialog-head">
           <div><h2 id="contact-modal-title" class="section-title">Add Contact</h2><p class="section-hint">{{ file.address }} · {{ file.display_file_number }}. Choose the role, search once, select a saved match or enter manually, then Save.</p></div>
@@ -520,7 +517,7 @@
       </div>
     </dialog>
   {% elif contact_modal_mode == 'edit' %}
-    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=contacts" aria-labelledby="contact-modal-title">
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{% if read_only %}{% url 'agent_file_detail' file.pk %}{% else %}{{ file.get_absolute_url }}{% endif %}?tab=contacts" aria-labelledby="contact-modal-title">
       <div class="app-dialog-panel">
         <div class="app-dialog-head">
           <div><h2 id="contact-modal-title" class="section-title">Edit Contact</h2><p class="section-hint">{{ link.snapshot_display_name }} · {{ file.address }}</p></div>

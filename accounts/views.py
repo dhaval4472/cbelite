@@ -815,6 +815,8 @@ class AgentHomeView(AgentRequiredMixin, TemplateView):
             if item['due_date'] <= today
         ]
         context['followup_due_count'] = len(due_followups)
+        context['client_due_count'] = sum(item['due_date'] <= today for item in followups['client'])
+        context['file_due_count'] = len(due_followups) - context['client_due_count']
         if due_followups:
             context['toast_notifications'] = [{
                 'kind': 'warning',

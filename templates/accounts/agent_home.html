@@ -63,7 +63,10 @@
   {% endif %}
 </section>
 
-{% include 'crm/partials/reminder_box.html' %}
+<details class="mb-4" id="contact-reminders">
+  <summary class="text-sm font-semibold text-accent cursor-pointer">Contact reminders · Next 7 days ({{ reminder_box.total_count }})</summary>
+  {% include 'crm/partials/reminder_box.html' %}
+</details>
 
 <section class="grid md:grid-cols-2 gap-5 mb-5" id="followups">
   <div class="card overflow-hidden">
@@ -72,7 +75,7 @@
         <h2 class="section-title">Client follow-ups</h2>
         <p class="section-hint">CRM, contact and lead follow-ups due soon.</p>
       </div>
-      {% if followup_due_count %}<span class="badge badge-pending">{{ followup_due_count }} due</span>{% endif %}
+      {% if client_due_count %}<span class="badge badge-pending">{{ client_due_count }} due</span>{% endif %}
     </div>
     <div class="card-body">
       {% if client_followups %}
@@ -101,8 +104,9 @@
     <div class="card-head">
       <div>
         <h2 class="section-title">File follow-ups</h2>
-        <p class="section-hint">File deadlines, file tasks and file-linked activities due soon.</p>
+        <p class="section-hint">Conditions, possession dates and file tasks.</p>
       </div>
+      {% if file_due_count %}<span class="badge badge-pending">{{ file_due_count }} due</span>{% endif %}
     </div>
     <div class="card-body">
       {% if file_followups %}

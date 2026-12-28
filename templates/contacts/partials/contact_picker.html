@@ -1,4 +1,10 @@
 <div class="border border-line rounded-md divide-y divide-line max-h-64 overflow-y-auto">
+  {% for person in crm_matches %}
+    <button type="button" class="w-full text-left px-3 py-2.5 hover:bg-accent-soft" data-select-contact="{{ person.pk }}" data-crm-match>
+      <span class="block text-sm font-semibold">{{ person.name }}</span>
+      <span class="block text-xs text-ink-2">My CRM · {{ person.email|default:person.phone }}</span>
+    </button>
+  {% endfor %}
   {% if contacts %}
     {% for contact in contacts %}
       <button type="button" class="w-full text-left px-3 py-2.5 hover:bg-accent-soft" data-select-contact="{{ contact.pk }}"
@@ -13,7 +19,7 @@
         </span>
       </button>
     {% endfor %}
-  {% else %}
+  {% elif not crm_matches %}
     <p class="px-3 py-4 text-xs text-ink-3 text-center">{% if q %}No saved contacts match “{{ q }}”{% if role %} for this role{% endif %}. Enter the details below or try another role.{% else %}No saved contacts yet. Enter the details below to create one.{% endif %}</p>
   {% endif %}
 </div>

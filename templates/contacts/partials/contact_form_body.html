@@ -76,16 +76,10 @@
           <label class="field-label" for="contact-picker-search">Search saved contacts</label>
           <input type="search" id="contact-picker-search" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink placeholder:text-slate-400 focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none" placeholder="Search by name, company, email or phone" autocomplete="off" data-contact-picker-input>
           <div class="mt-2 hidden" data-contact-picker-results></div>
-          <p class="field-hint mt-2">{% if agent_view %}Matches are limited to contacts already attached to your assigned files. {% else %}Search the reusable contact book. {% endif %}Choosing a saved person fills the fields below and attaches only when you click Save. Enter details manually if no match fits.</p>
+          <p class="field-hint mt-2">{% if agent_view %}Search your CRM and assigned files. {% endif %}Choose a match or enter a new contact below.</p>
         </div>
-        <div class="hidden">{{ saved_contact_form.source_contact }}</div>
+        <div class="hidden">{{ saved_contact_form.source_contact }}{% if agent_view %}{{ saved_contact_form.crm_source_contact }}{% endif %}</div>
         {{ saved_contact_form.link_mode }}
-        {% if agent_view %}
-          <div>
-            {% include 'components/form_field.html' with field=saved_contact_form.crm_source_contact %}
-            <p class="field-hint mt-1">Optional. Choosing one of your private CRM contacts prefills public contact details; private CRM notes are never copied to the office contact.</p>
-          </div>
-        {% endif %}
       </div>
     </section>
   {% endif %}

@@ -92,6 +92,7 @@ class FileContact(models.Model):
     ]
     SOURCE_CHOICES = [
         ('manual', 'Added manually'),
+        ('draft_crm', 'Selected on agent draft'),
         ('assigned_agent', 'Assigned agent'),
     ]
 

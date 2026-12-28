@@ -49,14 +49,14 @@
         <thead><tr><th>File</th><th>Property Address</th><th>Created By</th><th>Transaction Status</th><th>Review</th><th>Submitted</th><th class="text-right">Action</th></tr></thead>
         <tbody>
           {% for file in files %}
-            <tr data-row-href="{% url 'file_detail' pk=file.pk %}" tabindex="0" role="link" aria-label="Open {{ file.file_number }}, {{ file.address }}" class="cursor-pointer">
-              <td class="num font-semibold text-accent whitespace-nowrap">{{ file.file_number }}</td>
+            <tr data-row-href="{% url 'file_detail' pk=file.pk %}" tabindex="0" role="link" aria-label="Open {{ file.file_number|default:'—' }}, {{ file.address }}" class="cursor-pointer">
+              <td class="num font-semibold text-accent whitespace-nowrap">{{ file.file_number|default:'—' }}</td>
               <td><span class="font-semibold">{{ file.address }}</span><span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span></td>
               <td>{{ file.created_by.get_full_name|default:file.created_by.email }}</td>
               <td>{% include 'components/status_badge.html' with status=file.status %}</td>
               <td>{% include 'components/review_status_badge.html' with review_status=file.review_status %}</td>
               <td>{{ file.submitted_at|date:'M j, Y g:i a'|default:'Not submitted' }}</td>
-              <td class="text-right"><a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary btn-sm">{% if file.review_status == 'under_review' %}Review{% else %}Open{% endif %}</a></td>
+              <td class="text-right"><a href="{% if file.review_status == 'under_review' and file.status == 'pending' %}{% url 'file_review_finalize' pk=file.pk %}#office-review{% else %}{% url 'file_detail' pk=file.pk %}?tab=details{% endif %}" class="btn btn-secondary btn-sm">{% if file.review_status == 'under_review' %}Review{% else %}Open{% endif %}</a></td>
             </tr>
           {% endfor %}
         </tbody>
@@ -66,14 +66,14 @@
       {% for file in files %}
         <article class="p-4">
           <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0"><p class="font-semibold">{{ file.address }}</p><p class="num text-[11px] text-ink-3">{{ file.file_number }} · {{ file.created_by.get_full_name|default:file.created_by.email }}</p></div>
+            <div class="min-w-0"><p class="font-semibold">{{ file.address }}</p><p class="num text-[11px] text-ink-3">{{ file.file_number|default:'—' }} · {{ file.created_by.get_full_name|default:file.created_by.email }}</p></div>
             {% include 'components/review_status_badge.html' with review_status=file.review_status %}
           </div>
           <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-3">
             <span>Transaction: {% include 'components/status_badge.html' with status=file.status %}</span>
             <span>{% if file.submitted_at %}Submitted {{ file.submitted_at|date:'M j, Y' }}{% else %}Not submitted{% endif %}</span>
           </div>
-          <div class="mt-3 flex justify-end"><a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary btn-sm">{% if file.review_status == 'under_review' %}Review{% else %}Open{% endif %}</a></div>
+          <div class="mt-3 flex justify-end"><a href="{% if file.review_status == 'under_review' and file.status == 'pending' %}{% url 'file_review_finalize' pk=file.pk %}#office-review{% else %}{% url 'file_detail' pk=file.pk %}?tab=details{% endif %}" class="btn btn-secondary btn-sm">{% if file.review_status == 'under_review' %}Review{% else %}Open{% endif %}</a></div>
         </article>
       {% endfor %}
     </div>
