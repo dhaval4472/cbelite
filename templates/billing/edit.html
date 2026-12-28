@@ -13,7 +13,7 @@
   {% if cap_spec_mode %}<p class="text-xs text-ink-2 mt-1.5">Forecast only — saving Billing does not post cap charges.</p>{% endif %}
   {% if file.representation == 'buyer' and file.deal_type == 'resale' and not file.is_completed %}
     <div class="mt-3 flex flex-wrap gap-2">
-      <a href="{% url 'file_detail' pk=file.pk %}?tab=trust&amp;commission=1" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission received in chequing</a>
+      <a href="{% url 'file_detail' pk=file.pk %}?tab=trust&amp;commission=1&amp;from=billing" class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission received in chequing</a>
       <a href="{% url 'file_detail' pk=file.pk %}?tab=billing#payout-closing" class="btn btn-ghost btn-sm">Back to Billing closing</a>
     </div>
   {% endif %}
@@ -41,6 +41,9 @@
         </span>
       </div>
       <p class="text-sm text-ink-2 mt-1">Percentage entries use Sale Price: <span class="num font-semibold text-ink">{{ file.sale_price_cents|cad_cents }}</span>.</p>
+      {% if file.expected_agent_payout_cents is not None %}
+        <p class="text-sm text-ink-2 mt-1">Expected agent payout at review · {{ file.expected_agent_payout_cents|cad_cents }}{% if file.review_estimate_percent is not None %} ({{ file.review_estimate_percent|floatformat:"-2" }}%){% endif %} · Estimate only</p>
+      {% endif %}
       {% if file.sale_price_cents is None %}<p class="field-hint mt-1">Add a Sale Price on the file details before entering a percentage.</p>{% endif %}
     </div>
   </div>

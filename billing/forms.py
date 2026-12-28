@@ -171,7 +171,15 @@ class BillingSideForm(forms.ModelForm):
         from core.models import BusinessConfig
 
         super().__init__(*args, **kwargs)
-        from billing.services import active_split_waivers, agent_sides, cap_posted, cap_spec_mode
+        from billing.services import (
+            active_split_waivers, agent_sides, cap_posted, cap_spec_mode, commission_input,
+        )
+        if self.is_bound:
+            key = self.add_prefix('entered_value')
+            value = commission_input(self.data.get(key), self.data.get(self.add_prefix('commission_mode')))
+            if value != self.data.get(key):
+                self.data = self.data.copy()
+                self.data[key] = value
         from transactions.services import WORKFLOW_SELLER_RESALE, assigned_agents, transaction_workflow
 
         if (file and side == 'seller' and represented

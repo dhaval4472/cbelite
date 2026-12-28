@@ -2331,6 +2331,29 @@ def _require_broker_payout_approval(transaction_file):
     return state
 
 
+@transaction.atomic
+def plan_file_payout(transaction_file, *, actor, payout_date, preview_token):
+    """Save only an expected date. Posting remains an explicit, separate action."""
+    from transactions.models import TransactionFile
+
+    _require_admin(actor)
+    file = TransactionFile.objects.select_for_update().get(pk=transaction_file.pk)
+    if not payout_date or payout_date <= timezone.localdate():
+        raise ValueError('Choose a future date to plan a payout.')
+    if file.is_completed or file.agent_payouts.exists():
+        raise ValueError('This file has already been paid or closed.')
+    _require_broker_payout_approval(file)
+    preview = payout_push_preview(file)
+    if not preview['can_push']:
+        raise ValueError('Resolve the payout blockers before setting a date.')
+    verify_preview_confirmation(preview, preview_token, actor=actor, transaction_file=file)
+    if file.payout_date != payout_date:
+        file.payout_date = payout_date
+        file.save(update_fields=['payout_date'])
+        AuditLog.record(actor, 'Payout date planned', 'TransactionFile', file.pk,
+                        f'Expected {payout_date}. No payment recorded.')
+
+
 def push_file_payout(transaction_file, *, actor, payout_date, payment_method='e_transfer',
                      reference='', notes='', confirmed=False, preview_token=None):
     """Create immutable payout settlement from an explicit office confirmation.

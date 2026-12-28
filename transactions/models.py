@@ -274,6 +274,7 @@ class TransactionFile(models.Model):
     balance_received_date = models.DateField('Balance received date', null=True, blank=True)
     balance_deposited_date = models.DateField('Balance deposited date', null=True, blank=True)
     expected_agent_payout_cents = models.BigIntegerField(null=True, blank=True)
+    review_estimate_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     payout_date = models.DateField(null=True, blank=True)
     cap_posting_done = models.BooleanField('Cap posting done', default=False)
     completed_at = models.DateTimeField(null=True, blank=True)
@@ -1133,6 +1134,8 @@ class NonTrustReceipt(PostedFinancialRecordMixin, models.Model):
     source = models.CharField(max_length=30, choices=SOURCE_CHOICES, default='buyer_commission')
     amount_cents = models.BigIntegerField()
     received_on = models.DateField()
+    cheque_date = models.DateField(null=True, blank=True)
+    deposited_on = models.DateField(null=True, blank=True)
     payer = models.CharField(max_length=150, blank=True)
     payment_method = models.CharField(max_length=30, blank=True)
     reference = models.CharField(max_length=100, blank=True)
@@ -1147,10 +1150,15 @@ class NonTrustReceipt(PostedFinancialRecordMixin, models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     immutable_financial_fields = (
-        'file_id', 'source', 'amount_cents', 'received_on', 'payer', 'payment_method',
+        'file_id', 'source', 'amount_cents', 'received_on', 'cheque_date', 'deposited_on',
+        'payer', 'payment_method',
         'reference', 'notes', 'scan', 'created_by_id',
     )
     is_posted = True
+
+    @property
+    def collected_on(self):
+        return self.deposited_on or max(self.received_on, self.cheque_date or self.received_on)
 
     class Meta:
         ordering = ['-received_on', '-pk']
@@ -2202,6 +2210,7 @@ class AgentPayout(PostedFinancialRecordMixin, models.Model):
         ('cheque', 'Cheque'),
         ('e_transfer', 'E-transfer'),
         ('direct_deposit', 'Direct deposit'),
+        ('payload', 'Payload'),
         ('other', 'Other'),
     ]
     file = models.ForeignKey(

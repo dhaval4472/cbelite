@@ -764,6 +764,8 @@ class AgentDraftFileForm(TransactionFileForm):
             )
             field.label_from_instance = contact_label
             self.fields[name] = field
+            # Explicitly added names are posted separately from selected CRM IDs.
+            self.fields['new_' + name] = forms.CharField(required=False, widget=forms.HiddenInput)
             if self.instance.pk:
                 links = self.instance.crm_links.filter(contact__agent=agent)
                 if self.instance.representation == 'dual':
@@ -787,6 +789,9 @@ class AgentDraftFileForm(TransactionFileForm):
 
     def clean(self):
         cleaned = super().clean()
+        for price in ('sale_price', 'list_price'):
+            if cleaned.get(price) is not None and cleaned[price] < 0:
+                self.add_error(price, 'Enter a non-negative amount or leave it blank.')
         # The hidden agent field is restricted to this agent by its queryset.
         # Force the same-agent Dual mode regardless of any posted value.
         cleaned['dual_agent_mode'] = 'same'
@@ -820,6 +825,25 @@ class AgentDraftFileForm(TransactionFileForm):
             elif selected & ids:
                 self.add_error(name, 'Select each person only once on this file.')
             selected.update(ids)
+        new_names = set()
+        for field_name in ('new_additional_contacts', 'new_additional_sellers'):
+            names = [' '.join(raw.split()) for raw in (cleaned.get(field_name) or '').splitlines()
+                     if raw.strip()]
+            cleaned[field_name] = names
+            if not names:
+                continue
+            if field_name.endswith('sellers') and side != 'dual':
+                self.add_error(field_name, 'Use one list for single-side files.')
+                continue
+            existing = self.fields['additional_contacts'].queryset
+            for name in names:
+                if len(name) > 150:
+                    self.add_error(field_name, 'Enter a name up to 150 characters.')
+                elif name.casefold() in new_names:
+                    self.add_error(field_name, 'Add each new person only once.')
+                elif existing.filter(name__iexact=name).exists():
+                    self.add_error(field_name, 'This name is in your CRM. Select the existing contact instead.')
+                new_names.add(name.casefold())
         role = cleaned.get('primary_crm_contact_role')
         if contact and role not in {'buyer', 'seller'}:
             self.add_error(
@@ -847,7 +871,8 @@ class AgentDraftFileForm(TransactionFileForm):
         return cleaned
 
     def sync_contacts(self, file):
-        from crm.models import ContactFileLink
+        from core.models import AuditLog
+        from crm.models import ContactFileLink, CrmContact
 
         links = file.crm_links.filter(
             contact__agent=self.agent_profile, contact__archived_at=None,
@@ -855,12 +880,22 @@ class AgentDraftFileForm(TransactionFileForm):
         )
         if file.primary_crm_contact_id:
             links.filter(contact_id=file.primary_crm_contact_id).delete()
-        if not any(name in self.data for name in ('edit_contacts', 'additional_contacts', 'additional_sellers')):
+        if not any(name in self.data for name in (
+                'edit_contacts', 'additional_contacts', 'additional_sellers',
+                'new_additional_contacts', 'new_additional_sellers')):
             return
         selected = {}
         for name, side in [('additional_contacts', 'buyer'), ('additional_sellers', 'seller')]:
+            role = side if file.representation == 'dual' else file.representation
             for contact in self.cleaned_data[name]:
-                selected[contact.pk] = side if file.representation == 'dual' else file.representation
+                selected[contact.pk] = role
+            for new_name in self.cleaned_data['new_' + name]:
+                person = CrmContact.objects.create(
+                    agent=self.agent_profile, name=new_name, classification='customer',
+                )
+                AuditLog.record(self.agent_profile.user, 'CRM contact created', 'CrmContact',
+                                person.pk, 'Added from an agent draft.')
+                selected[person.pk] = role
         links.exclude(contact_id__in=selected).delete()
         for pk, role in selected.items():
             ContactFileLink.objects.update_or_create(
@@ -950,6 +985,8 @@ class FileDetailsForm(forms.ModelForm):
         self.instance.list_price_cents = (
             to_cents(cleaned['list_price']) if cleaned.get('list_price') is not None else None
         )
+        if 'expected_agent_payout' in self.changed_data or 'sale_price' in self.changed_data:
+            self.instance.review_estimate_percent = None
         self.instance.expected_agent_payout_cents = (
             to_cents(cleaned['expected_agent_payout'])
             if cleaned.get('expected_agent_payout') is not None else None
@@ -1897,12 +1934,14 @@ class NonTrustReceiptForm(forms.ModelForm):
     class Meta:
         model = NonTrustReceipt
         fields = [
-            'source', 'amount', 'received_on', 'payer', 'payment_method',
+            'source', 'amount', 'received_on', 'cheque_date', 'deposited_on', 'payer', 'payment_method',
             'reference', 'notes', 'scan',
         ]
         widgets = {
             'source': forms.Select(attrs={'class': SELECT}),
             'received_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'cheque_date': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+            'deposited_on': forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
             'payer': forms.TextInput(attrs={'class': INPUT}),
             'payment_method': forms.Select(attrs={'class': SELECT}),
             'reference': forms.TextInput(attrs={'class': INPUT}),
@@ -1912,6 +1951,8 @@ class NonTrustReceiptForm(forms.ModelForm):
         labels = {
             'source': 'Receipt type',
             'received_on': 'Received date',
+            'deposited_on': 'Date deposited (optional)',
+            'cheque_date': 'Cheque date (optional)',
             'payer': 'Payer',
             'payment_method': 'Payment method',
             'reference': 'Cheque / transfer reference',
@@ -1920,6 +1961,7 @@ class NonTrustReceiptForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['payment_method'].widget.attrs['data-trust-method'] = '1'
         self.fields['source'].choices = [
             ('buyer_commission', 'Commission received into chequing'),
             ('other', 'Other non-trust receipt'),
@@ -1936,6 +1978,16 @@ class NonTrustReceiptForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
+        if cleaned.get('payment_method') != 'cheque':
+            cleaned['cheque_date'] = None
+        elif cleaned.get('cheque_date') and cleaned['cheque_date'] > timezone.localdate():
+            self.add_error('cheque_date', 'Record a post-dated cheque once it has been deposited into chequing.')
+        deposited = cleaned.get('deposited_on')
+        if deposited:
+            if deposited > timezone.localdate():
+                self.add_error('deposited_on', 'Deposit date cannot be in the future.')
+            elif any(day and deposited < day for day in (cleaned.get('received_on'), cleaned.get('cheque_date'))):
+                self.add_error('deposited_on', 'Deposit date cannot precede receipt or the cheque date.')
         if not (cleaned.get('payer') or '').strip():
             self.add_error('payer', 'Enter the payer for the commission received.')
         if not (cleaned.get('payment_method') or '').strip():
@@ -2054,10 +2106,12 @@ class ReviewFinalizeForm(forms.ModelForm):
             self.add_error('sale_price', 'Enter a sale price greater than zero.')
         self.instance.sale_price_cents = to_cents(sale) if sale is not None else None
         payout = cleaned.get('expected_agent_payout')
+        self.instance.review_estimate_percent = None
         if cleaned.get('estimate_mode') == 'percent' and payout is not None:
             if payout > 100:
                 self.add_error('expected_agent_payout', 'Enter a percentage from 0 to 100.')
             elif sale is not None:
+                self.instance.review_estimate_percent = payout
                 payout = apply_percentage(sale, payout)
         self.instance.expected_agent_payout_cents = (
             to_cents(payout) if payout is not None else None
@@ -2113,6 +2167,7 @@ class PayoutPushForm(forms.Form):
             ('e_transfer', 'E-transfer'),
             ('cheque', 'Cheque'),
             ('direct_deposit', 'Direct deposit'),
+            ('payload', 'Payload'),
             ('other', 'Other'),
         ],
         widget=forms.Select(attrs={'class': SELECT}),
@@ -2136,10 +2191,16 @@ class PayoutPushForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['payout_date'].initial = timezone.localdate()
+        self.planning = self.is_bound and self.data.get('intent') == 'plan'
+        if self.planning:
+            self.fields['confirm'].required = False
+            self.fields['payment_method'].required = False
 
     def clean_payout_date(self):
         value = self.cleaned_data['payout_date']
-        if value > timezone.localdate():
+        if self.planning and value <= timezone.localdate():
+            raise ValidationError('Choose a future date to plan a payout.')
+        if not self.planning and value > timezone.localdate():
             raise ValidationError('Payout date cannot be in the future. Confirm when funds were actually sent.')
         return value
 

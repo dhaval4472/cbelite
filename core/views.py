@@ -263,7 +263,11 @@ class OverviewView(AdminRequiredMixin, TemplateView):
             .order_by('possession_date', 'pk')[:8]
         )
         context['upcoming_payouts'] = list(
-            active_office_files.filter(payout_date__gte=today)
+            active_office_files.filter(
+                Q(payout_date__gte=today) |
+                Q(payout_date__lt=today, payout_approval__approved_at__isnull=False),
+                completed_at__isnull=True,
+            ).exclude(agent_payouts__kind='payout')
             .select_related('agent__user')
             .order_by('payout_date', 'pk')[:8]
         )

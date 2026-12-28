@@ -557,7 +557,7 @@
 
   {% endif %}
   {% if not read_only and non_trust_form %}
-    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab=trust" aria-labelledby="non-trust-dialog-title">
+    <dialog class="app-dialog" data-auto-open data-dialog-close-url="{{ file.get_absolute_url }}?tab={% if request.GET.from == 'billing' or request.POST.from == 'billing' %}billing{% else %}trust{% endif %}" aria-labelledby="non-trust-dialog-title">
       <div class="app-dialog-panel">
         <div class="app-dialog-head">
           <div><h2 id="non-trust-dialog-title" class="section-title">Record Commission Received into Chequing</h2><p class="section-hint">Not a trust deposit; does not change Current Trust.</p></div>
@@ -565,13 +565,16 @@
         </div>
         <div class="app-dialog-body">
           {% if non_trust_form.non_field_errors %}{% for error in non_trust_form.non_field_errors %}<p class="field-error mb-3" role="alert">{{ error }}</p>{% endfor %}{% endif %}
-          <form id="non-trust-form" method="post" action="{% url 'trust_non_trust_receipt_save' pk=file.pk %}" enctype="multipart/form-data" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
+          <form id="non-trust-form" data-trust-deposit-form method="post" action="{% url 'trust_non_trust_receipt_save' pk=file.pk %}" enctype="multipart/form-data" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
             {% csrf_token %}
+            {% if request.GET.from == 'billing' or request.POST.from == 'billing' %}<input type="hidden" name="from" value="billing">{% endif %}
             <div>{% include 'components/form_field.html' with field=non_trust_form.source %}</div>
             <div>{% include 'components/form_field.html' with field=non_trust_form.amount %}</div>
-            <div>{% include 'components/form_field.html' with field=non_trust_form.received_on %}</div>
             <div>{% include 'components/form_field.html' with field=non_trust_form.payer %}</div>
             <div>{% include 'components/form_field.html' with field=non_trust_form.payment_method %}</div>
+            <div data-cheque-only>{% include 'components/form_field.html' with field=non_trust_form.cheque_date %}</div>
+            <div>{% include 'components/form_field.html' with field=non_trust_form.received_on %}</div>
+            <div>{% include 'components/form_field.html' with field=non_trust_form.deposited_on %}</div>
             <div>{% include 'components/form_field.html' with field=non_trust_form.reference %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=non_trust_form.notes %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=non_trust_form.scan %}</div>
@@ -1103,6 +1106,12 @@
 
   {% endif %}
   {# ---------- 7. Trust History ---------- #}
+  {% if file.is_completed and uncleared_payments %}
+    <div class="notice notice-error mb-3" role="alert">
+      <span class="material-symbols-outlined" aria-hidden="true">error</span>
+      <p>Bank clearance pending on a closed file. <a class="underline" href="?tab=billing#payout-closing">Reopen in Billing</a> before confirming clearance.</p>
+    </div>
+  {% endif %}
   <section class="card overflow-hidden" aria-label="Trust transaction history">
     <div class="card-head">
       <div><h2 class="section-title">Trust History</h2>
@@ -1198,7 +1207,7 @@
                 <td class="text-right whitespace-nowrap">
                   {% if not read_only %}
                     <div class="buyer-trust-actions">
-                      {% if row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
+                      {% if not file.is_completed and row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
                         {% if row.kind == 'payout' %}
                           <details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
                             <summary class="buyer-trust-clear-btn" aria-label="Mark bank cleared" title="Mark bank cleared" aria-haspopup="dialog">Mark bank cleared</summary>
@@ -1288,7 +1297,7 @@
                 </p>
               </div>
             </div>
-            {% if not read_only and row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
+            {% if not file.is_completed and not read_only and row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
               <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
                 {% if row.kind == 'payout' %}
                   <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}" class="flex items-center gap-1">

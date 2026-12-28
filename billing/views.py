@@ -1,7 +1,7 @@
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -234,7 +234,12 @@ def billing_clear_trust_account(request, pk):
                     'Transfer to Chequing recorded in the trust ledger. '
                     'Agent Payout is available once Broker Review Done is set for the current figures.',
                 )
-                return redirect(f'{file.get_absolute_url()}?tab=billing#clear-trust-account')
+                url = f'{file.get_absolute_url()}?tab=billing#clear-trust-account'
+                if request.headers.get('X-Trust-Upload'):
+                    return JsonResponse({'redirect': url})
+                return redirect(url)
+    if request.headers.get('X-Trust-Upload'):
+        return JsonResponse({'errors': form.errors}, status=422)
     messages.error(request, 'Please correct the trust transfer errors below.')
     from transactions.views import _detail_context
     context = _detail_context(request, file, False)

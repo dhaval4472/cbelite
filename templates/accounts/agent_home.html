@@ -17,7 +17,8 @@
 </div>
 
 <section class="grid md:grid-cols-3 gap-4 mb-5" aria-label="Commission and cap summary">
-  <a href="?metric=upcoming_commission&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="upcoming_commission" id="upcoming-commission" class="card block p-5 transition-colors hover:border-accent/40">
+  <div class="card relative">
+  <a href="?metric=upcoming_commission&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="upcoming_commission" id="upcoming-commission" class="block p-5 transition-colors hover:border-accent/40">
     <p class="text-sm font-semibold text-ink">Upcoming Commission · All dates</p>
     <span class="sr-only">Upcoming commission, all dates</span>
     <p class="num mt-2 text-[22px] font-bold text-ink" title="{{ dashboard.upcoming_commission.count }} Finalized file{{ dashboard.upcoming_commission.count|pluralize }}">{{ dashboard.upcoming_commission.total_cents|cad_amount }}</p>
@@ -25,6 +26,20 @@
     {% if dashboard.pending_estimate.count %}<p class="mt-1 text-[11px] text-ink-2" data-pending-estimate>Pending estimates: {{ dashboard.pending_estimate.total_cents|cad_amount }} (not included)</p>{% endif %}
     <p class="sr-only">Expected from saved Billing values on approved Finalized files. Forecast only — not received or paid.</p>
   </a>
+  {% if dashboard.upcoming_commission.rows %}
+    <details class="px-5 pb-4" data-close-on-outside>
+      <summary class="text-xs font-semibold cursor-pointer text-accent">View by file</summary>
+      <ul class="mt-2 max-h-60 overflow-auto divide-y divide-line">
+        {% for item in dashboard.upcoming_commission.rows %}
+          <li><a class="flex items-center justify-between gap-3 py-2 text-xs" href="{% url 'agent_file_detail' pk=item.file_pk %}?tab=billing">
+            <span class="text-accent break-words">{{ item.address }}</span>
+            <span class="num font-semibold">{{ item.total_cents|cad_amount }}</span>
+          </a></li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endif %}
+  </div>
   <a href="?metric=commission_earned&range={{ dashboard.range }}#sales-volume" data-performance-link data-performance-metric="commission_earned" id="commission-earned" class="card block p-5 transition-colors hover:border-accent/40">
     <p class="text-sm font-semibold text-ink">Commission Earned</p>
     <span class="sr-only">Commission earned</span>
@@ -265,7 +280,7 @@
           <p class="text-sm font-semibold">{{ file.address }}</p>
           <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
             <p class="text-xs text-ink-2"><span class="num">{{ file.display_file_number }}</span>{% if file.city %} · {{ file.city }}{% endif %}</p>
-            {% if file.review_status != 'approved' %}{% include 'components/review_status_badge.html' with review_status=file.review_status %}{% endif %}
+            {% if file.is_completed %}<span class="badge badge-active">Closed</span>{% elif file.review_status != 'approved' %}{% include 'components/review_status_badge.html' with review_status=file.review_status %}{% endif %}
           </div>
         </a>
       {% empty %}

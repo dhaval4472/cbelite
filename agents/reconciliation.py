@@ -243,7 +243,7 @@ def commission_reconciliation(transaction_file, *, sides=None):
         row = {
             'id': receipt.pk,
             'kind': 'non_trust_receipt',
-            'date': receipt.received_on,
+            'date': receipt.collected_on,
             'amount_cents': int(receipt.amount_cents or 0),
             'reference': receipt.reference or '',
             'source': receipt.source,

@@ -91,7 +91,7 @@ from transactions.trust_exports import (
 from transactions.operations import (
     agent_allocations_plan, agent_payout_status, approve_and_finalize_file,
     complete_file, correct_agent_payout, file_completion_blockers,
-    payout_push_preview, push_file_payout, reopen_file_completion,
+    payout_push_preview, plan_file_payout, push_file_payout, reopen_file_completion,
     save_agent_allocation, sync_file_assignments, void_agent_draft_file,
 )
 from transactions.services import (
@@ -192,8 +192,12 @@ def _filtered_files(request, queryset, allow_dates=False, agent_mode=False):
             | Q(agent_assignments__agent__first_name__icontains=q)
             | Q(agent_assignments__agent__last_name__icontains=q)
         ).distinct()
-    if status in dict(TransactionFile.STATUS_CHOICES):
+    if agent_mode and status == 'closed':
+        queryset = queryset.filter(completed_at__isnull=False)
+    elif status in dict(TransactionFile.STATUS_CHOICES):
         queryset = queryset.filter(status=status)
+        if agent_mode and status in ('active', 'sold'):
+            queryset = queryset.filter(completed_at__isnull=True)
     if deal_type and DealType.objects.filter(key=deal_type).exists():
         queryset = queryset.filter(deal_type=deal_type)
 
@@ -286,6 +290,7 @@ class AgentFileListView(AgentRequiredMixin, ListView):
             choice for choice in TransactionFile.STATUS_CHOICES
             if choice[0] != 'void'
         ]
+        context['status_choices'].append(('closed', 'Closed'))
         context['deal_type_choices'] = deal_type_filter_choices(agent_mode=True)
         context['show_review_status'] = True
         context['add_url'] = reverse('agent_file_create')
@@ -346,7 +351,7 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
         if self.show_voided:
             qs = qs.filter(status='void')
         else:
-            qs = qs.exclude(status='void')
+            qs = qs.exclude(status='void').exclude(review_status='approved')
         review = (self.request.GET.get('review') or '').strip()
         if review in dict(TransactionFile.REVIEW_STATUS_CHOICES):
             qs = qs.filter(review_status=review)
@@ -369,7 +374,7 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
         )[:40]
         base = TransactionFile.objects.filter(
             created_by__role='agent',
-        ).exclude(status='void')
+        ).exclude(status='void').exclude(review_status='approved')
         context['review_counts'] = {
             'all': base.count(),
             'draft': base.filter(review_status='draft').count(),
@@ -377,7 +382,6 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
             'corrections_requested': base.filter(
                 review_status='corrections_requested',
             ).count(),
-            'approved': base.filter(review_status='approved').count(),
         }
         return context
 
@@ -1962,6 +1966,7 @@ def file_review_finalize(request, pk):
                     'file_number': candidate.file_number,
                     'sale_price_cents': candidate.sale_price_cents,
                     'expected_agent_payout_cents': candidate.expected_agent_payout_cents,
+                    'review_estimate_percent': candidate.review_estimate_percent,
                     'multiple_offers': candidate.multiple_offers,
                     'pending_date': candidate.pending_date,
                     'close_date': candidate.close_date,
@@ -1979,7 +1984,7 @@ def file_review_finalize(request, pk):
                 f'File {file.file_number} approved and finalized for billing. '
                 'Review and billing states were recorded separately; no cap, trust or payment was posted.',
             )
-            return redirect(f'{file.get_absolute_url()}?tab=details')
+            return redirect(f'{file.get_absolute_url()}?tab=billing')
     if request.method == 'POST':
         messages.error(request, 'Please correct the office review fields below before finalizing.')
     context = _detail_context(request, file, False)
@@ -2325,12 +2330,21 @@ def file_payout_push(request, pk, *, from_payload=False):
     )
     spec_mode = cap_spec_enabled()
     preview = payout_push_preview(file, actor=request.user)
+    modal = not from_payload and request.GET.get('tab') == 'billing'
     form = PayoutPushForm(
         request.POST or None,
-        initial={'preview_token': preview.get('preview_token', '')},
+        initial={'preview_token': preview.get('preview_token', ''),
+                 'payment_method': 'payload' if from_payload else 'e_transfer'},
     )
     if request.method == 'POST' and form.is_valid():
         try:
+            if form.planning:
+                if not modal:
+                    raise ValueError('Set the planned payout date from Billing.')
+                plan_file_payout(file, actor=request.user, payout_date=form.cleaned_data['payout_date'],
+                                 preview_token=form.cleaned_data['preview_token'])
+                messages.success(request, 'Expected payout date saved. No payment recorded.')
+                return redirect(f'{file.get_absolute_url()}?tab=billing#payout-closing')
             result = _record_payout(file, request.user, form, from_payload=from_payload)
         except (ValueError, PermissionError) as exc:
             error_message = str(exc)
@@ -2363,9 +2377,18 @@ def file_payout_push(request, pk, *, from_payload=False):
                 )
             if from_payload:
                 return redirect('payload_queue')
+            if modal:
+                return redirect(f'{file.get_absolute_url()}?tab=billing#payout-closing')
             if spec_mode:
                 return redirect(f'/files/{file.pk}/payout-push/?recorded=1')
             return redirect(f'{file.get_absolute_url()}?tab=details')
+    if modal and request.method == 'POST':
+        context = _detail_context(request, file, False)
+        if context['payout_preview']['can_push'] and context['broker_payout_approval']['approved']:
+            context['payment_form'] = form
+        else:
+            messages.error(request, 'Payout requirements changed. Review Billing again.')
+        return render(request, 'transactions/file_detail.html', context)
     # Always render the latest authoritative preview after a failed POST.
     if request.method != 'GET':
         preview = payout_push_preview(file, actor=request.user)
@@ -3733,6 +3756,8 @@ def trust_non_trust_receipt_save(request, pk):
                 file,
                 amount_cents=to_cents(data['amount']),
                 received_on=data['received_on'],
+                cheque_date=data.get('cheque_date'),
+                deposited_on=data.get('deposited_on'),
                 source=data.get('source') or 'buyer_commission',
                 reference=data.get('reference') or '',
                 notes=data.get('notes') or '',
@@ -3749,7 +3774,13 @@ def trust_non_trust_receipt_save(request, pk):
                 'Commission received into chequing recorded. It is not a trust receipt '
                 'and did not change any trust balance.',
             )
-            return redirect(f"{file.get_absolute_url()}?tab=trust")
+            tab = 'billing' if request.POST.get('from') == 'billing' else 'trust'
+            url = f"{file.get_absolute_url()}?tab={tab}"
+            if request.headers.get('X-Trust-Upload'):
+                return JsonResponse({'redirect': url})
+            return redirect(url)
+    if request.headers.get('X-Trust-Upload'):
+        return JsonResponse({'errors': form.errors}, status=422)
     messages.error(request, 'Please correct the commission receipt errors below.')
     return _render_trust_with_errors(
         request, file, non_trust_form=form, non_trust_editing=True,
@@ -5142,12 +5173,11 @@ def _detail_context(request, file, read_only):
     billing_totals = billing_totals_summary(file, sides)
     billing_gaps = billing_completion_messages(file, billing_totals)
     buyer_summary = _buyer_trust_summary(file, billing_totals)
-    non_trust_form = (
-        NonTrustReceiptForm()
-        if not read_only and not is_void and not file.is_completed
-        and request.GET.get('commission') == '1'
-        else None
-    )
+    non_trust_form = None
+    if not read_only and not is_void and not file.is_completed and request.GET.get('commission') == '1':
+        brokerages = list(file.file_contacts.filter(role='opposite_brokerage')[:2])
+        payer = brokerages[0].snapshot_company if len(brokerages) == 1 else ''
+        non_trust_form = NonTrustReceiptForm(initial={'payer': payer})
     deposits = list(file.trust_deposits.all())
     balance_payments = list(file.trust_balance_payments.all())
     payouts = list(file.trust_payouts.all())
@@ -5408,7 +5438,7 @@ def _detail_context(request, file, read_only):
     if not read_only:
         from agents.models import CapPayoutReceipt
         allocation_plan = agent_allocations_plan(file)
-        payout_preview = payout_push_preview(file)
+        payout_preview = payout_push_preview(file, actor=request.user)
         completion_blockers = file_completion_blockers(file)
         payout_blockers = set(payout_preview.get('blockers') or [])
         closing_blockers = [
@@ -5638,6 +5668,18 @@ def _detail_context(request, file, read_only):
             and _broker_payment_files(request.user).filter(pk=file.pk).exists()):
         queued = PayloadItem.objects.filter(file=file, fingerprint=broker_payout_approval['fingerprint'])
         payload_action = 'queued' if queued.exists() else 'push'
+    payment_form = None
+    if (not read_only and tab == 'billing' and not file.is_completed and not payout_recorded
+            and broker_payout_approval['approved'] and payout_preview['can_push']
+            and payload_action != 'queued'):
+        payment_form = PayoutPushForm(initial={'payout_date': file.payout_date or timezone.localdate()})
+    uncleared_payments = []
+    if not read_only and tab in ('billing', 'trust'):
+        uncleared_payments = [
+            row for row in payouts
+            if row.is_posted and not row.is_void and not row.date_cleared
+            and not row.is_credit_reversal and not row.has_reversal
+        ]
     office_earnings_rows = []
     expected_payout_calc_cents = 0
     if not read_only and payout_preview:
@@ -5699,10 +5741,14 @@ def _detail_context(request, file, read_only):
             )
             commission_partial = False
         if payout_recorded:
+            paid = file.agent_payouts.filter(agent=viewer_agent, kind='payout').order_by('-payout_date').first()
+            paid_detail = 'The office has recorded your payout for this file.'
+            if paid:
+                paid_detail = f'{format_cad_cents(my_payout_cents)} · {paid.get_payment_method_display()} · {_format_filter_date(paid.payout_date)}'
             agent_payment_update = {
                 'stage': 'paid',
                 'headline': 'Payout recorded',
-                'detail': 'The office has recorded your payout for this file.',
+                'detail': paid_detail,
             }
         elif resale_settlement(file) and receipt_status.get('issue'):
             agent_payment_update = {
@@ -5713,11 +5759,12 @@ def _detail_context(request, file, read_only):
             expected_detail = 'Expected to be paid soon.'
             if resale_settlement(file):
                 expected_detail = f"Expected payout by {receipt_status['due_date']:%b %d, %Y}."
-            elif file.payout_date:
-                expected_detail += (
-                    f" Expected payout date: {file.payout_date:%b} "
-                    f"{file.payout_date.day}, {file.payout_date.year}."
-                )
+            ready_preview = payout_push_preview(file)
+            if (ready_preview['can_push'] and not ready_preview['existing_payouts']
+                    and payout_approval_state(file, preview=ready_preview)['approved']):
+                expected_detail = 'Ready to pay. Awaiting payment confirmation.'
+            if file.payout_date:
+                expected_detail += f" Expected payout date: {_format_filter_date(file.payout_date)}."
             agent_payment_update = {
                 'stage': 'received',
                 'headline': 'Brokerage has received your commission',
@@ -5980,6 +6027,8 @@ def _detail_context(request, file, read_only):
             for side in ('buyer', 'seller')
         } if not read_only else {'buyer': [], 'seller': []},
         'payout_preview': payout_preview,
+        'payment_form': payment_form,
+        'uncleared_payments': uncleared_payments,
         'posted_agent_payouts': posted_agent_payouts,
         'agent_payout_progress': agent_payout_progress,
         'cap_payout_receipts': cap_payout_receipts,

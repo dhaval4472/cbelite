@@ -887,3 +887,16 @@ a.card:focus-visible,
   }
   .tab::after { transition: none; }
 }
+
+.proof-preview {
+  position: fixed;
+  z-index: 120;
+  width: min(360px, 90vw);
+  height: min(390px, 38vh);
+  object-fit: contain;
+  background: white;
+  border: 1px solid #dfe5ee;
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgb(16 32 56 / 15%);
+  pointer-events: none;
+}

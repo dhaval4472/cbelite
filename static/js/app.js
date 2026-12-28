@@ -363,6 +363,70 @@
       });
     });
 
+    // The ledger can be replaced by HTMX. Fetch private evidence only on intent.
+    var proofTimer, proofPanel, proofLink, proofUrl;
+    function hideProof() {
+      clearTimeout(proofTimer);
+      if (proofPanel) proofPanel.remove();
+      if (proofUrl) URL.revokeObjectURL(proofUrl);
+      proofPanel = proofUrl = proofLink = null;
+    }
+    function showProof(event) {
+      var link = event.target.closest && event.target.closest('[data-proof-preview]');
+      if (!link || link === proofLink || event.pointerType === 'touch') return;
+      hideProof();
+      proofLink = link;
+      proofTimer = setTimeout(async function () {
+        try {
+          var result = await fetch(link.href, { mode: 'same-origin', cache: 'no-store' });
+          if (!result.ok || result.redirected || link !== proofLink) return;
+          var blob = await result.blob();
+          if (link !== proofLink || !link.isConnected ||
+              !['image/png', 'image/jpeg', 'application/pdf'].includes(blob.type)) return;
+          var pdf = blob.type === 'application/pdf';
+          var panel = document.createElement(pdf ? 'iframe' : 'img');
+          panel.className = 'proof-preview';
+          panel.title = 'Supporting document preview';
+          panel.setAttribute('aria-hidden', 'true');
+          panel.tabIndex = -1;
+          proofUrl = URL.createObjectURL(blob);
+          panel.src = proofUrl + (pdf ? '#toolbar=0&view=Fit' : '');
+          document.body.appendChild(panel);
+          proofPanel = panel;
+          var bounds = link.getBoundingClientRect();
+          panel.style.left = Math.max(8, Math.min(bounds.left, innerWidth - panel.offsetWidth - 8)) + 'px';
+          panel.style.top = (bounds.top > innerHeight / 2
+            ? bounds.top - panel.offsetHeight - 8 : bounds.bottom + 8) + 'px';
+        } catch (_) { if (link === proofLink) hideProof(); }
+      }, 280);
+    }
+    ['pointerover', 'focusin'].forEach(function (name) { document.addEventListener(name, showProof); });
+    ['pointerout', 'focusout'].forEach(function (name) {
+      document.addEventListener(name, function (event) { if (event.target === proofLink) hideProof(); });
+    });
+    document.addEventListener('keydown', function (event) { if (event.key === 'Escape') hideProof(); });
+    document.addEventListener('scroll', function () {
+      // Focus or keyboard navigation can scroll the link into view before its preview opens.
+      if (proofPanel) hideProof();
+    }, true);
+
+    document.querySelectorAll('[data-payment-form]').forEach(function (form) {
+      var label = form.closest('dialog').querySelector('[data-submit-label]');
+      function updatePaymentMode() {
+        var plan = form.elements.payout_date.value > form.dataset.today;
+        var fields = form.querySelector('[data-confirm-payment]');
+        form.elements.intent.value = plan ? 'plan' : 'record';
+        fields.disabled = fields.hidden = plan;
+        if (plan) form.elements.confirm.checked = false;
+        label.textContent = plan ? 'Save planned date' : 'Confirm & record payout';
+        form.querySelector('[data-plan-help]').textContent = plan
+          ? 'Only the date will be saved. Confirm the payout separately after paying the agent.'
+          : 'Choose a future date to plan payment.';
+      }
+      form.elements.payout_date.addEventListener('input', updatePaymentMode);
+      updatePaymentMode();
+    });
+
     // Explicit dialog triggers (for example the contact-row quick actions menu).
     document.querySelectorAll('[data-open-dialog]').forEach(function (trigger) {
       trigger.addEventListener('click', function (event) {
@@ -1189,7 +1253,7 @@
 
       // Keep the selected cheque in this form while correcting validation errors.
       form.addEventListener('submit', async function (event) {
-        var scan = form.querySelector('[data-cheque-scan]');
+        var scan = form.querySelector('[data-cheque-scan], input[type="file"][name="scan"]');
         if (!scan || scan.disabled || !scan.files.length || !window.fetch) return;
         event.preventDefault();
         if (form.dataset.saving) return;
@@ -1232,7 +1296,7 @@
           });
           focusError(form);
         } catch (error) {
-          errorAt(null, 'Could not confirm the save. Check trust history before retrying.');
+          errorAt(null, 'Could not confirm the save. Check the file before retrying.');
           focusError(form);
         } finally {
           delete form.dataset.saving;
@@ -1306,6 +1370,8 @@
       var timer = null;
       var controller = null;
       function closeResults() {
+        clearTimeout(timer);
+        if (controller) controller.abort();
         results.classList.add('hidden');
         results.innerHTML = '';
       }
@@ -1327,7 +1393,7 @@
         });
       }
       input.addEventListener('input', function () {
-        clearTimeout(timer);
+        closeResults();
         if (source.value || source.form.elements.crm_source_contact?.value) {
           var query = input.value;
           source.value = '';
@@ -1376,6 +1442,20 @@
       document.addEventListener('click', function (event) {
         if (!wrapper.contains(event.target)) closeResults();
       });
+    });
+
+    // Retire the previous server message when that date is edited.
+    document.addEventListener('input', function (event) {
+      var field = event.target;
+      if (field.type !== 'date' || field.getAttribute('aria-invalid') !== 'true') return;
+      var wrapper = field.closest('.min-w-0');
+      if (field.name.endsWith('-actual_removal_date') && field.closest('[data-condition-row]')) {
+        field.closest('[data-condition-row]').querySelectorAll('[data-removal-error]').forEach(function (el) { el.remove(); });
+      } else if (wrapper && wrapper.querySelector(':scope > label[for]')?.control === field) {
+        wrapper.querySelectorAll(':scope > .field-error').forEach(function (el) { el.remove(); });
+      } else return;
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-errormessage');
     });
 
     // Django marks invalid controls. Only associate hints in the field's own wrapper.
@@ -2134,6 +2214,26 @@
       var groups = document.querySelectorAll('[data-extra-contacts]');
       var primary = draft.elements.primary_crm_contact;
       var previousSide = side.value;
+      function pendingPeople(group) {
+        return group.querySelector('input[type="hidden"]').value.split('\n').filter(Boolean);
+      }
+      function updatePending(group, names) {
+        group.querySelector('input[type="hidden"]').value = names.join('\n');
+        var list = group.querySelector('[data-new-people]');
+        list.replaceChildren();
+        names.forEach(function (name, index) {
+          var remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'btn btn-secondary btn-sm';
+          remove.textContent = name + ' · New customer ×';
+          remove.setAttribute('aria-label', 'Remove ' + name);
+          remove.addEventListener('click', function () {
+            updatePending(group, names.filter(function (_, i) { return i !== index; }));
+            syncPeople();
+          });
+          list.appendChild(remove);
+        });
+      }
       function syncPeople() {
         var chosen = new Set([primary.value]);
         groups.forEach(function (group) {
@@ -2143,7 +2243,16 @@
           });
         });
         groups.forEach(function (group) {
-          var term = group.querySelector('[type="search"]').value.trim().toLowerCase();
+          var name = group.querySelector('[type="search"]').value.trim().replace(/\s+/g, ' ');
+          var term = name.toLowerCase();
+          var add = group.querySelector('[data-add-person]');
+          add.hidden = !term || Array.from(primary.options).some(function (option) {
+            var label = option.textContent.trim().toLowerCase();
+            return label === term || label.startsWith(term + ' —');
+          }) || Array.from(groups).some(function (g) {
+            return pendingPeople(g).some(function (item) { return item.toLowerCase() === term; });
+          });
+          add.textContent = 'Add “' + name + '” to CRM on save';
           group.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
             var label = box.closest('label');
             box.disabled = group.hidden || (!box.checked && chosen.has(box.value));
@@ -2158,6 +2267,13 @@
             : previousSide === 'seller' && side.value === 'dual' ? 'additional_contacts' : '';
           if (from) {
             var to = from === 'additional_sellers' ? 'additional_contacts' : 'additional_sellers';
+            var source = draft.elements['new_' + from].closest('details');
+            var target = draft.elements['new_' + to].closest('details');
+            if (pendingPeople(source).length) {
+              updatePending(target, pendingPeople(target).concat(pendingPeople(source)));
+              updatePending(source, []);
+              target.open = true;
+            }
             draft.querySelectorAll('input[name="' + from + '"]:checked').forEach(function (box) {
               var destination = draft.querySelector('input[name="' + to + '"][value="' + box.value + '"]');
               if (destination) {
@@ -2185,8 +2301,36 @@
         });
       }
       groups.forEach(function (group) {
+        updatePending(group, pendingPeople(group));
+        var search = group.querySelector('[type="search"]');
+        var add = group.querySelector('[data-add-person]');
+        add.addEventListener('click', function () {
+          if (add.hidden) return;
+          updatePending(group, pendingPeople(group).concat(search.value.trim().replace(/\s+/g, ' ')));
+          search.value = '';
+          syncPeople();
+          search.focus();
+        });
+        search.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') { e.preventDefault(); if (!add.hidden) add.click(); }
+        });
         group.addEventListener('input', syncPeople);
       });
+      draft.addEventListener('submit', function (event) {
+        groups.forEach(function (group) {
+          var search = group.querySelector('[type="search"]');
+          var add = group.querySelector('[data-add-person]');
+          if (group.hidden || add.hidden || !search.value.trim()) return;
+          if (window.confirm(add.textContent + '?')) {
+            add.click();
+          } else {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            group.open = true;
+            search.focus();
+          }
+        });
+      }, true);
       primary.addEventListener('change', syncPeople);
       side.addEventListener('change', syncRoles);
       side.addEventListener('change', syncPeople);

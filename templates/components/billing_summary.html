@@ -38,9 +38,11 @@
             <tbody>
               {% for receipt in non_trust_receipts %}
                 <tr>
-                  <td>{{ receipt.received_on|date:'M j, Y'|default:'—' }}</td>
+                  <td>{{ receipt.received_on|date:'M j, Y'|default:'—' }}
+                    {% if receipt.cheque_date %}<div class="text-xs text-ink-2">Cheque {{ receipt.cheque_date|date:'M j, Y' }}</div>{% endif %}
+                    {% if receipt.deposited_on %}<div class="text-xs text-ink-2">Deposited {{ receipt.deposited_on|date:'M j, Y' }}</div>{% endif %}</td>
                   <td>{% if receipt.source == 'buyer_commission' %}<span class="font-semibold">Buyer commission</span>{% else %}Other non-trust receipt{% endif %}</td>
-                  <td class="text-xs">{{ receipt.payer|default:'—' }}{% if receipt.reference %} · {{ receipt.reference }}{% endif %}{% if receipt.scan %} · <a href="{% url 'trust_attachment_download' pk=file.pk kind='non_trust' entry_pk=receipt.pk %}?inline=1" target="_blank" rel="noopener" class="font-semibold text-accent underline">View proof</a>{% endif %}</td>
+                  <td class="text-xs">{{ receipt.payer|default:'—' }}{% if receipt.reference %} · {{ receipt.reference }}{% endif %}{% if receipt.scan %} · {% include 'components/financial_proof.html' with file=file kind='non_trust' entry=receipt only %}{% endif %}</td>
                   <td class="cell-amount num font-semibold">{{ receipt.amount_cents|money }}</td>
                 </tr>
               {% endfor %}
@@ -50,7 +52,7 @@
       {% endif %}
       {% if collection_open %}
         <div class="flex flex-wrap items-center justify-end gap-2">
-          <a href="?tab=trust&amp;commission=1" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission</a>
+          <a href="?tab=trust&amp;commission=1&amp;from=billing" data-modal-link class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]">receipt_long</span>Record buyer commission</a>
         </div>
       {% endif %}
     </div>
@@ -105,6 +107,7 @@
               <div class="app-dialog-head"><h2 class="section-title" id="commission-title-{{ side_name }}">Edit {{ side_name }} commission</h2></div>
               <div class="app-dialog-body space-y-4">
                 {% if data.commission_form.errors %}<p class="field-error" role="alert">Check the commission fields below.</p>{% endif %}
+                <p class="field-hint">For a fixed amount, enter commission before GST.</p>
                 {% for field in data.commission_form %}{% include 'components/form_field.html' with field=field %}{% endfor %}
               </div>
               <div class="app-dialog-foot">

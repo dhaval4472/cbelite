@@ -37,5 +37,5 @@
   {% for error in form.condition_type.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   {% for error in form.custom_label.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
   {% for error in form.deadline.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
-  {% for error in form.actual_removal_date.errors %}<p class="field-error w-full">{{ error }}</p>{% endfor %}
+  {% for error in form.actual_removal_date.errors %}<p class="field-error w-full" data-removal-error>{{ error }}</p>{% endfor %}
 </div>

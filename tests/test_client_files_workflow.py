@@ -364,7 +364,7 @@ class FileReviewConversationAndFinalizeTests(TestCase):
             'payout_date': '2026-12-15', 'comments': 'Reviewed internally',
             'commission_note': 'Human note', 'deal_type': 'new_home',
         })
-        self.assertRedirects(response, f'/files/{file.pk}/?tab=details')
+        self.assertRedirects(response, f'/files/{file.pk}/?tab=billing')
         file.refresh_from_db()
         self.assertEqual(file.review_status, 'approved')
         self.assertEqual(file.status, 'active')

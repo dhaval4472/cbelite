@@ -1,4 +1,5 @@
-{% if status == 'active' and domain == 'agent' %}<span class="badge badge-active">Active</span>
+{% if file.is_completed and domain != 'agent' and status != 'void' and status != 'cancelled' %}<span class="badge badge-active">Closed</span>
+{% elif status == 'active' and domain == 'agent' %}<span class="badge badge-active">Active</span>
 {% elif status == 'active' %}<span class="badge badge-active">Finalized</span>
 {% elif status == 'pending' %}<span class="badge badge-pending">Pending</span>
 {% elif status == 'sold' %}<span class="badge badge-sold">Sold</span>

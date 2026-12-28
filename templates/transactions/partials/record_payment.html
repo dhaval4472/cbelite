@@ -1,0 +1,39 @@
+{% load portal_tags %}
+<dialog id="record-payment" class="app-dialog" aria-labelledby="payment-title" {% if form.errors %}data-auto-open{% endif %}>
+  <div class="app-dialog-panel">
+    <div class="app-dialog-head">
+      <div><h2 id="payment-title" class="section-title">Record Payout</h2><p class="section-hint">{{ file.display_file_number }} · {{ file.address }}</p></div>
+      <button type="button" class="icon-btn" data-dialog-close aria-label="Close"><span class="material-symbols-outlined">close</span></button>
+    </div>
+    <div class="app-dialog-body">
+      {% for row in payout_preview.rows %}
+        <div class="py-2 border-b border-line text-sm">
+          <div class="flex justify-between gap-3 font-semibold"><span>{{ row.agent.full_name }} · {{ row.sides_label }}</span><span class="num">{{ row.net_payout_cents|money }}</span></div>
+          <p class="field-hint">Gross {{ row.gross_before_gst_cents|money }} · GST {{ row.gst_cents|money }} · Office split {{ row.office_split_cents|money }} · Other deductions {{ row.other_deductions_cents|money }}</p>
+        </div>
+      {% endfor %}
+      <div class="flex justify-between gap-2 py-3 font-semibold"><span>Total to pay</span><span class="num">{{ expected_payout_calc_cents|money }}</span></div>
+      {% for error in form.non_field_errors %}<p role="alert" class="field-error">{{ error }}</p>{% endfor %}
+      <form id="record-payment-form" action="{% url 'file_payout_push' pk=file.pk %}?tab=billing" method="post" data-payment-form data-today="{% now 'Y-m-d' %}">
+        {% csrf_token %}
+        <input type="hidden" name="preview_token" value="{{ payout_preview.preview_token }}">
+        <input type="hidden" name="intent" value="record">
+        {% include 'components/form_field.html' with field=form.payout_date label_override='Payout date' %}
+        <p class="field-hint" data-plan-help>Choose a future date to plan payment.</p>
+        <fieldset class="grid sm:grid-cols-2 gap-3 mt-3" data-confirm-payment>
+          {% include 'components/form_field.html' with field=form.payment_method %}
+          {% include 'components/form_field.html' with field=form.reference %}
+          <div class="sm:col-span-2">{% include 'components/form_field.html' with field=form.notes %}</div>
+          <div class="sm:col-span-2">
+            <label class="flex gap-2 items-start text-sm">{{ form.confirm }} {{ form.confirm.label }}</label>
+            {% for error in form.confirm.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+        </fieldset>
+      </form>
+    </div>
+    <div class="app-dialog-foot">
+      <button type="button" class="btn btn-secondary" data-dialog-close>Cancel</button>
+      <button type="submit" form="record-payment-form" class="btn btn-primary" data-submit-button><span data-submit-label>Confirm &amp; record payout</span></button>
+    </div>
+  </div>
+</dialog>

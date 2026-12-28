@@ -139,7 +139,7 @@
         </div>
       </div>
 
-      <details class="mt-3 border-t border-line pt-2" data-extra-details {% if form.errors or form.primary_crm_contact.value or form.additional_contacts.value or form.additional_sellers.value %}open{% endif %}>
+      <details class="mt-3 border-t border-line pt-2" data-extra-details {% if form.errors or form.primary_crm_contact.value or form.additional_contacts.value or form.additional_sellers.value or form.new_additional_contacts.value or form.new_additional_sellers.value %}open{% endif %}>
         <summary class="inline-flex cursor-pointer items-center gap-1 text-[15px] font-semibold text-ink-2 hover:text-accent">Additional details <span class="material-symbols-outlined text-[18px]" data-details-chevron aria-hidden="true">expand_more</span></summary>
         <div class="mt-3 space-y-3">
           <div data-primary-contact-picker>
@@ -161,8 +161,8 @@
             </details>
           </div>
           <input type="hidden" name="edit_contacts" value="1">
-          {% include 'transactions/partials/additional_contacts.html' with field=form.additional_contacts %}
-          {% include 'transactions/partials/additional_contacts.html' with field=form.additional_sellers sellers=True %}
+          {% include 'transactions/partials/additional_contacts.html' with field=form.additional_contacts added=form.new_additional_contacts %}
+          {% include 'transactions/partials/additional_contacts.html' with field=form.additional_sellers added=form.new_additional_sellers sellers=True %}
           {% if form.instance.primary_crm_contact.voided_at or form.instance.primary_crm_contact.archived_at %}
             <div class="notice notice-warn" role="status" data-voided-primary-contact>
               <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>

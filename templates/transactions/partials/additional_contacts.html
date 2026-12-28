@@ -1,6 +1,10 @@
-<details data-extra-contacts="{% if sellers %}seller{% else %}primary{% endif %}" {% if field.value or field.errors %}open{% endif %}>
+<details data-extra-contacts="{% if sellers %}seller{% else %}primary{% endif %}" {% if field.value or field.errors or added.value or added.errors %}open{% endif %}>
   <summary class="text-sm cursor-pointer font-semibold text-accent">Additional <span data-role-label>{% if sellers %}Sellers{% else %}contacts{% endif %}</span></summary>
-  <input class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink mt-2" type="search" autocomplete="off" aria-label="Find additional contacts" placeholder="Search contacts">
+  <input class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink mt-2" type="search" autocomplete="off" aria-label="Find additional contacts" placeholder="Search contacts or enter a new name" maxlength="150">
+  {{ added }}
+  <button type="button" class="btn btn-secondary btn-sm mt-2" data-add-person hidden></button>
+  <div data-new-people class="flex flex-wrap gap-2 mt-1"></div>
+  {% for error in added.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
   <div class="max-h-44 overflow-auto">
     {% for item in field %}
       <label class="block py-1.5 text-sm">{{ item.tag }} {{ item.choice_label }}</label>

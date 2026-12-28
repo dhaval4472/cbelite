@@ -206,7 +206,7 @@
                 <p data-live-monthly-dues>Monthly dues outstanding: <span class="num font-semibold text-ink">{{ dues.outstanding|cad_amount }}</span></p>
               {% endif %}
             {% endwith %}
-            <p>Deducted from this file: <span class="num font-semibold {% if office_breakdown.deduction_cents %}text-rose-700{% else %}text-ink-3{% endif %}">{% if office_breakdown.deduction_cents %}-{{ office_breakdown.deduction|cad_amount }}{% else %}$0.00{% endif %}</span></p>
+            <p>{% if office_breakdown.deduction_cents %}Monthly dues · {% endif %}Deducted from this file: <span class="num font-semibold {% if office_breakdown.deduction_cents %}text-rose-700{% else %}text-ink-3{% endif %}">{% if office_breakdown.deduction_cents %}-{{ office_breakdown.deduction|cad_amount }}{% else %}$0.00{% endif %}</span></p>
             {% if office_breakdown.deduction_comment %}<p class="text-[11px] text-ink-2 whitespace-pre-wrap">{{ office_breakdown.deduction_comment }}</p>{% endif %}
           </div>
           {% if request.user.role == 'admin' and billing_terms_open %}
@@ -220,7 +220,7 @@
 
     <div class="px-5 py-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-xs font-semibold text-ink">Cap used</p>
+        <p class="text-xs font-semibold text-ink">Cap used <span class="font-normal text-ink-2">· Before GST</span></p>
         {% if office_breakdown.plan == 'split' %}
           {% if office_breakdown.cap_posted %}
             <span class="badge badge-active"><span class="material-symbols-outlined text-[14px]">check_circle</span>Cap posted</span>

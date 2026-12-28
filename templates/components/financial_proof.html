@@ -1,0 +1,5 @@
+{% url 'trust_attachment_download' pk=file.pk kind=kind entry_pk=entry.pk as proof_url %}
+<span class="inline-flex flex-wrap items-center gap-2 text-xs" data-no-row-link>
+  <a class="font-semibold text-accent underline" href="{{ proof_url }}?inline=1" target="_blank" rel="noopener" data-proof-preview>{{ label|default:"View proof" }}</a>
+  <a class="text-accent underline" href="{{ proof_url }}" download>Download</a>
+</span>

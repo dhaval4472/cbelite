@@ -1317,10 +1317,10 @@ def buyer_commission_collection_summary(transaction_file, expected_cents=None) -
     collection_date = None
     if expected_cents > 0:
         cumulative = 0
-        for receipt in eligible_receipts:
+        for receipt in sorted(eligible_receipts, key=lambda item: (item.collected_on, item.pk)):
             cumulative += receipt.amount_cents
             if cumulative >= expected_cents:
-                collection_date = receipt.received_on
+                collection_date = receipt.collected_on
                 break
     if expected_cents <= 0:
         if commission_missing:

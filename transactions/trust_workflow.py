@@ -3352,7 +3352,8 @@ def release_trust_hold(transaction_file, reason, actor=None):
 
 def record_non_trust_receipt(transaction_file, *, amount_cents, received_on,
                              source='buyer_commission', reference='', notes='',
-                             payer='', method='', scan=None, actor=None):
+                             payer='', method='', scan=None, actor=None,
+                             cheque_date=None, deposited_on=None):
     """Record money received directly to chequing; never a trust entry."""
     _require_admin_actor(actor)
     if amount_cents is None or amount_cents <= 0:
@@ -3360,6 +3361,13 @@ def record_non_trust_receipt(transaction_file, *, amount_cents, received_on,
     if received_on is None:
         raise ValueError('Enter the date the non-trust money was received.')
     _check_not_future(received_on, 'Received date')
+    if method != 'cheque':
+        cheque_date = None
+    _check_not_future(cheque_date, 'Cheque date for a confirmed receipt')
+    if deposited_on:
+        _check_not_future(deposited_on, 'Deposit date')
+        if deposited_on < received_on or (cheque_date and deposited_on < cheque_date):
+            raise ValueError('Deposit date cannot precede receipt or the cheque date.')
     if source not in dict(NonTrustReceipt.SOURCE_CHOICES):
         raise ValueError('Choose a valid non-trust receipt source.')
     if transaction_file_completed(transaction_file):
@@ -3384,6 +3392,8 @@ def record_non_trust_receipt(transaction_file, *, amount_cents, received_on,
             'source': source,
             'amount_cents': amount_cents,
             'received_on': received_on,
+            'cheque_date': cheque_date,
+            'deposited_on': deposited_on,
             'reference': (reference or '').strip(),
             'notes': (notes or '').strip(),
             'created_by': actor,

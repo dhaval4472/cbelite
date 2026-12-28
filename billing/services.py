@@ -4,6 +4,7 @@ Browser previews never authorise these values. Draft viewing/saving has no
 cap side effects. Posting is blocked until every unresolved policy in
 BusinessConfig has been explicitly configured.
 """
+import re
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
@@ -611,6 +612,14 @@ def billing_sides_summary(transaction_file) -> dict:
     return summary
 
 
+def commission_input(value, mode):
+    """Allow Canadian thousands grouping for fixed amounts in both preview and save."""
+    text = str(value or '').strip()
+    if mode == '$' and re.fullmatch(r'[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?', text):
+        return text.replace(',', '')
+    return value
+
+
 def _clean_preview_decimal(raw, *, max_digits, decimal_places, label):
     """Validate a posted preview number with the same limits as the form."""
     text = (raw or '').strip()
@@ -649,7 +658,7 @@ def billing_preview_sides(transaction_file, post_data) -> dict:
         mode = (post_data.get(f'{side_name}-commission_mode') or '$').strip()
         side.commission_mode = mode if mode in dict(BillingSide.MODE_CHOICES) else '$'
         entered, entered_error = _clean_preview_decimal(
-            post_data.get(f'{side_name}-entered_value'),
+            commission_input(post_data.get(f'{side_name}-entered_value'), mode),
             max_digits=12, decimal_places=3, label='this side',
         )
         side.entered_value = (
