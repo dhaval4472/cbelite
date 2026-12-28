@@ -33,7 +33,7 @@ class VideoSixTests(TestCase):
     def setUp(self):
         self.client.force_login(self.agent.user)
 
-    def test_notes_are_private_separate_escaped_and_append_only(self):
+    def test_notes_are_private_separate_and_escaped(self):
         url = reverse('crm_contact_note_add', args=[self.buyer.pk])
         self.assertEqual(self.client.get(url).status_code, 405)
         self.assertContains(self.client.post(url, {'body': ' '}), 'This field is required')
@@ -48,6 +48,74 @@ class VideoSixTests(TestCase):
         self.client.force_login(self.admin)
         self.client.post(url, {'body': 'Blocked'})
         self.assertEqual(self.buyer.private_notes.count(), 2)
+
+    def test_delete_one_private_note_or_original_note_only_on_owned_active_contact(self):
+        first = self.buyer.private_notes.create(body='Private discarded note')
+        keep = self.buyer.private_notes.create(body='Keep this note')
+        url = reverse('crm_contact_note_delete', args=[self.buyer.pk, first.pk])
+        original = reverse('crm_contact_note_delete', args=[self.buyer.pk, 0])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(reverse('crm_contact_note_delete',
+                                                  args=[self.second.pk, first.pk])).status_code, 404)
+        self.client.force_login(self.other.user)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.assertEqual(self.client.post(original).status_code, 404)
+        self.client.force_login(self.admin)
+        self.client.post(url)
+        self.assertEqual(self.buyer.private_notes.count(), 2)
+        self.client.force_login(self.agent.user)
+        self.assertEqual(self.client.post(url).status_code, 302)
+        self.assertEqual(self.buyer.private_notes.get(), keep)
+        self.buyer.refresh_from_db()
+        self.assertEqual(self.buyer.notes, 'Private memo')
+        self.assertEqual(self.client.post(original).status_code, 302)
+        self.buyer.refresh_from_db()
+        self.assertEqual(self.buyer.notes, '')
+        self.assertFalse(AuditLog.objects.filter(summary__contains='Private discarded note').exists())
+        self.buyer.voided_at = timezone.now()
+        self.buyer.save(update_fields=['voided_at'])
+        self.client.post(reverse('crm_contact_note_delete', args=[self.buyer.pk, keep.pk]))
+        self.assertEqual(self.buyer.private_notes.get(), keep)
+
+    def test_contact_activity_tab_logs_schedules_edits_and_preserves_errors(self):
+        profile = reverse('crm_contact_detail', args=[self.buyer.pk])
+        tab = profile + '?tab=activity'
+        schedule = reverse('crm_contact_followup_add', args=[self.buyer.pk])
+        log = reverse('crm_contact_activity_add', args=[self.buyer.pk])
+        today = timezone.localdate()
+        page = self.client.get(tab)
+        self.assertTrue(page.context['activity_tab'])
+        self.assertContains(page, 'data-open-dialog="schedule-followup"')
+        data = dict(subject='Review offer', kind='call', return_to='activity', notes='Private feedback')
+        invalid = self.client.post(schedule, data)
+        self.assertTrue(invalid.context['activity_tab'])
+        self.assertIn('due_date', invalid.context['followup_form'].errors)
+        self.assertRedirects(self.client.post(schedule, dict(data, due_date=today)), tab)
+        activity = self.buyer.activities.get()
+        self.assertRedirects(self.client.post(log, dict(data, completed_on=today)), tab)
+        edit = self.client.get(tab + f'&edit={activity.pk}')
+        self.assertEqual(edit.context['edit_form'].instance.pk, activity.pk)
+        self.assertRedirects(self.client.post(reverse('crm_activity_edit', args=[activity.pk]),
+                             dict(data, due_date=today, crm_contact=self.buyer.pk, subject='Updated')), tab)
+        self.assertContains(self.client.get(tab), 'Updated')
+        self.assertEqual(self.client.get(reverse('crm_contact_detail', args=[self.second.pk])
+                                         + f'?tab=activity&edit={activity.pk}').status_code, 404)
+
+    def test_file_parties_need_no_crm_and_do_not_create_private_records_by_default(self):
+        data = file_form_payload(self.agent, representation='dual', primary_crm_contact_role='buyer',
+                                 new_additional_contacts='New Buyer', new_additional_sellers='New Seller')
+        self.assertEqual(self.client.post(reverse('agent_file_create'), data).status_code, 302)
+        file = TransactionFile.objects.get()
+        self.assertFalse(file.primary_crm_contact_id)
+        self.assertFalse(file.crm_links.exists())
+        self.assertEqual(file.file_contacts.get(role='buyer').snapshot_display_name, 'New Buyer')
+        self.assertEqual(file.file_contacts.get(role='seller').snapshot_display_name, 'New Seller')
+        self.assertFalse(CrmContact.objects.filter(agent=self.agent, name__startswith='New').exists())
+        add = reverse('file_contact_add', args=[file.pk])
+        self.assertEqual(self.client.post(add, {'role': 'buyer', 'link_mode': 'new',
+                                              'first_name': 'Another', 'last_name': 'Buyer'}).status_code, 302)
+        self.assertTrue(file.file_contacts.filter(snapshot_first_name='Another').exists())
+        self.assertFalse(CrmContact.objects.filter(agent=self.agent, name='Another Buyer').exists())
 
     def test_manual_date_cannot_precede_last_contact(self):
         today = timezone.localdate()

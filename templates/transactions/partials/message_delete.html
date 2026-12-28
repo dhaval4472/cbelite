@@ -1,0 +1,10 @@
+{% if comment.author_id == request.user.pk %}
+  {% if not comment.is_correction_request or comment.is_resolved %}
+    <form method="post" data-message-delete class="ml-auto" action="{% url 'file_message_delete' file.pk kind comment.pk %}">
+      {% csrf_token %}
+      <button type="submit" class="text-xs text-ink-2 hover:text-rose-700 hover:underline py-1"
+              data-confirm-title="Delete {{ label }}?" data-confirm="This will remove your {{ label }} for everyone who can see it." data-confirm-label="Delete"
+              aria-label="Delete {{ label }}">Delete</button>
+    </form>
+  {% endif %}
+{% endif %}

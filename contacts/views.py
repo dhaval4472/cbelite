@@ -250,7 +250,7 @@ def file_contact_add(request, pk):
     Admins use the full shared office contact book. Agents can match shared
     contacts already on their assigned files, select one of their own private
     CRM contacts, or create a new contact from entered details. A newly entered
-    person is added to that agent's private CRM with duplicate review; private
+    buyer or seller can also be saved to the agent’s CRM with duplicate review. Private
     CRM notes are never copied into the shared office contact.
     """
     file, denied = _file_for_contact_management(request, pk)
@@ -326,8 +326,12 @@ def file_contact_add(request, pk):
         contact_form.add_error('company', 'Enter the brokerage name for an Opposite Brokerage contact.')
         forms_valid = False
 
+    save_to_crm = role_valid and agent is not None and (
+        role_form.cleaned_data.get('role') not in {'buyer', 'seller'}
+        or request.POST.get('save_to_crm') == '1'
+    )
     crm_duplicate_matches = []
-    if forms_valid and agent is not None and not linking_existing and not linking_crm:
+    if forms_valid and save_to_crm and not linking_existing and not linking_crm:
         full_name = (
             f"{contact_form.cleaned_data.get('first_name', '')} "
             f"{contact_form.cleaned_data.get('last_name', '')}"
@@ -400,7 +404,7 @@ def file_contact_add(request, pk):
                 contact = shared_crm_contact(source_crm, fields)
             else:
                 contact = contact_form.save()
-                if agent is not None:
+                if save_to_crm:
                     # Add the newly entered person to the agent's private CRM
                     # as a linked public record; no file role/notes leak into CRM.
                     new_crm = CrmContact.objects.create(

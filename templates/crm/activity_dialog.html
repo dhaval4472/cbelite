@@ -1,0 +1,31 @@
+<dialog class="app-dialog" id="{% if editing %}edit-activity{% else %}schedule-followup{% endif %}"
+        aria-label="{% if editing %}Edit activity{% else %}Schedule follow-up{% endif %}"
+        {% if editing or form.errors %}data-auto-open{% endif %}
+        {% if editing %}data-dialog-close-url="{% url 'crm_contact_detail' contact.pk %}?tab=activity"{% endif %}>
+  <section class="app-dialog-panel">
+    <div class="app-dialog-head">
+      <h2 class="section-title">{% if editing %}Edit activity{% else %}Schedule follow-up{% endif %}</h2>
+      <button type="button" class="btn btn-secondary btn-sm" data-dialog-close>Cancel</button>
+    </div>
+    <form method="post" class="app-dialog-body grid md:grid-cols-2 gap-4"
+          action="{% if editing %}{% url 'crm_activity_edit' form.instance.pk %}{% else %}{% url 'crm_contact_followup_add' contact.pk %}{% endif %}">
+      {% csrf_token %}
+      <input type="hidden" name="return_to" value="activity">
+      {% if form.errors %}<div class="md:col-span-2">{% include 'components/error_summary.html' %}</div>{% endif %}
+      <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.subject %}</div>
+      <div>{% include 'components/form_field.html' with field=form.kind %}</div>
+      <div>{% include 'components/form_field.html' with field=form.due_date %}</div>
+      {% if editing %}
+        <div>{% include 'components/form_field.html' with field=form.completed_on %}</div>
+        <div>{% include 'components/form_field.html' with field=form.lead %}</div>
+        <div>{% include 'components/form_field.html' with field=form.crm_contact %}</div>
+        <div>{% include 'components/form_field.html' with field=form.file %}</div>
+        <label class="flex items-center gap-2 text-sm">{{ form.is_referral }} {{ form.is_referral.label }}</label>
+      {% endif %}
+      <div class="md:col-span-2">{% include 'components/form_field.html' with field=form.notes %}</div>
+      <div class="md:col-span-2 flex justify-end">
+        <button class="btn btn-primary" type="submit" data-submit-button>{% if editing %}Save Changes{% else %}Schedule follow-up{% endif %}</button>
+      </div>
+    </form>
+  </section>
+</dialog>

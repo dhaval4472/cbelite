@@ -25,8 +25,6 @@
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary">All contacts</a>
     {% if not contact.voided_at and not contact.archived_at %}
-      <button type="button" data-open-dialog="log-activity" class="btn btn-secondary" title="Record a completed interaction">Log activity</button>
-      <a href="{% url 'crm_contact_followup_add' pk=contact.pk %}" class="btn btn-secondary">Schedule follow-up</a>
       <a href="?link=1" class="btn btn-secondary">Link file</a>
       {% if can_create_file %}<a href="{% url 'agent_file_create' %}?crm_contact={{ contact.pk }}" class="btn btn-secondary">Create File</a>{% endif %}
       <a href="{% url 'crm_contact_edit' pk=contact.pk %}" class="btn btn-primary">Edit Contact</a>
@@ -51,8 +49,13 @@
   </div>
 {% endif %}
 
+<nav class="tabs" aria-label="Contact sections">
+  <a href="{% url 'crm_contact_detail' contact.pk %}" class="tab {% if not activity_tab %}tab-active{% endif %}" {% if not activity_tab %}aria-current="page"{% endif %}>Details</a>
+  <a href="{% url 'crm_contact_detail' contact.pk %}?tab=activity" class="tab {% if activity_tab %}tab-active{% endif %}" {% if activity_tab %}aria-current="page"{% endif %}>Activity <span class="text-xs ml-1">{{ activities|length }}</span></a>
+</nav>
 <div class="grid lg:grid-cols-3 gap-5">
-  <div class="lg:col-span-2 space-y-5">
+  <div class="lg:col-span-2 min-w-0">
+    <div class="space-y-5" {% if activity_tab %}hidden{% endif %}>
     <section class="card overflow-hidden" aria-label="CRM Status and A–D Label">
       <div class="card-head"><h2 class="section-title">CRM Status &amp; A–D Label</h2></div>
       <div class="card-body grid md:grid-cols-2 gap-5">
@@ -114,6 +117,10 @@
 
     {% if not contact.voided_at and not contact.archived_at %}
     {% if request.GET.link %}{% include 'crm/link_file.html' %}{% endif %}
+    {% endif %}
+    </div>
+    <div {% if not activity_tab %}hidden{% endif %}>
+    {% if not contact.voided_at and not contact.archived_at %}
     <dialog class="app-dialog" id="log-activity" aria-label="Log completed activity" {% if activity_form.errors %}data-auto-open{% endif %}>
     <section class="app-dialog-panel">
       <div class="app-dialog-head">
@@ -124,6 +131,7 @@
         {% include 'components/error_summary.html' with form=activity_form %}
         <form method="post" action="{% url 'crm_contact_activity_add' pk=contact.pk %}" class="grid md:grid-cols-2 gap-x-6 gap-y-5">
           {% csrf_token %}
+          <input type="hidden" name="return_to" value="activity">
           <div>{% include 'components/form_field.html' with field=activity_form.kind %}</div>
           <div>{% include 'components/form_field.html' with field=activity_form.completed_on %}</div>
           <div class="md:col-span-2">{% include 'components/form_field.html' with field=activity_form.subject %}</div>
@@ -136,36 +144,64 @@
       </div>
     </section>
     </dialog>
+    {% if activity_tab %}{% include "crm/activity_dialog.html" with form=followup_form %}{% endif %}
+    {% if edit_form %}{% include "crm/activity_dialog.html" with form=edit_form editing=True %}{% endif %}
     {% endif %}
-
     <section class="card overflow-hidden" aria-label="Activity history">
-      <div class="card-head"><div><h2 class="section-title">Activity History</h2><p class="section-hint">{% if contact.voided_at or contact.archived_at %}Read-only history.{% else %}Private to you.{% endif %}</p></div><span class="badge badge-neutral">{{ activities|length }} item{{ activities|length|pluralize }}</span></div>
+      <div class="card-head flex-wrap gap-3">
+        <div>
+          <h2 class="section-title">Activity History</h2>
+          <p class="section-hint">{% if contact.voided_at or contact.archived_at %}Read-only history.{% elif next_follow_up_date %}{% if next_follow_up_date < today %}Follow-up overdue since{% else %}Next follow-up{% endif %} {{ next_follow_up_date|date:'M j, Y' }}{% else %}No follow-up scheduled{% endif %}</p>
+        </div>
+        {% if not contact.voided_at and not contact.archived_at %}
+          <div class="flex flex-wrap gap-2">
+            <a href="{% url 'crm_contact_followup_add' contact.pk %}" data-open-dialog="schedule-followup" class="btn btn-secondary btn-sm">Schedule follow-up</a>
+            <button type="button" data-open-dialog="log-activity" class="btn btn-primary btn-sm"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>Log activity</button>
+          </div>
+        {% endif %}
+      </div>
       <div class="card-body">
         {% if activities %}
           <ul class="divide-y divide-line">
             {% for activity in activities %}
-              <li class="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <p class="text-sm font-semibold">{{ activity.subject }}</p>
+              <li class="py-3 first:pt-0 last:pb-0 flex flex-wrap items-center gap-3">
+                <div class="flex items-center gap-3 min-w-0 flex-1 basis-64">
+                  <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full {% if activity.completed_on %}bg-emerald-50 text-emerald-700{% elif activity.due_date and activity.due_date < today %}bg-rose-50 text-rose-700{% else %}bg-accent-soft text-accent{% endif %}">
+                    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">{% if activity.completed_on %}check_circle{% elif activity.due_date and activity.due_date < today %}error{% else %}schedule{% endif %}</span>
+                  </span>
+                  <div class="min-w-0 flex flex-wrap items-center gap-2 text-xs text-ink-2">
+                    <p class="text-sm font-semibold text-ink break-words min-w-0">{{ activity.subject }}</p>
                     <span class="badge badge-neutral">{{ activity.get_kind_display }}</span>
                     {% if activity.lead and activity.crm_contact_id != contact.pk %}<span class="badge badge-neutral">From Linked Lead</span>{% endif %}
                     {% if activity.is_referral %}<span class="badge badge-pending">Referral</span>{% endif %}
+                    {% if activity.completed_on %}
+                      <span>Completed {{ activity.completed_on|date:'M j, Y' }}{% if activity.completed_at %} at {{ activity.completed_at|date:'g:i A' }}{% endif %}{% if activity.completed_by %} by {{ activity.completed_by.get_full_name|default:activity.completed_by.username }}{% endif %}</span>
+                    {% elif activity.due_date %}
+                      {% if activity.due_date < today %}
+                        <span class="text-rose-700">Overdue since {{ activity.due_date|date:'M j, Y' }}</span>
+                      {% else %}
+                        <span>Due {{ activity.due_date|date:'M j, Y' }}</span>
+                      {% endif %}
+                    {% else %}
+                      <span>No date</span>
+                    {% endif %}
+                    {% if activity.lead %}<span>{{ activity.lead.name }}</span>{% endif %}
+                    {% if activity.notes %}
+                      <div class="note-reveal min-w-0" data-note-reveal>
+                        <button type="button" class="note-reveal-btn inline-flex items-center gap-1 font-semibold text-accent hover:underline" aria-expanded="false" data-note-reveal-btn>
+                          Notes <span class="material-symbols-outlined text-[16px]" aria-hidden="true">expand_more</span>
+                        </button>
+                        <div class="note-reveal-panel mt-1 rounded-lg border border-line bg-inset/60 p-2 text-sm whitespace-pre-line break-words" data-note-reveal-panel>{{ activity.notes }}</div>
+                      </div>
+                    {% endif %}
                   </div>
-                  <p class="text-xs text-ink-2 mt-1">{% if activity.completed_on %}Completed {{ activity.completed_on|date:'M j, Y' }}{% if activity.completed_at %} at {{ activity.completed_at|date:'g:i A' }}{% endif %}{% elif activity.due_date %}Due {{ activity.due_date|date:'M j, Y' }}{% else %}No date{% endif %}{% if activity.completed_by %} by {{ activity.completed_by.get_full_name|default:activity.completed_by.username }}{% endif %}{% if activity.lead %} · {{ activity.lead.name }}{% endif %}</p>
-                  {% if activity.notes %}
-                    <div class="note-reveal mt-2" data-note-reveal>
-                      <button type="button" class="note-reveal-btn text-xs font-semibold text-accent hover:underline" aria-expanded="false" data-note-reveal-btn>{{ activity.notes|truncatechars:68 }}</button>
-                      <div class="note-reveal-panel mt-1 rounded-lg border border-line bg-inset/60 p-2 text-xs text-ink-2 whitespace-pre-line" data-note-reveal-panel>{{ activity.notes }}</div>
-                    </div>
-                  {% endif %}
                 </div>
                 {% if activity.is_read_only_history %}
                   <span class="text-xs font-semibold text-ink-3 shrink-0">Read-only</span>
                 {% else %}
-                  <div class="flex flex-col items-end gap-1.5 shrink-0" data-no-row-link>
-                    <div class="flex flex-wrap items-center justify-end gap-1.5">
-                      <a href="{% url 'crm_activity_edit' pk=activity.pk %}" class="text-xs font-semibold text-accent hover:underline">Edit</a>
+                  <div class="flex flex-wrap items-center gap-3 ml-auto" data-no-row-link>
+                    <div class="flex flex-wrap items-center justify-end gap-3">
+                      <a href="{% url 'crm_contact_detail' contact.pk %}?tab=activity&amp;edit={{ activity.pk }}" data-modal-link class="text-xs font-semibold text-accent hover:underline">Edit</a>
                       {% if activity.completed_on %}
                         <button type="submit" form="activity-reopen-{{ activity.pk }}" class="text-xs font-semibold text-accent hover:underline">Reopen</button>
                       {% else %}
@@ -177,7 +213,7 @@
                         <summary class="cursor-pointer text-xs font-semibold text-accent">Postpone</summary>
                         <form method="post" action="{% url 'crm_activity_postpone' pk=activity.pk %}" class="mt-1 flex items-center justify-end gap-1.5">
                           {% csrf_token %}
-                          <input type="hidden" name="next" value="{{ request.path }}">
+                          <input type="hidden" name="next" value="{% url 'crm_contact_detail' contact.pk %}?tab=activity">
                           <label class="sr-only" for="postpone-activity-{{ activity.pk }}">New follow-up date</label>
                           <input type="date" name="due_date" id="postpone-activity-{{ activity.pk }}" value="{{ activity.due_date|date:'Y-m-d' }}" required class="h-8 px-2 rounded-md border border-line-strong bg-white text-xs">
                           <button type="submit" class="btn btn-secondary btn-sm">Save</button>
@@ -192,9 +228,48 @@
         {% else %}<p class="field-hint">No activity logged for this contact yet.</p>{% endif %}
       </div>
     </section>
+    </div>
   </div>
 
   <div class="space-y-5">
+    <section class="card overflow-hidden" id="private-notes">
+      <div class="card-head"><h2 class="section-title">Private notes</h2></div>
+      <div class="p-4 space-y-3">
+        {% if contact.notes or contact.private_notes.exists %}
+          <div class="max-h-64 overflow-y-auto divide-y divide-line text-sm break-words" data-private-history>
+            {% if contact.notes %}
+              <article class="py-2 first:pt-0">
+                <header class="flex items-center justify-between gap-2">
+                  <span class="text-xs text-ink-2">Original note</span>
+                  {% include 'crm/delete_note.html' with note_id=0 %}
+                </header>
+                <p class="whitespace-pre-line">{{ contact.notes }}</p>
+              </article>
+            {% endif %}
+            {% for note in contact.private_notes.all %}
+              <article class="py-2 first:pt-0">
+                <header class="flex items-center justify-between gap-2">
+                  <time class="text-xs text-ink-3" datetime="{{ note.created_at|date:'c' }}">{{ note.created_at|date:'M j, Y g:i a' }}</time>
+                  {% include 'crm/delete_note.html' with note_id=note.pk %}
+                </header>
+                <p class="whitespace-pre-line">{{ note.body }}</p>
+              </article>
+            {% endfor %}
+          </div>
+        {% endif %}
+        {% if not contact.voided_at and not contact.archived_at %}
+          <form method="post" action="{% url 'crm_contact_note_add' contact.pk %}{% if activity_tab %}?tab=activity{% endif %}#private-notes">
+            {% csrf_token %}
+            {% if activity_tab %}<input type="hidden" name="return_to" value="activity">{% endif %}
+            <label class="sr-only" for="{{ note_form.body.id_for_label }}">Private note</label>
+            {{ note_form.body }}
+            {% for error in note_form.body.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+            <button type="submit" class="btn btn-primary btn-sm mt-2" data-submit-button>Post note</button>
+          </form>
+        {% endif %}
+      </div>
+    </section>
+    <div class="space-y-5" {% if not activity_tab %}hidden{% endif %}>
     {% if contact.voided_at or contact.archived_at %}
     <section class="card overflow-hidden" aria-label="Read-only reminders">
       <div class="card-head"><h2 class="section-title">Reminders</h2></div>
@@ -213,15 +288,15 @@
             <p class="text-xs text-ink-2 mt-1">Next reminder: <span class="num font-semibold">{{ recurrence_rule.next_due_date|date:'M j, Y' }}</span></p>
             <div class="flex flex-wrap gap-2 mt-3">
               <form method="post" action="{% url 'crm_contact_recurrence_action' pk=contact.pk %}">
-                {% csrf_token %}<input type="hidden" name="action" value="completed"><input type="hidden" name="due_date" value="{{ recurrence_rule.next_due_date|date:'Y-m-d' }}">
+                {% csrf_token %}<input type="hidden" name="return_to" value="activity"><input type="hidden" name="action" value="completed"><input type="hidden" name="due_date" value="{{ recurrence_rule.next_due_date|date:'Y-m-d' }}">
                 <button type="submit" class="btn btn-primary btn-sm">Completed</button>
               </form>
               <form method="post" action="{% url 'crm_contact_recurrence_action' pk=contact.pk %}">
-                {% csrf_token %}<input type="hidden" name="action" value="passed"><input type="hidden" name="due_date" value="{{ recurrence_rule.next_due_date|date:'Y-m-d' }}">
+                {% csrf_token %}<input type="hidden" name="return_to" value="activity"><input type="hidden" name="action" value="passed"><input type="hidden" name="due_date" value="{{ recurrence_rule.next_due_date|date:'Y-m-d' }}">
                 <button type="submit" class="btn btn-secondary btn-sm">Pass for later</button>
               </form>
               <form method="post" action="{% url 'crm_contact_recurrence_action' pk=contact.pk %}">
-                {% csrf_token %}<input type="hidden" name="action" value="opt_out"><input type="hidden" name="due_date" value="{{ recurrence_rule.next_due_date|date:'Y-m-d' }}">
+                {% csrf_token %}<input type="hidden" name="return_to" value="activity"><input type="hidden" name="action" value="opt_out"><input type="hidden" name="due_date" value="{{ recurrence_rule.next_due_date|date:'Y-m-d' }}">
                 <button type="submit" class="btn btn-secondary btn-sm text-rose-700">Opt out</button>
               </form>
             </div>
@@ -229,7 +304,7 @@
         {% endif %}
         {% include 'components/error_summary.html' with form=recurrence_form %}
         <form method="post" action="{% url 'crm_contact_recurrence_set' pk=contact.pk %}" class="space-y-4">
-          {% csrf_token %}
+          {% csrf_token %}<input type="hidden" name="return_to" value="activity">
           <div class="grid grid-cols-2 gap-3">
             <div>{% include 'components/form_field.html' with field=recurrence_form.interval_value %}</div>
             <div>{% include 'components/form_field.html' with field=recurrence_form.interval_unit %}</div>
@@ -250,7 +325,7 @@
       </div>
     </section>
     {% else %}
-    <div class="notice notice-info"><span class="material-symbols-outlined text-[18px] mt-0.5">repeat</span><span>Recurring lead reminders are available while the CRM Status is Lead. Current CRM Status: {{ contact.get_classification_display }}.</span></div>
+    <p class="field-hint">Recurring lead reminders are available while the CRM Status is Lead.</p>
     {% endif %}
 
     <section class="card overflow-hidden">
@@ -262,7 +337,8 @@
       </div>
     </section>
     {% endif %}
-
+    </div>
+    <div class="space-y-5" {% if activity_tab %}hidden{% endif %}>
     {% if referrals %}
     <section class="card overflow-hidden">
       <div class="card-head"><h2 class="section-title">Referred contacts</h2></div>
@@ -273,31 +349,6 @@
       </div>
     </section>
     {% endif %}
-
-    <section class="card overflow-hidden" id="private-notes">
-      <div class="card-head"><h2 class="section-title">Private notes</h2></div>
-      <div class="p-4 space-y-3">
-        {% if contact.notes or contact.private_notes.exists %}
-          <div class="max-h-64 overflow-y-auto space-y-3 text-sm break-words" data-private-history>
-            {% if contact.notes %}<p class="whitespace-pre-line">{{ contact.notes }}</p>{% endif %}
-            {% for note in contact.private_notes.all %}
-              <article><time class="text-xs text-ink-3" datetime="{{ note.created_at|date:'c' }}">{{ note.created_at|date:'M j, Y g:i a' }}</time>
-                <p class="whitespace-pre-line">{{ note.body }}</p>
-              </article>
-            {% endfor %}
-          </div>
-        {% endif %}
-        {% if not contact.voided_at and not contact.archived_at %}
-          <form method="post" action="{% url 'crm_contact_note_add' contact.pk %}#private-notes">
-            {% csrf_token %}
-            <label class="sr-only" for="{{ note_form.body.id_for_label }}">Private note</label>
-            {{ note_form.body }}
-            {% for error in note_form.body.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
-            <button type="submit" class="btn btn-primary btn-sm mt-2" data-submit-button>Post note</button>
-          </form>
-        {% endif %}
-      </div>
-    </section>
     {% if leads %}
     <section class="card overflow-hidden">
       <div class="card-head"><div><h2 class="section-title">Historical linked leads</h2><p class="section-hint">Legacy records linked to this same person; activities appear in the timeline above.</p></div></div>
@@ -323,16 +374,17 @@
         {% empty %}<p class="field-hint">Not linked to a draft, approved or void file yet.</p>{% endfor %}
       </div>
     </section>
+    </div>
     <div class="notice notice-info"><span class="material-symbols-outlined text-[18px] mt-0.5">lock</span><span>Private to you. Admins cannot open this page or its notes.</span></div>
   </div>
 </div>
 
 {% for activity in activities %}
   {% if not activity.is_read_only_history and not activity.completed_on %}
-    <form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}"></form>
+    <form id="activity-complete-{{ activity.pk }}" method="post" action="{% url 'crm_activity_complete' pk=activity.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'crm_contact_detail' contact.pk %}?tab=activity"></form>
   {% endif %}
   {% if not activity.is_read_only_history and activity.completed_on %}
-    <form id="activity-reopen-{{ activity.pk }}" method="post" action="{% url 'crm_activity_reopen' pk=activity.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}"></form>
+    <form id="activity-reopen-{{ activity.pk }}" method="post" action="{% url 'crm_activity_reopen' pk=activity.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'crm_contact_detail' contact.pk %}?tab=activity"></form>
   {% endif %}
 {% endfor %}
 {% endblock %}

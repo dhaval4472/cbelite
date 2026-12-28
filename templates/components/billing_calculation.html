@@ -219,35 +219,41 @@
     {% endif %}
 
     <div class="px-5 py-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-xs font-semibold text-ink">Cap used <span class="font-normal text-ink-2">· Before GST</span></p>
-        {% if office_breakdown.plan == 'split' %}
+      {% if office_breakdown.plan == 'split' %}
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-sm font-semibold">Annual cap <span class="num ml-1">{{ office_breakdown.annual_cap_cents|cad_cents }}</span></p>
           {% if office_breakdown.cap_posted %}
-            <span class="badge badge-active"><span class="material-symbols-outlined text-[14px]">check_circle</span>Cap posted</span>
-          {% else %}
-            <span class="text-xs text-ink-2">Waiting for complete Billing.</span>
+            <span class="badge badge-active">Cap posted</span>
+          {% elif office_breakdown.complete %}
+            <span class="badge badge-neutral">Estimate</span>
           {% endif %}
+        </div>
+        {% if office_breakdown.remaining_after_cents != None and office_breakdown.toward_cap_cents != None and office_breakdown.complete %}
+          <div class="h-2 mt-3 rounded-full bg-inset overflow-hidden" role="progressbar"
+               aria-label="Annual cap used after this file" aria-valuenow="{{ office_breakdown.cap_progress_percent }}"
+               aria-valuemin="0" aria-valuemax="100">
+            <div class="h-full bg-accent rounded-full" style="width: {{ office_breakdown.cap_progress_percent }}%"></div>
+          </div>
+          <dl class="grid sm:grid-cols-3 gap-3 mt-3 text-xs text-ink-2">
+            <div>
+              <dt>{% if office_breakdown.spec_mode %}Remaining before{% else %}Used before{% endif %} this file</dt>
+              <dd class="num text-sm font-semibold text-ink">{{ office_breakdown.cap_before|cad_amount }}</dd>
+            </div>
+            <div>
+              <dt>This file · {% if office_breakdown.legacy_inclusive %}Historical posting{% else %}Before GST{% endif %}</dt>
+              <dd class="num text-sm font-semibold text-accent">{{ office_breakdown.toward_cap_cents|cad_cents }}</dd>
+            </div>
+            <div>
+              <dt>Remaining after this file</dt>
+              <dd class="num text-sm font-semibold text-ink">{{ office_breakdown.remaining_after_cents|cad_cents }}</dd>
+            </div>
+          </dl>
         {% else %}
-          <span class="text-xs text-ink-2">Fixed plan — no cap contribution.</span>
+          <p class="field-hint mt-2">Complete Billing to see this file’s cap contribution.</p>
         {% endif %}
-      </div>
-      <div class="grid sm:grid-cols-3 gap-3 mt-3">
-        <div>
-          <p class="text-[11px] text-ink-3">Before this file</p>
-          <p class="num text-sm font-semibold">{{ office_breakdown.cap_before|cad_amount }}</p>
-        </div>
-        <div>
-          <p class="text-[11px] text-ink-3">After this file</p>
-          <p class="num text-sm font-semibold">{{ office_breakdown.cap_after|cad_amount }}</p>
-        </div>
-        <div>
-          <p class="text-[11px] text-ink-3">Annual cap</p>
-          <p class="num text-sm font-semibold">{{ office_breakdown.annual_cap_cents|cad_cents }}</p>
-        </div>
-      </div>
-      <div class="h-1.5 mt-3 rounded-full bg-inset border border-line overflow-hidden" role="img" aria-label="Cap usage for this file">
-        <div class="h-full bg-accent" style="width: {{ office_breakdown.cap_progress_percent }}%"></div>
-      </div>
+      {% else %}
+        <p class="text-xs text-ink-2">Fixed plan — no cap contribution.</p>
+      {% endif %}
 
       <details class="mt-4">
         <summary class="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-accent hover:underline">How this is calculated<span class="material-symbols-outlined text-[16px]" data-details-chevron aria-hidden="true">expand_more</span></summary>

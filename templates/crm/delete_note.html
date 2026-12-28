@@ -1,0 +1,8 @@
+{% if not contact.voided_at and not contact.archived_at %}
+  <form method="post" action="{% url 'crm_contact_note_delete' contact.pk note_id %}">
+    {% csrf_token %}
+    {% if activity_tab %}<input type="hidden" name="return_to" value="activity">{% endif %}
+    <button type="submit" class="py-1 text-xs text-ink-2 hover:text-rose-700 hover:underline" aria-label="Delete private note"
+            data-confirm-title="Delete private note?" data-confirm="This note will be permanently deleted." data-confirm-label="Delete">Delete</button>
+  </form>
+{% endif %}

@@ -4,6 +4,9 @@
     <div class="flex flex-wrap items-baseline gap-x-1.5 text-xs">
       <span class="font-semibold">{{ comment.reviewer_name }}</span>
       <span class="text-ink-2">{{ comment.author_role_label }}</span>
+      {% if file.status != 'void' and file.status != 'cancelled' %}
+        {% include 'transactions/partials/message_delete.html' with kind='chat' label='message' %}
+      {% endif %}
     </div>
     <time class="block mt-0.5 text-[11px] text-ink-2" datetime="{{ comment.created_at|date:'c' }}">{{ comment.created_at|date:'M j, Y g:i a' }}</time>
     {% if comment.is_correction_request %}

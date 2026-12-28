@@ -25,6 +25,10 @@ urlpatterns = [
         name='file_assign_number',
     ),
     path(
+        '<int:pk>/messages/<str:kind>/<int:comment_pk>/delete/',
+        views.file_message_delete, name='file_message_delete',
+    ),
+    path(
         '<int:pk>/internal-comments/', views.file_internal_comment_post,
         name='file_internal_comment_post',
     ),

@@ -7,6 +7,7 @@
       </span>
     {% endif %}
     <time class="text-[11px] text-ink-2" datetime="{{ comment.created_at|date:'c' }}" title="{{ comment.created_at|date:'M j, Y g:i a' }}">{{ comment.created_at|date:'M j, Y g:i a' }}</time>
+    {% include 'transactions/partials/message_delete.html' with kind='internal' label='internal note' %}
   </div>
   <p class="text-sm text-ink whitespace-pre-line mt-1">{{ comment.body }}</p>
 </article>

@@ -80,6 +80,12 @@
         </div>
         <div class="hidden">{{ saved_contact_form.source_contact }}{% if agent_view %}{{ saved_contact_form.crm_source_contact }}{% endif %}</div>
         {{ saved_contact_form.link_mode }}
+        {% if agent_view %}
+          <label class="flex items-center gap-2 text-sm" data-save-buyer-seller hidden>
+            <input type="checkbox" name="save_to_crm" value="1" {% if request.POST.save_to_crm %}checked{% endif %}>
+            Also save this new contact to my CRM
+          </label>
+        {% endif %}
       </div>
     </section>
   {% endif %}

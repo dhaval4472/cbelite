@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.test import Client, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from agents.models import FileCapPosting
@@ -1114,6 +1115,16 @@ class CompletionWorkflowTests(TestCase):
             received_on=date(2026, 12, 9), source='buyer_commission',
             reference='DEP-500', actor=self.admin,
         )
+        # A zero balance is not enough until the bank clears the transfer.
+        self.assertTrue(any('bank clearance' in b for b in file_completion_blockers(self.file)))
+        billing = self.admin_client.get(f'/files/{self.file.pk}/?tab=billing')
+        self.assertFalse(billing.context['ready_to_close'])
+        self.admin_client.post(f'/files/{self.file.pk}/complete/')
+        self.file.refresh_from_db()
+        self.assertIsNone(self.file.completed_at)
+        payout = self.file.trust_payouts.get()
+        self.admin_client.post(reverse('trust_payout_clear', args=[self.file.pk, payout.pk]),
+                               {'cleared_date': '2026-11-26'})
         self.assertEqual(file_completion_blockers(self.file), [])
         response = self.admin_client.post(f'/files/{self.file.pk}/complete/')
         self.assertRedirects(response, f'/files/{self.file.pk}/?tab=details')
@@ -1195,6 +1206,25 @@ class CompletionWorkflowTests(TestCase):
         self.assertIsNone(self.file.completed_by)
         audit = AuditLog.objects.get(action='File completion reopened')
         self.assertIn('Commission correction approved', audit.summary)
+
+    def test_legacy_uncleared_credits_have_clearance_controls_and_reversals_are_excluded(self):
+        from transactions.operations import pending_bank_clearance
+
+        day = self.today
+        deposit = self.file.trust_deposits.create(amount_cents=500, date_deposited=day, payer='Example')
+        balance = self.file.trust_balance_payments.create(amount_cents=200, date_deposited=day)
+        self.file.trust_deposits.create(amount_cents=100, date_deposited=day, is_void=True)
+        self.file.trust_deposits.create(amount_cents=100)
+        reversed_credit = self.file.trust_deposits.create(amount_cents=300, date_deposited=day)
+        self.file.trust_payouts.create(payment_type='correction_reversal', date_paid=day,
+                                       amount_cents=300, reverses_deposit=reversed_credit)
+        self.assertEqual(pending_bank_clearance(self.file), [('deposit', deposit), ('balance', balance)])
+        page = self.admin_client.get(f'/files/{self.file.pk}/?tab=billing')
+        for kind, row in [('deposit', deposit), ('balance', balance)]:
+            url = reverse(f'trust_{kind}_clear', args=[self.file.pk, row.pk])
+            self.assertContains(page, url)
+            self.assertEqual(self.admin_client.post(url, {'cleared_date': day}).status_code, 302)
+        self.assertEqual(pending_bank_clearance(self.file), [])
 
     def test_nonzero_trust_balance_blocks_completion_without_leaking_amount(self):
         TrustDeposit.objects.create(

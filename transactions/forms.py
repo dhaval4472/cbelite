@@ -773,6 +773,9 @@ class AgentDraftFileForm(TransactionFileForm):
                 elif name == 'additional_sellers':
                     continue
                 self.initial[name] = list(links.values_list('contact_id', flat=True))
+        self.fields['save_to_crm'] = forms.BooleanField(
+            required=False, label='Also save new buyers and sellers to my CRM',
+        )
         self.fields['primary_crm_contact_role'].label = 'Primary contact is the'
         # Keep the existing Select widget so its Buyer/Seller choices remain
         # attached; only add styling classes here.
@@ -841,19 +844,18 @@ class AgentDraftFileForm(TransactionFileForm):
                     self.add_error(field_name, 'Enter a name up to 150 characters.')
                 elif name.casefold() in new_names:
                     self.add_error(field_name, 'Add each new person only once.')
-                elif existing.filter(name__iexact=name).exists():
+                elif cleaned.get('save_to_crm') and existing.filter(name__iexact=name).exists():
                     self.add_error(field_name, 'This name is in your CRM. Select the existing contact instead.')
+                elif not cleaned.get('save_to_crm') and any(len(part) > 100 for part in name.rsplit(None, 1)):
+                    self.add_error(field_name, 'Enter first and last names up to 100 characters each.')
                 new_names.add(name.casefold())
+        if not contact:
+            cleaned['primary_crm_contact_role'] = ''
         role = cleaned.get('primary_crm_contact_role')
         if contact and role not in {'buyer', 'seller'}:
             self.add_error(
                 'primary_crm_contact_role',
                 'Choose whether this CRM contact is the Buyer or Seller.',
-            )
-        if role and not contact:
-            self.add_error(
-                'primary_crm_contact',
-                'Choose the CRM contact for this Buyer/Seller role.',
             )
         if contact and contact.agent_id != self.agent_profile.pk:
             self.add_error('primary_crm_contact', 'That CRM contact is not yours.')
@@ -871,6 +873,7 @@ class AgentDraftFileForm(TransactionFileForm):
         return cleaned
 
     def sync_contacts(self, file):
+        from contacts.models import Contact, FileContact
         from core.models import AuditLog
         from crm.models import ContactFileLink, CrmContact
 
@@ -890,6 +893,14 @@ class AgentDraftFileForm(TransactionFileForm):
             for contact in self.cleaned_data[name]:
                 selected[contact.pk] = role
             for new_name in self.cleaned_data['new_' + name]:
+                if not self.cleaned_data['save_to_crm']:
+                    first_name, *last = new_name.rsplit(None, 1)
+                    person = Contact.objects.create(first_name=first_name, last_name=last[0] if last else '')
+                    link = FileContact(file=file, contact=person, role=role)
+                    link.apply_snapshot()
+                    link.save()
+                    AuditLog.record(self.agent_profile.user, 'Draft party attached', 'TransactionFile', file.pk, role)
+                    continue
                 person = CrmContact.objects.create(
                     agent=self.agent_profile, name=new_name, classification='customer',
                 )

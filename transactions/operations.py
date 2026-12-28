@@ -2603,6 +2603,23 @@ def approve_and_finalize_file(transaction_file, *, actor, office_data=None):
 
 # -- completion workflow --------------------------------------------------
 
+def pending_bank_clearance(file):
+    """Posted entries still awaiting the bank, excluding voids and both sides of a reversal."""
+    pending = []
+    for kind, rows in (('deposit', file.trust_deposits), ('balance', file.trust_balance_payments)):
+        credits = rows.filter(
+            is_void=False, date_cleared__isnull=True, date_deposited__isnull=False,
+            reverses_payout__isnull=True, reversal_payout__isnull=True,
+        )
+        pending.extend((kind, row) for row in credits if row.is_posted)
+    payments = file.trust_payouts.filter(
+        is_void=False, date_cleared__isnull=True, date_paid__isnull=False,
+        reversed_by_deposit__isnull=True, reversed_by_balance__isnull=True,
+    )
+    pending.extend(('payout', row) for row in payments if row.is_posted and not row.is_credit_reversal)
+    return pending
+
+
 def file_completion_blockers(transaction_file):
     """Actionable checklist explaining why a file cannot be Completed/100%."""
     from billing.services import (
@@ -2640,6 +2657,8 @@ def file_completion_blockers(transaction_file):
         profile_ref = TrustFileProfile.objects.filter(file=transaction_file).first()
         if profile_ref is None or profile_ref.status != 'open':
             blockers.append('Resolve the NSF shortfall and any related trust hold before completion.')
+    if pending_bank_clearance(transaction_file):
+        blockers.append('Record bank clearance for all outstanding entries in Trust before closing.')
     trust_balance = trust_current_balance_cents(transaction_file)
     if trust_balance != 0:
         # Do not print the trust amount in the general file context: agents
@@ -2736,18 +2755,18 @@ def file_completion_blockers(transaction_file):
 
 
 def complete_file(transaction_file, *, actor):
-    from transactions.models import AgentFileAction
+    from transactions.models import AgentFileAction, TransactionFile, TrustFileProfile
 
     _require_admin(actor)
-    if transaction_file.is_completed:
-        return transaction_file
-    blockers = file_completion_blockers(transaction_file)
-    if blockers:
-        raise ValueError(' '.join(blockers))
-    now = timezone.now()
-    close_day = timezone.localdate(now)
-    from transactions.models import TrustFileProfile
     with transaction.atomic():
+        transaction_file.refresh_from_db(from_queryset=TransactionFile.objects.select_for_update())
+        if transaction_file.is_completed:
+            return transaction_file
+        blockers = file_completion_blockers(transaction_file)
+        if blockers:
+            raise ValueError(' '.join(blockers))
+        now = timezone.now()
+        close_day = timezone.localdate(now)
         previous_close_date = transaction_file.close_date
         transaction_file.completed_at = now
         transaction_file.completed_by = actor

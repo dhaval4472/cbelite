@@ -855,9 +855,17 @@
           {% if uncleared_payments %}
             <div class="notice notice-error mt-3" role="alert">
               <span class="material-symbols-outlined" aria-hidden="true">error</span>
-              <div>Bank clearance pending. {% if file.is_completed %}Reopen this file before recording clearance.{% else %}Closing locks these entries. Check Trust before closing.{% endif %}
-                {% for payment in uncleared_payments %}
-                  <a class="block underline" href="?tab=trust#trust-row-payout-{{ payment.pk }}">{{ payment.paid_to }} · {{ payment.amount_cents|money }}{% if payment.reference %} · {{ payment.reference }}{% endif %}</a>
+              <div>Bank clearance pending. {% if file.is_completed %}Reopen this file before recording clearance.{% else %}Clear these entries in Trust before closing.{% endif %}
+                {% for kind, payment in uncleared_payments %}
+                  <a class="block underline" href="?tab=trust#trust-row-{{ kind }}-{{ payment.pk }}">{% if kind == 'payout' %}{{ payment.paid_to|default:"Payment" }}{% else %}{{ payment.payer|default:kind }}{% endif %} · {{ payment.amount_cents|money }}{% if payment.reference %} · {{ payment.reference }}{% endif %}</a>
+                  {% if kind != 'payout' and not file.is_completed %}
+                    <form method="post" class="flex flex-wrap items-center gap-2 mt-1"
+                          action="{% if kind == 'deposit' %}{% url 'trust_deposit_clear' file.pk payment.pk %}{% else %}{% url 'trust_balance_clear' file.pk payment.pk %}{% endif %}">
+                      {% csrf_token %}
+                      <label>Clearance date <input type="date" name="cleared_date" required min="{{ payment.date_deposited|date:'Y-m-d' }}" max="{% now 'Y-m-d' %}" class="h-8 rounded-md border border-line-strong text-xs"></label>
+                      <button class="btn btn-secondary btn-sm" type="submit">Record clearance</button>
+                    </form>
+                  {% endif %}
                 {% endfor %}
               </div>
             </div>

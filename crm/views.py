@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import IntegrityError, models, transaction
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -232,6 +232,17 @@ def _touch_contact(activity):
             contact.save(update_fields=['last_contacted_at', 'updated_at'])
 
 
+def _activity_tab(contact):
+    return reverse('crm_contact_detail', args=[contact.pk]) + '?tab=activity'
+
+
+def _contact_return(request, contact, *, anchor=''):
+    url = reverse('crm_contact_detail', args=[contact.pk])
+    if request.POST.get('return_to') == 'activity':
+        url = _activity_tab(contact)
+    return redirect(url + anchor)
+
+
 def _contact_followup_view(request, contact):
     """Shared contact-specific future follow-up scheduler."""
     blocked = _inactive_contact_redirect(request, contact)
@@ -239,6 +250,7 @@ def _contact_followup_view(request, contact):
         return blocked
     form = CrmContactFollowupForm(
         request.POST or None, contact=contact, actor=request.user,
+        auto_id='id_followup_%s' if request.POST.get('return_to') == 'activity' else 'id_%s',
     )
     if request.method == 'POST' and form.is_valid():
         with transaction.atomic():
@@ -252,7 +264,11 @@ def _contact_followup_view(request, contact):
             f'Follow-up scheduled for {contact.name} on '
             f'{activity.due_date:%b} {activity.due_date.day}, {activity.due_date.year}.',
         )
-        return redirect('crm_contact_detail', pk=contact.pk)
+        return _contact_return(request, contact)
+    if request.POST.get('return_to') == 'activity':
+        context = _contact_detail_context(request, contact)
+        context['followup_form'] = form
+        return render(request, 'crm/contact_detail.html', context)
     return render(request, 'crm/contact_followup_form.html', {
         'form': form,
         'contact': contact,
@@ -357,8 +373,14 @@ def activity_edit(request, pk):
     blocked = _read_only_activity_redirect(request, activity, 'edited')
     if blocked:
         return blocked
+    contact = None
+    if request.POST.get('return_to') == 'activity':
+        contact = activity.crm_contact or (activity.lead and activity.lead.crm_contact)
+        if not contact or contact.agent_id != activity.agent_id:
+            raise Http404
     form = CrmActivityForm(
         request.POST or None, instance=activity, agent=activity.agent,
+        auto_id='id_edit_%s' if contact else 'id_%s',
     )
     form.actor = request.user
     if request.method == 'POST' and form.is_valid():
@@ -370,11 +392,17 @@ def activity_edit(request, pk):
             'Private CRM activity updated; subject and notes are not audited.',
         )
         messages.success(request, 'Activity updated.')
+        if contact:
+            return redirect(_activity_tab(contact))
         if saved.lead_id:
             return redirect('crm_lead_detail', pk=saved.lead_id)
         if saved.crm_contact_id:
             return redirect('crm_contact_detail', pk=saved.crm_contact_id)
         return redirect('crm_home')
+    if contact:
+        context = _contact_detail_context(request, contact)
+        context['edit_form'] = form
+        return render(request, 'crm/contact_detail.html', context)
     return render(request, 'crm/activity_form.html', {
         'form': form,
         'title': 'Edit Activity',
@@ -833,6 +861,11 @@ def _contact_detail_context(
     return {
         'contact': contact,
         'note_form': ContactNoteForm(),
+        'today': timezone.localdate(),
+        'activity_tab': request.GET.get('tab') == 'activity' or request.POST.get('return_to') == 'activity',
+        'followup_form': CrmContactFollowupForm(
+            contact=contact, actor=request.user, auto_id='id_followup_%s',
+        ),
         'status_form': ContactStatusForm(initial={
             'classification': contact.classification,
         }),
@@ -888,6 +921,15 @@ def contact_detail(request, pk):
         next_follow_up=next_follow_up,
     )
     context['recurrence_rule'] = rule
+    if context['activity_tab'] and request.GET.get('edit'):
+        key = request.GET['edit']
+        if not (key.isascii() and key.isdecimal() and len(key) <= 18):
+            raise Http404
+        activity = get_object_or_404(context['activities'], pk=key)
+        if not activity.is_read_only_history:
+            context['edit_form'] = CrmActivityForm(
+                instance=activity, agent=contact.agent, auto_id='id_edit_%s',
+            )
     if request.GET.get('link'):
         linked_roles = {row.pk: row.contact_role for row in context['files']}
         for row in context['file_choices']:
@@ -1016,7 +1058,30 @@ def contact_note_add(request, pk):
         AuditLog.record(request.user, 'CRM note added', 'CRMContact', contact.pk,
                         'Private note added.')
     messages.success(request, 'Private note added.')
-    return redirect(reverse('crm_contact_detail', args=[pk]) + '#private-notes')
+    return _contact_return(request, contact, anchor='#private-notes')
+
+
+@require_POST
+@transaction.atomic
+def contact_note_delete(request, pk, note_pk):
+    response = _agent_redirect(request)
+    if response:
+        return response
+    contact = _owned_contact(request, pk)
+    blocked = _inactive_contact_redirect(request, contact)
+    if blocked:
+        return blocked
+    # Older contacts stored one note directly on the private contact.
+    if note_pk == 0:
+        if not contact.notes:
+            raise Http404
+        contact.notes = ''
+        contact.save(update_fields=['notes', 'updated_at'])
+    else:
+        get_object_or_404(contact.private_notes, pk=note_pk).delete()
+    AuditLog.record(request.user, 'CRM note deleted', 'CRMContact', pk, 'Private note deleted.')
+    messages.success(request, 'Private note deleted.')
+    return _contact_return(request, contact, anchor='#private-notes')
 
 
 def contact_activity_create(request, pk):
@@ -1047,7 +1112,7 @@ def contact_activity_create(request, pk):
         messages.success(request, 'Completed activity logged for this contact.')
         if request.POST.get('return_to') == 'list':
             return redirect(_safe_next(request, reverse('crm_contact_list')))
-        return redirect('crm_contact_detail', pk=contact.pk)
+        return _contact_return(request, contact)
     if request.method == 'GET':
         return render(request, 'crm/contact_activity_form.html', {
             'contact': contact,
@@ -1075,7 +1140,7 @@ def contact_recurrence_set(request, pk):
             request,
             'Recurring lead reminders can only be set while the contact status is Lead.',
         )
-        return redirect('crm_contact_detail', pk=contact.pk)
+        return _contact_return(request, contact)
     if form.is_valid():
         with transaction.atomic():
             rule, created = ContactRecurrenceRule.objects.update_or_create(
@@ -1100,7 +1165,7 @@ def contact_recurrence_set(request, pk):
             f'Recurring reminder set for every {rule.interval_value} '
             f'{rule.get_interval_unit_display().lower()}.',
         )
-        return redirect('crm_contact_detail', pk=contact.pk)
+        return _contact_return(request, contact)
     context = _contact_detail_context(request, contact, recurrence_form=form)
     return render(request, 'crm/contact_detail.html', context)
 
@@ -1119,13 +1184,13 @@ def contact_recurrence_action(request, pk):
     ).first()
     if rule is None:
         messages.error(request, 'This contact has no recurring lead reminder.')
-        return redirect('crm_contact_detail', pk=contact.pk)
+        return _contact_return(request, contact)
     action = (request.POST.get('action') or '').strip()
     raw_due = (request.POST.get('due_date') or '').strip()
     due = parse_date(raw_due) if raw_due else None
     if raw_due and due is None:
         messages.error(request, 'Enter a valid reminder date.')
-        return redirect('crm_contact_detail', pk=contact.pk)
+        return _contact_return(request, contact)
     try:
         result = process_recurrence_action(
             rule, action, request.user, due_date=due,
@@ -1151,6 +1216,8 @@ def contact_recurrence_action(request, pk):
                 request,
                 'Recurring reminder stopped and the contact status changed from Lead to Contact.',
             )
+    if request.POST.get('return_to') == 'activity':
+        return redirect(_activity_tab(contact))
     return redirect(_safe_next(request, reverse('crm_contact_detail', kwargs={'pk': contact.pk})))
 
 

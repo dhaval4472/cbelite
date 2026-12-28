@@ -175,6 +175,7 @@ def _spec_office_breakdown_summary(transaction_file, sides=None, agent=None):
             'Qualifying date/source missing — enter in Billing → Cap deal details '
             'or the Trust profile.'
         )
+    remaining_after = preview.get('remaining_after_cents')
     return {
         'agent': agent,
         'plan': plan,
@@ -206,10 +207,8 @@ def _spec_office_breakdown_summary(transaction_file, sides=None, agent=None):
         'cap_before': from_cents(preview.get('remaining_before_cents') or 0),
         'cap_after': from_cents(preview.get('remaining_after_cents') or 0),
         'cap_progress_percent': (
-            min(100, round(
-                (annual_cap_cents - (preview.get('remaining_after_cents') or annual_cap_cents))
-                / annual_cap_cents * 100, 1
-            )) if annual_cap_cents else 0
+            max(0, min(100, round((annual_cap_cents - remaining_after) / annual_cap_cents * 100, 2)))
+            if annual_cap_cents and remaining_after is not None else 0
         ),
         'cap_status': 'spec_forecast',
         'cap_posted': posted,
@@ -1089,10 +1088,12 @@ def office_breakdown_summary(transaction_file, sides: dict = None, agent=None) -
         'net_pay': from_cents(net_pay_cents),
         'cap_before_cents': accumulated,
         'cap_after_cents': projected_cap_cents,
+        'toward_cap_cents': max(0, projected_cap_cents - accumulated),
+        'remaining_after_cents': max(0, annual_cap - projected_cap_cents),
         'cap_before': from_cents(accumulated),
         'cap_after': from_cents(projected_cap_cents),
         'cap_progress_percent': (
-            min(100, round(projected_cap_cents / annual_cap * 100, 1)) if annual_cap else 0
+            min(100, round(projected_cap_cents / annual_cap * 100, 2)) if annual_cap else 0
         ),
         'cap_status': cap_status,
         'cap_posted': cap_posted_for_agent(transaction_file, agent),

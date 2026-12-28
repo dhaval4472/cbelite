@@ -127,7 +127,7 @@ class VideoFourTests(TestCase):
         self.assertEqual(file.review_status, 'under_review')
         self.client.force_login(create_admin())
         page = self.client.get(file.get_absolute_url())
-        self.assertContains(page, 'File review conversation')
+        self.assertContains(page, 'Agent chat')
         self.assertContains(page, 'All conditions removed.')
         finalize = reverse('file_review_finalize', args=[file.pk])
         review = self.client.get(finalize)
@@ -189,6 +189,27 @@ class VideoFourTests(TestCase):
         self.assertTrue(posting.excludes_gst)
         self.assertEqual(posting.amount_cents, 113400)
         self.assertEqual(office_breakdown_summary(file)['cap_after_cents'], 113400)
+
+    def test_100_commission_adds_13_50_to_10000_cap_without_gst(self):
+        make_policies()
+        self.client.force_login(create_admin())
+        file = create_file(self.agent, representation='seller', sale_price_cents=500000)
+        data = {'buyer-commission_mode': '%', 'buyer-entered_value': '2',
+                'seller-commission_mode': '%', 'seller-entered_value': '2',
+                'seller-office_split_rate': '13.5'}
+        self.assertEqual(self.client.post(file.get_absolute_url() + 'billing/edit/', data).status_code, 302)
+        self.agent.refresh_from_db()
+        file.refresh_from_db()
+        self.assertEqual(self.agent.annual_cap_cents, 1000000)
+        self.assertEqual(self.agent.cap_accumulated_cents, 1350)
+        self.assertEqual(file.cap_postings.get().amount_cents, 1350)
+        figures = office_breakdown_summary(file)
+        self.assertEqual(figures['office_split_cents'], 1418)
+        self.assertEqual(figures['toward_cap_cents'], 1350)
+        self.assertEqual(figures['remaining_after_cents'], 998650)
+        page = self.client.get(file.get_absolute_url() + '?tab=billing')
+        self.assertContains(page, 'This file · Before GST')
+        self.assertContains(page, '$9,986.50')
 
     def test_historical_posting_preserves_original_crossing_split(self):
         make_policies()

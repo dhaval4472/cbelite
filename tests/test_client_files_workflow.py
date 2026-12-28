@@ -247,7 +247,7 @@ class FileReviewConversationAndFinalizeTests(TestCase):
             client = Client()
             client.force_login(agent.user)
             detail = client.get(f'/my-files/{file.pk}/')
-            self.assertContains(detail, 'File review conversation')
+            self.assertContains(detail, 'Agent chat')
             self.assertContains(detail, 'Please confirm the buyer spelling')
             self.assertContains(detail, 'Administrator')
             self.assertContains(detail, 'Needs attention')

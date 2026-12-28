@@ -4,7 +4,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Max, Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
@@ -91,7 +91,7 @@ from transactions.trust_exports import (
 )
 from transactions.operations import (
     agent_allocations_plan, agent_payout_status, approve_and_finalize_file,
-    complete_file, correct_agent_payout, file_completion_blockers,
+    complete_file, correct_agent_payout, file_completion_blockers, pending_bank_clearance,
     payout_push_preview, plan_file_payout, push_file_payout, reopen_file_completion,
     save_agent_allocation, sync_file_assignments, void_agent_draft_file,
 )
@@ -1695,6 +1695,35 @@ def _conversation_file(user, pk):
     raise PermissionDenied
 
 
+@require_POST
+@transaction.atomic
+def file_message_delete(request, pk, kind, comment_pk):
+    file = _conversation_file(request.user, pk)
+    if kind == 'internal' and is_office_user(request.user):
+        rows = file.internal_comments
+        anchor = 'internal-notes'
+        label = 'Internal note'
+    elif kind == 'chat' and file.status not in {'void', 'cancelled'}:
+        # A correction request is a review / payout control, not an ordinary message.
+        rows = file.review_comments.filter(Q(is_correction_request=False) | Q(is_resolved=True))
+        anchor = 'review-conversation'
+        label = 'Agent chat message'
+    else:
+        raise Http404
+    comment = get_object_or_404(rows.select_for_update(), pk=comment_pk, author=request.user)
+    if kind == 'chat':
+        comment.unread_by.clear()
+    comment.deleted_at = timezone.now()
+    comment.save(update_fields=['deleted_at'])
+    AuditLog.record(request.user, f'{label} deleted', type(comment).__name__, comment.pk,
+                    f'{file.file_number}: removed by author.')
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'ok': True})
+    messages.success(request, f'{label} deleted.')
+    route = 'agent_file_detail' if request.user.role == 'agent' else 'file_detail'
+    return redirect(f'{reverse(route, args=[file.pk])}?tab=details#{anchor}')
+
+
 def _review_history(request, file):
     return render_to_string('transactions/partials/review_messages.html', {
         'file': file, 'request': request, 'csrf_token': get_token(request),
@@ -1718,17 +1747,21 @@ def file_message_updates(request):
         file = _conversation_file(user, pk)
         if 'messages' in request.GET:
             counts = file.review_comments.aggregate(
-                total=Count('pk'), addressed=Count('pk', filter=Q(is_resolved=True)),
+                total=Count('pk'), last=Max('pk'), addressed=Count('pk', filter=Q(is_resolved=True)),
             )
             if (request.GET['messages'] != str(counts['total'])
-                    or request.GET.get('addressed') != str(counts['addressed'])):
+                    or request.GET.get('addressed') != str(counts['addressed'])
+                    or ('last_message' in request.GET and request.GET['last_message'] != str(counts['last'] or ''))):
                 data['messages'] = _review_history(request, file)
-        if (is_office_user(user) and 'notes' in request.GET
-                and request.GET['notes'] != str(file.internal_comments.count())):
-            data['notes'] = render_to_string('transactions/partials/internal_comments.html', {
-                'internal_comments': file.internal_comments.select_related('author'),
-                'legacy_internal_note': file.comments,
-            })
+        if is_office_user(user) and 'notes' in request.GET:
+            counts = file.internal_comments.aggregate(total=Count('pk'), last=Max('pk'))
+            if (request.GET['notes'] != str(counts['total'])
+                    or ('last_note' in request.GET and request.GET['last_note'] != str(counts['last'] or ''))):
+                data['notes'] = render_to_string('transactions/partials/internal_comments.html', {
+                    'file': file, 'request': request, 'csrf_token': get_token(request),
+                    'internal_comments': file.internal_comments.select_related('author'),
+                    'legacy_internal_note': file.comments,
+                })
 
     alerts = list(unread_file_messages(user))
     data['alerts'] = render_to_string('transactions/partials/message_alerts.html', {
@@ -1934,7 +1967,7 @@ def file_review_reply(request, pk):
         )
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
         return JsonResponse({'messages': _review_history(request, file)})
-    messages.success(request, 'Reply added to the file review conversation.')
+    messages.success(request, 'Reply added to Agent chat.')
     return redirect('agent_file_detail', pk=file.pk)
 
 
@@ -5692,11 +5725,7 @@ def _detail_context(request, file, read_only):
         payment_form = PayoutPushForm(initial={'payout_date': file.payout_date or timezone.localdate()})
     uncleared_payments = []
     if not read_only and tab in ('billing', 'trust'):
-        uncleared_payments = [
-            row for row in payouts
-            if row.is_posted and not row.is_void and not row.date_cleared
-            and not row.is_credit_reversal and not row.has_reversal
-        ]
+        uncleared_payments = pending_bank_clearance(file)
     office_earnings_rows = []
     expected_payout_calc_cents = 0
     if not read_only and payout_preview:

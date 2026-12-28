@@ -31,6 +31,70 @@ class FileMessageTests(TestCase):
         self.agent_client = Client()
         self.agent_client.force_login(self.agent.user)
 
+    def test_only_author_can_withdraw_chat_including_unread_previews(self):
+        self.client.post(self.send, {'comment': 'Posted in error'})
+        item = self.file.review_comments.get()
+        url = reverse('file_message_delete', args=[self.file.pk, 'chat', item.pk])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertContains(self.client.get(self.file.get_absolute_url()), url)
+        self.assertContains(self.agent_client.get(self.chat), 'Agent chat')
+        self.assertNotContains(self.agent_client.get(self.chat), url)
+        self.assertEqual(self.agent_client.post(url).status_code, 404)
+        self.assertTrue(item.unread_by.exists())
+        self.assertTrue(self.client.post(url, **self.ajax).json()['ok'])
+        self.assertFalse(self.file.review_comments.exists())
+        self.assertFalse(item.unread_by.exists())
+        self.assertNotContains(self.agent_client.get(self.chat), 'Posted in error')
+        self.assertNotIn('Posted in error', self.agent_client.get(self.updates).json()['alerts'])
+        self.assertTrue(FileReviewComment.all_messages.get(pk=item.pk).deleted_at)
+        self.assertFalse(AuditLog.objects.filter(summary__contains='Posted in error').exists())
+        self.agent_client.post(self.reply, {'comment': 'Replacement'})
+        replacement = self.file.review_comments.get()
+        poll = self.client.get(self.updates, {'file': self.file.pk, 'messages': 1, 'addressed': 0,
+                                              'last_message': item.pk}).json()
+        self.assertIn('Replacement', poll['messages'])
+        remove = reverse('file_message_delete', args=[self.file.pk, 'chat', replacement.pk])
+        self.assertEqual(self.client.post(remove).status_code, 404)
+        self.assertEqual(self.agent_client.post(remove).status_code, 302)
+        self.assertFalse(self.file.review_comments.exists())
+
+    def test_cancelled_chat_is_read_only(self):
+        self.agent_client.post(self.reply, {'comment': 'Earlier reply'})
+        item = self.file.review_comments.get()
+        self.file.status = 'cancelled'
+        self.file.save(update_fields=['status'])
+        url = reverse('file_message_delete', args=[self.file.pk, 'chat', item.pk])
+        self.assertEqual(self.agent_client.post(url).status_code, 404)
+        self.assertTrue(self.file.review_comments.exists())
+
+    def test_internal_note_deletion_is_scoped_and_removed_from_print(self):
+        post = reverse('file_internal_comment_post', args=[self.file.pk])
+        self.client.post(post, {'body': 'Private typo'})
+        note = self.file.internal_comments.get()
+        url = reverse('file_message_delete', args=[self.file.pk, 'internal', note.pk])
+        other_file = create_file(self.agent, 'Separate file')
+        wrong = reverse('file_message_delete', args=[other_file.pk, 'internal', note.pk])
+        self.assertEqual(self.client.post(wrong).status_code, 404)
+        self.assertEqual(self.agent_client.post(url).status_code, 404)
+        self.client.force_login(self.broker)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.client.force_login(self.office)
+        poll = self.client.get(self.updates, {'file': self.file.pk, 'notes': 0}).json()
+        self.assertIn(url, poll['notes'])
+        self.assertEqual(self.client.post(url).status_code, 302)
+        self.assertNotContains(self.client.get(reverse('file_internal_comments_print', args=[self.file.pk])),
+                               'Private typo')
+        self.assertFalse(self.file.internal_comments.exists())
+        self.assertFalse(AuditLog.objects.filter(summary__contains='Private typo').exists())
+
+    def test_open_correction_cannot_be_withdrawn_to_bypass_review(self):
+        correction = self.file.review_comments.create(author=self.office, body='Missing proof',
+                                                      is_correction_request=True)
+        url = reverse('file_message_delete', args=[self.file.pk, 'chat', correction.pk])
+        self.assertNotContains(self.client.get(self.file.get_absolute_url()), url)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.assertTrue(self.file.review_comments.filter(is_resolved=False).exists())
+
     def test_office_created_file_chat_bell_email_and_read(self):
         self.assertContains(self.client.get(self.file.get_absolute_url()), self.send)
         self.assertContains(self.agent_client.get(self.chat), self.reply)

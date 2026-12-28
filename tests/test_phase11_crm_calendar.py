@@ -789,7 +789,7 @@ class FileContactCrmLinkTests(TestCase):
         payload = {
             'role': 'seller', 'link_mode': 'new',
             'source_contact': '', 'crm_source_contact': '',
-            'first_name': 'New', 'last_name': 'Person', 'company': '',
+            'first_name': 'New', 'last_name': 'Person', 'company': '', 'save_to_crm': '1',
             'address': '1 New Road', 'city': '', 'country': '', 'province': '',
             'postal_code': '', 'phone': '204-555-0199', 'mobile': '',
             'email': 'new.person@example.ca', 'dob': '',

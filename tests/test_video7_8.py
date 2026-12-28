@@ -31,7 +31,7 @@ class VideoSevenEightTests(Video2Base):
         CrmContact.objects.create(agent=other, name='New Buyer')
         primary = CrmContact.objects.create(agent=self.agent, name='Existing Customer')
         data = file_form_payload(self.agent, primary_crm_contact=primary.pk,
-                                 new_additional_contacts='New Buyer', sale_price='-1')
+                                 new_additional_contacts='New Buyer', save_to_crm='1', sale_price='-1')
         url = reverse('agent_file_create')
         invalid = self.member.post(url, data)
         self.assertContains(invalid, 'value="New Buyer"')
@@ -50,7 +50,7 @@ class VideoSevenEightTests(Video2Base):
         self.assertEqual(CrmContact.objects.filter(agent=self.agent).count(), 3)
 
     def test_dual_new_seller_is_in_both_crm_and_file_contacts(self):
-        data = file_form_payload(self.agent, representation='dual', new_additional_sellers='New Seller')
+        data = file_form_payload(self.agent, representation='dual', new_additional_sellers='New Seller', save_to_crm='1')
         self.assertEqual(self.member.post(reverse('agent_file_create'), data).status_code, 302)
         file = TransactionFile.objects.get()
         self.assertEqual(file.crm_links.get().role, 'seller')

@@ -422,8 +422,8 @@
   .reminder-customer { @apply bg-emerald-50 text-emerald-900 border border-emerald-200; }
   .reminder-database.badge, .reminder-lead.badge, .reminder-customer.badge { @apply border; }
   .note-reveal-panel { display: none; }
-  .note-reveal:hover .note-reveal-panel,
-  .note-reveal:focus-within .note-reveal-panel,
+  .note-reveal:not([data-open]):hover .note-reveal-panel,
+  .note-reveal:not([data-open]):focus-within .note-reveal-panel,
   .note-reveal[data-open="true"] .note-reveal-panel { display: block; }
   .inline-details > summary { cursor: pointer; }
 }

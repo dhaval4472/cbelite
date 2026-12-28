@@ -1384,6 +1384,16 @@
     }
 
     var sourceSelects = document.querySelectorAll('[data-contact-source]');
+    var saveParty = document.querySelector('[data-save-buyer-seller]');
+    if (roleSelect && saveParty) {
+      const syncSaveParty = () => {
+        saveParty.hidden = !['buyer', 'seller'].includes(roleSelect.value) ||
+          Array.from(sourceSelects).some(source => source.value);
+      };
+      roleSelect.addEventListener('change', syncSaveParty);
+      sourceSelects.forEach(source => source.addEventListener('change', syncSaveParty));
+      syncSaveParty();
+    }
     var detailFields = [
       'first_name', 'last_name', 'company', 'address', 'city', 'country',
       'province', 'postal_code', 'phone', 'mobile', 'email'
@@ -2276,7 +2286,7 @@
           var remove = document.createElement('button');
           remove.type = 'button';
           remove.className = 'btn btn-secondary btn-sm';
-          remove.textContent = name + ' · New customer ×';
+          remove.textContent = name + ' ×';
           remove.setAttribute('aria-label', 'Remove ' + name);
           remove.addEventListener('click', function () {
             updatePending(group, names.filter(function (_, i) { return i !== index; }));
@@ -2286,6 +2296,8 @@
         });
       }
       function syncPeople() {
+        draft.querySelector('[data-save-new-people]').hidden = !Array.from(groups).some(group =>
+          !group.hidden && (pendingPeople(group).length || group.querySelector('[type="search"]').value.trim()));
         var chosen = new Set([primary.value]);
         groups.forEach(function (group) {
           group.querySelectorAll('input:checked').forEach(function (box) {
@@ -2297,13 +2309,13 @@
           var name = group.querySelector('[type="search"]').value.trim().replace(/\s+/g, ' ');
           var term = name.toLowerCase();
           var add = group.querySelector('[data-add-person]');
-          add.hidden = !term || Array.from(primary.options).some(function (option) {
+          add.hidden = !term || (draft.elements.save_to_crm.checked && Array.from(primary.options).some(function (option) {
             var label = option.textContent.trim().toLowerCase();
             return label === term || label.startsWith(term + ' —');
-          }) || Array.from(groups).some(function (g) {
+          })) || Array.from(groups).some(function (g) {
             return pendingPeople(g).some(function (item) { return item.toLowerCase() === term; });
           });
-          add.textContent = 'Add “' + name + '” to CRM on save';
+          add.textContent = 'Add “' + name + '” to file';
           group.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
             var label = box.closest('label');
             box.disabled = group.hidden || (!box.checked && chosen.has(box.value));
@@ -2365,7 +2377,10 @@
         search.addEventListener('keydown', function (e) {
           if (e.key === 'Enter') { e.preventDefault(); if (!add.hidden) add.click(); }
         });
-        group.addEventListener('input', syncPeople);
+        group.addEventListener('input', function (event) {
+          if (event.target.type === 'checkbox' && event.target.checked) search.value = '';
+          syncPeople();
+        });
       });
       draft.addEventListener('submit', function (event) {
         groups.forEach(function (group) {
@@ -2382,6 +2397,7 @@
           }
         });
       }, true);
+      draft.elements.save_to_crm.addEventListener('change', syncPeople);
       primary.addEventListener('change', syncPeople);
       side.addEventListener('change', syncRoles);
       side.addEventListener('change', syncPeople);
@@ -2452,17 +2468,40 @@
           reading = false;
         }
       }
-      async function refreshMessages() {
+      // Withdraw just the selected message. Keep drafts and open file forms intact.
+      document.addEventListener('submit', async function (event) {
+        const form = event.target.closest('[data-message-delete]');
+        if (!form) return;
+        event.preventDefault();
+        const button = form.querySelector('button');
+        button.disabled = true;
+        try {
+          const response = await fetch(form.action, {method: 'POST', headers, body: new FormData(form)});
+          if (!response.ok || response.redirected || !(await response.json()).ok) throw new Error();
+          form.closest('article').remove();
+          refreshMessages(true);
+        } catch (error) {
+          button.disabled = false;
+          button.textContent = 'Could not delete. Retry';
+        }
+      });
+      async function refreshMessages(force = false) {
         if (document.hidden || polling || stopped || reading || sending) return;
         polling = true;
         const url = new URL(alerts.dataset.updatesUrl, location.origin);
         url.searchParams.set('viewer', alerts.dataset.viewer);
         if (chat || notes) url.searchParams.set('file', (chat || notes).dataset.file);
         if (chat) {
-          url.searchParams.set('messages', chat.querySelectorAll('[data-review-comment]').length);
+          const messages = chat.querySelectorAll('[data-review-comment]');
+          url.searchParams.set('messages', messages.length);
+          url.searchParams.set('last_message', force === true ? '-' : messages[messages.length - 1]?.dataset.reviewComment || '');
           url.searchParams.set('addressed', chat.querySelectorAll('[data-addressed]').length);
         }
-        if (notes) url.searchParams.set('notes', notes.querySelectorAll('[data-internal-comment]').length);
+        if (notes) {
+          const items = notes.querySelectorAll('[data-internal-comment]');
+          url.searchParams.set('notes', items.length);
+          url.searchParams.set('last_note', force === true ? '-' : items[items.length - 1]?.dataset.internalComment || '');
+        }
         try {
           const response = await fetch(url, {headers, cache: 'no-store'});
           if (response.redirected || response.status === 403 || response.status === 404) {

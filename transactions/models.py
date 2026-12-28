@@ -531,6 +531,11 @@ class AgentFileAction(models.Model):
         )
 
 
+class VisibleMessages(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at__isnull=True)
+
+
 class FileReviewComment(models.Model):
     """Append-only office review comments and correction requests for a file."""
 
@@ -553,6 +558,10 @@ class FileReviewComment(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name='+',
     )
+    # Keep office history, while removing withdrawn messages from the conversation and printouts.
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    objects = VisibleMessages()
+    all_messages = models.Manager()
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -597,6 +606,10 @@ class FileInternalComment(models.Model):
     PRIORITIES = [('general', 'General'), ('attention', 'Needs attention'), ('urgent', 'Urgent')]
     priority = models.CharField(max_length=10, choices=PRIORITIES, default='general')
     body = models.TextField()
+    # Keep office history, while removing withdrawn messages from the conversation and printouts.
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    objects = VisibleMessages()
+    all_messages = models.Manager()
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
