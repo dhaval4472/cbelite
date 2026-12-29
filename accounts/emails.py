@@ -20,14 +20,14 @@ def _display_name(user):
     return user.get_full_name() or user.username or user.email or 'Agent'
 
 
-def send_message(subject, template_base, context, to):
+def send_message(subject, template_base, context, to, *, reply_to=None):
     """Render a text body and optional HTML alternative."""
     body = render_to_string(f'emails/{template_base}.txt', context)
     message = EmailMultiAlternatives(
         subject=subject,
         body=body,
         from_email=settings.DEFAULT_FROM_EMAIL,
-        to=[to],
+        to=[to], reply_to=reply_to,
     )
     try:
         html = render_to_string(f'emails/{template_base}.html', context)

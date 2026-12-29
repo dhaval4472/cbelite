@@ -60,12 +60,18 @@
   {{ form.condition_removal_date.as_hidden }}
   {{ form.mortgage_condition_date.as_hidden }}
   {{ form.inspection_condition_date.as_hidden }}
+  {% if file %}<input type="hidden" name="offer_number" value="{{ file.offer_number }}">{% endif %}
   {{ form.lawyer_condition_date.as_hidden }}
   {{ form.other_condition_date.as_hidden }}
   {{ form.other_condition_text.as_hidden }}
 
   <section class="card compact-deal-sheet" aria-label="Transaction deal sheet">
     <div class="deal-sheet-body">
+      <div class="grid gap-3 md:grid-cols-3 mb-3">
+        {% include 'components/form_field.html' with field=form.representation label_override='Representing side' %}
+        {% include 'components/form_field.html' with field=form.type label_override='Property type' %}
+        {% include 'components/form_field.html' with field=form.deal_type %}
+      </div>
       <div class="grid md:grid-cols-2 gap-x-8 gap-y-1.5">
         <div class="min-w-0">
           <label class="block text-sm font-medium text-ink-2 mb-1" for="{{ form.address.id_for_label }}">Address</label>
@@ -77,28 +83,15 @@
         <div>{% include 'components/compact_field.html' with field=form.city label='City' %}</div>
         <div>{% include 'components/compact_field.html' with field=form.postal_code label='Postal code' %}</div>
 
-        <div>{% include 'components/compact_field.html' with field=form.type label='Property type' %}</div>
-        <div>{% include 'components/compact_field.html' with field=form.deal_type label='Deal type' %}</div>
-
         <div>{% include 'components/compact_field.html' with field=form.list_price label='List price' %}</div>
-        <div data-conditional-section data-rep="seller,dual"{% if form.representation.value != 'seller' and form.representation.value != 'dual' %} hidden{% endif %}>
-          {% include 'components/compact_field.html' with field=form.list_date label='List date (optional)' %}
+        <div data-conditional-section data-rep="seller,dual">
+          {% include 'components/compact_field.html' with field=form.list_date label='List date' %}
+          {% include 'components/compact_field.html' with field=form.listing_expiry label='Listing expiry' %}
         </div>
         <div>{% include 'components/compact_field.html' with field=form.sale_price label='Sale price' %}</div>
-
-        <div id="draft-dates">{% include 'components/compact_field.html' with field=form.offer_date label='Offer written date' %}</div>
         <div>{% include 'components/compact_field.html' with field=form.possession_date label='Possession date' %}</div>
-      </div>
-
-      <div class="mt-4 border-t border-line pt-3" aria-label="Represented side">
-        <div class="grid md:grid-cols-[170px_minmax(0,1fr)] gap-x-6 gap-y-2 items-center">
-          <div>
-            <label class="block text-sm font-medium text-ink-2 mb-1" for="{{ form.representation.id_for_label }}">Representing side</label>
-            {{ form.representation }}
-            {% for error in form.representation.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
-          </div>
-          <div>{% include 'components/compact_field.html' with field=form.acceptance_date label='Offer accepted on' %}</div>
-        </div>
+        <div id="draft-dates">{% include 'components/compact_field.html' with field=form.offer_date label='Offer written date' %}</div>
+        <div>{% include 'components/compact_field.html' with field=form.acceptance_date label='Offer accepted on' %}</div>
       </div>
 
       <div class="mt-4 border-t border-line pt-3" aria-label="Conditions">
@@ -112,44 +105,14 @@
           </fieldset>
         </div>
         {% for error in form.multiple_offers.errors %}<p class="field-error mt-2">{{ error }}</p>{% endfor %}
-        <div class="mt-3 space-y-3">
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <div class="relative" data-condition-add-wrap>
-              <button type="button" class="text-[15px] font-medium text-accent hover:underline" data-condition-add-toggle aria-expanded="false" aria-haspopup="menu">+ Add condition</button>
-              <div class="condition-add-menu hidden" role="menu" data-condition-add-menu>
-                <button type="button" role="menuitem" data-condition-add="mortgage">Mortgage</button>
-                <button type="button" role="menuitem" data-condition-add="inspection">Home Inspection</button>
-                <button type="button" role="menuitem" data-condition-add="lawyer">Lawyer Approval</button>
-                <button type="button" role="menuitem" data-condition-add="other">Other</button>
-              </div>
-            </div>
-          </div>
-          {% if condition_formset %}
-            <div class="sr-only">{{ condition_formset.management_form }}</div>
-            {% for error in condition_formset.non_form_errors %}<p class="field-error mt-2" role="alert">{{ error }}</p>{% endfor %}
-            <div class="flex flex-wrap gap-3" data-condition-rows>
-              {% for cform in condition_formset %}
-                {% include 'transactions/partials/condition_row.html' with form=cform %}
-              {% endfor %}
-            </div>
-            <template data-condition-template>
-              {% include 'transactions/partials/condition_row.html' with form=condition_formset.empty_form %}
-            </template>
-          {% endif %}
-        </div>
+        {% include 'transactions/partials/condition_editor.html' %}
       </div>
 
       <details class="mt-3 border-t border-line pt-2" data-extra-details {% if form.errors or form.primary_crm_contact.value or form.additional_contacts.value or form.additional_sellers.value or form.new_additional_contacts.value or form.new_additional_sellers.value %}open{% endif %}>
         <summary class="inline-flex cursor-pointer items-center gap-1 text-[15px] font-semibold text-ink-2 hover:text-accent">Additional details · Buyers and sellers (optional) <span class="material-symbols-outlined text-[18px]" data-details-chevron aria-hidden="true">expand_more</span></summary>
         <div class="mt-3 space-y-3">
           <div data-primary-contact-picker>
-          <div class="grid md:grid-cols-2 gap-x-6 gap-y-3">
-            <div>{% include 'components/compact_field.html' with field=form.primary_crm_contact label='Primary CRM contact (optional)' %}</div>
-            <div data-dual-contact-role>{% include 'components/compact_field.html' with field=form.primary_crm_contact_role label='Primary contact is the' %}</div>
-          </div>
-            <p class="field-hint mt-2">You can enter a new name below without selecting a CRM contact.</p>
-            <details class="mt-2" {% if not form.primary_crm_contact.value %}open{% endif %}>
-              <summary class="text-sm font-semibold text-accent cursor-pointer">Search your CRM contacts</summary>
+            <label for="primary-contact-search" class="field-label">Search your CRM contacts</label>
             <div class="flex flex-wrap items-center gap-2">
               <div class="relative flex-1 min-w-[200px]">
                 <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px]" aria-hidden="true">search</span>
@@ -158,8 +121,17 @@
               <button type="button" class="btn btn-secondary btn-sm" data-contact-filter-clear="id_primary_crm_contact">Clear contact</button>
             </div>
             <p class="field-hint mt-1" data-contact-filter-count aria-live="polite"></p>
-            </details>
+          <div class="grid md:grid-cols-2 gap-x-6 gap-y-3">
+            <div>{% include 'components/compact_field.html' with field=form.primary_crm_contact label='Primary CRM contact (optional)' %}</div>
+            <div data-dual-contact-role>{% include 'components/compact_field.html' with field=form.primary_crm_contact_role label='Primary contact is the' %}</div>
           </div>
+            <p class="field-hint mt-2">You can enter a new name below without selecting a CRM contact.</p>
+          </div>
+          {% if form.instance.pk %}{% for contact in form.instance.file_contacts.all %}
+            {% if contact.source != 'draft_crm' and contact.role == 'seller' or contact.source != 'draft_crm' and contact.role == 'buyer' %}
+              <p class="text-sm">{{ contact.get_role_display }} · {{ contact.snapshot_display_name }}</p>
+            {% endif %}
+          {% endfor %}{% endif %}
           <input type="hidden" name="edit_contacts" value="1">
           {% include 'transactions/partials/additional_contacts.html' with field=form.additional_contacts added=form.new_additional_contacts %}
           {% include 'transactions/partials/additional_contacts.html' with field=form.additional_sellers added=form.new_additional_sellers sellers=True %}
@@ -181,7 +153,7 @@
     <a href="{% if file %}{% url 'agent_file_detail' pk=file.pk %}{% else %}{% url 'agent_files' %}{% endif %}" class="deal-footer-btn deal-footer-cancel">Cancel</a>
     <div class="flex flex-wrap items-center gap-4">
       <button type="submit" name="action" value="save" class="deal-footer-btn deal-footer-save" data-submit-button><span data-submit-label>Save draft</span></button>
-      {% if file %}<button type="submit" name="action" value="submit_review" class="deal-footer-btn deal-footer-secondary" data-submit-button><span data-submit-label>Submit for review</span></button>{% endif %}
+      {% if file and not conditions_pending %}<button type="submit" name="action" value="submit_review" class="deal-footer-btn deal-footer-secondary" data-submit-button><span data-submit-label>Submit for review</span></button>{% endif %}
     </div>
   </div>
 </form>

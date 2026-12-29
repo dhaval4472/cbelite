@@ -947,3 +947,30 @@ def contact_reminder_box(agent, today=None, days=7):
             1 for item in current + upcoming if item['reminder_group'] == 'lead'
         ),
     }
+
+
+def send_visitor_thanks(entry):
+    """One thank-you after an unrepresented visitor opts in."""
+    from django.conf import settings
+    from accounts.emails import send_message
+
+    if entry.represented is not False or not entry.wants_listings or not entry.email:
+        return
+    if (settings.EMAIL_BACKEND == 'django.core.mail.backends.smtp.EmailBackend'
+            and settings.EMAIL_HOST == 'smtp.gmail.com'
+            and not (settings.EMAIL_HOST_USER and settings.EMAIL_HOST_PASSWORD)):
+        return
+    profile = entry.agent
+    user = profile.user
+    reply = user.email if user.email_verified else ''
+    signature = profile.open_house_signature or f'{profile.full_name}\nCB Elite'
+    try:
+        send_message(
+            subject='Thank you for visiting our open house', template_base='open_house_thanks',
+            to=entry.email, reply_to=[reply] if reply else None,
+            context={'signature': signature, 'reply': reply, 'phone': profile.cell_phone,
+                     'address': entry.property_address},
+        )
+    except Exception:
+        AuditLog.record(user, 'Open house email delivery failed', 'OpenHouseLog', entry.pk,
+                        'The visitor sign-in was saved.')

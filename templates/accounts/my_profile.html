@@ -46,6 +46,12 @@
         </dl>
       </div>
     </section>
+    <form method="post" class="card p-5 space-y-3">
+      {% csrf_token %}
+      {% include 'components/form_field.html' with field=signature_form.signature %}
+      <p class="field-hint">Visitors who request information receive a thank-you email after sign-in. Leave blank to use your name and CB Elite.</p>
+      <button type="submit" class="btn btn-secondary btn-sm">Save signature</button>
+    </form>
   </div>
 
   <div class="space-y-5">

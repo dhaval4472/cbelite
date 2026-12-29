@@ -459,7 +459,7 @@ class CreateFileFromCrmContactTests(TestCase):
         self.assertIn('>Seller</option>', role_html)
 
         response = self.client.post('/my-files/add/', self._payload(
-            address='74 Seller Role Road', representation='seller', primary_crm_contact_role='seller',
+            address='74 Seller Role Road', representation='seller', list_price='460000', list_date='2026-10-01', primary_crm_contact_role='seller',
         ))
         self.assertEqual(response.status_code, 302)
         from transactions.models import TransactionFile

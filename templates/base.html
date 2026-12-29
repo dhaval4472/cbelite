@@ -9,9 +9,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="preload" href="{% static 'fonts/material-symbols-outlined.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
-  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=agent-chat-activity">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=video9">
   <script src="{% static 'js/vendor/htmx-2.0.4.min.js' %}" defer></script>
-  <script src="{% static 'js/app.js' %}?v=agent-chat-activity" defer></script>
+  <script src="{% static 'js/app.js' %}?v=video9" defer></script>
 </head>
 <body class="bg-canvas font-sans text-ink antialiased">
 <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-navy-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a>
@@ -217,7 +217,7 @@
               </div>
             </li>
           {% else %}
-            <li>
+            <li {% if item.notice and item.unread %}class="rounded-xl bg-accent-soft" data-notice="{{ item.notice }}" data-read-url="{% url 'file_notice_read' %}"{% endif %}>
               <a href="{{ item.url }}" class="block rounded-xl border border-line p-4 transition-colors hover:border-accent/40 hover:bg-accent-soft/40">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>

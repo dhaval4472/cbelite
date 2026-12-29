@@ -207,6 +207,17 @@ class BillingSideForm(forms.ModelForm):
                 file_links__role='opposite_brokerage',
             ).distinct()
             self.fields['brokerage_contact'].empty_label = 'Unknown'
+            current = self.instance.brokerage_contact
+            self.fields['outside_company'] = forms.CharField(
+                required=False, label='Opposite brokerage', max_length=150,
+                initial=current.company if current else '',
+                widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'list': 'brokerage-names'}),
+            )
+            self.fields['outside_agent'] = forms.CharField(
+                required=False, label='Outside agent', max_length=201,
+                initial=f'{current.first_name} {current.last_name}'.strip() if current else '',
+                widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'list': 'brokerage-agents'}),
+            )
         config = BusinessConfig.get_singleton()
         if config.percentage_base_mode == 'sale_price':
             self.fields.pop('percentage_base', None)
@@ -221,6 +232,16 @@ class BillingSideForm(forms.ModelForm):
                 f'{value:.2f}' if self.instance.commission_mode == '$'
                 else f'{value.normalize():f}'
             )
+
+    def clean(self):
+        data = super().clean()
+        if 'outside_company' in self.fields:
+            agent = data.get('outside_agent') or ''
+            if agent and not data.get('outside_company'):
+                self.add_error('outside_company', 'Enter the brokerage for this agent.')
+            if any(len(part) > 100 for part in agent.rsplit(None, 1)):
+                self.add_error('outside_agent', 'Use up to 100 characters each for first and last names.')
+        return data
 
     def save(self, commit=True):
         from core.money import round_money, to_cents

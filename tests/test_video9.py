@@ -1,0 +1,244 @@
+"""Regression checks for the listing, open house and bank-date workflows."""
+from datetime import timedelta
+
+from django.core import mail
+from django.test import Client, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from contacts.models import FileContact
+from crm.models import OpenHouseEvent
+from tests.helpers import create_admin, create_agent, create_file, file_form_payload, make_policies
+from transactions.forms import TrustPayoutForm
+from transactions.models import DealType, FileCondition, TransactionFile, TrustBalancePayment, TrustDeposit, TrustPayout
+from transactions.trust_workflow import receipts_journal
+from transactions.services import (
+    previous_offer_unsettled, trust_account_report, trust_current_balance_cents,
+    trust_history_rows, trust_ledger_trial_balance, trust_transactions,
+)
+
+
+class VideoNineTests(TestCase):
+    def setUp(self):
+        make_policies()
+        DealType.objects.get_or_create(key='resale', defaults={'name': 'Resale'})
+        self.admin = create_admin()
+        self.office = Client()
+        self.office.force_login(self.admin)
+        self.agent = create_agent('agent9@example.test')
+        self.client.force_login(self.agent.user)
+        self.today = timezone.localdate()
+        self.written = self.today - timedelta(days=5)
+        self.accepted = self.today - timedelta(days=4)
+        self.listed = self.today - timedelta(days=50)
+        self.data = file_form_payload(
+            self.agent, representation='seller', address='9 Sample Street', offer_date='',
+            sale_price='', possession_date='', list_price='500000', list_date=self.listed,
+            listing_expiry=self.today + timedelta(days=7), new_additional_contacts='First Seller\nSecond Seller',
+        )
+
+    def draft(self):
+        response = self.client.post(reverse('agent_file_create'), self.data)
+        self.assertEqual(response.status_code, 302)
+        return TransactionFile.objects.get(address=self.data['address'])
+
+    def offer(self, file):
+        return self.client.post(reverse('listing_update', args=[file.pk]), {
+            'action': 'offer', 'number': file.offer_number, 'sale_price': '482000',
+            'offer_date': self.written, 'same_date': 'on', 'multiple_offers': 'no',
+            'possession_date': self.today + timedelta(days=45),
+        })
+
+    def test_open_house_email_only_after_consent_and_date_filter(self):
+        self.agent.open_house_signature = 'Test Agent\nCall me anytime'
+        self.agent.save()
+        page = self.client.get(reverse('crm_open_house_list'))
+        self.assertContains(page, '13:00')
+        response = self.client.post(reverse('crm_open_house_list'), {
+            'property_address': '9 Open Street', 'event_date': self.today, 'start_time': '13:00', 'end_time': '15:00',
+        })
+        event = OpenHouseEvent.objects.get()
+        url = reverse('crm_visitor_sign_in', args=[event.pk])
+        self.assertEqual(response.url, url + '?setup=1')
+        for represented, wants in [('yes', 'yes'), ('no', 'no'), ('no', 'yes')]:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(url, {
+                    'name': 'Dee James', 'email': 'visitor@example.test', 'phone': '2045550100',
+                    'represented': represented, 'listings': wants,
+                })
+            self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Call me anytime', mail.outbox[0].body)
+        self.assertEqual(mail.outbox[0].to, ['visitor@example.test'])
+        page = self.client.get(reverse('crm_open_house_list'), {'date_to': self.written})
+        self.assertNotContains(page, event.property_address)
+
+    def test_listing_requirements_and_expiry(self):
+        bad = self.client.post('/my-files/add/', dict(self.data, list_price='', list_date=''))
+        self.assertTrue({'list_price', 'list_date'} <= set(bad.context['form'].errors))
+        file = self.draft()
+        self.assertEqual(file.file_contacts.filter(role='seller').count(), 2)
+        self.assertContains(self.client.get('/my-files/'), 'Listing expires soon')
+        self.assertContains(self.office.get('/overview/'), 'New listing')
+        file.listing_expiry = self.written
+        file.save()
+        self.assertNotContains(self.client.get('/my-files/'), 'data-file-id="%s"' % file.pk)
+        self.assertContains(self.client.get('/my-files/?expired=1'), 'Listing · Expired')
+        self.assertEqual(self.offer(file).status_code, 200)
+        self.client.post(reverse('listing_update', args=[file.pk]), {
+            'action': 'listing', 'number': '1', 'list_price': '470000',
+            'list_date': self.listed, 'listing_expiry': self.today + timedelta(days=15),
+        })
+        file.refresh_from_db()
+        self.assertEqual(file.listing_status, 'Active')
+        self.assertEqual(file.list_price_cents, 47000000)
+        self.assertEqual(self.offer(file).status_code, 302)
+        file.refresh_from_db()
+        self.assertEqual(file.trust_profile.acceptance_date, self.written)
+
+    def test_late_condition_cannot_submit_until_extended(self):
+        file = self.draft()
+        self.offer(file)
+        condition = FileCondition.objects.create(file=file, condition_type='mortgage',
+                                                 deadline=self.accepted, actual_removal_date=self.today)
+        submit = reverse('agent_file_submit', args=[file.pk])
+        self.assertNotContains(self.client.get(reverse('agent_file_detail', args=[file.pk])), 'action="'+submit+'"')
+        self.client.post(submit)
+        file.refresh_from_db()
+        self.assertEqual(file.review_status, 'draft')
+        self.client.post(reverse('file_condition_update', args=[file.pk, condition.pk]), {'extended_to': self.today})
+        self.client.post(submit)
+        file.refresh_from_db()
+        self.assertEqual(file.review_status, 'under_review')
+        alert = self.office.get('/overview/').context['sidebar_notifications'][0]
+        self.office.post(reverse('file_notice_read'), {'notice': alert['notice']})
+        page = self.office.get('/overview/')
+        self.assertEqual(page.context['pending_agent_review_count'], 1)
+        self.assertEqual(page.context['sidebar_notification_count'], 0)
+        self.client.post(reverse('listing_update', args=[file.pk]), {'action': 'cancel', 'number': 1})
+        file.refresh_from_db()
+        self.assertEqual(file.offer_number, 1)
+        self.assertEqual(file.review_status, 'under_review')
+
+    def test_failed_condition_preserves_listing_and_reserves_issued_refund_until_bank_clearance(self):
+        file = self.draft()
+        self.offer(file)
+        file.refresh_from_db()
+        condition = FileCondition.objects.create(file=file, condition_type='inspection', deadline=self.today)
+        receipt = TrustDeposit.objects.create(file=file, amount_cents=75000, date_received=self.accepted,
+                                              payer='Demo Depositor', date_deposited=self.accepted, date_cleared=self.accepted)
+        self.client.post(reverse('listing_update', args=[file.pk]), {
+            'action': 'failed', 'number': 1, 'condition': condition.pk,
+        })
+        file.refresh_from_db()
+        self.assertFalse(file.offer_date)
+        self.assertIsNone(file.trust_profile.acceptance_date)
+        self.assertFalse(file.conditions.exists())
+        self.assertEqual(file.cancelled_offers.get().details['conditions'][0]['condition_type'], 'inspection')
+        self.assertEqual(file.file_contacts.filter(role='seller').count(), 2)
+        self.assertTrue(previous_offer_unsettled(file))
+        self.assertContains(self.office.get('/overview/'), 'Priority · return deposit')
+        self.assertNotContains(self.client.get(reverse('agent_file_detail', args=[file.pk])), 'Demo Depositor')
+        issue = self.today - timedelta(days=2)
+        payment = dict(amount='750', method='cheque', reference='R100', paid_to=receipt.payer,
+                       payment_type='deposit_refund', bank_dates='1', cheque_date=issue,
+                       refund_of_deposit=receipt.pk, refund_recipient_type='original_depositor',
+                       notes='Condition not satisfied')
+        response = self.office.post(reverse('trust_payout_save', args=[file.pk]), payment)
+        if response.status_code != 302:
+            self.fail(str(response.context['trust_payout_form'].errors))
+        cheque = file.trust_payouts.get()
+        self.assertEqual(cheque.offer_number, 1)
+        self.assertEqual(cheque.date_paid, issue)
+        self.assertTrue(previous_offer_unsettled(file))
+        self.assertEqual(trust_current_balance_cents(file), 0)
+        self.assertEqual(trust_history_rows(file)[-1]['balance_cents'], 75000)
+        self.assertContains(self.office.get('/overview/'), 'R100')
+        self.assertEqual(self.offer(file).status_code, 200)
+        clear = reverse('trust_payout_clear', args=[file.pk, cheque.pk])
+        self.office.post(clear)
+        self.assertTrue(TrustPayout.pending_cheques().exists())
+        self.office.post(clear, {'cleared_date': self.today})
+        self.assertFalse(TrustPayout.pending_cheques().exists())
+        self.assertFalse(previous_offer_unsettled(file))
+        self.assertEqual(trust_transactions(file)[-1]['date'], self.today)
+        self.assertEqual(trust_transactions(file, as_of=issue)[-1]['balance_cents'], 75000)
+        self.assertEqual(trust_account_report(date_to=issue)['closing_total_cents'], 75000)
+        from transactions.trust_workflow import disbursements_journal
+        self.assertFalse(disbursements_journal(date_to=issue)['rows'])
+        self.assertEqual(disbursements_journal()['rows'][0]['date'], self.today)
+        report = trust_ledger_trial_balance(as_of=issue)
+        self.assertEqual(report['rows'][0]['balance_cents'], 75000)
+        self.assertEqual(self.offer(file).status_code, 302)
+        file.refresh_from_db()
+        TrustDeposit.objects.create(file=file, amount_cents=83000, date_deposited=self.today,
+                                    payer='Second', date_cleared=self.today)
+        groups = trust_account_report()['groups']
+        self.assertEqual({g['trade_number'][-1]: g['balance_cents'] for g in groups}, {'A': 0, 'B': 83000})
+
+    def test_non_cheque_uses_only_clearance_and_rejects_missing_date(self):
+        for method in ('direct_transfer', 'e_transfer'):
+            data = dict(bank_dates='1', method=method, amount='45', paid_to='Recipient', reference='D1')
+            self.assertIn('date_cleared', TrustPayoutForm(data).errors)
+            form = TrustPayoutForm(dict(data, date_cleared=self.today, cheque_date=self.written))
+            self.assertTrue(form.is_valid(), form.errors)
+            self.assertEqual(form.cleaned_data['date_paid'], self.today)
+            self.assertIsNone(form.cleaned_data['cheque_date'])
+
+    def test_billing_professional_and_lawyer_status(self):
+        file = create_file(self.agent, representation='seller', sale_price_cents=45000000, possession_date=self.today)
+        url = file.get_absolute_url() + 'billing/edit/'
+        data = {
+            'buyer-commission_mode': '%', 'buyer-entered_value': '1.5',
+            'seller-commission_mode': '%', 'seller-entered_value': '1.7',
+            'buyer-outside_company': 'Professional Realty', 'buyer-outside_agent': 'Dan Lee James',
+        }
+        for _ in range(2):
+            self.assertEqual(self.office.post(url, data).status_code, 302)
+        link = FileContact.objects.get(role='opposite_brokerage', file=file)
+        self.assertEqual((link.snapshot_first_name, link.snapshot_last_name), ('Dan Lee', 'James'))
+        self.assertContains(self.office.get(url), 'Professional Realty')
+        TrustBalancePayment.objects.create(file=file, amount_cents=63000, date_deposited=self.today,
+                                           date_cleared=self.today, source_type='lawyer', received_from='Private Payee')
+        page = self.client.get(reverse('agent_file_detail', args=[file.pk]))
+        self.assertContains(page, 'Money received from the lawyer')
+        self.assertContains(page, 'Possession complete')
+        self.assertNotContains(page, 'Private Payee')
+
+    def test_contact_only_save_never_changes_commission_or_represented_side(self):
+        file = create_file(self.agent, representation='seller', sale_price_cents=45000000)
+        url = file.get_absolute_url() + 'billing/edit/'
+        data = dict(contact_side='buyer')
+        data.update({'buyer-outside_company': 'Demo Realty', 'buyer-outside_agent': 'Sam Test',
+                     'buyer-entered_value': '4000', 'buyer-commission_mode': '$'})
+        self.client.post(url, data)
+        self.assertFalse(file.file_contacts.filter(role='opposite_brokerage').exists())
+        self.assertEqual(self.office.post(url, dict(data, contact_side='seller')).status_code, 403)
+        response = self.office.post(url, data)
+        self.assertEqual(response.status_code, 200)
+        from billing.models import BillingSide
+        side = BillingSide.objects.get(file=file, side='buyer')
+        self.assertIsNone(side.entered_value)
+        self.assertEqual(side.brokerage_contact_id, response.json()['id'])
+        file.refresh_from_db()
+        self.assertIsNone(file.billing_pushed_on)
+
+    def test_draft_and_numbered_receipts_can_share_a_journal_date(self):
+        draft = self.draft()
+        numbered = create_file(self.agent)
+        for file in (draft, numbered):
+            TrustDeposit.objects.create(file=file, amount_cents=10000, date_received=self.today,
+                                        date_deposited=self.today, date_cleared=self.today)
+        journal = receipts_journal(self.today, self.today)
+        self.assertCountEqual([row['file_number'] for row in journal['rows']],
+                              [f'Draft {draft.pk}', numbered.file_number])
+        self.assertEqual(journal['total_cents'], 20000)
+
+    def test_saved_payer_is_suggested_to_office_only(self):
+        file = self.draft()
+        TrustDeposit.objects.create(file=file, amount_cents=10000, date_received=self.today,
+                                    date_deposited=self.today, date_cleared=self.today, payer='Demo Payer')
+        page = self.office.get(file.get_absolute_url() + '?tab=trust&balance=add')
+        self.assertContains(page, 'list="saved-trust-payers"')
+        self.assertContains(page, '<option value="Demo Payer">')
+        self.assertNotContains(self.client.get(reverse('agent_file_detail', args=[file.pk])), 'Demo Payer')

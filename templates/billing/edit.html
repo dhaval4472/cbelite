@@ -87,12 +87,19 @@
                 {% endwith %}
               </div>
             {% else %}
-              <div>{% include 'components/form_field.html' with field=side_form.brokerage_contact %}</div>
-              <div class="border-t border-line pt-3">
-                <p class="field-label">Agent</p>
-                <p class="text-sm font-semibold text-ink">{{ data.agent_name }}</p>
+              <div class="space-y-3" data-professional="{{ side_form.prefix }}" data-contact-url="{% url 'billing_edit' pk=file.pk %}">
+                <div hidden>{{ side_form.brokerage_contact }}</div>
+                {% for error in side_form.brokerage_contact.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+                {% include 'components/form_field.html' with field=side_form.outside_company %}
+                {% include 'components/form_field.html' with field=side_form.outside_agent %}
+                <p class="field-hint" role="status" data-contact-state></p>
+                <datalist id="brokerage-names">
+                  {% for person in professionals %}<option value="{{ person.company }}" data-agent="{{ person.first_name }} {{ person.last_name }}">{{ person.first_name }} {{ person.last_name }}</option>{% endfor %}
+                </datalist>
+                <datalist id="brokerage-agents">
+                  {% for person in professionals %}{% if person.first_name or person.last_name %}<option value="{{ person.first_name }} {{ person.last_name }}" data-company="{{ person.company }}">{{ person.company }}</option>{% endif %}{% endfor %}
+                </datalist>
               </div>
-              {% if data.is_unknown %}<p class="field-hint">No Opposite Brokerage contact on file.</p>{% endif %}
             {% endif %}
             <div class="grid sm:grid-cols-2 gap-5">
               <div>{% include 'components/form_field.html' with field=side_form.commission_mode %}</div>

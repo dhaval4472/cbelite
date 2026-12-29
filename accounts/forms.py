@@ -12,6 +12,13 @@ PASSWORD_HELP = (
 )
 
 
+class OpenHouseSignatureForm(forms.Form):
+    signature = forms.CharField(
+        max_length=500, required=False, label='Open house email signature',
+        widget=forms.Textarea(attrs={'rows': 3, 'class': FORM_INPUT + ' h-auto py-2'}),
+    )
+
+
 class LoginForm(forms.Form):
     email = forms.EmailField(
         label='Email',

@@ -1,8 +1,9 @@
 {% load portal_tags %}
 <form method="get" action="{{ action }}" class="space-y-2"
-      hx-get="{{ action }}" hx-target="#results" hx-select="#results" hx-swap="outerHTML"
+      hx-get="{{ action }}" {% if show_date_range %}hx-replace-url="true"{% endif %} hx-target="#results" hx-select="#results" hx-swap="outerHTML"
       hx-trigger="input changed delay:250ms from:#search-input{% if status_choices %}, change from:#status-filter{% endif %}{% if deal_type_choices %}, change from:#deal-type-filter{% endif %}{% if date_fields %}, change from:#date-field, change from:#date-from, change from:#date-to{% endif %}{% if show_date_range %}, change from:#report-date-from, change from:#report-date-to{% endif %}"
       hx-indicator="#search-indicator">
+  {% if request.GET.expired == '1' %}<input type="hidden" name="expired" value="1">{% endif %}
   {% if closed_year == '1' %}<input type="hidden" name="closed_year" value="1">{% endif %}
   <div class="flex flex-wrap items-center gap-3">
     <div class="relative flex-1 min-w-[240px]">

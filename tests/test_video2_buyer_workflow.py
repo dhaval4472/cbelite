@@ -286,7 +286,7 @@ class FileOverviewEditConditionTests(Video2Base):
         admin_page = self.client.get(f'/files/{file.pk}/')
         html = admin_page.content.decode()
         order = [html.index('>Details</a>'), html.index('>Contacts</a>'),
-                 html.index('>Billing</a>'), html.index('>Trust</a>')]
+                 html.index('>Trust</a>'), html.index('>Billing</a>')]
         self.assertEqual(order, sorted(order))
         self.assertContains(admin_page, 'OFFICE SECRET NOTE')
         agent_client = Client()

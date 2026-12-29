@@ -100,6 +100,28 @@ def billing_edit(request, pk):
             auto_id='id_edit_%s' if popup else 'id_%s',
         )
 
+    # A contact-only save never submits a commission, deduction or cap update.
+    if 'contact_side' in request.POST:
+        side_name = request.POST['contact_side']
+        form = forms.get(side_name)
+        if (not form or 'outside_company' not in form.fields or file.is_payout_locked
+                or hasattr(file, 'payout_state')):
+            return JsonResponse({'error': 'This brokerage cannot be changed here.'}, status=403)
+        try:
+            values = {key: form.fields[key].clean(request.POST.get(form.add_prefix(key)))
+                      for key in ('outside_company', 'outside_agent')}
+        except ValidationError as exc:
+            return JsonResponse({'error': exc.messages[0]}, status=400)
+        name = values['outside_agent']
+        company = values['outside_company']
+        if not company or any(len(part) > 100 for part in name.rsplit(None, 1)):
+            return JsonResponse({'error': 'Check the brokerage and agent name.'}, status=400)
+        from contacts.services import attach_billing_contact
+        instance = form.instance
+        attach_billing_contact(file, instance, company, name, request.user)
+        instance.save(update_fields=['brokerage_contact', 'brokerage_contact_manual'])
+        return JsonResponse({'id': instance.brokerage_contact_id})
+
     preview = billing_preview_sides(file, request.POST) if request.POST and not quick_side else summary
     breakdowns = office_breakdowns(file, preview)
     deductions = [] if quick_side else _edit_deductions(file, breakdowns, request.POST)
@@ -111,6 +133,10 @@ def billing_edit(request, pk):
             for side_name, form in forms.items():
                 old_rate = form.instance.office_split_rate
                 instance = form.save(commit=False)
+                if 'outside_company' in form.fields and form.add_prefix('outside_company') in request.POST:
+                    from contacts.services import attach_billing_contact
+                    attach_billing_contact(file, instance, form.cleaned_data['outside_company'],
+                                           form.cleaned_data['outside_agent'], request.user)
                 if old_rate != instance.office_split_rate:
                     AuditLog.record(request.user, 'File office split changed', 'BillingSide', instance.pk,
                                     f'{file.file_number} — {old_rate} to {instance.office_split_rate}')
@@ -161,7 +187,12 @@ def billing_edit(request, pk):
         from transactions.views import _detail_context
         context = _detail_context(request, file, False)
         context.update(tab='billing', editor_base='transactions/file_detail.html')
+    from contacts.models import Contact
+    professionals = Contact.objects.filter(file_links__role='opposite_brokerage').exclude(
+        company=''
+    ).distinct().order_by('company', 'last_name')
     return render(request, 'billing/edit.html', {
+        'professionals': professionals,
         **context, 'billing_popup': popup, 'deduction_forms': deductions,
         'file': file,
         'forms': forms,

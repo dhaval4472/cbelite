@@ -1,0 +1,7 @@
+{% autoescape off %}Thank you for visiting our open house at {{ address }}.
+
+If you have questions about the property or listings in this area, please get in touch.
+{% if reply %}{{ reply }}
+{% endif %}{% if phone %}{{ phone }}
+{% endif %}
+{{ signature }}{% endautoescape %}

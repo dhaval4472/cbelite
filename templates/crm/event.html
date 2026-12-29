@@ -13,7 +13,7 @@
   <div class="card-head"><h2 class="section-title">{{ title }}</h2><span class="badge badge-neutral">{{ entries|length }}</span></div>
   <div class="overflow-x-auto">
     <table class="data-table">
-      <thead><tr><th>Arrival</th><th>Visitor</th><th>Phone</th><th>Email</th><th>Has Realtor</th><th>Wants listings</th></tr></thead>
+      <thead><tr><th>Arrival</th><th>Visitor</th><th>Phone</th><th>Email</th><th>Has Realtor</th><th>Wants more information</th></tr></thead>
       <tbody>{% for entry in entries %}
         <tr><td>{{ entry.created_at|date:"g:i a" }}</td>
           <td>{% if entry.crm_contact_id %}<a class="text-accent" href="{% url 'crm_contact_detail' entry.crm_contact_id %}">{{ entry.visitor_name }}</a>{% else %}{{ entry.visitor_name }}{% endif %}</td>

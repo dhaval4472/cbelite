@@ -1,5 +1,43 @@
 {% load portal_tags %}
 <div class="space-y-5" aria-label="Trust tab">
+  {% if payer_names %}
+    <datalist id="saved-trust-payers">
+      {% for name in payer_names %}<option value="{{ name }}"></option>{% endfor %}
+    </datalist>
+  {% endif %}
+  {% if refund_priority %}
+    <p class="notice notice-warn"><strong>Priority · cancelled offer</strong> Check the original deposit and finish the authorized return and bank clearance.</p>
+  {% endif %}
+  {% if pending_cheques %}
+    <section class="card p-4 space-y-3" aria-label="Pending cheques">
+      <h2 class="section-title">Pending cheques</h2>
+      <p class="text-sm text-ink-2">Reserved until the bank confirms clearance. Available for payment {{ trust_cleared_available_cents|money_signed }}.</p>
+      {% for cheque in pending_cheques %}
+        <div id="trust-row-payout-{{ cheque.pk }}" class="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span>{{ cheque.cheque_date|date:'M j, Y' }} · {{ cheque.paid_to }} · {{ cheque.reference }} · <strong class="num">{{ cheque.amount_cents|money }}</strong></span>
+          {% if not file.is_completed %}
+            <form method="post" action="{% url 'trust_payout_clear' file.pk cheque.pk %}" class="flex flex-wrap gap-2 items-center">
+              {% csrf_token %}
+              <label>Date cleared <input class="border border-line p-2 rounded-lg" type="date" name="cleared_date" required min="{{ cheque.date_paid|date:'Y-m-d' }}" max="{% now 'Y-m-d' %}"></label>
+              <button class="btn btn-secondary btn-sm" type="submit">Confirm clearance</button>
+            </form>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </section>
+  {% endif %}
+  {% if listing_editable %}
+    <div class="flex flex-wrap gap-2 items-center text-sm">
+      <details><summary class="text-accent cursor-pointer">Trade {{ trade_label }}</summary>
+        <form method="post" action="{% url 'listing_update' file.pk %}" class="flex items-center gap-2">
+          {% csrf_token %}<input type="hidden" name="number" value="{{ file.offer_number }}"><input type="hidden" name="from" value="trust">
+          <input class="rounded-lg p-2 border border-line" aria-label="Trade number" name="reference" maxlength="30" value="{{ trade_label }}" required>
+          <button class="btn btn-secondary btn-sm" name="action" value="reference">Save trade number</button>
+        </form>
+      </details>
+      {% if file.offer_date %}{% include 'transactions/partials/cancel_offer.html' %}{% endif %}
+    </div>
+  {% endif %}
   {% if is_cancelled %}
     <section class="card border-amber-200 bg-amber-50 p-4" aria-label="Cancelled file trust return">
       <div class="flex flex-wrap items-start justify-between gap-3">
@@ -364,6 +402,7 @@
             {% endif %}
             <span class="sr-only">Add a trust entry</span>
             {% if commission_payout.resale %}
+              {% if trust_cleared_available_cents > 0 %}<a href="?tab=trust&amp;payout=add" data-modal-link class="btn btn-secondary btn-sm">Refund</a>{% endif %}
               {% if guided_next_action.action_label != 'Add Balance' %}<a href="?tab=trust&amp;balance=add" data-modal-link class="btn btn-secondary btn-sm">Add Balance</a>{% endif %}
             {% else %}
             <details class="relative"  data-close-on-outside>
@@ -888,6 +927,7 @@
               </p>
             {% endif %}
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.scan label_override='Supporting document' %}</div>
+            <button type="button" class="text-sm text-accent text-left" data-condition-refund>Use reason “Condition not satisfied”</button>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.notes label_override='Description (optional)' %}</div>
           </form>
           {{ buyer_transfer_recipients|json_script:"buyer-transfer-recipients-data" }}
@@ -975,7 +1015,7 @@
                 <select name="refund_of_deposit" id="refund-source-deposit" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
                   <option value="">Choose original deposit receipt (auto only when one matches)</option>
                   {% for source in refund_sources %}{% if source.kind == 'deposit' %}
-                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }} · {% if source.reversed %}{{ source.entry.status_label }}{% elif not source.cleared %}Not cleared{% elif source.overallocated_on %}Review required — over-allocated{% elif source.eligible %}Eligible{% else %}Fully refunded{% endif %}</option>
+                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" data-remaining="{{ source.remaining_cents|money_plain }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }} · {% if source.reversed %}{{ source.entry.status_label }}{% elif not source.cleared %}Not cleared{% elif source.overallocated_on %}Review required — over-allocated{% elif source.eligible %}Eligible{% else %}Fully refunded{% endif %}</option>
                   {% endif %}{% endfor %}
                 </select>
               </div>
@@ -984,7 +1024,7 @@
                 <select name="refund_of_balance_payment" id="refund-source-balance" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
                   <option value="">Choose balance payment receipt (auto only when one matches)</option>
                   {% for source in refund_sources %}{% if source.kind == 'balance' %}
-                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }} · {% if source.reversed %}{{ source.entry.status_label }}{% elif not source.cleared %}Not cleared{% elif source.overallocated_on %}Review required — over-allocated{% elif source.eligible %}Eligible{% else %}Fully refunded{% endif %}</option>
+                    <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" data-remaining="{{ source.remaining_cents|money_plain }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }} · {% if source.reversed %}{{ source.entry.status_label }}{% elif not source.cleared %}Not cleared{% elif source.overallocated_on %}Review required — over-allocated{% elif source.eligible %}Eligible{% else %}Fully refunded{% endif %}</option>
                   {% endif %}{% endfor %}
                 </select>
               </div>
@@ -994,9 +1034,7 @@
             <div>{% include 'components/form_field.html' with field=trust_payout_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.paid_to %}</div>
             <div>{% include 'components/form_field.html' with field=trust_payout_form.method %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_paid %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_payout_form.cheque_date %}</div>
-            <div>{% include 'components/form_field.html' with field=trust_payout_form.date_cleared %}</div>
+            {% include 'transactions/partials/payment_dates.html' with payment=trust_payout_form %}
             <div>{% include 'components/form_field.html' with field=trust_payout_form.reference %}</div>
             {% include 'transactions/partials/trust_cheque_print.html' %}
             <p class="md:col-span-2 text-[11px] text-ink-3">Available cleared funds for payment: <span class="num font-semibold">{{ trust_cleared_available_cents|money_signed }}</span>{% if trust_awaiting_clearance_cents %} · {{ trust_awaiting_clearance_cents|money }} awaiting bank clearance{% endif %}. Maximum permitted is the lower of available cleared funds and the authorized refund amount.</p>
@@ -1005,6 +1043,7 @@
                 {% if trust_cleared_available_cents < 0 %}Available cleared funds are {{ trust_cleared_available_cents|money_signed }} (financial shortfall). {% else %}Only {{ trust_cleared_available_cents|money_signed }} is currently available for payment. {% endif %}{{ trust_awaiting_clearance_cents|money }} is awaiting bank clearance.
               </p>
             {% endif %}
+            <button type="button" class="text-sm text-accent text-left" data-condition-refund>Use reason “Condition not satisfied”</button>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.notes %}</div>
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=trust_payout_form.scan %}</div>
           </form>
@@ -1050,7 +1089,7 @@
               <select name="refund_of_deposit" id="return-source-deposit" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
                 <option value="">Choose original deposit receipt (auto only when one matches)</option>
                 {% for source in refund_sources %}{% if source.kind == 'deposit' %}
-                  <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }}</option>
+                  <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" data-remaining="{{ source.remaining_cents|money_plain }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }}</option>
                 {% endif %}{% endfor %}
               </select>
             </div>
@@ -1059,16 +1098,14 @@
               <select name="refund_of_balance_payment" id="return-source-balance" class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm">
                 <option value="">Choose balance payment receipt (auto only when one matches)</option>
                 {% for source in refund_sources %}{% if source.kind == 'balance' %}
-                  <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }}</option>
+                  <option value="{{ source.entry.pk }}" data-payer="{{ source.payer }}" data-remaining="{{ source.remaining_cents|money_plain }}" {% if not source.eligible %}disabled{% endif %}>Receipt #{{ source.receipt_no|default:'—' }} · {{ source.payer|default:'—' }} · original {{ source.original_cents|money }} · deposited {{ source.date_deposited|date:'M j, Y'|default:'not deposited' }} · cleared {{ source.date_cleared|date:'M j, Y'|default:'not cleared' }} · refunded {{ source.refunded_cents|money }} · reversed refunds {{ source.reversed_cents|money }} · remaining {{ source.remaining_cents|money }}</option>
                 {% endif %}{% endfor %}
               </select>
             </div>
             <div>{% include 'components/form_field.html' with field=return_trust_form.amount %}</div>
             <div>{% include 'components/form_field.html' with field=return_trust_form.paid_to %}</div>
             <div>{% include 'components/form_field.html' with field=return_trust_form.method %}</div>
-            <div>{% include 'components/form_field.html' with field=return_trust_form.date_paid %}</div>
-            <div>{% include 'components/form_field.html' with field=return_trust_form.cheque_date %}</div>
-            <div>{% include 'components/form_field.html' with field=return_trust_form.date_cleared %}</div>
+            {% include 'transactions/partials/payment_dates.html' with payment=return_trust_form %}
             <div>{% include 'components/form_field.html' with field=return_trust_form.reference %}</div>
             {% include 'transactions/partials/trust_cheque_print.html' %}
             <div class="md:col-span-2">{% include 'components/form_field.html' with field=return_trust_form.notes %}</div>

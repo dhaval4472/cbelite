@@ -1,6 +1,7 @@
 <details data-extra-contacts="{% if sellers %}seller{% else %}primary{% endif %}" {% if not form.primary_crm_contact.value or field.value or field.errors or added.value or added.errors %}open{% endif %}>
   <summary class="text-sm cursor-pointer font-semibold text-accent">Add <span data-role-label>{% if sellers %}Sellers{% else %}contacts{% endif %}</span></summary>
   <input class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink mt-2" type="search" autocomplete="off" aria-label="Find additional contacts" placeholder="Enter a new name or search contacts" maxlength="150">
+  <p class="text-xs text-rose-700 mt-1" data-no-contact hidden>No contact found. This name will be added to the file.</p>
   {{ added }}
   <button type="button" class="btn btn-secondary btn-sm mt-2" data-add-person hidden></button>
   <div data-new-people class="flex flex-wrap gap-2 mt-1"></div>

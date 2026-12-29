@@ -687,12 +687,13 @@ class AgentDraftFileForm(TransactionFileForm):
             'offer_date', 'condition_removal_date',
             'mortgage_condition_date', 'inspection_condition_date',
             'lawyer_condition_date', 'other_condition_date', 'other_condition_text',
-            'possession_date', 'list_date', 'sale_price',
+            'possession_date', 'list_date', 'listing_expiry', 'sale_price',
         ]
 
     def __init__(self, *args, agent, **kwargs):
         self.agent_profile = agent
         super().__init__(*args, **kwargs)
+        self.fields['listing_expiry'].widget = forms.DateInput(attrs={'class': DATE, 'type': 'date'})
         self.fields['agent'].queryset = AgentProfile.objects.filter(pk=agent.pk)
         self.fields['agent'].initial = agent
         self.fields['agent'].required = True
@@ -815,6 +816,29 @@ class AgentDraftFileForm(TransactionFileForm):
                     self.add_error('deal_type', 'Select a deal type.')
         contact = cleaned.get('primary_crm_contact')
         side = cleaned.get('representation')
+        if self.instance.pk and self.data.get('offer_number', str(self.instance.offer_number)) != str(self.instance.offer_number):
+            self.add_error(None, 'This offer changed. Reopen the listing to edit the current offer.')
+        if (self.instance.pk and self.instance.offer_date and not cleaned.get('offer_date')
+                and self.instance.representation in ('seller', 'dual')
+                and self.instance.trust_deposits.filter(is_void=False).exists()):
+            self.add_error('offer_date', 'Use Cancel current offer on the listing to preserve the original offer.')
+        if side in ('seller', 'dual'):
+            if not cleaned.get('list_date'):
+                self.add_error('list_date', 'Enter the listing date.')
+            if not cleaned.get('list_price'):
+                self.add_error('list_price', 'Enter the listing price.')
+            expiry = cleaned.get('listing_expiry')
+            if expiry and cleaned.get('list_date') and expiry < cleaned['list_date']:
+                self.add_error('listing_expiry', 'Expiry cannot be before the listing date.')
+            if cleaned.get('offer_date') and (self.instance.listing_withdrawn or (
+                    expiry and expiry < cleaned['offer_date'])):
+                self.add_error('offer_date', 'Extend or reactivate the listing before adding an offer.')
+            if cleaned.get('acceptance_date') and not cleaned.get('sale_price'):
+                self.add_error('sale_price', 'Enter the sale price for an accepted offer.')
+        if self.instance.pk and self.instance.offer_number > 1 and not self.instance.offer_date:
+            from transactions.services import previous_offer_unsettled
+            if (cleaned.get('offer_date') or cleaned.get('acceptance_date')) and previous_offer_unsettled(self.instance):
+                self.add_error('offer_date', 'The office must finish the previous offer before you can add another.')
         if side in {'buyer', 'seller'}:
             cleaned['primary_crm_contact_role'] = side if contact else ''
         selected = {contact.pk} if contact else set()
@@ -1441,11 +1465,9 @@ class TrustPayoutForm(forms.ModelForm):
         allowed_methods = [
             ('cheque', 'Cheque'),
             ('e_transfer', 'E-transfer'),
-            ('direct_transfer', 'Direct transfer'),
-            ('wire_transfer', 'Wire transfer'),
-            ('eft', 'Electronic funds transfer'),
+            ('direct_transfer', 'Direct deposit'),
         ]
-        if self.instance.pk and self.instance.method in {'money_order', 'other'}:
+        if self.instance.pk and self.instance.method in {'wire_transfer', 'eft', 'money_order', 'other'}:
             allowed_methods.append((
                 self.instance.method,
                 'Historical: ' + self.instance.get_method_display(),
@@ -1493,6 +1515,16 @@ class TrustPayoutForm(forms.ModelForm):
                 'The payout amount must be greater than zero. Record a negative '
                 'amount as an adjustment instead.',
             )
+        if self.data.get('bank_dates') == '1' and not self.fields['date_paid'].required:
+            cheque = cleaned['method'] == 'cheque'
+            field = 'cheque_date' if cheque else 'date_cleared'
+            if not cheque:
+                cleaned['cheque_date'] = None
+            cleaned['date_paid'] = cleaned.get(field)
+            if not cleaned['date_paid']:
+                self.add_error(field, 'Enter the cheque date.' if cheque else 'Enter the bank clearance date.')
+            elif cheque and cleaned['date_paid'] > timezone.localdate():
+                self.add_error(field, 'Cheque date cannot be in the future.')
         date_paid = cleaned.get('date_paid')
         date_cleared = cleaned.get('date_cleared')
         today = timezone.localdate()
@@ -2061,6 +2093,44 @@ class FileConditionForm(forms.ModelForm):
         return cleaned
 
 
+class ListingForm(forms.Form):
+    list_price = forms.DecimalField(label='List price', min_value=Decimal('0.01'), max_digits=14,
+                                    decimal_places=2, widget=forms.NumberInput(attrs={'class': INPUT}))
+    list_date = forms.DateField(widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}))
+    listing_expiry = forms.DateField(required=False, widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}))
+
+    def clean(self):
+        values = super().clean()
+        if values.get('listing_expiry') and values.get('list_date') and values['listing_expiry'] < values['list_date']:
+            self.add_error('listing_expiry', 'Expiry cannot be before the listing date.')
+        return values
+
+
+class ListingOfferForm(forms.Form):
+    sale_price = forms.DecimalField(min_value=Decimal('0.01'), max_digits=14, decimal_places=2,
+                                    widget=forms.NumberInput(attrs={'class': INPUT}))
+    offer_date = forms.DateField(label='Offer written', widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}))
+    same_date = forms.BooleanField(required=False, label='Accepted on the same day')
+    acceptance_date = forms.DateField(label='Offer accepted on', required=False,
+                                      widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}))
+    possession_date = forms.DateField(widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}))
+    multiple_offers = forms.ChoiceField(choices=TransactionFile.MULTIPLE_OFFERS_CHOICES,
+                                        widget=forms.Select(attrs={'class': SELECT}))
+
+    def clean(self):
+        values = super().clean()
+        if values.get('same_date'):
+            values['acceptance_date'] = values.get('offer_date')
+        accepted = values.get('acceptance_date')
+        if not accepted:
+            self.add_error('acceptance_date', 'Enter the acceptance date.')
+        elif values.get('offer_date') and accepted < values['offer_date']:
+            self.add_error('acceptance_date', 'Acceptance cannot be before the written offer.')
+        elif values.get('possession_date') and accepted > values['possession_date']:
+            self.add_error('possession_date', 'Possession cannot be before acceptance.')
+        return values
+
+
 class ReviewFinalizeForm(forms.ModelForm):
     """Office review + Finalize for Billing in one atomic action."""
 
@@ -2077,8 +2147,8 @@ class ReviewFinalizeForm(forms.ModelForm):
         widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
     )
     estimate_mode = forms.ChoiceField(
-        label='Estimate method', required=False, initial='fixed',
-        choices=[('fixed', 'Fixed amount (CAD)'), ('percent', 'Percentage of sale price (%)')],
+        label='Estimate method', required=False, initial='percent',
+        choices=[('percent', 'Percentage of sale price (%)'), ('fixed', 'Fixed amount (CAD)')],
         widget=forms.Select(attrs={'class': SELECT}),
     )
     expected_agent_payout = forms.DecimalField(
@@ -2122,10 +2192,12 @@ class ReviewFinalizeForm(forms.ModelForm):
                 self.fields.pop('file_number', None)
             if self.instance.sale_price_cents is not None:
                 self.fields['sale_price'].initial = from_cents(self.instance.sale_price_cents)
-            if self.instance.expected_agent_payout_cents is not None:
-                self.fields['expected_agent_payout'].initial = from_cents(
-                    self.instance.expected_agent_payout_cents
-                )
+            if self.instance.review_estimate_percent is not None:
+                self.initial['estimate_mode'] = 'percent'
+                self.initial['expected_agent_payout'] = self.instance.review_estimate_percent
+            elif self.instance.expected_agent_payout_cents is not None:
+                self.initial['estimate_mode'] = 'fixed'
+                self.initial['expected_agent_payout'] = from_cents(self.instance.expected_agent_payout_cents)
         self.fields['multiple_offers'].required = False
         self.fields['multiple_offers'].choices = [('yes', 'Yes'), ('no', 'No')]
 

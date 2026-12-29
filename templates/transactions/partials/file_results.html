@@ -30,7 +30,7 @@
               <td>
                 <div class="min-w-0">
                   <div class="file-address-cell">
-                    <a href="{{ detail_url }}" class="font-semibold text-ink hover:text-accent">{{ file.address }}</a>
+                    <a href="{{ detail_url }}" class="font-semibold text-ink hover:text-accent">{{ file.address }}</a>{% include "transactions/partials/file_indicators.html" %}
                     <span class="file-address-actions">{% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}</span>
                   </div>
                   <span class="sr-only">{{ file.city }}{% if file.postal_code %} {{ file.postal_code }}{% endif %} · {{ file.get_type_display }} · {{ file.get_deal_type_display }} · {{ file.get_representation_display }}</span>
@@ -66,7 +66,7 @@
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0 flex-1">
               <div class="file-address-cell">
-                <a href="{{ detail_url }}" class="font-semibold text-[15px] leading-snug hover:text-accent">{{ file.address }}</a>
+                <a href="{{ detail_url }}" class="font-semibold text-[15px] leading-snug hover:text-accent">{{ file.address }}</a>{% include "transactions/partials/file_indicators.html" %}
                 <span class="file-address-actions">{% include 'transactions/partials/file_row_actions.html' with file=file detail_url=detail_url %}</span>
               </div>
               <p class="num text-[11px] text-ink-3 mt-0.5"><a href="{{ detail_url }}" class="hover:text-accent">{{ file.file_number|default:"—" }}</a></p>

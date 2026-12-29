@@ -102,7 +102,7 @@ class VideoSixTests(TestCase):
                                          + f'?tab=activity&edit={activity.pk}').status_code, 404)
 
     def test_file_parties_need_no_crm_and_do_not_create_private_records_by_default(self):
-        data = file_form_payload(self.agent, representation='dual', primary_crm_contact_role='buyer',
+        data = file_form_payload(self.agent, representation='dual', list_date='2026-10-01', list_price='525000', primary_crm_contact_role='buyer',
                                  new_additional_contacts='New Buyer', new_additional_sellers='New Seller')
         self.assertEqual(self.client.post(reverse('agent_file_create'), data).status_code, 302)
         file = TransactionFile.objects.get()
@@ -143,7 +143,7 @@ class VideoSixTests(TestCase):
         self.assertEqual(file.file_contacts.filter(role='buyer').count(), 2)
         manual = FileContact.objects.create(file=file, role='buyer', contact=Contact.objects.create(
             first_name='Manual'), snapshot_first_name='Original')
-        data.update(representation='seller', additional_contacts=[])
+        data.update(representation='seller', list_date='2026-10-01', list_price='525000', additional_contacts=[])
         self.assertEqual(self.client.post(reverse('agent_file_edit', args=[file.pk]), data).status_code, 302)
         self.assertEqual(file.file_contacts.get(source='draft_crm').role, 'seller')
         manual.refresh_from_db()

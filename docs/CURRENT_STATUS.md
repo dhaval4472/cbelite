@@ -2,6 +2,15 @@
 
 Handover date: 2026-12-23. Repository HEAD at handover: `4e420f2cade25a6a4679afab14a407ae9e16cde2` (`Apply final Video 1 and Video 2 UI corrections`). `origin/main` matched that commit before this documentation commit.
 
+## Video 9 update
+
+- My CRM charts closed deals by month. Open House goes straight to visitor sign-in and supports date filtering. The thank-you uses the agent's editable profile signature and requires a visitor without a Realtor, an email address and consent.
+- Agent Seller and Dual listings require list price and list date. Expiry leaves history available for extension. An accepted offer can be saved while conditions are pending. Late removals need an extension covering the removal date.
+- A failed or cancelled offer keeps the listing, contacts and earlier trust records. The office handles outstanding refunds before the next offer. Trade ledger sections separate attempts. The official file number stays unchanged.
+- Issued, dated trust cheques reserve funds immediately. The bank ledger and disbursements journal use the clearance date. Legacy undated and migrated payments keep their paid-date behaviour. A pending outside brokerage cheque blocks the office transfer. Agents see payment milestones without office trust details.
+- Review defaults to a percentage estimate. The office can save outside brokerage contacts while editing Billing. Draft and chat notices are tracked per user, separately from approval.
+- Cheque printing remains sample-only. The final Open House artwork and verified postal codes for unmatched addresses are still pending.
+
 ## Verified at handover
 
 - Documentation-only task: `AGENTS.md` updated and new `docs/` handover set created; no application code, templates, migrations, settings, database or production data changed.

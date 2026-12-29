@@ -24,7 +24,7 @@
 </div>
 
 <form method="get" action="{% url 'trust_trial_balance' %}"
-      hx-get="{% url 'trust_trial_balance' %}" hx-target="#tb-results" hx-select="#tb-results" hx-swap="outerHTML"
+      hx-get="{% url 'trust_trial_balance' %}" hx-replace-url="true" hx-target="#tb-results" hx-select="#tb-results" hx-swap="outerHTML"
       hx-trigger="change from:#as-of, input changed delay:250ms from:#tb-search, change from:#include-zero, change from:#only-negative"
       hx-indicator="#tb-indicator"
       class="card p-4 mb-5 space-y-4" aria-label="Trial balance filters">

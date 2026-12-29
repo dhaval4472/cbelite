@@ -637,6 +637,24 @@ class CrmLevelCalendarForm(forms.Form):
         self.fields['event_date'].initial = timezone.localdate()
 
 
+class OpenHouseSearchForm(forms.Form):
+    address = forms.CharField(required=False, widget=forms.TextInput(attrs={
+        'class': INPUT, 'placeholder': 'Property address', 'type': 'search',
+    }))
+    date_from = forms.DateField(required=False, label='From', widget=forms.DateInput(attrs={
+        'class': INPUT, 'type': 'date',
+    }))
+    date_to = forms.DateField(required=False, label='To', widget=forms.DateInput(attrs={
+        'class': INPUT, 'type': 'date',
+    }))
+
+    def clean(self):
+        data = super().clean()
+        if data.get('date_from') and data.get('date_to') and data['date_from'] > data['date_to']:
+            self.add_error('date_to', 'Choose an end date on or after the start date.')
+        return data
+
+
 class EventForm(forms.ModelForm):
     class Meta:
         model = OpenHouseEvent
@@ -656,7 +674,8 @@ class EventForm(forms.ModelForm):
 
 
 class VisitorForm(forms.Form):
-    name = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': INPUT}))
+    name = forms.CharField(label='First and last name', max_length=150,
+                           widget=forms.TextInput(attrs={'class': INPUT}))
     phone = forms.CharField(max_length=40, widget=forms.TextInput(attrs={'class': INPUT, 'type': 'tel'}))
     email = forms.EmailField(widget=forms.EmailInput(attrs={'class': INPUT}))
     represented = forms.ChoiceField(label='Are you working with a Realtor?',
@@ -665,6 +684,12 @@ class VisitorForm(forms.Form):
         label='Would you like to receive further information about available listings in this area?',
         choices=[('yes', 'Yes'), ('no', 'No')], widget=forms.RadioSelect, required=False,
     )
+
+    def clean_name(self):
+        parts = self.cleaned_data['name'].split()
+        if len(parts) < 2:
+            raise forms.ValidationError('Enter your first and last name.')
+        return ' '.join(parts)
 
     def clean(self):
         data = super().clean()

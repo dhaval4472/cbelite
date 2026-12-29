@@ -1,0 +1,11 @@
+<form method="post" action="{% url 'listing_update' file.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="from" value="{{ tab }}">
+  <input type="hidden" name="number" value="{{ file.offer_number }}">
+  {% if failed %}
+    <input type="hidden" name="condition" value="{{ failed.pk }}">
+    <button type="submit" name="action" value="failed" class="btn btn-danger btn-sm" data-confirm="Cancel the current offer because this condition was not satisfied? The listing will stay on file.">Not satisfied</button>
+  {% else %}
+    <button type="submit" name="action" value="cancel" class="btn btn-danger btn-sm" data-confirm="Cancel only the current offer? The listing, contacts and history will be kept.">Cancel current offer</button>
+  {% endif %}
+</form>

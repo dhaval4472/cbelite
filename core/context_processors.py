@@ -175,7 +175,7 @@ def portal(request):
             today = timezone.localdate()
             items = agent_action_items(profile, today=today, horizon_days=0)
             due = [item for item in items if item['due_date'] <= today]
-            notification_count += len(due)
+            notification_count += len(due[:12])
             notifications.extend({
                 'kind_label': item['kind_label'],
                 'title': item['title'],
@@ -191,19 +191,10 @@ def portal(request):
 
             review_count = pending_agent_review_count()
             pending_agent_review_count = review_count
-            notification_count = review_count
-            if review_count:
-                notifications = [{
-                    'kind_label': 'Review queue',
-                    'title': (
-                        f'{review_count} agent-created file'
-                        f'{"s" if review_count != 1 else ""} need review'
-                    ),
-                    'detail': 'Open Agent-Created Files to approve or request corrections.',
-                    'url': reverse('agent_created_files') + '?review=under_review',
-                    'due_date': None,
-                    'overdue': False,
-                }]
+        from transactions.services import file_notices
+        notices = file_notices(user)
+        notifications = notices + notifications
+        notification_count += sum(item['unread'] for item in notices)
 
     return {
         'portal_role': role,

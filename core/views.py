@@ -264,6 +264,10 @@ class OverviewView(AdminRequiredMixin, TemplateView):
             .select_related('created_by', 'agent__user', 'created_by__agent_profile')
             .order_by('-submitted_at', '-updated_at', '-pk')
         )
+        from transactions.models import TrustPayout
+        context['outstanding_cheques'] = TrustPayout.pending_cheques().exclude(
+            file__status='void'
+        ).select_related('file').order_by('cheque_date', 'pk')
         context['pending_agent_count'] = pending_agent_review_queryset().count()
         today = timezone.localdate()
         active_office_files = files.exclude(status__in=['void', 'cancelled'])

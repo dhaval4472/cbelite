@@ -11,6 +11,27 @@
     <a href="{% url 'file_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add File</a>
   </div>
 </header>
+{% if unread_file_messages %}
+  <section class="card p-4 mb-4" aria-label="Agent chat">
+    <h2 class="section-title">Agent chat</h2>
+    <ul class="mt-2 max-h-60 overflow-auto space-y-2">
+      {% for message in unread_file_messages %}<li><a class="text-sm text-accent" href="{% url 'file_detail' message.file_id %}?tab=details#review-conversation">{{ message.file.address }} · {{ message.reviewer_name }}</a></li>{% endfor %}
+    </ul>
+  </section>
+{% endif %}
+{% if outstanding_cheques %}
+  <section class="card p-4 mb-4" aria-label="Pending cheques">
+    <h2 class="section-title">Pending cheques · {{ outstanding_cheques|length }}</h2>
+    <ul class="mt-2 divide-y divide-line max-h-60 overflow-auto">
+      {% for payment in outstanding_cheques %}
+        <li><a class="py-2 flex flex-wrap gap-2 justify-between text-sm hover:text-accent" href="{% url 'file_detail' payment.file_id %}?tab=trust#trust-row-payout-{{ payment.pk }}">
+          <span><span class="text-rose-700">●</span> {{ payment.file.address }} · {{ payment.paid_to }} · {{ payment.reference }}</span>
+          <span class="num">{{ payment.cheque_date|date:'M j, Y' }} · {{ payment.amount_cents|money }}</span>
+        </a></li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endif %}
 
 <div class="dashboard-overview-grid mb-6">
   <div class="dashboard-overview-main">

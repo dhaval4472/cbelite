@@ -11,17 +11,37 @@
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'crm_open_house_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">door_front</span>Open House Log</a>
-    <a href="{% url 'crm_contact_list' %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">contacts</span>Contacts ({{ contact_total_count }})</a>
     <a href="{% url 'crm_contact_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">person_add</span>Add Contact</a>
   </div>
 </header>
+
+<section class="card mb-5 p-4 sm:p-5" aria-label="Monthly closed deals">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="section-title">Closed This Year <span class="text-ink-2 font-normal">· {{ closed_year }}</span></h2>
+    <a class="font-semibold text-accent text-sm hover:underline" href="{% url 'agent_files' %}?closed_year=1">
+      {{ closed_year_count }} deal{{ closed_year_count|pluralize }} <span aria-hidden="true">→</span>
+    </a>
+  </div>
+  <p class="field-hint mt-1">Files pushed to billing each month</p>
+  <ol class="grid grid-cols-12 gap-1 mt-4" aria-label="Deals by month">
+    {% for month, count in closed_months %}
+      <li class="min-w-0 text-center text-[10px] sm:text-xs" aria-label="{{ month }} · {{ count }} deal{{ count|pluralize }}">
+        <div class="h-28 flex flex-col justify-end items-center border-b border-line">
+          <span class="num font-semibold {% if count %}text-accent{% else %}text-ink-3{% endif %}">{{ count }}</span>
+          <div class="rounded-t-md bg-accent w-3/4 max-w-10 mt-1" style="height: {% widthratio count closed_peak 76 %}%"></div>
+        </div>
+        <span class="block mt-2 text-ink-2">{{ month }}</span>
+      </li>
+    {% endfor %}
+  </ol>
+</section>
 
 <section class="mb-4" aria-label="CRM Status">
   <div class="flex items-center gap-1.5 mb-1">
     <h2 class="section-title">CRM Status</h2>
     {% include 'components/help_tip.html' with label='About CRM Status' tip='Contact: in your database. Lead: initial interest or active follow-up. Customer: actively buying, selling or moving toward a transaction. Closed: reached the intended closed state. Cancelled: the opportunity did not proceed. Void is separate from Closed and Cancelled.' %}
   </div>
-  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+  <div class="grid grid-cols-3 gap-3">
     <a href="{% url 'crm_contact_list' %}" class="card p-3 hover:border-accent/40 transition-colors focus:outline-none focus:ring-1 focus:ring-accent" aria-label="All Contacts: {{ contact_total_count }} contact{{ contact_total_count|pluralize }}">
       <p class="text-xs text-ink-2">All Contacts</p><p class="num text-2xl font-semibold mt-1">{{ contact_total_count }}</p>
     </a>
@@ -32,9 +52,6 @@
       </a>
       {% endwith %}
     {% endfor %}
-    <a class="card p-3 hover:border-accent/40" href="{% url 'agent_files' %}?closed_year=1" title="Files pushed to billing this year">
-      <p class="text-xs text-ink-2">Closed This Year</p><p class="num text-2xl font-semibold mt-1">{{ closed_year_count }}</p>
-    </a>
   </div>
 </section>
 

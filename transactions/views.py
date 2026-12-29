@@ -4,7 +4,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Exists, Max, OuterRef, Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
@@ -43,7 +43,7 @@ from transactions.deal_sheet import (
 from transactions.models import DealType
 from transactions.forms import (
     AgentDraftFileForm, AgentFileVoidForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
-    FileConditionFormSet,
+    FileConditionFormSet, ListingForm, ListingOfferForm,
     FileConditionForm, FileDetailsForm, FileStatusReasonForm,
     NonTrustReceiptForm, OutsideBrokerageAgreementForm, OutsideBrokerageForm,
     QuickStatusForm,
@@ -109,7 +109,8 @@ from transactions.services import (
     trust_entry_payer_display, trust_history_rows,
     trust_opening_breakdown, trust_payment_balance_error, trust_transactions,
     change_file_status, editable_file_status_choices, file_finalization_blockers,
-    file_status_change_summary, unresolved_file_conditions,
+    file_status_change_summary, unresolved_file_conditions, previous_offer_unsettled,
+    may_manage_listing, archive_listing_offer,
     void_file_blocker, workspace_participants, workspace_task_progress,
 )
 
@@ -235,6 +236,7 @@ class FileListView(AdminRequiredMixin, ListView):
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by',
         ).prefetch_related('agent_assignments__agent__user').filter(review_status='approved')
+        qs = qs.annotate(has_pending_cheque=Exists(TrustPayout.pending_cheques().filter(file_id=OuterRef('pk'))))
         if self.show_voided:
             qs = qs.filter(status='void')
         else:
@@ -266,6 +268,11 @@ class FileListView(AdminRequiredMixin, ListView):
         return super().render_to_response(context, **response_kwargs)
 
 
+def _inactive_listings():
+    return Q(status='pending', review_status='draft', representation__in=['seller', 'dual'],
+             offer_date__isnull=True) & (Q(listing_expiry__lt=timezone.localdate()) | Q(listing_withdrawn=True))
+
+
 class AgentFileListView(AgentRequiredMixin, ListView):
     model = TransactionFile
     template_name = 'transactions/agent_list.html'
@@ -278,6 +285,10 @@ class AgentFileListView(AgentRequiredMixin, ListView):
             'created_by', 'reviewed_by',
         ).prefetch_related('agent_assignments__agent')
         qs = qs.prefetch_related('conditions')
+        if self.request.GET.get('expired') == '1':
+            qs = qs.filter(_inactive_listings())
+        else:
+            qs = qs.exclude(_inactive_listings())
         if self.request.GET.get('closed_year') == '1':
             qs = qs.filter(review_status='approved', status__in=['active', 'sold'],
                            billing_pushed_on__year=timezone.localdate().year)
@@ -294,6 +305,7 @@ class AgentFileListView(AgentRequiredMixin, ListView):
         context['status_choices'].append(('closed', 'Closed'))
         context['deal_type_choices'] = deal_type_filter_choices(agent_mode=True)
         context['show_review_status'] = True
+        context['inactive_count'] = files_for_user(self.request.user).filter(_inactive_listings()).count()
         context['add_url'] = reverse('agent_file_create')
         context['add_label'] = 'New File'
         context['voided_file_count'] = TransactionFile.objects.filter(
@@ -349,6 +361,7 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by',
         ).prefetch_related('agent_assignments__agent__user').filter(created_by__role='agent')
+        qs = qs.annotate(has_pending_cheque=Exists(TrustPayout.pending_cheques().filter(file_id=OuterRef('pk'))))
         if self.show_voided:
             qs = qs.filter(status='void')
         else:
@@ -511,7 +524,14 @@ def _missing_review_dates(file):
         missing.append('Offer accepted on')
     if not file.possession_date:
         missing.append('Possession date')
+    if file.listing_status in ('Expired', 'Withdrawn'):
+        missing.append('Reactivate the listing')
+    if file.representation in ('seller', 'dual') and not file.sale_price_cents:
+        missing.append('Sale price')
     for condition in unresolved_file_conditions(file):
+        if condition.removed_late:
+            missing.append(f'{condition.display_name} — extend the deadline through the actual removal date')
+            continue
         label = f'{condition.display_name} — actual removal date'
         if condition.overdue:
             label += f' (overdue since {condition.effective_deadline}, check for an extension)'
@@ -1008,6 +1028,7 @@ def agent_file_create(request):
     })
 
 
+@transaction.atomic
 def agent_file_edit(request, pk):
     """Agent-only edit of their own draft."""
     transaction_file, denied = _agent_draft_file(request, pk)
@@ -1076,6 +1097,7 @@ def agent_file_edit(request, pk):
         'form': form,
         'file': transaction_file,
         'title': 'Edit draft',
+        'conditions_pending': unresolved_file_conditions(transaction_file).exists(),
         'condition_formset': condition_formset,
     })
 
@@ -1134,6 +1156,7 @@ def _submit_agent_file(transaction_file, actor, agent):
 
 
 @require_POST
+@transaction.atomic
 def agent_file_submit(request, pk):
     """Move an agent's draft into the administrator review queue."""
     transaction_file, denied = _agent_draft_file(request, pk)
@@ -1157,13 +1180,17 @@ def agent_file_submit(request, pk):
 
 
 @require_POST
+@transaction.atomic
 def agent_file_delete(request, pk):
     """Delete an unsubmitted draft, preserving its action history."""
     transaction_file, denied = _agent_draft_file(request, pk)
     if denied:
         return denied
     agent = getattr(request.user, 'agent_profile', None)
-    if transaction_file.review_status != 'draft' or transaction_file.is_completed:
+    if (transaction_file.review_status != 'draft' or transaction_file.is_completed
+            or transaction_file.cancelled_offers.exists() or void_file_blocker(transaction_file)
+            or transaction_file.trust_deposits.exists() or transaction_file.trust_balance_payments.exists()
+            or transaction_file.trust_payouts.exists()):
         AgentFileAction.record(
             transaction_file, 'delete_blocked', actor=request.user, agent=agent,
             detail=(
@@ -1443,7 +1470,7 @@ def file_assign_number(request, pk):
     try:
         number = validate_file_number(raw_number, exclude_pk=file.pk)
     except ValidationError as exc:
-        messages.error(request, exc.messages[0])
+        messages.error(request, exc.messages[0], extra_tags='number-error')
         return redirect(detail_url)
     try:
         with transaction.atomic():
@@ -1454,7 +1481,7 @@ def file_assign_number(request, pk):
                 f'{number} assigned to {file.address}',
             )
     except IntegrityError:
-        messages.error(request, 'That file number is already in use.')
+        messages.error(request, 'That file number is already in use.', extra_tags='number-error')
         return redirect(detail_url)
     messages.success(request, f'Official file number {number} assigned.')
     return redirect(detail_url)
@@ -1771,6 +1798,19 @@ def file_message_updates(request):
 
 
 @require_POST
+def file_notice_read(request):
+    from transactions.models import FileNoticeRead
+    from transactions.services import file_notices
+    if not request.user.is_authenticated:
+        raise PermissionDenied
+    key = request.POST.get('notice')
+    if not any(row['notice'] == key for row in file_notices(request.user)):
+        raise Http404
+    FileNoticeRead.objects.get_or_create(user=request.user, notice=key)
+    return JsonResponse({'read': True})
+
+
+@require_POST
 def file_messages_read(request, pk):
     """Acknowledge only this recipient's messages through the last one displayed."""
     file = _conversation_file(request.user, pk)
@@ -1779,7 +1819,10 @@ def file_messages_read(request, pk):
         return JsonResponse({'error': 'Choose a message on this file.'}, status=400)
     last = get_object_or_404(file.review_comments, pk=through)
     unread = request.user.unread_file_messages
-    ids = list(unread.filter(file=file, pk__lte=last.pk).values_list('pk', flat=True))
+    selection = unread.filter(file=file, pk__lte=last.pk)
+    if request.POST.get('single'):
+        selection = selection.filter(pk=last.pk)
+    ids = list(selection.values_list('pk', flat=True))
     if ids:
         unread.remove(*ids)
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -2094,6 +2137,103 @@ def _condition_redirect(request, file):
 
 
 @require_POST
+@transaction.atomic
+def listing_update(request, pk):
+    file, denied = _condition_file_access(request, pk)
+    if denied:
+        return denied
+    if not may_manage_listing(file, request.user):
+        raise PermissionDenied
+    action = request.POST.get('action')
+    if request.POST.get('number') != str(file.offer_number):
+        messages.error(request, 'This offer changed. Review the current listing and try again.')
+        return _condition_redirect(request, file)
+    result = ''
+    invalid = {}
+    if action == 'listing':
+        form = ListingForm(request.POST)
+        if form.is_valid():
+            file.list_date = form.cleaned_data['list_date']
+            file.list_price_cents = to_cents(form.cleaned_data['list_price'])
+            file.listing_expiry = form.cleaned_data['listing_expiry']
+            file.listing_withdrawn = False
+            file.save(update_fields=['list_date', 'list_price_cents', 'listing_expiry', 'listing_withdrawn', 'updated_at'])
+            result = 'Listing updated.'
+        else:
+            invalid['listing_form'] = form
+    elif action == 'withdraw' and not file.offer_date and not void_file_blocker(file):
+        file.listing_withdrawn = True
+        file.save(update_fields=['listing_withdrawn', 'updated_at'])
+        result = 'Listing withdrawn.'
+    elif action == 'offer':
+        form = ListingOfferForm(request.POST)
+        conditions, provided = _make_condition_formset(request, file)
+        valid = form.is_valid()
+        if file.listing_status in ('Expired', 'Withdrawn') or previous_offer_unsettled(file):
+            form.add_error(None, 'Reactivate the listing and finish the previous offer first.')
+        if not file.list_price_cents or not file.list_date:
+            form.add_error(None, 'Enter the list price and listing date first.')
+        if file.listing_expiry and form.cleaned_data.get('offer_date') and form.cleaned_data['offer_date'] > file.listing_expiry:
+            form.add_error('offer_date', 'Extend the listing through the offer date first.')
+        if (not provided or conditions.is_valid()) and valid and not form.errors:
+            file.sale_price_cents = to_cents(form.cleaned_data['sale_price'])
+            for name in ('offer_date', 'possession_date', 'multiple_offers'):
+                setattr(file, name, form.cleaned_data[name])
+            file.save(update_fields=['offer_date', 'sale_price_cents', 'possession_date', 'multiple_offers', 'updated_at'])
+            set_acceptance_date(file, form.cleaned_data['acceptance_date'], actor=request.user)
+            if provided:
+                _sync_condition_formset(conditions, file, request.user)
+            _refresh_condition_status(file)
+            result = 'Accepted offer saved.'
+        else:
+            invalid.update(offer_form=form, offer_conditions=conditions)
+    elif action in ('cancel', 'failed') and file.offer_date:
+        reason = 'Offer cancelled'
+        if action == 'failed':
+            condition = get_object_or_404(file.conditions, pk=request.POST.get('condition'))
+            reason = f'Condition not satisfied — {condition.display_name}'
+        archive_listing_offer(file, request.user, reason)
+        result = 'Offer cancelled. The listing and its history are saved.'
+    elif action == 'reference' and request.user.role == 'admin':
+        ref = request.POST.get('reference', '').strip().upper()
+        if not ref or len(ref) > 30:
+            messages.error(request, 'Enter a trade number up to 30 characters.')
+            return _condition_redirect(request, file)
+        number = request.POST.get('trade', str(file.offer_number))
+        if not number.isdecimal() or len(number) > 9:
+            raise Http404
+        number = int(number)
+        references = {old.number: old.label for old in file.cancelled_offers.all()}
+        references[file.offer_number] = file.trade_reference or file.trade_label(file.offer_number)
+        if any(label.upper() == ref for n, label in references.items() if n != number):
+            messages.error(request, 'This listing already has a trade with that number.')
+            return _condition_redirect(request, file)
+        if file.offer_number == number:
+            file.trade_reference = ref
+            file.save(update_fields=['trade_reference', 'updated_at'])
+        else:
+            old = get_object_or_404(file.cancelled_offers, number=number)
+            old.trade_reference = ref
+            old.save(update_fields=['trade_reference'])
+        AuditLog.record(request.user, 'Trade reference updated', 'TransactionFile', file.pk,
+                        f'Offer {number}: {references[number]} to {ref}')
+        messages.success(request, 'Trade number saved.')
+        return redirect(f'{file.get_absolute_url()}?tab=trust')
+    else:
+        messages.error(request, 'That action is unavailable for this listing.')
+        return _condition_redirect(request, file)
+    if invalid:
+        context = _detail_context(request, file, request.user.role == 'agent')
+        context.update(invalid, listing_dialog=action)
+        return render(request, 'transactions/file_detail.html', context)
+    AuditLog.record(request.user, result, 'TransactionFile', file.pk, file.file_label)
+    messages.success(request, result)
+    if request.user.role == 'admin' and request.POST.get('from') == 'trust':
+        return redirect(f'{file.get_absolute_url()}?tab=trust')
+    return _condition_redirect(request, file)
+
+
+@require_POST
 def file_condition_add(request, pk):
     file, denied = _condition_file_access(request, pk)
     if denied:
@@ -2164,7 +2304,9 @@ def file_condition_update(request, pk, condition_pk):
         )
         messages.success(request, f'Condition “{updated.display_name}” updated.')
     else:
-        messages.error(request, 'Enter a valid condition name and deadline.')
+        for errors in form.errors.values():
+            for error in errors:
+                messages.error(request, error)
     return _condition_redirect(request, file)
 
 
@@ -2901,6 +3043,9 @@ def trust_deposit_save(request, pk):
                 'Record a correction for review instead.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
+    if file.offer_number > 1 and not file.offer_date and instance is None:
+        messages.error(request, 'Enter the next accepted offer before adding a new receipt.')
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
     if file.status == 'cancelled' and instance is None:
         messages.error(
             request,
@@ -2965,6 +3110,8 @@ def trust_deposit_save(request, pk):
                 if record.is_posted and not record.receipt_no:
                     record.receipt_no = allocate_receipt_number()
                 record.save()
+                if record.date_received and record.date_deposited and (record.date_deposited - record.date_received).days > 1:
+                    messages.warning(request, 'More than one day elapsed between receipt and deposit. Check the dates.')
                 AuditLog.record(
                     request.user, 'Trust entry saved', 'TrustDeposit', record.pk,
                     f'{file.file_number}: {record.amount_cents or 0} cents, '
@@ -3024,6 +3171,9 @@ def trust_balance_save(request, pk):
                 'Record a correction for review instead.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
+    if file.offer_number > 1 and not file.offer_date and instance is None:
+        messages.error(request, 'Enter the next accepted offer before adding a new receipt.')
+        return redirect(f"{file.get_absolute_url()}?tab=trust")
     if file.status == 'cancelled' and instance is None:
         messages.error(
             request,
@@ -3094,6 +3244,8 @@ def trust_balance_save(request, pk):
                 if record.is_posted and not record.receipt_no:
                     record.receipt_no = allocate_receipt_number()
                 record.save()
+                if record.date_received and record.date_deposited and (record.date_deposited - record.date_received).days > 1:
+                    messages.warning(request, 'More than one day elapsed between receipt and deposit. Check the dates.')
                 AuditLog.record(
                     request.user, 'Balance entry saved', 'TrustBalancePayment', record.pk,
                     f'{file.file_number}: {record.amount_cents or 0} cents, '
@@ -3761,7 +3913,10 @@ def trust_payout_clear(request, pk, payout_pk):
         return denied
     payout = get_object_or_404(TrustPayout, pk=payout_pk, file=file)
     raw = (request.POST.get('cleared_date') or '').strip()
-    cleared_date = parse_date(raw) if raw else timezone.localdate()
+    try:
+        cleared_date = parse_date(raw) if raw else (None if payout.cheque_date else timezone.localdate())
+    except ValueError:
+        cleared_date = None
     if cleared_date is None:
         messages.error(request, 'Enter a valid date cleared.')
         return redirect(f"{file.get_absolute_url()}?tab=trust")
@@ -5139,6 +5294,16 @@ def _detail_context(request, file, read_only):
         .select_related('actor').order_by('created_at', 'pk')
     )
     links = list(file.file_contacts.select_related('contact').all())
+    header_parties = [link for link in links if link.role in ('buyer', 'seller')]
+    if read_only and header_parties:
+        people = CrmContact.objects.filter(
+            Q(pk=file.primary_crm_contact_id) | Q(pk__in=file.crm_links.values('contact_id')),
+            agent__user=request.user, archived_at=None, voided_at=None,
+        )
+        private_ids = dict(people.values_list('linked_contact_id', 'pk'))
+        for link in header_parties:
+            link.own_crm_id = private_ids.get(link.contact_id)
+
     numbered = {}
     counters = {}
     for link in sorted(links, key=lambda item: item.pk):
@@ -5384,6 +5549,10 @@ def _detail_context(request, file, read_only):
     ]
 
     payout_summary = commission_payout_summary(file)
+    waiting_outside = bool(
+        payout_summary.get('outside_remaining_cents')
+        or (payout_summary.get('waiting_cheque') and payout_summary['waiting_cheque'].payment_type == 'outside_brokerage')
+    )
     billing_is_draft = billing_is_draft_state(
         file, payout_summary=payout_summary, buyer_summary=buyer_summary,
     )
@@ -5723,6 +5892,33 @@ def _detail_context(request, file, read_only):
             and broker_payout_approval['approved'] and payout_preview['can_push']
             and payload_action != 'queued'):
         payment_form = PayoutPushForm(initial={'payout_date': file.payout_date or timezone.localdate()})
+    payer_names = []
+    if not read_only and (deposit_form or balance_form):
+        names = set(TrustDeposit.objects.filter(is_void=False).exclude(
+            payer='').values_list('payer', flat=True))
+        names.update(TrustBalancePayment.objects.filter(is_void=False).exclude(
+            received_from='').values_list('received_from', flat=True))
+        payer_names = sorted(names, key=str.casefold)
+        if payer_names:
+            for receipt_form, field in ((deposit_form, 'payer'), (balance_form, 'received_from')):
+                if receipt_form and field in receipt_form.fields:
+                    receipt_form.fields[field].widget.attrs['list'] = 'saved-trust-payers'
+    listing_editable = may_manage_listing(file, request.user)
+    listing_dialog = request.GET.get('listing') if listing_editable else None
+    listing_form = offer_form = offer_conditions = None
+    if listing_dialog == 'listing':
+        listing_form = ListingForm(initial={
+            'list_price': from_cents(file.list_price_cents) if file.list_price_cents else None,
+            'list_date': file.list_date, 'listing_expiry': file.listing_expiry,
+        })
+    if listing_dialog == 'offer':
+        offer_form = ListingOfferForm(initial={
+            'sale_price': from_cents(file.sale_price_cents) if file.sale_price_cents else None,
+            'offer_date': file.offer_date, 'acceptance_date': getattr(file.trust_profile, 'acceptance_date', None)
+            if hasattr(file, 'trust_profile') else None,
+            'possession_date': file.possession_date, 'multiple_offers': file.multiple_offers,
+        })
+        offer_conditions = _make_condition_formset(request, file)[0]
     uncleared_payments = []
     if not read_only and tab in ('billing', 'trust'):
         uncleared_payments = pending_bank_clearance(file)
@@ -5786,14 +5982,23 @@ def _detail_context(request, file, read_only):
                 )
             )
             commission_partial = False
+        lawyer_receipt = None
+        if resale_settlement(file) and not payout_recorded and not commission_received:
+            lawyer_receipt = file.trust_balance_payments.filter(
+                source_type='lawyer', amount_cents__gt=0, date_deposited__isnull=False,
+                is_void=False, reversal_payout__isnull=True, reverses_payout__isnull=True,
+                offer_number=file.offer_number,
+            ).order_by('-date_deposited').first()
         if payout_recorded:
+            personal_progress = agent_payout_progress_summary(file, agent=viewer_agent)
             paid = file.agent_payouts.filter(agent=viewer_agent, kind='payout').order_by('-payout_date').first()
             paid_detail = 'The office has recorded your payout for this file.'
             if paid:
                 paid_detail = f'{format_cad_cents(my_payout_cents)} · {paid.get_payment_method_display()} · {_format_filter_date(paid.payout_date)}'
             agent_payment_update = {
                 'stage': 'paid',
-                'headline': 'Payout recorded',
+                'headline': ('Congratulations! Payout recorded · Paid' if personal_progress['fully_paid']
+                             else 'Payout recorded · Partial payment'),
                 'detail': paid_detail,
             }
         elif resale_settlement(file) and receipt_status.get('issue'):
@@ -5815,6 +6020,13 @@ def _detail_context(request, file, read_only):
                 'stage': 'received',
                 'headline': 'Brokerage has received your commission',
                 'detail': expected_detail,
+            }
+        elif lawyer_receipt and file.status in {'active', 'sold'} and not file.is_completed:
+            agent_payment_update = {
+                'stage': 'awaiting', 'headline': 'Money received from the lawyer',
+                'detail': ('Waiting for the other brokerage to clear its payment.'
+                           if file.representation == 'seller' and waiting_outside
+                           else 'Waiting for clearance.'),
             }
         elif commission_partial and file.status in {'active', 'sold'} and not file.is_completed:
             agent_payment_update = {
@@ -6076,6 +6288,15 @@ def _detail_context(request, file, read_only):
         'payout_preview': payout_preview,
         'payment_form': payment_form,
         'uncleared_payments': uncleared_payments,
+        'payer_names': payer_names,
+        'pending_cheques': TrustPayout.pending_cheques().filter(file=file) if not read_only else [],
+        'refund_priority': not read_only and previous_offer_unsettled(file),
+        'listing_editable': listing_editable,
+        'listing_dialog': listing_dialog,
+        'listing_form': listing_form,
+        'offer_form': offer_form,
+        'offer_conditions': offer_conditions,
+        'trade_label': file.trade_reference or file.trade_label(file.offer_number),
         'posted_agent_payouts': posted_agent_payouts,
         'agent_payout_progress': agent_payout_progress,
         'cap_payout_receipts': cap_payout_receipts,
@@ -6128,15 +6349,16 @@ def _detail_context(request, file, read_only):
             and file.status in {'pending', 'active', 'sold'}
             and not file.is_completed
         ),
-        'has_unresolved_conditions': any(not c.actual_removal_date for c in file_conditions),
+        'has_unresolved_conditions': any(not c.actual_removal_date or c.removed_late for c in file_conditions),
         'missing_review_dates': (
             _missing_review_dates(file) if read_only and file.created_by_id == request.user.pk
             and file.review_status in ('draft', 'corrections_requested') else []
         ),
-        'additional_contacts': (
-            file.crm_links.filter(contact__agent__user=request.user).select_related('contact')
-            if read_only else []
-        ),
+        'draft_deletable': file.offer_number == 1 and not (
+            file.trust_deposits.exists() or file.trust_balance_payments.exists()
+            or file.trust_payouts.exists() or void_file_blocker(file)
+        ) if read_only and file.review_status == 'draft' else False,
+        'header_parties': header_parties,
         'can_finalize_now': bool(
             not read_only and file.review_status == 'approved'
             and file.status == 'pending' and not file.is_completed

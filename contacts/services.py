@@ -208,3 +208,30 @@ def sync_draft_contacts(file, actor):
     for link in stale:
         AuditLog.record(actor, 'Draft party detached', 'TransactionFile', file.pk, link.role)
         link.delete()
+
+
+def attach_billing_contact(file, side, company, name, actor):
+    """Link the chosen professional without overwriting any saved contact."""
+    from contacts.models import Contact, FileContact
+    if actor.role != 'admin':
+        raise PermissionError
+    if not company:
+        return
+    parts = name.strip().rsplit(None, 1)
+    first, last = (parts[0] if parts else ''), (parts[1] if len(parts) > 1 else '')
+    candidates = Contact.objects.filter(
+        file_links__role='opposite_brokerage', company__iexact=company,
+        first_name__iexact=first, last_name__iexact=last,
+    ).distinct()
+    person = candidates.filter(file_links__file=file).first()
+    if person is None:
+        person = candidates.first() if candidates.count() == 1 else None
+    if person is None:
+        person = Contact.objects.create(company=company, first_name=first, last_name=last)
+    if not FileContact.objects.filter(file=file, role='opposite_brokerage', contact=person).exists():
+        link = FileContact(file=file, role='opposite_brokerage', contact=person)
+        link.apply_snapshot()
+        link.save()
+        AuditLog.record(actor, 'Opposite brokerage linked from Billing', 'FileContact', link.pk, file.file_label)
+    side.brokerage_contact = person
+    side.brokerage_contact_manual = True

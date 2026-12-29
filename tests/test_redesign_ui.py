@@ -91,7 +91,7 @@ class RedesignedShellTests(TestCase):
         self.client.force_login(self.admin)
         page = self.client.get('/overview/')
         self.assertEqual(page.context['sidebar_notification_count'], 1)
-        self.assertContains(page, 'agent-created file need review')
+        self.assertContains(page, 'agent-created file needs review')
         self.assertContains(page, '/files/agent-created/?review=under_review')
 
     def test_admin_notification_panel_has_truthful_empty_state(self):

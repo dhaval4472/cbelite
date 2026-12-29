@@ -4,7 +4,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.urls import reverse
 from django.utils import timezone
 
@@ -26,6 +26,55 @@ def pending_agent_review_queryset():
         .filter(created_by__role='agent', review_status='under_review')
         .exclude(status='void')
     )
+
+
+def file_notices(user):
+    from transactions.models import FileNoticeRead, TransactionFile
+    today = timezone.localdate()
+    rows = []
+    if user.role == 'admin':
+        for file in pending_agent_review_queryset().select_related('agent').order_by('-submitted_at'):
+            rows.append({
+                'notice': f'review-{file.pk}-{file.submitted_at}',
+                'kind_label': 'Review queue', 'title': file.agent.full_name,
+                'detail': '1 agent-created file needs review.',
+                'url': reverse('file_detail', args=[file.pk]),
+            })
+        drafts = TransactionFile.objects.filter(
+            created_by__role='agent', review_status='draft', status='pending',
+            agent_actions__action='created',
+        ).select_related('agent').distinct().order_by('-created_at')
+        for file in drafts:
+            rows.append({
+                'notice': f'draft-{file.pk}', 'kind_label': 'New listing' if file.representation != 'buyer' else 'New draft',
+                'title': file.agent.full_name, 'detail': f'Agent draft created · {file.created_at:%b %d}.',
+                'url': reverse('file_detail', args=[file.pk]),
+            })
+        for file in TransactionFile.objects.filter(status='pending', offer_number__gt=1, offer_date=None):
+            if previous_offer_unsettled(file):
+                rows.insert(0, {
+                    'notice': f'refund-{file.pk}-{file.offer_number}', 'kind_label': 'Priority · return deposit',
+                    'title': file.address, 'detail': 'Cancelled offer. Review the return and bank clearance.',
+                    'url': reverse('file_detail', args=[file.pk]) + '?tab=trust', 'overdue': True,
+                })
+    elif user.role == 'agent':
+        for file in files_for_user(user).filter(
+                created_by=user, review_status__in=['draft', 'corrections_requested'], status='pending',
+                representation__in=['seller', 'dual'], offer_date=None, listing_withdrawn=False,
+                listing_expiry__lte=today + timedelta(days=7)):
+            expired = file.listing_expiry < today
+            rows.append({
+                'notice': f'expiry-{file.pk}-{file.listing_expiry}-{expired}', 'title': file.address,
+                'kind_label': 'Listing expired' if expired else 'Listing expires soon',
+                'detail': 'Open the listing to extend it.', 'due_date': file.listing_expiry,
+                'overdue': expired, 'url': reverse('agent_file_detail', args=[file.pk]),
+            })
+    if not rows:
+        return []
+    seen = set(FileNoticeRead.objects.filter(user=user).values_list('notice', flat=True))
+    for row in rows:
+        row['unread'] = row['notice'] not in seen
+    return rows
 
 
 def pending_agent_review_count() -> int:
@@ -268,7 +317,11 @@ def file_status_change_blocker(transaction_file, actor):
 
 def unresolved_file_conditions(transaction_file):
     """Active condition rows whose actual removal has not been recorded."""
-    return transaction_file.conditions.filter(actual_removal_date__isnull=True)
+    return transaction_file.conditions.filter(
+        Q(actual_removal_date__isnull=True)
+        | Q(extended_to__isnull=True, actual_removal_date__gt=F('deadline'))
+        | Q(actual_removal_date__gt=F('extended_to'))
+    )
 
 
 def file_finalization_blockers(transaction_file):
@@ -761,7 +814,7 @@ def _trust_particulars(entry, label, source=None) -> str:
     return particulars
 
 
-def trust_transactions(transaction_file, as_of=None) -> list:
+def trust_transactions(transaction_file, as_of=None, *, reserve_issued=False) -> list:
     """Running trust rows for one file, in transaction-date order.
 
     Dated entries are the source of truth: a date and a non-zero amount are
@@ -816,7 +869,8 @@ def trust_transactions(transaction_file, as_of=None) -> list:
     for payout in transaction_file.trust_payouts.all():
         if payout.is_void or not payout.is_posted:
             continue
-        if as_of is not None and payout.date_paid > as_of:
+        effective_date = payout.date_paid if reserve_issued else payout.ledger_date
+        if not effective_date or (as_of is not None and effective_date > as_of):
             continue
         particulars = _payout_particulars(payout, transaction_file)
         particulars_kind = ''
@@ -826,7 +880,7 @@ def trust_transactions(transaction_file, as_of=None) -> list:
         ):
             particulars_kind = payout.payment_type
         entries.append({
-            'date': payout.date_paid,
+            'date': effective_date,
             'particulars': particulars,
             'particulars_kind': particulars_kind,
             'debit_cents': abs(payout.amount_cents),
@@ -916,6 +970,9 @@ def trust_history_rows(transaction_file) -> list:
         })
     is_buyer_resale = transaction_workflow(transaction_file) == WORKFLOW_BUYER_RESALE
     for payout in transaction_file.trust_payouts.all():
+        ledger_date = payout.ledger_date
+        if payout.is_posted and not payout.is_void and not ledger_date:
+            continue  # Shown separately in Pending cheques.
         rows.append({
             'kind': 'payout',
             'particulars_kind': (
@@ -928,7 +985,7 @@ def trust_history_rows(transaction_file) -> list:
             'type_label': payout.entry_type,
             'date_received': None,
             'date_deposited': None,
-            'date_paid': payout.date_paid,
+            'date_paid': ledger_date,
             'cheque_date': payout.cheque_date,
             'description': (payout.notes or '').strip(),
             'ledger_description': _payout_particulars(payout, transaction_file),
@@ -944,7 +1001,7 @@ def trust_history_rows(transaction_file) -> list:
                 if payout.created_by else ''
             ),
             'created_at': payout.created_at,
-            'sort_date': payout.date_paid,
+            'sort_date': ledger_date,
         })
 
     # Entries with no date at all sort last so they never displace a dated one.
@@ -962,9 +1019,74 @@ def trust_history_rows(transaction_file) -> list:
 
 
 def trust_current_balance_cents(transaction_file) -> int:
-    """The recorded trust balance: confirmed credits minus recorded debits."""
-    rows = trust_transactions(transaction_file)
+    """Funds left for settlement, after reserving all issued payments."""
+    rows = trust_transactions(transaction_file, reserve_issued=True)
     return rows[-1]['balance_cents'] if rows else 0
+
+
+def previous_offer_unsettled(file):
+    if file.offer_number <= 1 or file.offer_date:
+        return False
+    from transactions.operations import pending_bank_clearance
+    return bool(trust_current_balance_cents(file) or pending_bank_clearance(file)
+                or pending_trust_amount_cents(file))
+
+
+def _posted_commission_or_cap(transaction_file):
+    from agents.models import (
+        AgentCommissionRecord, CapContribution, CapLedgerEntry, CapPayoutReceipt,
+        FileCapPosting,
+    )
+
+    return (
+        AgentCommissionRecord.objects.filter(transaction=transaction_file).exists()
+        or FileCapPosting.objects.filter(file=transaction_file).exists()
+        or CapContribution.objects.filter(transaction=transaction_file).exists()
+        or CapLedgerEntry.objects.filter(deal=transaction_file).exists()
+        or CapPayoutReceipt.objects.filter(file=transaction_file).exists()
+        or transaction_file.cap_posting_done
+    )
+
+
+def may_manage_listing(file, user):
+    if (file.representation not in ('seller', 'dual') or file.status != 'pending'
+            or file.completed_at or file.billing_pushed_on or _posted_commission_or_cap(file)
+            or hasattr(file, 'payout_state') or file.agent_payouts.exists()):
+        return False
+    if user.role == 'admin':
+        return True
+    return (user.role == 'agent' and file.created_by_id == user.pk
+            and file.review_status in ('draft', 'corrections_requested')
+            and files_for_user(user).filter(pk=file.pk).exists())
+
+
+def archive_listing_offer(file, user, reason):
+    """Called atomically, only before financial finalization. Keep every trust entry."""
+    from transactions.models import CancelledOffer
+    from transactions.deal_sheet import set_acceptance_date
+    from django.core.serializers.json import DjangoJSONEncoder
+    import json
+
+    fields = ('sale_price_cents', 'offer_date', 'possession_date', 'multiple_offers',
+              'condition_removal_date', 'mortgage_condition_date', 'inspection_condition_date',
+              'lawyer_condition_date', 'other_condition_date', 'other_condition_text', 'conditions_status')
+    details = {key: getattr(file, key) for key in fields}
+    details['acceptance_date'] = getattr(getattr(file, 'trust_profile', None), 'acceptance_date', None)
+    details['conditions'] = list(file.conditions.values())
+    CancelledOffer.objects.create(
+        file=file, number=file.offer_number, cancelled_by=user, reason=reason,
+        details=json.loads(json.dumps(details, cls=DjangoJSONEncoder)), trade_reference=file.trade_reference,
+    )
+    file.conditions.all().delete()
+    set_acceptance_date(file, None, actor=user)
+    for field in fields:
+        setattr(file, field, '' if field in ('multiple_offers', 'other_condition_text', 'conditions_status') else None)
+    file.offer_number += 1
+    file.trade_reference = ''
+    if file.is_agent_created:
+        file.review_status = 'draft'
+        file.submitted_at = file.reviewed_at = file.reviewed_by = None
+    file.save()
 
 
 def void_file_blocker(transaction_file) -> str:
@@ -974,11 +1096,6 @@ def void_file_blocker(transaction_file) -> str:
     reports and audit totals must stay honest. Cancelled files keep their
     trust records available for return instead.
     """
-    from agents.models import (
-        AgentCommissionRecord, CapContribution, CapLedgerEntry, CapPayoutReceipt,
-        FileCapPosting,
-    )
-
     if trust_transactions(transaction_file) or trust_current_balance_cents(transaction_file):
         return (
             'This file has posted trust activity and cannot be voided. '
@@ -996,14 +1113,7 @@ def void_file_blocker(transaction_file) -> str:
             'This file has a recorded trust deposit or balance and cannot be voided. '
             'Cancel the file instead so its trust can be managed.'
         )
-    if (
-        AgentCommissionRecord.objects.filter(transaction=transaction_file).exists()
-        or FileCapPosting.objects.filter(file=transaction_file).exists()
-        or CapContribution.objects.filter(transaction=transaction_file).exists()
-        or CapLedgerEntry.objects.filter(deal=transaction_file).exists()
-        or CapPayoutReceipt.objects.filter(file=transaction_file).exists()
-        or transaction_file.cap_posting_done
-    ):
+    if _posted_commission_or_cap(transaction_file):
         return (
             'This file has saved commission or posted cap history and cannot be '
             'voided. Review the financial records before using another status.'
@@ -1575,10 +1685,10 @@ def commission_payout_summary(transaction_file) -> dict:
 
     resale = applies and resale_settlement(transaction_file)
     waiting_cheque = None
-    if resale:
+    if applies:
         waiting_cheque = next((
             row for row in _active_posted_payouts(transaction_file)
-            if row.payment_type in {'seller_lawyer', 'outside_brokerage'}
+            if (row.payment_type in {'seller_lawyer', 'outside_brokerage'} or not row.ledger_date)
             and row.method == 'cheque' and not row.date_cleared
         ), None)
     can_start = (
@@ -2324,6 +2434,8 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
     if search:
         files = files.filter(
             Q(file_number__icontains=search) | Q(address__icontains=search)
+            | Q(trade_reference__icontains=search) | Q(cancelled_offers__trade_reference__icontains=search)
+            | Q(offer_number__gt=1)
         )
     files = files.select_related(
         'agent__user', 'buyer_agent__user', 'seller_agent__user'
@@ -2335,48 +2447,59 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
     groups = []
     pending_files = []
     for transaction_file in files:
-        all_rows = trust_transactions(transaction_file)
-        opening_cents = 0
-        if date_filtered:
-            if date_from:
-                opening_cents = sum(
-                    (row['credit_cents'] or 0) - (row['debit_cents'] or 0)
-                    for row in all_rows if row['date'] < date_from
-                )
-            rows = []
-            running = opening_cents
-            for row in all_rows:
-                if date_from and row['date'] < date_from:
-                    continue
-                if date_to and row['date'] > date_to:
-                    continue
-                period_row = dict(row)
-                running += (period_row['credit_cents'] or 0) - (period_row['debit_cents'] or 0)
-                period_row['balance_cents'] = running
-                rows.append(period_row)
-            closing_cents = running
-        else:
-            rows = all_rows
-            closing_cents = rows[-1]['balance_cents'] if rows else 0
-        # In a date-filtered ledger, include files that carry an opening
-        # balance into the range even when there was no activity inside it.
-        # Otherwise the ledger closing total silently omits dormant files and
-        # disagrees with the Trial Balance as of the same end date.
-        has_carry_forward = date_filtered and bool(opening_cents or closing_cents)
-        if rows or has_carry_forward:
-            groups.append({
-                'file': transaction_file,
-                'trade_number': transaction_file.file_number,
-                'address': transaction_file.address,
-                'city': transaction_file.city,
-                'postal_code': transaction_file.postal_code,
-                'rows': rows,
-                'opening_cents': opening_cents,
-                'balance_cents': closing_cents,
-                'closing_cents': closing_cents,
-                'carried_forward_only': has_carry_forward and not rows,
-                'last_date': rows[-1]['date'] if rows else date.min,
-            })
+        attempts = {}
+        for entry in trust_transactions(transaction_file):
+            number = getattr(entry.get('entry'), 'offer_number', 1)
+            attempts.setdefault(number, []).append(entry)
+        references = {transaction_file.offer_number: transaction_file.trade_reference}
+        if transaction_file.offer_number > 1:
+            references.update(transaction_file.cancelled_offers.values_list('number', 'trade_reference'))
+        for number, all_rows in attempts.items():
+            label = references.get(number) or transaction_file.trade_label(number)
+            if search and not any(search.casefold() in value.casefold() for value in
+                                  (label, transaction_file.address, transaction_file.file_number or '')):
+                continue
+            opening_cents = 0
+            if date_filtered or transaction_file.offer_number > 1:
+                if date_from:
+                    opening_cents = sum(
+                        (row['credit_cents'] or 0) - (row['debit_cents'] or 0)
+                        for row in all_rows if row['date'] < date_from
+                    )
+                rows = []
+                running = opening_cents
+                for row in all_rows:
+                    if date_from and row['date'] < date_from:
+                        continue
+                    if date_to and row['date'] > date_to:
+                        continue
+                    period_row = dict(row)
+                    running += (period_row['credit_cents'] or 0) - (period_row['debit_cents'] or 0)
+                    period_row['balance_cents'] = running
+                    rows.append(period_row)
+                closing_cents = running
+            else:
+                rows = all_rows
+                closing_cents = rows[-1]['balance_cents'] if rows else 0
+            # In a date-filtered ledger, include files that carry an opening
+            # balance into the range even when there was no activity inside it.
+            # Otherwise the ledger closing total silently omits dormant files and
+            # disagrees with the Trial Balance as of the same end date.
+            has_carry_forward = date_filtered and bool(opening_cents or closing_cents)
+            if rows or has_carry_forward:
+                groups.append({
+                    'file': transaction_file,
+                    'trade_number': label,
+                    'address': transaction_file.address,
+                    'city': transaction_file.city,
+                    'postal_code': transaction_file.postal_code,
+                    'rows': rows,
+                    'opening_cents': opening_cents,
+                    'balance_cents': closing_cents,
+                    'closing_cents': closing_cents,
+                    'carried_forward_only': has_carry_forward and not rows,
+                    'last_date': rows[-1]['date'] if rows else date.min,
+                })
         pending_cents = pending_trust_amount_cents(transaction_file)
         if pending_cents > 0:
             pending_files.append({

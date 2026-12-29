@@ -1,0 +1,12 @@
+  <div class="mt-3 space-y-1.5 text-xs text-ink-2">
+    {% if link.snapshot_address %}
+      <p class="break-words"><span class="material-symbols-outlined align-middle text-[14px] mr-1" aria-hidden="true">home</span>{{ link.snapshot_address }}{% if link.snapshot_city %}, {{ link.snapshot_city }}{% endif %}{% if link.snapshot_province %}, {{ link.snapshot_province }}{% endif %}{% if link.snapshot_postal_code %} {{ link.snapshot_postal_code }}{% endif %}{% if link.snapshot_country %} · {{ link.snapshot_country }}{% endif %}</p>
+    {% elif link.snapshot_city %}
+      <p><span class="material-symbols-outlined align-middle text-[14px] mr-1" aria-hidden="true">location_on</span>{{ link.snapshot_city }}{% if link.snapshot_province %}, {{ link.snapshot_province }}{% endif %}{% if link.snapshot_postal_code %} {{ link.snapshot_postal_code }}{% endif %}{% if link.snapshot_country %} · {{ link.snapshot_country }}{% endif %}</p>
+    {% endif %}
+    {% if link.snapshot_phone %}<p><span class="material-symbols-outlined align-middle text-[14px] mr-1" aria-hidden="true">call</span>{{ link.snapshot_phone }}</p>{% elif link.snapshot_mobile %}<p><span class="material-symbols-outlined align-middle text-[14px] mr-1" aria-hidden="true">call</span>{{ link.snapshot_mobile }}</p>{% endif %}
+    {% if link.snapshot_email %}<p class="break-all"><span class="material-symbols-outlined align-middle text-[14px] mr-1" aria-hidden="true">mail</span>{{ link.snapshot_email }}</p>{% endif %}
+    {% if not link.snapshot_address and not link.snapshot_city and not link.snapshot_phone and not link.snapshot_mobile and not link.snapshot_email %}
+      <p class="text-ink-3 italic">No contact details entered</p>
+    {% endif %}
+  </div>

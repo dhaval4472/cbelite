@@ -21,6 +21,7 @@
         {% if field.name == 'represented' or field.name == 'listings' %}
           <fieldset id="{{ field.name }}">
             <legend class="field-label">{{ field.label }}</legend>
+            {% if field.name == 'listings' %}<p class="field-hint mb-2">Choosing Yes lets the host email you a thank-you and information about listings.</p>{% endif %}
             <div class="flex gap-5">{% for choice in field %}<label>{{ choice.tag }} {{ choice.choice_label }}</label>{% endfor %}</div>
             {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
           </fieldset>
@@ -28,6 +29,9 @@
       {% endfor %}
       <div class="flex justify-end gap-3"><a href="{{ request.path }}" class="btn btn-secondary">Clear</a><button class="btn btn-primary">Sign in</button></div>
     </form>
+    {% if request.GET.setup %}
+      <a href="{% url 'crm_open_house_event' event.pk %}" class="block text-right text-sm text-accent">Skip to visitor log</a>
+    {% endif %}
     <script>
       const form = document.querySelector('form');
       function showConsent() {

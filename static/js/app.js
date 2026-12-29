@@ -17,6 +17,110 @@
   }
 
   ready(function () {
+    document.addEventListener('click', function (event) {
+      var field = event.target;
+      if (field.matches('input[type="date"]:enabled:not([readonly])') && field.showPicker) {
+        try { field.showPicker(); } catch (error) { /* Native control remains usable. */ }
+      }
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Backspace' && event.target.matches('input[type="date"]:enabled:not([readonly])')) {
+        event.preventDefault();
+        event.target.value = '';
+        event.target.dispatchEvent(new Event('input', {bubbles: true}));
+        event.target.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+    });
+    document.querySelectorAll('[name="same_date"]').forEach(function (box) {
+      const fields = box.form.elements;
+      function sync() {
+        fields.acceptance_date.readOnly = box.checked;
+        if (box.checked) fields.acceptance_date.value = fields.offer_date.value;
+      }
+      box.addEventListener('change', sync);
+      fields.offer_date.addEventListener('input', sync);
+      sync();
+    });
+    document.querySelectorAll('[data-professional]').forEach(function (group) {
+      const company = group.querySelector('[name$="-outside_company"]');
+      const agent = group.querySelector('[name$="-outside_agent"]');
+      function fill(field, other, key) {
+        const matches = Array.from(field.list.options).filter(option =>
+          option.value.trim().toLowerCase() === field.value.trim().toLowerCase());
+        if (matches.length === 1) other.value = matches[0].dataset[key].trim();
+      }
+      let saved = [company.value, agent.value].join('\n');
+      let saving = false;
+      const state = group.querySelector('[data-contact-state]');
+      async function saveContact() {
+        const current = [company.value, agent.value].join('\n');
+        if (saving || current === saved || !company.value.trim()) return;
+        const data = new FormData();
+        data.set('csrfmiddlewaretoken', company.form.elements.csrfmiddlewaretoken.value);
+        data.set('contact_side', group.dataset.professional);
+        data.set(company.name, company.value);
+        data.set(agent.name, agent.value);
+        saving = true;
+        state.textContent = 'Saving contact…';
+        try {
+          const response = await fetch(group.dataset.contactUrl, {method: 'POST', body: data});
+          const result = await response.json();
+          if (!response.ok || !result.id) throw new Error();
+          saved = current;
+          state.textContent = 'Contact saved';
+        } catch (error) {
+          state.textContent = 'Contact not saved. Check the name and brokerage and try again.';
+        } finally {
+          saving = false;
+          if (saved === current && !group.contains(document.activeElement)) saveContact();
+        }
+      }
+      group.addEventListener('focusout', function (event) {
+        if (!group.contains(event.relatedTarget)) saveContact();
+      });
+      company.addEventListener('input', () => fill(company, agent, 'agent'));
+      agent.addEventListener('input', () => fill(agent, company, 'company'));
+    });
+    document.querySelectorAll('[data-issue-date]').forEach(function (wrap) {
+      const fields = wrap.closest('form').elements;
+      function update() {
+        const cheque = fields.method.value === 'cheque';
+        wrap.hidden = !cheque;
+        fields.cheque_date.disabled = !cheque;
+        fields.cheque_date.required = cheque;
+        fields.date_cleared.required = !cheque;
+      }
+      fields.method.addEventListener('change', update);
+      update();
+    });
+    document.querySelectorAll('[data-condition-refund]').forEach(function (button) {
+      button.addEventListener('click', () => { button.form.elements.notes.value = 'Condition not satisfied'; });
+    });
+    document.querySelectorAll('select[name^="refund_of_"]').forEach(function (select) {
+      select.addEventListener('change', function () {
+        const fields = select.form.elements;
+        const source = select.selectedOptions[0];
+        if (!source || !source.value) return;
+        fields.paid_to.value = source.dataset.payer || '';
+        fields.amount.value = source.dataset.remaining || '';
+        fields.refund_recipient_type.value = 'original_depositor';
+      });
+    });
+    document.querySelectorAll('form input[name="date_deposited"]').forEach(function (deposit) {
+      const receipt = deposit.form.elements.date_received;
+      if (!receipt) return;
+      const warning = document.createElement('p');
+      warning.className = 'text-xs font-semibold text-amber-800 mt-2';
+      warning.setAttribute('role', 'status');
+      deposit.after(warning);
+      function checkGap() {
+        warning.textContent = deposit.valueAsNumber - receipt.valueAsNumber > 86400000
+          ? 'More than one day after receipt. Check the deposit date and reason for the delay.' : '';
+      }
+      receipt.addEventListener('input', checkGap);
+      deposit.addEventListener('input', checkGap);
+      checkGap();
+    });
     document.querySelectorAll('[data-trust-cheque]').forEach(function (panel) {
       const form = panel.closest('form');
       const method = form.elements.namedItem('method');
@@ -1154,7 +1258,7 @@
           selected = null;
           updatePostalControls();
         });
-        input.addEventListener('blur', updatePostalControls);
+        input.addEventListener('focusout', updatePostalControls);
         if (city) city.addEventListener('input', function () { clearPossibleCode(); updatePostalControls(); });
         if (postal) postal.addEventListener('input', function () { appliedCode = ''; updatePostalControls(); });
         updatePostalControls();
@@ -1861,7 +1965,9 @@
         select.size = term && visible ? Math.min(6, Math.max(2, select.options.length)) : 1;
         select.style.height = select.size > 1 ? 'auto' : '';
         if (count) {
-          count.textContent = visible + ' contact option' + (visible === 1 ? '' : 's') + ' shown' + (term ? ' for “' + input.value + '”' : '');
+          input.dataset.missingContact = term && !visible ? '1' : '';
+          count.classList.toggle('text-rose-700', !!term && !visible);
+          count.textContent = term && !visible ? 'No match. This new name will be added to the file.' : visible + ' contact option' + (visible === 1 ? '' : 's') + ' shown' + (term ? ' for “' + input.value + '”' : '');
         }
       }
       var clear = picker ? picker.querySelector('[data-contact-filter-clear]') : null;
@@ -2169,10 +2275,10 @@
       });
       menu.querySelectorAll('[data-condition-add]').forEach(function (button) {
         button.addEventListener('click', function () {
-          var rows = document.querySelector('[data-condition-rows]');
-          var template = document.querySelector('[data-condition-template]');
+          var rows = wrap.closest('form').querySelector('[data-condition-rows]');
+          var template = wrap.closest('form').querySelector('[data-condition-template]');
           if (!rows || !template) return;
-          var totalInput = document.querySelector('input[name$="-TOTAL_FORMS"]');
+          var totalInput = wrap.closest('form').querySelector('input[name$="-TOTAL_FORMS"]');
           var total = totalInput ? parseInt(totalInput.value, 10) || 0 : rows.children.length;
           var html = template.innerHTML.replace(/__prefix__/g, String(total));
           var holder = document.createElement('div');
@@ -2315,11 +2421,14 @@
           })) || Array.from(groups).some(function (g) {
             return pendingPeople(g).some(function (item) { return item.toLowerCase() === term; });
           });
-          add.textContent = 'Add “' + name + '” to file';
+          add.textContent = 'Add contact “' + name + '”';
+          const noMatch = term && !Array.from(primary.options).some(option =>
+            option.value && option.textContent.toLowerCase().includes(term));
+          group.querySelector('[data-no-contact]').hidden = !noMatch || add.hidden;
           group.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
             var label = box.closest('label');
             box.disabled = group.hidden || (!box.checked && chosen.has(box.value));
-            label.hidden = box.disabled || (!box.checked && !label.textContent.toLowerCase().includes(term));
+            label.hidden = box.disabled || (!box.checked && (!term || !label.textContent.toLowerCase().includes(term)));
           });
         });
       }
@@ -2363,6 +2472,21 @@
           });
         });
       }
+      const lookup = draft.querySelector('[data-contact-filter-input]');
+      lookup.addEventListener('focusout', function (event) {
+        if (!lookup.dataset.missingContact || event.relatedTarget?.matches('[data-contact-filter-clear]')) return;
+        const name = lookup.value.trim().replace(/\s+/g, ' ');
+        if (!name || /[@0-9]/.test(name)) return;
+        const seller = side.value === 'dual' && role.querySelector('select').value === 'seller';
+        const group = groups[seller ? 1 : 0];
+        if (!Array.from(groups).some(g => pendingPeople(g).some(n => n.toLowerCase() === name.toLowerCase()))) {
+          updatePending(group, pendingPeople(group).concat(name));
+          group.open = true;
+        }
+        lookup.value = '';
+        lookup.dispatchEvent(new Event('input', {bubbles: true}));
+        syncPeople();
+      });
       groups.forEach(function (group) {
         updatePending(group, pendingPeople(group));
         var search = group.querySelector('[type="search"]');
@@ -2373,6 +2497,12 @@
           search.value = '';
           syncPeople();
           search.focus();
+        });
+        search.addEventListener('focusout', function () {
+          if (add.hidden || group.querySelector('[data-no-contact]').hidden) return;
+          updatePending(group, pendingPeople(group).concat(search.value.trim().replace(/\s+/g, ' ')));
+          search.value = '';
+          syncPeople();
         });
         search.addEventListener('keydown', function (e) {
           if (e.key === 'Enter') { e.preventDefault(); if (!add.hidden) add.click(); }
@@ -2422,13 +2552,44 @@
       let previousAlerts;
 
       function updateBell() {
-        const count = Number(alerts.dataset.otherCount) + alerts.childElementCount;
+        const count = Number(alerts.dataset.otherCount) + alerts.querySelectorAll('[data-message-id]:not([data-seen])').length;
         alerts.hidden = !alerts.childElementCount;
         if (empty) empty.hidden = count > 0;
         dot.hidden = !count;
         dot.textContent = count > 9 ? '9+' : String(count);
         bell.setAttribute('aria-label', count ? 'Notifications (' + count + ')' : 'Notifications');
       }
+      async function acknowledge(event) {
+        const item = event.target.closest('[data-read-url][data-notice], [data-read-url][data-message-id]');
+        if (!item || item.dataset.reading || stopped) return;
+        item.dataset.reading = '1';
+        const body = new FormData();
+        body.set('csrfmiddlewaretoken', document.querySelector('[name="csrfmiddlewaretoken"]').value);
+        if (item.dataset.notice) body.set('notice', item.dataset.notice);
+        else {
+          body.set('through', item.dataset.messageId);
+          body.set('single', '1');
+        }
+        try {
+          const response = await fetch(item.dataset.readUrl, {method: 'POST', headers, body});
+          if (!response.ok || response.redirected) return;
+          item.classList.remove('bg-accent-soft');
+          if (item.dataset.notice) {
+            alerts.dataset.otherCount = String(Math.max(0, Number(alerts.dataset.otherCount) - 1));
+            delete item.dataset.notice;
+          } else {
+            item.dataset.seen = '1';
+            delete item.dataset.readUrl;
+            previousAlerts = undefined;
+          }
+          updateBell();
+        } catch (error) {
+          // Keep the notification unread until the next successful request.
+        } finally { delete item.dataset.reading; }
+      }
+      const drawer = document.getElementById('notifications-panel');
+      drawer.addEventListener('pointerover', acknowledge);
+      drawer.addEventListener('focusin', acknowledge);
       function atBottom(list) {
         return list.scrollHeight - list.scrollTop - list.clientHeight < 12;
       }
@@ -2515,7 +2676,8 @@
           }
           if (!response.ok) return;
           const data = await response.json();
-          if (data.alerts !== previousAlerts && !reading) {
+          if (data.alerts !== previousAlerts && !reading
+              && !alerts.querySelector('[data-seen]:hover, [data-seen]:focus-within')) {
             previousAlerts = data.alerts;
             alerts.innerHTML = data.alerts;
             updateBell();

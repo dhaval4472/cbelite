@@ -1,0 +1,67 @@
+{% load portal_tags %}
+<section class="card my-3 p-4" aria-label="Listing">
+  <div class="flex flex-wrap items-center gap-3 text-sm">
+    <h2 class="font-semibold">Listing · {{ file.listing_status }}</h2>
+    {% if file.list_price_cents %}<span class="num">{{ file.list_price_cents|money }}</span>{% endif %}
+    {% if file.listing_expiry %}<span class="text-ink-2">Expires {{ file.listing_expiry|date:'M j, Y' }}</span>{% endif %}
+    {% if listing_editable %}
+      <a class="btn btn-secondary btn-sm" href="?listing=listing">{% if file.listing_status == 'Withdrawn' %}Reactivate{% else %}Edit listing{% endif %}</a>
+      {% if file.listing_status != 'Withdrawn' and file.listing_status != 'Expired' %}
+        <a class="btn btn-primary btn-sm" href="?listing=offer">{% if file.offer_date %}Edit offer{% else %}Offer accepted{% endif %}</a>
+        {% if file.offer_date %}
+          {% include 'transactions/partials/cancel_offer.html' %}
+        {% else %}
+          <form method="post" action="{% url 'listing_update' file.pk %}">{% csrf_token %}
+            <input type="hidden" name="number" value="{{ file.offer_number }}">
+            <button name="action" value="withdraw" data-confirm="Withdraw this listing?" class="btn btn-secondary btn-sm">Withdraw</button>
+          </form>
+        {% endif %}
+      {% endif %}
+    {% endif %}
+  </div>
+  {% for old in file.cancelled_offers.all %}
+    <details class="mt-3 text-sm">
+      <summary class="cursor-pointer">{{ old.label }} · {{ old.reason }} · {{ old.cancelled_at|date:'M j, Y' }}</summary>
+      {% if not read_only and listing_editable %}
+        <form method="post" action="{% url 'listing_update' file.pk %}" class="my-2 flex items-center gap-2">
+          {% csrf_token %}
+          <input type="hidden" name="number" value="{{ file.offer_number }}">
+          <input type="hidden" name="trade" value="{{ old.number }}">
+          <input class="rounded-lg p-2 border border-line" aria-label="Previous trade number" name="reference" maxlength="30" value="{{ old.label }}" required>
+          <button class="btn btn-secondary btn-sm" name="action" value="reference">Save trade number</button>
+        </form>
+      {% endif %}
+      <p>Offer written {{ old.details.offer_date }} · Accepted {{ old.details.acceptance_date|default:"—" }} · Sale price {{ old.details.sale_price_cents|money }} · Possession {{ old.details.possession_date|default:"—" }}</p>
+      {% for item in old.details.conditions %}<p>{{ item.custom_label|default:item.condition_type }} · {{ item.extended_to|default:item.deadline }}</p>{% endfor %}
+    </details>
+  {% endfor %}
+</section>
+{% if listing_form or offer_form %}
+  <dialog class="app-dialog" id="listing-editor" data-auto-open data-dialog-close-url="?tab=details" aria-labelledby="listing-heading">
+    <form method="post" action="{% url 'listing_update' file.pk %}" class="app-dialog-panel" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="action" value="{{ listing_dialog }}">
+      <input type="hidden" name="number" value="{{ file.offer_number }}">
+      <header class="app-dialog-head">
+        <h2 id="listing-heading" class="section-title">{% if offer_form %}Offer accepted{% else %}Edit listing{% endif %}</h2>
+        <button type="button" data-dialog-close aria-label="Close" class="material-symbols-outlined">close</button>
+      </header>
+      <div class="app-dialog-body space-y-4">
+        {% if listing_form %}
+          {% include 'components/error_summary.html' with form=listing_form %}
+          {% for field in listing_form %}{% include 'components/form_field.html' %}{% endfor %}
+        {% else %}
+          {% include 'components/error_summary.html' with form=offer_form %}
+          <div class="grid sm:grid-cols-2 gap-3">
+            {% for field in offer_form %}
+              {% if field.name == 'same_date' %}<label class="text-sm self-center">{{ field }} {{ field.label }}</label>
+              {% else %}{% include 'components/form_field.html' %}{% endif %}
+            {% endfor %}
+          </div>
+          {% include 'transactions/partials/condition_editor.html' with condition_formset=offer_conditions %}
+        {% endif %}
+      </div>
+      <footer class="app-dialog-foot"><button class="btn btn-primary" type="submit">Save</button></footer>
+    </form>
+  </dialog>
+{% endif %}

@@ -56,6 +56,17 @@ class PostedFinancialRecordMixin:
         return type(self)._base_manager.filter(pk=self.pk).first()
 
     def save(self, *args, **kwargs):
+        if self._state.adding and hasattr(self, 'offer_number'):
+            self.offer_number = self.file.offer_number
+            if isinstance(self, TrustPayout):
+                source = (self.refund_of_deposit or self.refund_of_balance_payment
+                          or self.reverses_deposit or self.reverses_balance_payment)
+                if source:
+                    self.offer_number = source.offer_number
+                elif self.payment_type in ('trust_return', 'deposit_refund') and not self.file.offer_date:
+                    self.offer_number = max(1, self.offer_number - 1)
+            elif self.reverses_payout_id:
+                self.offer_number = self.reverses_payout.offer_number
         previous = self._stored_record()
         if previous is not None and getattr(previous, 'is_posted', False):
             changed = []
@@ -249,6 +260,37 @@ class TransactionFile(models.Model):
     possession_date = models.DateField(null=True, blank=True)
     # Seller / Dual dates and cheque record (kept separate from commission earnings)
     list_date = models.DateField(null=True, blank=True)
+    listing_expiry = models.DateField(null=True, blank=True)
+    listing_withdrawn = models.BooleanField(default=False)
+    offer_number = models.PositiveIntegerField(default=1)
+    trade_reference = models.CharField(max_length=30, blank=True)
+
+    @property
+    def listing_status(self):
+        if self.representation not in ('seller', 'dual') or self.status != 'pending':
+            return ''
+        if self.listing_withdrawn:
+            return 'Withdrawn'
+        if self.offer_date:
+            return 'Offer accepted' if getattr(getattr(self, 'trust_profile', None), 'acceptance_date', None) else 'Offer written'
+        if self.listing_expiry and self.listing_expiry < timezone.localdate():
+            return 'Expired'
+        return 'Active'
+
+    @property
+    def possession_complete(self):
+        return bool(self.is_finalized and self.possession_date and self.possession_date <= timezone.localdate())
+
+    def trade_label(self, number):
+        base = self.file_number or f'Draft {self.pk}'
+        if self.offer_number == 1:
+            return self.trade_reference or base
+        suffix = ''
+        while number:
+            number, letter = divmod(number - 1, 26)
+            suffix = chr(65 + letter) + suffix
+        return base + suffix
+
     billing_pushed_on = models.DateField(
         'Pushed to billing date', null=True, blank=True,
         help_text='Date the file was pushed to billing. Shown separately from cap and possession dates.',
@@ -465,6 +507,33 @@ class TransactionFile(models.Model):
             )
 
 
+class CancelledOffer(models.Model):
+    """Offer details preserved when a listing goes back on the market."""
+    file = models.ForeignKey(TransactionFile, on_delete=models.PROTECT, related_name='cancelled_offers')
+    number = models.PositiveIntegerField()
+    trade_reference = models.CharField(max_length=30, blank=True)
+    cancelled_at = models.DateTimeField(auto_now_add=True)
+    cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    reason = models.CharField(max_length=250)
+    details = models.JSONField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['file', 'number'], name='unique_cancelled_offer')]
+
+    @property
+    def label(self):
+        return self.trade_reference or self.file.trade_label(self.number)
+
+
+class FileNoticeRead(models.Model):
+    """Reading a file alert is separate from approving or changing the file."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    notice = models.CharField(max_length=100)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'notice'], name='unique_read_file_notice')]
+
+
 class AgentFileAction(models.Model):
     """Append-only history for the agent draft and review workflow.
 
@@ -651,6 +720,7 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
     a negative entry is an adjustment and shows as a debit.
     """
 
+    offer_number = models.PositiveIntegerField(default=1, editable=False)
     file = models.ForeignKey(
         TransactionFile, on_delete=models.CASCADE, related_name='trust_deposits',
     )
@@ -726,6 +796,7 @@ class TrustDeposit(PostedFinancialRecordMixin, models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     immutable_financial_fields = (
+        'offer_number',
         'file_id', 'amount_cents', 'date_received', 'date_deposited', 'cheque_date',
         'deposited', 'reference', 'is_opening', 'legacy_imported', 'payer', 'method',
         'migrated', 'reverses_payout_id', 'created_by_id', 'receipt_no', 'notes',
@@ -808,6 +879,7 @@ class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
     amount is an adjustment and shows as a debit.
     """
 
+    offer_number = models.PositiveIntegerField(default=1, editable=False)
     file = models.ForeignKey(
         TransactionFile, on_delete=models.CASCADE, related_name='trust_balance_payments',
     )
@@ -876,6 +948,7 @@ class TrustBalancePayment(PostedFinancialRecordMixin, models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     immutable_financial_fields = (
+        'offer_number',
         'file_id', 'amount_cents', 'received_from', 'date_received', 'date_deposited',
         'cheque_date', 'deposited', 'reference', 'payer', 'method', 'migrated',
         'reverses_payout_id', 'created_by_id', 'receipt_no', 'notes',
@@ -939,8 +1012,8 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
 
     The amount is the actual amount paid and is always entered by an
     administrator; it is never derived from the commission or payout figures on
-    the file. A payout counts towards the trust balance once it has a paid date
-    and a non-zero amount, and it always reduces the balance (a debit).
+    the file. A non-zero payment with a paid date reserves the funds immediately.
+    The bank ledger uses ledger_date, so issued cheques await clearance.
 
     ``payment_type`` separates the stages of the commission payout workflow:
     an outside brokerage payment, a seller's-lawyer payment of an excess, the
@@ -974,6 +1047,7 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
     ]
     SIDE_CHOICES = [('buyer', 'Buyer side'), ('seller', 'Seller side')]
 
+    offer_number = models.PositiveIntegerField(default=1, editable=False)
     file = models.ForeignKey(
         TransactionFile, on_delete=models.CASCADE, related_name='trust_payouts',
     )
@@ -1038,6 +1112,7 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     immutable_financial_fields = (
+        'offer_number',
         'file_id', 'payment_type', 'side', 'amount_cents', 'paid_to', 'date_paid',
         'cheque_date', 'reference', 'notes', 'method', 'migrated', 'reverses_deposit_id',
         'reverses_balance_payment_id', 'refund_of_deposit_id',
@@ -1073,6 +1148,26 @@ class TrustPayout(PostedFinancialRecordMixin, models.Model):
             or self.reverses_balance_payment_id
             or self.payment_type in {'nsf_reversal', 'correction_reversal'}
         )
+
+    @property
+    def ledger_date(self):
+        """Reserve issued cheques immediately. Reconcile on the bank date."""
+        if self.method != 'cheque' or not self.cheque_date or self.migrated or self.is_credit_reversal:
+            return self.date_paid
+        if self.date_cleared:
+            return self.date_cleared
+        # An uncleared cheque cancelled by a credit is a zero-net pair on that date.
+        from transactions.trust_workflow import payout_reversal_date
+        return payout_reversal_date(self)
+
+    @classmethod
+    def pending_cheques(cls):
+        return cls.objects.filter(
+            method='cheque', date_paid__isnull=False, date_cleared__isnull=True,
+            amount_cents__gt=0, is_void=False, migrated=False, cheque_date__isnull=False,
+            reversed_by_deposit__isnull=True, reversed_by_balance__isnull=True,
+            reverses_deposit__isnull=True, reverses_balance_payment__isnull=True,
+        ).exclude(payment_type__in=['nsf_reversal', 'correction_reversal'])
 
     @property
     def status_label(self):

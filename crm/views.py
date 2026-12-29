@@ -4,11 +4,13 @@ Every lead, contact, recurrence, open-house log and activity query is filtered
 by the signed-in agent's profile. Administrator access is limited to aggregate
 counts only. Hidden buttons are never the authorization boundary.
 """
+from calendar import month_abbr
 from datetime import date, timedelta
 
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import IntegrityError, models, transaction
+from django.db.models.functions import ExtractMonth
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -21,7 +23,7 @@ from core.models import AuditLog
 from crm.forms import (
     ContactNoteForm, ContactRecurrenceForm, ContactStatusForm, CrmActivityForm,
     CrmContactActivityForm, CrmContactFollowupForm, CrmContactForm,
-    CrmLevelCalendarForm, EventForm, LeadForm, OpenHouseLogForm, VisitorForm,
+    CrmLevelCalendarForm, EventForm, LeadForm, OpenHouseLogForm, OpenHouseSearchForm, VisitorForm,
 )
 from crm.models import (
     ContactRecurrenceRule, CrmActivity, CrmContact, CrmImportBatch, CrmImportRow,
@@ -81,6 +83,12 @@ def crm_home(request):
     )
     contacts = active_contacts(agent).select_related('referred_by')
     dashboard_counts = contact_dashboard_counts(agent)
+    year = timezone.localdate().year
+    closed = dict(files_for_user(request.user).filter(
+        review_status='approved', status__in=['active', 'sold'], billing_pushed_on__year=year,
+    ).order_by().values(month=ExtractMonth('billing_pushed_on')).annotate(
+        total=models.Count('pk', distinct=True),
+    ).values_list('month', 'total'))
     context = {
         'agent': agent,
         'overdue': overdue_activities(agent)[:8],
@@ -92,10 +100,10 @@ def crm_home(request):
         'active_contact_count': dashboard_counts['pipeline']['active'],
         'pipeline_counts': dashboard_counts['pipeline'],
         'classification_choices': [('lead', 'Lead'), ('customer', 'Customer')],
-        'closed_year_count': files_for_user(request.user).filter(
-            review_status='approved', status__in=['active', 'sold'],
-            billing_pushed_on__year=timezone.localdate().year,
-        ).count(),
+        'closed_year': year,
+        'closed_year_count': sum(closed.values()),
+        'closed_months': [(month_abbr[m], closed.get(m, 0)) for m in range(1, 13)],
+        'closed_peak': max(closed.values(), default=1),
         'later_followups': contacts.filter(
             next_follow_up_date__gt=timezone.localdate() + timedelta(days=7),
         ).order_by('next_follow_up_date', 'name'),
@@ -1230,22 +1238,29 @@ def open_house_list(request):
     agent = _agent_profile(request)
     events = OpenHouseEvent.objects.filter(agent=agent)
     form = EventForm(request.POST if request.method == 'POST' else None,
-                     initial={'event_date': timezone.localdate()})
+                     initial={'event_date': timezone.localdate(), 'start_time': '13:00', 'end_time': '15:00'})
     if request.method == 'POST' and form.is_valid():
         event = form.save(commit=False)
         event.agent = agent
         event.save()
         AuditLog.record(request.user, 'Open house scheduled', 'OpenHouseEvent', event.pk, 'Private event created.')
-        messages.success(request, 'Open house saved.')
-        return redirect('crm_open_house_event', pk=event.pk)
-    query = request.GET.get('address', '').strip()
-    if query:
-        events = events.filter(property_address__icontains=query)
-    logs = OpenHouseLog.objects.filter(agent=agent, event=None, property_address__icontains=query).select_related(
+        return redirect(reverse('crm_visitor_sign_in', args=[event.pk]) + '?setup=1')
+    search = OpenHouseSearchForm(request.GET)
+    logs = OpenHouseLog.objects.filter(agent=agent, event=None).select_related(
         'file', 'crm_contact',
     ).order_by('-event_date', '-pk')
+    if search.is_valid():
+        filters = {}
+        for key, lookup in (('address', 'property_address__icontains'),
+                            ('date_from', 'event_date__gte'), ('date_to', 'event_date__lte')):
+            if search.cleaned_data[key]:
+                filters[lookup] = search.cleaned_data[key]
+        events = events.filter(**filters)
+        logs = logs.filter(**filters)
+    else:
+        events, logs = events.none(), logs.none()
     return render(request, 'crm/open_house_list.html', {
-        'logs': logs, 'events': events, 'query': query, 'form': form,
+        'logs': logs, 'events': events, 'search': search, 'form': form,
         'today': timezone.localdate(),
         'agent': agent,
     })
@@ -1299,6 +1314,9 @@ def visitor_sign_in(request, pk):
             )
             AuditLog.record(request.user, 'Open house visitor logged', 'OpenHouseLog',
                             entry.pk, 'Private visitor recorded.')
+            if wants:
+                from crm.services import send_visitor_thanks
+                transaction.on_commit(lambda: send_visitor_thanks(entry))
         return redirect(request.path + '?done=1')
     response = render(request, 'crm/sign_in.html', {
         'event': event, 'form': form, 'done': request.method == 'GET' and request.GET.get('done'),

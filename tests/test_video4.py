@@ -146,7 +146,7 @@ class VideoFourTests(TestCase):
         seller = CrmContact.objects.create(agent=self.agent, name='Seller')
         buyer = CrmContact.objects.create(agent=self.agent, name='Buyer')
         foreign = CrmContact.objects.create(agent=create_agent('other@example.test'), name='Private')
-        data = file_form_payload(self.agent, representation='dual', edit_contacts=1,
+        data = file_form_payload(self.agent, representation='dual', list_date='2026-10-01', list_price='525000', edit_contacts=1,
                                  additional_contacts=[buyer.pk], additional_sellers=[foreign.pk])
         page = self.client.post('/my-files/add/', data)
         self.assertIn('additional_sellers', page.context['form'].errors)
@@ -275,7 +275,7 @@ class VideoFourTests(TestCase):
                                primary_crm_contact_role='buyer', postal_code='R3C 1A1')
         addresses = self.client.get(reverse('address_suggestions'), {'q': '777 Test'}).json()['results']
         self.assertCountEqual([r['address'] for r in addresses], [person.address, previous.address])
-        data = file_form_payload(self.agent, address=previous.address, representation='seller',
+        data = file_form_payload(self.agent, address=previous.address, representation='seller', list_date='2026-10-01', list_price='525000',
                                  primary_crm_contact=person.pk)
         self.assertContains(self.client.post('/my-files/add/', data), 'form="deal-sheet-form"')
         data['confirm_duplicate_address'] = '1'

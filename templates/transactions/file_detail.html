@@ -101,6 +101,16 @@
         <a href="?tab=details&amp;file_history=1" data-modal-link class="btn btn-secondary btn-sm"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">history</span>File History</a>
       {% endif %}
       {% if can_assign_file_number and not review_finalize_mode %}
+        {% for alert in messages %}
+          {% if 'number-error' in alert.tags %}
+            <dialog class="app-dialog" data-auto-open aria-label="File number">
+              <section class="app-dialog-panel"><div class="app-dialog-body">
+                <p class="field-error">{{ alert }}</p>
+                <button type="button" data-dialog-close class="btn btn-secondary btn-sm mt-3">Choose another number</button>
+              </div></section>
+            </dialog>
+          {% endif %}
+        {% endfor %}
         <form method="post" action="{% url 'file_assign_number' pk=file.pk %}" class="flex items-center gap-1.5">
           {% csrf_token %}
           <label class="sr-only" for="assign-file-number">Official file number</label>
@@ -131,7 +141,7 @@
     <div class="flex flex-wrap items-center gap-2 lg:col-span-2">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Draft</a>
       {% if missing_review_dates %}
-        <button type="button" data-open-dialog="review-dates" class="btn btn-primary">Submit for Review</button>
+        <button type="button" data-open-dialog="review-dates" class="btn btn-secondary">Missing details</button>
       {% else %}
       <form method="post" action="{% url 'agent_file_submit' pk=file.pk %}">
         {% csrf_token %}
@@ -139,16 +149,16 @@
       </form>
       {% endif %}
       {% if agent_can_void_file %}<a href="{% url 'agent_file_void' pk=file.pk %}" class="btn btn-secondary text-rose-700"><span class="material-symbols-outlined text-[18px]">block</span>Void File</a>{% endif %}
-      <form method="post" action="{% url 'agent_file_delete' pk=file.pk %}">
+      {% if draft_deletable %}<form method="post" action="{% url 'agent_file_delete' pk=file.pk %}">
         {% csrf_token %}
         <button type="submit" class="btn btn-danger" data-confirm="Delete this draft? The file will be removed, but its action history will be kept. To retain the file as Void, use Void File instead." data-confirm-label="Delete draft"><span class="material-symbols-outlined text-[18px]">delete</span>Delete Draft</button>
-      </form>
+      </form>{% endif %}
     </div>
   {% elif file.created_by_id == request.user.id and file.review_status == 'corrections_requested' and not is_void %}
     <div class="flex flex-wrap items-center gap-2 lg:col-span-2">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit after corrections</a>
       {% if missing_review_dates %}
-        <button type="button" data-open-dialog="review-dates" class="btn btn-primary">Submit for Review</button>
+        <button type="button" data-open-dialog="review-dates" class="btn btn-secondary">Missing details</button>
       {% else %}
       <form method="post" action="{% url 'agent_file_submit' pk=file.pk %}">
         {% csrf_token %}
@@ -259,10 +269,7 @@
 {% endif %}
 
 {% if file.review_status == 'draft' and not read_only %}
-  <div class="notice notice-warn mb-4" role="status">
-    <span class="material-symbols-outlined text-[18px] mt-0.5">edit_note</span>
-    <span>This is an agent-created draft. It is not in the main Files list until the agent submits it and an administrator approves it.</span>
-  </div>
+  <p class="mb-3 text-sm text-ink-2">Agent draft · awaiting submission</p>
 {% elif file.review_status == 'corrections_requested' %}
   <div class="notice notice-warn mb-4" role="status">
     <span class="material-symbols-outlined text-[18px] mt-0.5">assignment_return</span>
@@ -286,17 +293,17 @@
     </section>
   </dialog>
 {% endif %}
-{% if additional_contacts %}
-  <div class="notice notice-info mb-4 flex-wrap">
-    {% for link in additional_contacts %}
-      <a href="{% url 'crm_contact_detail' link.contact_id %}" class="hover:underline">{{ link.contact.name }} · {{ link.get_role_display }}</a>
+{% if header_parties %}
+  <div class="mb-3 flex flex-wrap items-center gap-2" aria-label="Buyers and sellers">
+    {% for link in header_parties %}
+      <button type="button" class="badge {% if link.role == 'seller' %}badge-seller{% else %}badge-buyer{% endif %}" {% if link.own_crm_id and link.own_crm_id == file.primary_crm_contact_id %}title="Primary CRM contact"{% endif %} data-open-dialog="party-{{ link.pk }}">{{ link.get_role_display }} · {{ link.snapshot_display_name }}</button>
+      {% if tab != 'contacts' %}{% include 'components/contact_dialog.html' %}{% endif %}
     {% endfor %}
   </div>
-{% endif %}
-{% if file.primary_crm_contact and not read_only or file.primary_crm_contact.agent_id == request.user.agent_profile.pk and file.primary_crm_contact %}
+{% elif file.primary_crm_contact and not read_only or file.primary_crm_contact.agent_id == request.user.agent_profile.pk and file.primary_crm_contact %}
   <p class="text-sm mb-3" aria-label="Primary CRM contact">
+    {% if file.primary_crm_contact_role %}{{ file.get_primary_crm_contact_role_display }} · {% endif %}
     {% if read_only %}<a class="text-accent" href="{% url 'crm_contact_detail' file.primary_crm_contact_id %}">{{ file.primary_crm_contact.name }}</a>{% else %}{{ file.primary_crm_contact.name }}{% endif %}
-    {% if file.primary_crm_contact_role %} · {{ file.get_primary_crm_contact_role_display }}{% endif %}
   </p>
 {% endif %}
 
@@ -314,11 +321,11 @@
   <a class="tab {% if tab == 'details' %}tab-active{% endif %}" href="?tab=details" {% if tab == 'details' %}aria-current="page"{% endif %}>Details</a>
   {% if not is_void %}
     <a class="tab {% if tab == 'contacts' %}tab-active{% endif %}" href="?tab=contacts" {% if tab == 'contacts' %}aria-current="page"{% endif %}>Contacts</a>
-    {% if billing_visible %}
-      <a class="tab {% if tab == 'billing' %}tab-active{% endif %}" href="?tab=billing" {% if tab == 'billing' %}aria-current="page"{% endif %}>Billing</a>
-    {% endif %}
     {% if trust_visible %}
-      <a class="tab {% if tab == 'trust' %}tab-active{% endif %}" href="?tab=trust" {% if tab == 'trust' %}aria-current="page"{% endif %}>Trust</a>
+      <a class="tab {% if tab == 'trust' %}tab-active{% endif %}" href="?tab=trust" {% if tab == 'trust' %}aria-current="page"{% endif %}>Trust{% if pending_cheques %} <span class="text-rose-700" aria-label="Pending cheque">●</span>{% endif %}</a>
+    {% endif %}
+    {% if billing_visible %}
+      <a class="tab ml-auto {% if tab == 'billing' %}tab-active{% endif %}" href="?tab=billing" {% if tab == 'billing' %}aria-current="page"{% endif %}>Billing</a>
     {% endif %}
     {% if show_workspace_tabs %}
       <a class="tab {% if tab == 'tasks' %}tab-active{% endif %}" href="?tab=tasks" {% if tab == 'tasks' %}aria-current="page"{% endif %}>Tasks</a>
@@ -327,6 +334,9 @@
     {% endif %}
   {% endif %}
 </nav>
+{% if file.possession_complete %}<p class="badge badge-active">Possession complete · {{ file.possession_date|date:'M j, Y' }}</p>{% endif %}
+{% if tab == 'details' and file.listing_status %}{% include 'transactions/partials/listing.html' %}{% endif %}
+
 
 <div class="grid {% if not read_only or tab == 'details' %} lg:grid-cols-[minmax(0,1fr)_minmax(280px,25%)] {% endif %} gap-5 items-start">
   <div class="min-w-0 space-y-5">
@@ -399,7 +409,9 @@
             {% for condition in file_conditions %}
               <li class="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-start justify-between gap-2">
                 <div class="min-w-[160px]">
-                  <p class="text-sm font-semibold">{{ condition.display_name }}</p>
+                  {% if can_edit_conditions %}
+                    {% include 'transactions/partials/condition_status.html' %}
+                  {% else %}<p class="text-sm font-semibold">{{ condition.display_name }}</p>{% endif %}
                   {% if condition.notes %}<p class="text-[11px] text-ink-3">{{ condition.notes }}</p>{% endif %}
                 </div>
                 <div class="text-right text-xs">
@@ -441,7 +453,7 @@
           {% endfor %}
           <div class="md:col-span-2 flex justify-end gap-2 border-t border-line pt-3">
             <a href="{% url 'file_detail' pk=file.pk %}?tab=details" class="btn btn-secondary">Cancel</a>
-            <button type="submit" class="btn btn-primary" data-confirm="Approve this review and finalize the file for billing? Agents will no longer be able to edit deal amounts, dates or assignments.">Approve &amp; Finalize for Billing</button>
+            <button type="submit" class="btn btn-primary">Approve &amp; Finalize for Billing</button>
           </div>
         </form>
       </div>

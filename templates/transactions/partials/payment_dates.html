@@ -1,0 +1,4 @@
+<input type="hidden" name="bank_dates" value="1">
+<div data-issue-date>{% include 'components/form_field.html' with field=payment.cheque_date %}</div>
+<div>{% include 'components/form_field.html' with field=payment.date_cleared label_override='Date cleared' %}
+{% for error in payment.date_paid.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>

@@ -30,7 +30,12 @@
 </dialog>
 <section class="card overflow-hidden mb-5">
   <div class="card-head flex-wrap gap-2"><h2 class="section-title">Open houses</h2>
-    <form class="flex items-center gap-2"><input type="search" name="address" aria-label="Search property address" value="{{ query }}" placeholder="Property address" class="rounded-md border border-line px-3 py-2 text-sm"><button class="btn btn-secondary btn-sm">Search</button></form>
+    <form class="flex flex-wrap items-end gap-2" method="get">
+      {% for field in search %}
+        <div>{% include 'components/form_field.html' %}</div>
+      {% endfor %}
+      <button class="btn btn-secondary">Search</button>
+    </form>
   </div>
   {% for event in events %}
     <div class="card-body flex flex-wrap items-center justify-between gap-3 border-b border-line">

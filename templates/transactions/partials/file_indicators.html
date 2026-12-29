@@ -1,0 +1,3 @@
+{% if is_admin_user and file.has_pending_cheque %}<span class="text-rose-700" title="Pending cheque" aria-label="Pending cheque">●</span>{% endif %}
+{% if file.possession_complete %}<span class="block text-xs text-emerald-700">Possession complete</span>
+{% elif file.listing_status %}<span class="block text-xs text-ink-2">Listing · {{ file.listing_status }}</span>{% endif %}

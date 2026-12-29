@@ -35,6 +35,7 @@ class AgentProfile(models.Model):
     gender = models.CharField(max_length=20, choices=GENDER_CHOICES, blank=True)
 
     cell_phone = models.CharField(max_length=40, blank=True)
+    open_house_signature = models.CharField(max_length=500, blank=True)
     emergency_number = models.CharField(max_length=40, blank=True)
     address = models.CharField(max_length=200, blank=True)
     city = models.CharField(max_length=100, blank=True)

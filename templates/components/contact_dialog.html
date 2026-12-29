@@ -1,0 +1,14 @@
+  <dialog class="app-dialog" id="party-{{ link.pk }}" aria-label="{{ link.role_label }}">
+    <section class="app-dialog-panel">
+      <header class="app-dialog-head">
+        <h3 class="section-title">{{ link.role_label }} · {{ link.snapshot_display_name }}</h3>
+        <button type="button" class="material-symbols-outlined" data-dialog-close aria-label="Close">close</button>
+      </header>
+      <div class="app-dialog-body">
+        {% if link.snapshot_company %}<strong>{{ link.snapshot_company }}</strong>{% endif %}
+        {% include 'components/contact_snapshot.html' %}
+        {% if link.own_crm_id %}<a class="text-sm text-accent" href="{% url 'crm_contact_detail' link.own_crm_id %}">View in My CRM</a>{% endif %}
+        {% if link.snapshot_mobile %}<p class="text-sm">Mobile {{ link.snapshot_mobile }}</p>{% endif %}
+      </div>
+    </section>
+  </dialog>

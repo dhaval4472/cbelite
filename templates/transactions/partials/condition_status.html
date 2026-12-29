@@ -1,0 +1,16 @@
+<button type="button" class="text-sm text-accent font-semibold hover:underline" data-open-dialog="condition-{{ condition.pk }}">{{ condition.display_name }}</button>
+<dialog class="app-dialog" id="condition-{{ condition.pk }}" aria-label="{{ condition.display_name }}">
+  <section class="app-dialog-panel">
+    <header class="app-dialog-head"><h3 class="section-title">{{ condition.display_name }}</h3><button type="button" data-dialog-close class="material-symbols-outlined" aria-label="Close">close</button></header>
+    <div class="app-dialog-body space-y-4">
+      <p class="text-sm">Due {{ condition.effective_deadline|date:'M j, Y' }}</p>
+      <form method="post" action="{% url 'file_condition_update' file.pk condition.pk %}" class="space-y-3">
+        {% csrf_token %}
+        <label class="field-label">Extension to<input class="block border border-line rounded-lg p-2" type="date" name="extended_to" value="{{ condition.extended_to|date:'Y-m-d' }}"></label>
+        <label class="field-label">Satisfied on<input class="block border border-line rounded-lg p-2" type="date" name="actual_removal_date" value="{{ condition.actual_removal_date|date:'Y-m-d' }}" max="{% now 'Y-m-d' %}"></label>
+        <button type="submit" class="btn btn-primary btn-sm">Save</button>
+      </form>
+      {% if listing_editable and file.offer_date %}{% include 'transactions/partials/cancel_offer.html' with failed=condition %}{% endif %}
+    </div>
+  </section>
+</dialog>

@@ -1,0 +1,10 @@
+<div style="max-width:540px;margin:20px auto;font:16px/1.5 Arial,sans-serif;color:#10253f;border:1px solid #dde5ef;border-radius:16px;overflow:hidden">
+  <div style="background:#10253f;color:white;padding:18px 24px;font-weight:bold">CB Elite</div>
+  <div style="padding:24px">
+    <h2 style="margin:0 0 12px">Thank you for visiting!</h2>
+    <p>It was a pleasure welcoming you to our open house at <strong>{{ address }}</strong>.</p>
+    <p>If you have questions about the property or listings in this area, please get in touch.</p>
+    <p style="border-top:1px solid #dde5ef;padding-top:16px">{{ signature|linebreaksbr }}</p>
+    {% if reply %}<div>{{ reply }}</div>{% endif %}{% if phone %}<div>{{ phone }}</div>{% endif %}
+  </div>
+</div>

@@ -2687,7 +2687,7 @@ def mark_payout_cleared(payout, cleared_date, actor=None):
         payout.save(update_fields=['date_cleared', 'updated_at'])
         AuditLog.record(
             actor, 'Trust payout cleared', 'TrustPayout', payout.pk,
-            f'Payment cleared {cleared_date}; amount and trust balance unchanged.',
+            f'Payment cleared {cleared_date}. Original amount and issue date retained.',
         )
         return payout
 
@@ -3509,7 +3509,7 @@ def receipts_journal(date_from=None, date_to=None, as_of=None):
             'date_cleared': entry.date_cleared if cleared_effective else None,
             'actual_date_cleared': entry.date_cleared,
             'file': entry.file,
-            'file_number': entry.file.file_number,
+            'file_number': entry.file.file_number or f'Draft {entry.file.pk}',
             'property_address': entry.file.address,
             'receipt_no': entry.receipt_no,
             'payer': payer,
@@ -3577,9 +3577,10 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
     )
     numeric_refs = []
     for payout in payouts:
-        if payout.is_void or not payout.is_posted or not _date_in_range(payout.date_paid, date_from, date_to):
+        bank_date = payout.ledger_date
+        if payout.is_void or not payout.is_posted or not bank_date or not _date_in_range(bank_date, date_from, date_to):
             continue
-        if as_of is not None and payout.date_paid and payout.date_paid > as_of:
+        if as_of is not None and bank_date > as_of:
             continue
         ref = (payout.reference or '').strip()
         # Only cheque-like references are used for gap review; unrelated
@@ -3642,11 +3643,11 @@ def disbursements_journal(date_from=None, date_to=None, as_of=None):
         else:
             purpose_label = payout.entry_type
         rows.append({
-            'date': payout.date_paid,
+            'date': bank_date,
             'date_cleared': payout.date_cleared if cleared_effective else None,
             'actual_date_cleared': payout.date_cleared,
             'file': payout.file,
-            'file_number': payout.file.file_number,
+            'file_number': payout.file.file_number or f'Draft {payout.file.pk}',
             'property_address': payout.file.address,
             'payee': payout.paid_to,
             'purpose': purpose_label,
@@ -3737,7 +3738,7 @@ def adjustments_journal(date_from=None, date_to=None, as_of=None, file=None):
                 'date': entry.date_deposited,
                 'effective_date': entry.date_deposited,
                 'file': entry.file,
-                'file_number': entry.file.file_number,
+                'file_number': entry.file.file_number or f'Draft {entry.file.pk}',
                 'property_address': entry.file.address,
                 'original_reference': entry.reference,
                 'reference': entry.reference,
@@ -3961,7 +3962,7 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
         if deadline and entry.date_deposited > deadline:
             rows.append({
                 'file': entry.file,
-                'file_number': entry.file.file_number,
+                'file_number': entry.file.file_number or f'Draft {entry.file.pk}',
                 'address': entry.file.address,
                 'date_received': entry.date_received,
                 'deadline': deadline,
@@ -3997,7 +3998,7 @@ def late_deposits(date_from=None, date_to=None, as_of=None):
                 and (not date_to or deadline <= date_to):
             pending_overdue.append({
                 'file': entry.file,
-                'file_number': entry.file.file_number,
+                'file_number': entry.file.file_number or f'Draft {entry.file.pk}',
                 'address': entry.file.address,
                 'date_received': entry.date_received,
                 'deadline': deadline,
@@ -4051,7 +4052,7 @@ def stale_balances(days=None, as_of=None):
         if last_date is not None and last_date <= cutoff:
             rows.append({
                 'file': transaction_file,
-                'file_number': transaction_file.file_number,
+                'file_number': transaction_file.file_number or f'Draft {transaction_file.pk}',
                 'address': transaction_file.address,
                 'balance_cents': balance,
                 'last_activity': last_date,
@@ -4257,7 +4258,7 @@ def year_end_package(fiscal_year_end=None, today=None):
             continue
         file_ledgers.append({
             'file': transaction_file,
-            'file_number': transaction_file.file_number,
+            'file_number': transaction_file.file_number or f'Draft {transaction_file.pk}',
             'property_address': transaction_file.address,
             'opening_cents': group['opening_cents'],
             'closing_cents': group['closing_cents'],

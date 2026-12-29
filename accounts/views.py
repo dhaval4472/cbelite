@@ -18,6 +18,7 @@ from accounts.emails import (
     send_email_verification, send_password_reset,
 )
 from accounts.forms import (
+    OpenHouseSignatureForm,
     AdminAccountForm, AdminDetailsForm, AdminPasswordForm, AgentEmailForm,
     AgentLoginForm, ChangePasswordForm, ForgotPasswordForm, LoginForm,
     NewPasswordForm,
@@ -873,9 +874,26 @@ class MyProfileView(AgentRequiredMixin, TemplateView):
             return redirect('agent_home')
         return super().dispatch(request, *args, **kwargs)
 
+    def post(self, request):
+        form = OpenHouseSignatureForm(request.POST)
+        if 'signature' not in request.POST:
+            return redirect('my_profile')
+        if not form.is_valid():
+            return self.render_to_response(self.get_context_data(signature_form=form))
+        profile = request.user.agent_profile
+        profile.open_house_signature = form.cleaned_data['signature']
+        profile.save(update_fields=['open_house_signature'])
+        AuditLog.record(request.user, 'Open house signature changed', 'AgentProfile', profile.pk,
+                        'Updated open house email signature.')
+        messages.success(request, 'Open house email signature saved.')
+        return redirect('my_profile')
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         profile = self.request.user.agent_profile
+        context.setdefault('signature_form', OpenHouseSignatureForm(initial={
+            'signature': profile.open_house_signature,
+        }))
         context['profile'] = profile
         context['google_connection'] = getattr(
             self.request.user, 'calendar_connection', None,
