@@ -1044,6 +1044,45 @@
       close();
     });
 
+    // Float the address list above clipped cards and dialogs. The visible
+    // viewport also accounts for the on-screen keyboard on phones.
+    function addressMenu(input, menu) {
+      if (!menu.showPopover) return null;
+      menu.setAttribute('popover', 'manual');
+      var viewport = window.visualViewport || window;
+      function position() {
+        var rect = input.getBoundingClientRect();
+        var top = viewport.offsetTop || 0;
+        var bottom = top + (viewport.height || window.innerHeight);
+        var above = rect.top - top - 10;
+        var below = bottom - rect.bottom - 10;
+        menu.style.width = rect.width + 'px';
+        menu.style.left = rect.left + 'px';
+        var up = below < Math.min(menu.scrollHeight + 2, 256) && above > below;
+        menu.style.maxHeight = Math.max(0, Math.min(256, up ? above : below)) + 'px';
+        menu.style.top = (up ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4) + 'px';
+      }
+      return function (open) {
+        if (open) {
+          var rect = input.getBoundingClientRect();
+          var top = viewport.offsetTop || 0;
+          if (rect.top < top || rect.bottom > top + (viewport.height || window.innerHeight)) {
+            input.scrollIntoView({ block: 'center', behavior: 'instant' });
+          }
+          menu.showPopover();
+          position();
+          window.addEventListener('scroll', position, true);
+          viewport.addEventListener('resize', position);
+          viewport.addEventListener('scroll', position);
+        } else {
+          if (menu.matches(':popover-open')) menu.hidePopover();
+          window.removeEventListener('scroll', position, true);
+          viewport.removeEventListener('resize', position);
+          viewport.removeEventListener('scroll', position);
+        }
+      };
+    }
+
     // Shared live-suggestion helper. Rendering uses textContent so suggestions
     // from the server are never interpreted as HTML.
     function attachTypeahead(input, url, describe, onSelect) {
@@ -1055,11 +1094,16 @@
       var timer = null;
       var controller = null;
       var activeIndex = -1;
+      var address = input.hasAttribute('data-address-suggest');
+      var floatMenu = address && addressMenu(input, menu);
+      var selectWhenReady = false;
 
       function close() {
         clearTimeout(timer);
         if (controller) controller.abort();
         controller = null;
+        selectWhenReady = false;
+        if (floatMenu) floatMenu(false);
         menu.classList.add('hidden');
         menu.innerHTML = '';
         activeIndex = -1;
@@ -1077,6 +1121,7 @@
         nodes[activeIndex].scrollIntoView({ block: 'nearest' });
       }
       function fetchSuggestions() {
+        timer = null;
         var term = input.value.trim();
         if (term.length < 3) { close(); return; }
         controller = new AbortController();
@@ -1090,14 +1135,19 @@
         }).then(function (data) {
           if (signal.aborted || input.value.trim() !== term) return;
           var items = data.results || [];
+          if (selectWhenReady && items.length === 1 && !items[0].street_only) {
+            onSelect(items[0]);
+            close();
+            return;
+          }
           menu.innerHTML = '';
           activeIndex = -1;
           clearActiveOption(input);
           if (!items.length) {
+            if (address) { close(); return; }
             var empty = document.createElement('div');
             empty.className = 'typeahead-empty';
-            empty.textContent = input.hasAttribute('data-address-suggest')
-              ? 'No matches. You can enter the address manually.' : 'No matching files.';
+            empty.textContent = 'No matching files.';
             menu.appendChild(empty);
             menu.classList.remove('hidden');
             setTypeaheadOpen(input, menu, true);
@@ -1112,7 +1162,17 @@
             button.setAttribute('aria-selected', 'false');
             button.setAttribute('data-typeahead-option', String(index));
             button.tabIndex = -1;
-            button.textContent = describe(item);
+            if (address) {
+              var street = document.createElement('span');
+              street.className = 'block font-medium';
+              street.textContent = item.address;
+              var location = document.createElement('span');
+              location.className = 'block text-xs text-ink-3';
+              location.textContent = describe(item);
+              button.append(street, location);
+            } else {
+              button.textContent = describe(item);
+            }
             button.addEventListener('mousedown', function (event) {
               event.preventDefault();
             });
@@ -1123,6 +1183,7 @@
             menu.appendChild(button);
           });
           menu.classList.remove('hidden');
+          if (floatMenu) floatMenu(true);
           setTypeaheadOpen(input, menu, true);
         }).catch(function (error) {
           if (!signal.aborted) close();
@@ -1132,30 +1193,45 @@
       input.addEventListener('address-prefilled', close);
       input.addEventListener('input', function () {
         close();
-        if (input.value.trim().length >= 3) timer = setTimeout(fetchSuggestions, 180);
+        if (input.value.trim().length >= 3) timer = setTimeout(fetchSuggestions, address ? 110 : 180);
       });
-      if (input.hasAttribute('data-address-suggest')) {
+      if (address) {
         input.addEventListener('focus', function () {
-          if (input.value.trim().length < 3 || !input.form.elements.city ||
-              input.form.elements.city.value.trim()) return;
+          if (input.value.trim().length < 3) return;
           close();
-          timer = setTimeout(fetchSuggestions, 180);
+          timer = setTimeout(fetchSuggestions, 110);
         });
+        input.addEventListener('blur', close);
       }
       input.addEventListener('keydown', function (event) {
+        if (event.isComposing) return;
+        var nodes = menu.querySelectorAll('[data-typeahead-option]');
+        if (address && event.key === 'Enter') {
+          // Enter in the address field must never submit a half-filled form.
+          event.preventDefault();
+          if (nodes.length) nodes[Math.max(0, activeIndex)].click();
+          else if (timer || controller) {
+            selectWhenReady = true;
+            if (timer) {
+              clearTimeout(timer);
+              fetchSuggestions();
+            }
+          }
+          return;
+        }
         if (event.key === 'Tab' || event.key === 'Escape') {
+          if (address && event.key === 'Tab' && nodes[activeIndex]) nodes[activeIndex].click();
           if (event.key === 'Escape' && !menu.classList.contains('hidden')) event.preventDefault();
           close();
           return;
         }
         if (menu.classList.contains('hidden')) return;
-        var nodes = menu.querySelectorAll('[data-typeahead-option]');
         if (event.key === 'ArrowDown') {
           event.preventDefault();
           setActive(activeIndex + 1);
         } else if (event.key === 'ArrowUp') {
           event.preventDefault();
-          setActive(activeIndex - 1);
+          setActive(address && activeIndex < 0 ? nodes.length - 1 : activeIndex - 1);
         } else if (event.key === 'Enter' && activeIndex >= 0 && nodes[activeIndex]) {
           event.preventDefault();
           nodes[activeIndex].click();
@@ -1190,25 +1266,27 @@
         input.setRangeText(text.trim().replace(/\s+/g, ' '), input.selectionStart, input.selectionEnd, 'end');
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      function fullAddress(item) {
-        return [item.address, item.city, [item.province, item.postal_code].filter(Boolean).join(' '),
+      function locality(item) {
+        return [item.city, [item.province, item.postal_code].filter(Boolean).join(' '),
                 item.country].filter(Boolean).join(', ');
+      }
+      function fullAddress(item) {
+        return [item.address, locality(item)].filter(Boolean).join(', ');
       }
       // Keep each address scoped to its form, including contact dialogs.
       var fields = input.form.elements;
       var prefix = input.name.replace(/(property_)?address$/, '');
       var city = fields.namedItem(prefix + 'city');
       var postal = fields.namedItem(prefix + 'postal_code');
-      var lookup = wrapper.querySelector('[data-postal-check]');
       var possible = wrapper.querySelector('[data-postal-possible]');
       var confirmCode = wrapper.querySelector('[data-postal-confirm]');
       var status = wrapper.querySelector('[data-postal-status]');
       var selected = null;
-      var appliedCode = '';
+      var appliedCode = postal && input.value ? postal.value : '';
       var pendingAddress = null;
+      var typed = false;
 
       function updatePostalControls() {
-        if (!lookup) return;
         status.textContent = '';
         var winnipeg = city ? /^winnipeg$/i.test(city.value.trim()) : selected && selected.city === 'Winnipeg';
         var code = postal ? postal.value.toUpperCase().replace(/\s/g, '') : selected && selected.postal_code;
@@ -1222,8 +1300,6 @@
         if (winnipeg && selected && selected.street_only) {
           status.textContent = 'Street matched. Check the house number and postal code.';
         }
-        lookup.hidden = !(winnipeg && (!code || unverified) && input.value.trim() &&
-          (selected || input !== document.activeElement));
         if (confirmCode) {
           confirmCode.hidden = !(winnipeg && postal && selected && (selected.inputAddress || selected.address) === input.value &&
             typeof selected.confirmed_code === 'string' && selected.confirmed_code.replace(' ', '') !== code &&
@@ -1247,31 +1323,24 @@
           }
         });
       }
-      if (lookup) {
-        function clearPossibleCode() {
-          if (pendingAddress) pendingAddress.abort();
-          if (postal && appliedCode && postal.value === appliedCode) postal.value = '';
-          appliedCode = '';
-        }
-        input.addEventListener('input', function () {
-          clearPossibleCode();
-          selected = null;
-          updatePostalControls();
-        });
-        input.addEventListener('focusout', updatePostalControls);
-        if (city) city.addEventListener('input', function () { clearPossibleCode(); updatePostalControls(); });
-        if (postal) postal.addEventListener('input', function () { appliedCode = ''; updatePostalControls(); });
+      function clearAppliedCode() {
+        if (pendingAddress) pendingAddress.abort();
+        if (postal && appliedCode && postal.value === appliedCode) postal.value = '';
+        appliedCode = '';
+        selected = null;
         updatePostalControls();
-        lookup.addEventListener('click', function () {
-          // Never send the search to the external site or read the clipboard.
-          var address = selected && selected.city === 'Winnipeg' ? selected.address + ', Winnipeg, MB' :
-            (city ? input.value.trim() + ', Winnipeg, MB' : input.value.trim());
-          status.textContent = 'Enter the address in the lookup, then copy the code back here.';
-          if (navigator.clipboard) navigator.clipboard.writeText(address).then(function () {
-            status.textContent = 'Address copied. Paste it in the lookup, then copy the code back here.';
-          }).catch(function () {});
-        });
       }
+      input.addEventListener('input', function () {
+        typed = true;
+        clearAppliedCode();
+      });
+      if (city) city.addEventListener('input', clearAppliedCode);
+      if (postal) postal.addEventListener('input', function () {
+        if (pendingAddress) pendingAddress.abort();
+        appliedCode = '';
+        updatePostalControls();
+      });
+      updatePostalControls();
       if (confirmCode && postal && city) {
         confirmCode.addEventListener('click', async function () {
           var item = selected;
@@ -1307,15 +1376,16 @@
           }
         });
       }
-      // Saved contacts populate fields without typing in the street input.
-      // Restore exact matches and suggestions without replacing a manual entry.
-      async function checkPrefilledAddress(event) {
+      // A complete typed or pasted address can be left with Tab. Only an exact
+      // match may fill empty fields without the user choosing a suggestion.
+      async function checkExactAddress() {
         if (pendingAddress) pendingAddress.abort();
+        var normalize = typed;
+        typed = false;
         selected = null;
-        appliedCode = event && postal ? postal.value : '';
         updatePostalControls();
         var address = input.value.trim();
-        if (!city || !postal || !address || postal.value.trim() ||
+        if (!city || !postal || address.length < 3 || postal.value.trim() ||
             (city.value && city.value.trim().toLowerCase() !== 'winnipeg')) return;
         pendingAddress = new AbortController();
         var signal = pendingAddress.signal;
@@ -1325,23 +1395,29 @@
           var item = (await response.json()).results[0];
           if (signal.aborted || !item || input.value.trim() !== address || postal.value.trim()) return;
           selected = item;
+          if (normalize) input.value = item.address;
           selected.inputAddress = input.value;
-          if (event) {
-            ['city', 'province', 'country', 'postal_code'].forEach(function (name) {
-              var field = fields.namedItem(prefix + name);
-              if (field && !field.value) field.value = item[name] || '';
-            });
-            appliedCode = postal.value;
-          }
+          ['city', 'province', 'country', 'postal_code'].forEach(function (name) {
+            var field = fields.namedItem(prefix + name);
+            if (field && !field.value) field.value = item[name] || '';
+          });
+          appliedCode = postal.value;
           updatePostalControls();
         } catch (error) { /* Manual address entry remains available. */ }
       }
-      input.addEventListener('address-prefilled', checkPrefilledAddress);
-      if (city && city.value && postal && !postal.value && input.value) checkPrefilledAddress();
+      input.addEventListener('address-prefilled', function () {
+        appliedCode = postal ? postal.value : '';
+        checkExactAddress();
+      });
+      input.addEventListener('blur', function () {
+        if (typed) checkExactAddress();
+      });
+      if (input.value) checkExactAddress();
       attachTypeahead(input, url, function (item) {
-        return fullAddress(item) + (item.street_only ? ' · Street only, check house number' : '');
+        return locality(item) + (item.street_only ? ' · Street only' : '');
       }, function (item) {
         if (pendingAddress) pendingAddress.abort();
+        typed = false;
         appliedCode = item.postal_code || '';
         selected = item;
         input.value = city ? item.address : fullAddress(item);

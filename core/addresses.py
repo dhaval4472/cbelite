@@ -13,6 +13,8 @@ STREET_TYPES = {
     'CRT': 'Court', 'DR': 'Drive', 'HWY': 'Highway', 'PKY': 'Parkway',
     'PL': 'Place', 'RD': 'Road', 'ST': 'Street', 'TERR': 'Terrace',
     'GDNS': 'Gardens', 'SQ': 'Square', 'PT': 'Point', 'PK': 'Park',
+    'TRL': 'Trail', 'CT': 'Court', 'LN': 'Lane', 'CVE': 'Cove', 'PKWY': 'Parkway',
+    'CR': 'Crescent', 'TER': 'Terrace', 'CL': 'Close',
 }
 
 REGISTER = Path(__file__).with_name('data') / 'manitoba.tsv.gz'
@@ -25,7 +27,8 @@ CIVIC = re.compile(
 )
 TRAILING_UNIT = re.compile(rf',?\s+(?:(?:unit|suite|apt\.?)\s*#?|#)({UNIT})(?=,|$)')
 WINNIPEG = re.compile(
-    r'\bwinnipeg,?\s+(?:mb|manitoba)\b(?:\s+(r\d[a-z] ?\d[a-z]\d))?(?:,? canada)?$'
+    r'\b(?:winnipeg|wpg)\b(?:[ ,]+(?:mb|manitoba)\b)?'
+    r'(?:[ ,]+(r\d[a-z][ -]?\d[a-z]\d))?(?:[ ,]+canada)?$'
 )
 POSTAL_CODE = re.compile(r'R[0-9](?:[ABCEGHJ-NPRSTVWXYZ][0-9]){2}')
 
@@ -38,7 +41,7 @@ def _key(text):
 def street_key(text):
     """Compare common suffixes consistently while keeping unit and house numbers distinct."""
     text = unicodedata.normalize('NFKD', (text or '').casefold()).encode('ascii', 'ignore').decode()
-    words = re.findall('[a-z0-9]+', text.replace("'", ''))
+    words = re.findall('[a-z0-9]+', text.replace("'", '').replace('’', ''))
     return ' '.join(STREET_TYPES.get(word.upper(), word).casefold() for word in words)
 
 
@@ -78,7 +81,11 @@ def _streets(register=REGISTER, verified=VERIFIED):
                         if not entry[1] and entry[0].casefold() == unit:
                             entry[1] = code
                 homes = json.dumps(numbers, separators=(',', ':'))
-            short = street.rsplit(' ', 1)[0] if street.split()[-1] in STREET_TYPES.values() else street
+            words = street.split()
+            suffix = -2 if words[-1] in ('N', 'S', 'E', 'W', 'NW', 'SW', 'NE', 'SE') and len(words) > 2 else -1
+            if words[suffix] in STREET_TYPES.values():
+                del words[suffix]
+            short = ' '.join(words)
             key = street_key(street).replace(' ', '') + _key(city)
             streets.append((key, _key(short + city), street, city, homes))
     return streets
@@ -100,6 +107,29 @@ def _homes(data):
     return json.loads(data)
 
 
+def _search_text(text):
+    """Keep the civic part of pasted Winnipeg addresses, including the suite."""
+    text = ' '.join(text.casefold().split()).strip(' ,')
+    text = re.sub('[‐‑–—−]', '-', text)
+    text = re.sub(r'[ ,]+r\d[a-z][ -]?\d[a-z]\d(?:[ ,]+canada)?$', '', text)
+    location = WINNIPEG.search(text) or re.search(r'\b(?:mb|manitoba)(?:[ ,]+canada)?$', text)
+    if location:
+        # Winnipeg and Manitoba are also street names (856A Winnipeg Ave).
+        civic = CIVIC.match(text)
+        start = civic.end() if civic else 0
+        if text[start:location.start()].strip(' ,'):
+            text = text[:location.start()].rstrip(' ,')
+    # 89Youngstown, #89 Youngstown, Youngstown Rd 89.
+    text = re.sub(r'^(\d+)(?=[a-z]{2}[^ -]*(?: |$))', r'\1 ', text)
+    text = re.sub(r'^#\s*(?=\d+\s+[a-z])', '', text)
+    if match := re.fullmatch(r'([a-z][^\d,]*?)[, ]+(\d+[a-z]?)', text):
+        text = f'{match[2]} {match[1]}'
+    # Keep compound identifiers (1-2-1361) intact.
+    text = re.sub(r'^(?:unit|suite|apt\.?)\s*#?(?=\w+\s*-\s*\d)', '', text)
+    text = re.sub(r'^(\d+) (\d+[a-z]?) (?=[a-z])', r'\1-\2 ', text)
+    return text
+
+
 def _split_civic(query):
     """Keep unit, civic number, and street separate in searches and saved matches."""
     unit = number = ''
@@ -114,16 +144,15 @@ def _split_civic(query):
                 return '', '', ''
             unit = trailing[1].upper()
             query = query[:trailing.start()] + query[trailing.end():]
+    query = re.sub(r'^saint\b', 'st', query)
     query = re.sub(r' (north|east|south|west)(?=,|$)', lambda m: ' ' + m[1][0], query)
     return unit, number, query
 
 
 def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
     """Look up an exact civic number with a partial street, unit or postal code."""
-    query = ' '.join(query.casefold().split())
-    # A user may paste a complete address copied from the suggestion list.
-    query = WINNIPEG.sub('winnipeg', query)
-    postal = _key(query).upper() if re.fullmatch(r'r\d[a-z](?:\s*\d(?:[a-z]\d?)?)?', query) else ''
+    query = _search_text(query)
+    postal = _key(query).upper() if re.fullmatch(r'r\d[a-z](?:[ -]?\d(?:[a-z]\d?)?)?', query) else ''
     unit, number, query = _split_civic(query)
     prefix = street_key(query).replace(' ', '')
     if not prefix or prefix.isdigit():
@@ -138,10 +167,12 @@ def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
         if postal:
             if postal not in homes:
                 continue
+        elif city == 'Winnipeg':
+            # A trailing W is a street direction, not the start of "Winnipeg".
+            if not (key.removesuffix('winnipeg').startswith(prefix)
+                    or short.removesuffix('winnipeg').startswith(prefix)):
+                continue
         elif not key.startswith(prefix) and not short.startswith(prefix):
-            continue
-        # A trailing W is a street direction, not the start of "Winnipeg".
-        if city == 'Winnipeg' and query.endswith(' w') and key.removesuffix('winnipeg') == prefix[:-1]:
             continue
         if number and f'"{number}":' not in homes:
             continue
@@ -167,7 +198,7 @@ def manitoba_addresses(query, limit=10, *, winnipeg_only=False):
 
 
 def _address_key(address):
-    unit, number, street = _split_civic(' '.join(address.casefold().split()))
+    unit, number, street = _split_civic(_search_text(address))
     return unit, number, street_key(street)
 
 
@@ -233,7 +264,7 @@ def winnipeg_gap(address):
 def address_options(query, saved, *, find_saved=None, public=None):
     if public is None:
         public = manitoba_addresses(query, winnipeg_only=True)
-    # Prefer complete register matches. Preserve distinct cities, units and postal codes.
+    # Prefer complete register matches. Preserve distinct cities and units.
     def identity(row):
         return _address_key(row['address']), _key(row['city']), _key(row['postal_code'])
 
@@ -242,7 +273,15 @@ def address_options(query, saved, *, find_saved=None, public=None):
         address, city, code = identity(row)
         return city == 'winnipeg' and code and _possible_codes().get(address) == code.upper()
 
-    saved = [row for row in saved if not review_only(row)]
+    # A substring search for "11 Nut" can also find "111 Nutley" in a file.
+    # Keep the typed civic number and unit across both sources.
+    unit, number, _ = _address_key(query)
+
+    def relevant(row):
+        saved_unit, saved_number, _ = _address_key(row['address'])
+        return (not number or number == saved_number) and (not unit or unit == saved_unit)
+
+    saved = [row for row in saved if relevant(row) and not review_only(row)]
     if not public:
         return {'results': saved}
 
@@ -263,7 +302,7 @@ def address_options(query, saved, *, find_saved=None, public=None):
     text = ' '.join(query.casefold().split())
     location = WINNIPEG.search(text)
     if location and location[1]:
-        code = location[1].replace(' ', '').upper()
+        code = _key(location[1]).upper()
         if POSTAL_CODE.fullmatch(code):
             address = _address_key(text[:location.start()].rstrip(', '))
             codes[address, 'winnipeg'].add(code)
@@ -276,8 +315,7 @@ def address_options(query, saved, *, find_saved=None, public=None):
         elif not matches and (possible := _possible_codes().get(address)):
             row['possible_code'] = f'{possible[:3]} {possible[3:]}'
 
-    seen = {identity(row) for row in public}
-    # Omit an incomplete duplicate when the public address now has a code.
-    seen |= {(street, city, '') for street, city, _ in seen}
-    other = [row for row in saved if identity(row) not in seen]
+    # Do not offer a second, stale postal code for the very same home.
+    seen = {identity(row)[:2] for row in public}
+    other = [row for row in saved if identity(row)[:2] not in seen]
     return {'results': (public[:7] + other + public[7:])[:10]}

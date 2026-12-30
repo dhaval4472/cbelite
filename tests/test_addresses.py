@@ -19,6 +19,43 @@ from transactions.services import duplicate_address_matches
 
 
 class AddressLookupTests(SimpleTestCase):
+    def test_common_paste_formats_find_the_same_winnipeg_home(self):
+        expected = manitoba_addresses('89 Youngstown Road', winnipeg_only=True)
+        for query in (
+            '89Youngstown Rd', '#89 Youngstown', 'Youngstown Road 89',
+            '89 Youngstown Rd, Winnipeg, MB, R3Y 2L9, Canada',
+            '89 Youngstown Rd.\nWpg MB R3Y2L9', '89 Youngstown Road R3Y 2L9',
+            '89 Youngstown Road, MB', '89 Youngstown Road,Winnipeg,MB,Canada',
+            '89 Youngstown Rd, MB R3Y-2L9',
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(manitoba_addresses(query, winnipeg_only=True), expected)
+        self.assertFalse(manitoba_addresses('89 Youngstown Road, Brandon, MB', winnipeg_only=True))
+
+    def test_pasted_suite_numbers_are_kept_separate_from_the_building(self):
+        expected = manitoba_addresses('102-123 Main Street', winnipeg_only=True)
+        self.assertEqual(expected[0]['postal_code'], 'R3C 1A3')
+        for query in ('102 – 123 Main St', 'Unit 102-123 Main St', '102 123 Main St',
+                      '123 Main St, Suite #102 Winnipeg MB', '123 Main Street Apt. 102, Winnipeg, MB'):
+            with self.subTest(query=query):
+                self.assertEqual(manitoba_addresses(query, winnipeg_only=True), expected)
+        self.assertFalse(manitoba_addresses('102-123 Main St Apt 101', winnipeg_only=True))
+
+    def test_street_variants_keep_directions_and_avoid_city_prefix_matches(self):
+        for query, address in (
+            ('111 Saint Annes Rd', "111 St. Anne's Road"),
+            ('111 St. Anne’s Rd.', "111 St. Anne's Road"),
+            ('108 Harvard W, Winnipeg MB', '108 Harvard Avenue W'),
+            ('108 Harvard Ave West Winnipeg MB', '108 Harvard Avenue W'),
+            ('245 Tanager Trl', '245 Tanager Trail'),
+            ('166 Manitoba', '166 Manitoba Avenue'),
+            ('856A Winnipeg', '856A Winnipeg Avenue'),
+            ('4ABCD5-1475 Clarence Ave', '4ABCD5-1475 Clarence Avenue'),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(manitoba_addresses(query, winnipeg_only=True)[0]['address'], address)
+        self.assertFalse(manitoba_addresses('89 Youngstown Road W', winnipeg_only=True))
+
     def test_additional_block_and_unit_hints_require_an_explicit_choice(self):
         for address, code in [('1 Oakfield Place', 'R3R 2Z6'), ('211-1152 Court Avenue', 'R2P 2S9')]:
             with self.subTest(address=address):
@@ -229,6 +266,19 @@ class AddressSuggestionTests(TestCase):
             self.assertEqual(self.client.get(self.url, {'q': '99999 Imaginary Road'}).json(), {'results': []})
             self.assertEqual(self.client.post('/address-suggestions/google/').status_code, 404)
 
+    def test_exact_paste_and_saved_addresses_do_not_confuse_houses_or_units(self):
+        self.client.force_login(self.agent.user)
+        for query in ('111 Nutley Cir., Winnipeg, MB, Canada', '111Nutley Circle', '111 Nutley Circle R2N 1S2'):
+            row = self.client.get(self.url, {'q': query, 'exact': '1'}).json()['results'][0]
+            self.assertEqual((row['address'], row['postal_code']), ('111 Nutley Circle', 'R2N 1S2'))
+        rows = self.client.get(self.url, {'q': '11 Nut'}).json()['results']
+        self.assertNotIn('111 Nutley Cir', [row['address'] for row in rows])
+        create_file(self.agent, '111 Nutley Circle', postal_code='R0A 0A0')
+        rows = self.client.get(self.url, {'q': '111 Nut'}).json()['results']
+        self.assertEqual(rows, manitoba_addresses('111 Nut'))
+        for query in ('111 Nut', '111 Nutley Circle, Brandon, MB', '999-111 Nutley Circle'):
+            self.assertFalse(self.client.get(self.url, {'q': query, 'exact': '1'}).json()['results'])
+
     def test_confirmation_requires_an_office_user_csrf_and_an_exact_public_gap(self):
         url = reverse('confirm_postal_code')
         data = dict(address='42 Abbeydale Crescent', city='Winnipeg', postal_code='R0A 0A0')
@@ -350,7 +400,8 @@ class AddressSuggestionTests(TestCase):
                     self.assertContains(page, 'data-address-suggest')
                     self.assertContains(page, 'data-suggest-url="/address-suggestions/"')
                     self.assertContains(page, 'data-typeahead-menu')
-                    self.assertContains(page, 'data-postal-check')
+                    self.assertNotContains(page, 'data-postal-check')
+                    self.assertNotContains(page, 'canadapost-postescanada.ca')
                     self.assertContains(page, 'data-postal-possible')
                     if user == self.admin:
                         self.assertContains(page, 'data-postal-confirm')
