@@ -1,5 +1,6 @@
 {% load portal_tags %}
 {% with cf=condition_formset %}
+{% if file %}<input type="hidden" name="offer_number" value="{{ file.offer_number }}">{% endif %}
 {{ form.comments.as_hidden }}
 {{ form.condition_removal_date.as_hidden }}
 {{ form.mortgage_condition_date.as_hidden }}

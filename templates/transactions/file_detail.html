@@ -45,6 +45,7 @@
       {% if read_only %}
         <span class="text-[11px] text-ink-3">
           {% if file.status == 'void' %}Void — read-only
+          {% elif file.created_by_id == request.user.id and file.is_new_listing %}Editable
           {% elif file.created_by_id == request.user.id and file.review_status == 'draft' %}Draft — editable
           {% elif file.review_status == 'corrections_requested' %}Corrections requested — editable
           {% elif file.review_status == 'under_review' %}Need Review — read-only
@@ -130,7 +131,7 @@
       {% if file.status == 'pending' and file.review_status == 'approved' %}
         <form method="post" action="{% url 'file_finalize' pk=file.pk %}">
           {% csrf_token %}
-          <button type="submit" class="btn btn-primary" {% if not can_finalize_now %}disabled title="Record the actual removal date for every condition before finalizing for billing."{% endif %}><span class="material-symbols-outlined text-[18px]">task_alt</span>Finalize for Billing</button>
+          <button type="submit" class="btn btn-primary" {% if not can_finalize_now %}disabled title="{% if refund_priority %}Finish the previous offer refund and bank clearance before finalizing.{% else %}Record the actual removal date for every condition before finalizing for billing.{% endif %}"{% endif %}><span class="material-symbols-outlined text-[18px]">task_alt</span>Finalize for Billing</button>
         </form>
       {% endif %}
       {% if not is_void and not is_cancelled and not file.is_completed %}
@@ -277,7 +278,9 @@
   </dialog>
 {% endif %}
 
-{% if file.review_status == 'draft' and not read_only %}
+{% if file.is_new_listing and not read_only %}
+  <p class="mb-3 text-sm text-ink-2">Awaiting submission</p>
+{% elif file.review_status == 'draft' and not read_only %}
   <p class="mb-3 text-sm text-ink-2">Agent draft · awaiting submission</p>
 {% elif file.review_status == 'corrections_requested' %}
   <div class="notice notice-warn mb-4" role="status">
@@ -316,14 +319,8 @@
   </p>
 {% endif %}
 
-{% if read_only and agent_payment_update %}
-  <section class="notice {% if agent_payment_update.stage == 'received' or agent_payment_update.stage == 'paid' %}notice-success{% else %}notice-info{% endif %} mb-4" role="status" data-agent-payment-update="{{ agent_payment_update.stage }}">
-    <span class="material-symbols-outlined text-[18px] mt-0.5">{% if agent_payment_update.stage == 'received' or agent_payment_update.stage == 'paid' %}check_circle{% else %}schedule{% endif %}</span>
-    <div>
-      <p class="font-semibold">{{ agent_payment_update.headline }}</p>
-      <p class="text-xs mt-1">{{ agent_payment_update.detail }}</p>
-    </div>
-  </section>
+{% if read_only and not is_void %}
+  <div data-payment-file="{{ file.pk }}" aria-live="polite">{% include 'transactions/partials/agent_payment_update.html' %}</div>
 {% endif %}
 
 <nav class="tabs" aria-label="File sections">

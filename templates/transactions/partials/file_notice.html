@@ -1,0 +1,11 @@
+<li {% if item.queue %}data-queue-notice="{{ item.queue }}"{% endif %} {% if item.notice and item.unread %}class="rounded-xl bg-accent-soft" data-notice="{{ item.notice }}" data-read-url="{% url 'file_notice_read' %}"{% endif %}>
+  <a href="{{ item.url }}" class="block rounded-xl border border-line p-4 transition-colors hover:border-accent/40 hover:bg-accent-soft/40">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
+      {% if item.overdue %}<span class="text-[11px] font-semibold text-rose-700">Overdue</span>{% endif %}
+      {% if item.due_date %}<span class="num text-[11px] text-ink-3">{{ item.due_date|date:'M j, Y' }}</span>{% endif %}
+    </div>
+    <p class="mt-2 text-sm font-semibold text-ink">{{ item.title }}</p>
+    {% if item.detail %}<p class="mt-1 text-xs leading-5 text-ink-2">{{ item.detail }}</p>{% endif %}
+  </a>
+</li>

@@ -42,6 +42,7 @@ def portal(request):
     is_office_account = bool(user and user.is_authenticated and is_office_user(user))
 
     notifications = []
+    notices = []
     file_messages = []
     notification_count = 0
     pending_agent_review_count = 0
@@ -185,16 +186,14 @@ def portal(request):
                 'overdue': item['overdue'],
             } for item in due[:12])
         elif role == 'admin':
-            # Badge, dashboard list and notification panel all use the same
-            # central submission-review queryset.
+            # Reading an alert never changes how many files still need review.
             from transactions.services import pending_agent_review_count
 
             review_count = pending_agent_review_count()
             pending_agent_review_count = review_count
         from transactions.services import file_notices
         notices = file_notices(user)
-        notifications = notices + notifications
-        notification_count += sum(item['unread'] for item in notices)
+    unread_notices = [item for item in notices if item['unread']]
 
     return {
         'portal_role': role,
@@ -206,10 +205,14 @@ def portal(request):
         'show_task_templates': settings.PORTAL_SHOW_TASK_TEMPLATES,
         'portal_greeting': greeting,
         'portal_greeting_name': greeting_name,
-        'sidebar_notifications': notifications,
+        'sidebar_notifications': notices + notifications,
+        'other_notifications': notifications,
+        'file_notices': notices,
+        'unread_queue_count': sum(1 for item in unread_notices if item.get('queue')),
+        'unread_review_count': sum(1 for item in unread_notices if item.get('queue') == 'review'),
         'unread_file_messages': file_messages,
         'other_notification_count': notification_count,
-        'sidebar_notification_count': notification_count + len(file_messages),
+        'sidebar_notification_count': notification_count + len(file_messages) + len(unread_notices),
         'pending_agent_review_count': pending_agent_review_count,
         'can_add_agents': role == 'admin',
         'can_manage_administrators': can_manage_admins,

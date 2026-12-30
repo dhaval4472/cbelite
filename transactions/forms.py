@@ -424,6 +424,13 @@ class TransactionFileForm(forms.ModelForm):
             ):
                 if field_name in self.fields and field_name not in self.data:
                     cleaned[field_name] = getattr(self.instance, field_name)
+            if self.data.get('offer_number', str(self.instance.offer_number)) != str(self.instance.offer_number):
+                self.add_error(None, 'This offer changed. Reopen the listing to edit the current offer.')
+            if (self.instance.offer_number > 1 and not self.instance.offer_date
+                    and (cleaned.get('offer_date') or cleaned.get('acceptance_date'))):
+                from transactions.services import previous_offer_unsettled
+                if previous_offer_unsettled(self.instance):
+                    self.add_error('offer_date', 'The office must finish the previous offer before you can add another.')
         if cleaned.get('deal_type') == 'shay_homes' and representation == 'buyer':
             self.add_error(
                 'deal_type',
@@ -816,8 +823,6 @@ class AgentDraftFileForm(TransactionFileForm):
                     self.add_error('deal_type', 'Select a deal type.')
         contact = cleaned.get('primary_crm_contact')
         side = cleaned.get('representation')
-        if self.instance.pk and self.data.get('offer_number', str(self.instance.offer_number)) != str(self.instance.offer_number):
-            self.add_error(None, 'This offer changed. Reopen the listing to edit the current offer.')
         if (self.instance.pk and self.instance.offer_date and not cleaned.get('offer_date')
                 and self.instance.representation in ('seller', 'dual')
                 and self.instance.trust_deposits.filter(is_void=False).exists()):
@@ -835,10 +840,6 @@ class AgentDraftFileForm(TransactionFileForm):
                 self.add_error('offer_date', 'Extend or reactivate the listing before adding an offer.')
             if cleaned.get('acceptance_date') and not cleaned.get('sale_price'):
                 self.add_error('sale_price', 'Enter the sale price for an accepted offer.')
-        if self.instance.pk and self.instance.offer_number > 1 and not self.instance.offer_date:
-            from transactions.services import previous_offer_unsettled
-            if (cleaned.get('offer_date') or cleaned.get('acceptance_date')) and previous_offer_unsettled(self.instance):
-                self.add_error('offer_date', 'The office must finish the previous offer before you can add another.')
         if side in {'buyer', 'seller'}:
             cleaned['primary_crm_contact_role'] = side if contact else ''
         selected = {contact.pk} if contact else set()
@@ -1426,7 +1427,7 @@ class TrustPayoutForm(forms.ModelForm):
     amount = forms.DecimalField(
         label='Amount', max_digits=14, decimal_places=2, required=False,
         help_text='The actual amount paid out of trust.',
-        widget=forms.NumberInput(attrs={'class': INPUT, 'step': '0.01', 'min': '0.01'}),
+        widget=forms.TextInput(attrs={'class': INPUT, 'inputmode': 'decimal'}),
     )
 
     class Meta:

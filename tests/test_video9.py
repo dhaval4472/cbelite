@@ -203,6 +203,62 @@ class VideoNineTests(TestCase):
             'listing_expiry': self.today + timedelta(days=30),
         }).status_code, 403)
 
+    def test_listing_alerts_follow_the_specific_office_viewer_and_offer(self):
+        file = self.draft()
+        poll = reverse('file_message_updates')
+        read = reverse('file_notice_read')
+        queue = reverse('agent_created_files')
+        old = file.office_notice_key
+        self.assertContains(self.client.get(reverse('agent_file_detail', args=[file.pk])), 'New Listing')
+        self.assertContains(self.office.get(queue), f'data-queue-key="{old}"', count=2)
+        self.assertEqual(self.office.get(queue).context['unread_queue_count'], 1)
+        self.assertIn(f'data-notice="{old}"', self.office.get(poll).json()['notices'])
+        self.assertNotIn(old, self.client.get(poll).json()['notices'])
+        self.assertEqual(self.client.post(read, {'notice': old}).status_code, 404)
+        self.assertEqual(self.office.post(read, {'notice': old, 'viewer': self.agent.user_id}).status_code, 403)
+        self.assertEqual(self.office.post(read, {'notice': old}).status_code, 200)
+        self.assertEqual(self.office.get(queue).context['unread_queue_count'], 0)
+        second = Client()
+        second.force_login(create_admin('admin2@example.test'))
+        self.assertEqual(second.get(queue).context['unread_queue_count'], 1)
+        self.assertEqual(self.offer(file).status_code, 302)
+        file.refresh_from_db()
+        self.assertEqual(file.review_status, 'draft')
+        self.assertFalse(file.is_new_listing)
+        self.assertNotEqual(file.office_notice_key, old)
+        self.assertEqual(self.office.post(read, {'notice': old}).status_code, 404)
+        notices = self.office.get(poll).json()['notices']
+        self.assertIn('Offer accepted', notices)
+        self.assertIn(f'{file.get_absolute_url()}?tab=trust', notices)
+        self.assertContains(self.office.get(file.get_absolute_url() + '?tab=trust'), 'Add Deposit')
+        self.assertNotIn('tab=trust', self.client.get(poll).json()['notices'])
+        self.assertEqual(self.office.get(queue).context['pending_agent_review_count'], 0)
+        deposit = dict(amount='7000', payer='Example payer', method='e_transfer',
+                       date_received=self.today, date_deposited=self.today)
+        url = reverse('trust_deposit_save', args=[file.pk])
+        self.client.post(url, deposit)
+        self.assertFalse(file.trust_deposits.exists())
+        self.assertEqual(self.office.post(url, deposit).status_code, 302)
+        self.assertEqual(file.trust_deposits.get().amount_cents, 700000)
+        file.refresh_from_db()
+        self.assertEqual(file.review_status, 'draft')
+
+    def test_office_form_also_requires_an_extension_for_late_removal(self):
+        payload = file_form_payload(self.agent, representation='seller', address='Late Listed Road',
+                                    status='active', list_date=self.listed, offer_date=self.written,
+                                    acceptance_date=self.accepted, possession_date=self.today)
+        payload.update({
+            'conditions-TOTAL_FORMS': '1', 'conditions-INITIAL_FORMS': '0',
+            'conditions-0-condition_type': 'mortgage', 'conditions-0-deadline': self.accepted,
+            'conditions-0-actual_removal_date': self.today,
+        })
+        response = self.office.post(reverse('file_add'), payload)
+        self.assertContains(response, 'Extend any deadline that was missed.')
+        self.assertFalse(TransactionFile.objects.filter(address='Late Listed Road').exists())
+        payload['conditions-0-extended_to'] = self.today
+        self.assertEqual(self.office.post(reverse('file_add'), payload).status_code, 302)
+        self.assertEqual(TransactionFile.objects.get(address='Late Listed Road').status, 'active')
+
     def test_late_condition_cannot_submit_until_extended(self):
         file = self.draft()
         self.offer(file)
@@ -221,6 +277,9 @@ class VideoNineTests(TestCase):
         self.office.post(reverse('file_notice_read'), {'notice': alert['notice']})
         page = self.office.get('/overview/')
         self.assertEqual(page.context['pending_agent_review_count'], 1)
+        self.assertEqual(page.context['unread_review_count'], 0)
+        self.assertNotContains(page, 'data-pending-badge')
+        self.assertEqual(page.context['unread_queue_count'], 0)
         self.assertEqual(page.context['sidebar_notification_count'], 0)
         self.client.post(reverse('listing_update', args=[file.pk]), {'action': 'cancel', 'number': 1})
         file.refresh_from_db()
@@ -262,6 +321,11 @@ class VideoNineTests(TestCase):
         self.assertEqual(trust_history_rows(file)[-1]['balance_cents'], 75000)
         self.assertContains(self.office.get('/overview/'), 'R100')
         self.assertEqual(self.offer(file).status_code, 200)
+        edit = reverse('file_edit', args=[file.pk])
+        payload = dict(self.data, offer_number=2, offer_date=self.written, status='pending')
+        self.assertContains(self.office.post(edit, payload), 'The office must finish the previous offer')
+        file.refresh_from_db()
+        self.assertIsNone(file.offer_date)
         clear = reverse('trust_payout_clear', args=[file.pk, cheque.pk])
         self.office.post(clear)
         self.assertTrue(TrustPayout.pending_cheques().exists())
@@ -282,8 +346,48 @@ class VideoNineTests(TestCase):
                                     payer='Second', date_cleared=self.today)
         groups = trust_account_report()['groups']
         self.assertEqual({g['trade_number'][-1]: g['balance_cents'] for g in groups}, {'A': 0, 'B': 83000})
+        page = self.office.get(reverse('trust_account_report'))
+        self.assertContains(page, 'Cancelled offer</span>', count=1)
+        self.assertContains(page, f'Cheque issued {issue:%b} {issue.day}, {issue.year}', count=2)
+        self.assertContains(page, f'Cleared {self.today:%b} {self.today.day}, {self.today.year}')
+        self.assertEqual([g['trade_number'][-1] for g in groups if g['cancelled_offer']], ['A'])
+        for trade, label in ((1, '13A'), (2, '13B')):
+            self.office.post(reverse('listing_update', args=[file.pk]), {
+                'action': 'reference', 'trade': trade, 'reference': label, 'number': 2,
+            })
+        self.assertEqual({g['trade_number'] for g in trust_account_report()['groups']}, {'13A', '13B'})
+        self.assertEqual(trust_account_report(search='13B')['closing_total_cents'], 83000)
+
+    def test_filtered_reports_export_only_the_selected_period_and_search(self):
+        file = create_file(self.agent, '9 Sample Road', representation='seller')
+        for day, payer in ((self.written, 'First deposit'), (self.today, 'Later deposit')):
+            TrustDeposit.objects.create(file=file, amount_cents=10000, payer=payer, date_deposited=day,
+                                        date_received=day, date_cleared=day)
+        other = create_file(self.agent, '10 Excluded Road', representation='seller')
+        TrustDeposit.objects.create(file=other, amount_cents=50000, date_deposited=self.written)
+        for route, filters in (
+            ('trust_account_report', dict(date_from=self.written, date_to=self.accepted)),
+            ('trust_trial_balance', dict(as_of=self.accepted, include_zero='1')),
+        ):
+            url = reverse(route)
+            params = dict(filters, q='Sample Road')
+            fragment = self.office.get(url, params, HTTP_HX_REQUEST='true')
+            self.assertContains(fragment, 'id="trust-exports"')
+            self.assertContains(fragment, 'hx-swap-oob="true"')
+            self.assertContains(fragment, 'q=Sample+Road')
+            export = self.office.get(url, dict(params, export='csv'))
+            self.assertContains(export, '9 Sample Road')
+            self.assertNotContains(export, 'Excluded Road')
+            self.assertNotContains(export, 'Later deposit')
+            self.assertContains(export, '100.00')
+        for invalid in ({'date_from': '2026-02-31'}, {'date_to': self.written, 'date_from': self.today}):
+            url = reverse('trust_account_report')
+            self.assertNotContains(self.office.get(url, invalid), 'export=csv')
+            self.assertEqual(self.office.get(url, dict(invalid, export='csv')).status_code, 400)
 
     def test_non_cheque_uses_only_clearance_and_rejects_missing_date(self):
+        self.assertIn('inputmode="decimal"', str(TrustPayoutForm()['amount']))
+        self.assertNotIn('type="number"', str(TrustPayoutForm()['amount']))
         for method in ('direct_transfer', 'e_transfer'):
             data = dict(bank_dates='1', method=method, amount='45', paid_to='Recipient', reference='D1')
             self.assertIn('date_cleared', TrustPayoutForm(data).errors)
@@ -311,6 +415,34 @@ class VideoNineTests(TestCase):
         self.assertContains(page, 'Money received from the lawyer')
         self.assertContains(page, 'Possession complete')
         self.assertNotContains(page, 'Private Payee')
+        params = {'file': file.pk, 'payment': '1'}
+        poll = reverse('file_message_updates')
+        status = self.client.get(poll, params).json()['payment']
+        notice = self.client.get(poll).json()['notices']
+        self.assertIn('Money received from the lawyer', notice)
+        self.assertNotIn('Private Payee', notice)
+        self.assertNotIn('630.00', notice)
+        self.assertIn('Money received from the lawyer', status)
+        self.assertIn('Waiting for the other brokerage', status)
+        self.assertNotIn('Private Payee', status)
+        self.assertNotIn('630.00', status)
+        self.assertNotIn('payment', self.office.get(poll, params).json())
+        other = Client()
+        other.force_login(create_agent('other9@example.test').user)
+        self.assertNotIn(file.address, other.get(poll).json()['notices'])
+        self.assertEqual(other.get(poll, params).status_code, 404)
+
+    def test_dual_payment_update_waits_for_clearance_without_outside_brokerage(self):
+        file = create_file(self.agent, representation='dual', sale_price_cents=45000000)
+        poll = reverse('file_message_updates')
+        params = {'file': file.pk, 'payment': '1'}
+        self.assertIn('Commission not yet received', self.client.get(poll, params).json()['payment'])
+        TrustBalancePayment.objects.create(file=file, amount_cents=45000, date_deposited=self.today,
+                                           source_type='lawyer', received_from='Private Payee')
+        banner = self.client.get(poll, params).json()['payment']
+        self.assertIn('Waiting for clearance.', banner)
+        self.assertNotIn('other brokerage', banner)
+        self.assertNotIn('Private Payee', banner)
 
     def test_contact_only_save_never_changes_commission_or_represented_side(self):
         file = create_file(self.agent, representation='seller', sale_price_cents=45000000)

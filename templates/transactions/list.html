@@ -11,7 +11,7 @@
       {% if agent_created_url %}
         <a href="{{ agent_created_url }}" class="inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:underline">
           <span class="material-symbols-outlined text-[18px]" aria-hidden="true">pending_actions</span>Agent-Created Files
-          {% if pending_agent_review_count %}<span class="nav-count-pill" data-review-badge>{{ pending_agent_review_count }}</span>{% endif %}
+          <span class="nav-count-pill" data-queue-badge{% if not unread_queue_count %} hidden{% endif %}>{{ unread_queue_count }}</span>
         </a>
       {% endif %}
       <a href="{% url 'file_list' %}?show_voided=1" class="inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:underline"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">block</span>Voided Files</a>

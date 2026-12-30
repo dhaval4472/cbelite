@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth import logout
@@ -389,8 +390,8 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
         search = (self.request.GET.get('q') or '').strip()
         date_from_raw = (self.request.GET.get('date_from') or '').strip()
         date_to_raw = (self.request.GET.get('date_to') or '').strip()
-        date_from = parse_date(date_from_raw) if date_from_raw else None
-        date_to = parse_date(date_to_raw) if date_to_raw else None
+        date_from, _ = _parse_report_date(date_from_raw, None)
+        date_to, _ = _parse_report_date(date_to_raw, None)
         date_error = ''
         if date_from_raw and date_from is None:
             date_error = f'"{date_from_raw}" is not a valid From date.'
@@ -409,7 +410,6 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
             summary = f"Up to {date_to:%b} {date_to.day}, {date_to.year}"
         else:
             summary = ''
-        clear_params = f'q={search}' if search else ''
         context = {
             'q': search,
             'date_from': date_from,
@@ -420,7 +420,7 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
             'has_date_filter': has_date_filter,
             'date_filter_summary': summary,
             'show_date_range': True,
-            'date_clear_query': clear_params,
+            'date_clear_query': urlencode({'q': search}) if search else '',
         }
         context.update(trust_account_report(
             search, date_from=date_from, date_to=date_to,
@@ -441,6 +441,8 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
         export_format = _report_export_format(request)
         if export_format:
             context = self._context()
+            if context['date_error']:
+                return HttpResponse(context['date_error'], content_type='text/plain', status=400)
             headers, rows = _account_ledger_export_rows(context)
             filename = f'trust-ledger-by-trade.{export_format}'
             if export_format == 'xlsx':
@@ -460,6 +462,7 @@ class TrustAccountReportView(AdminRequiredMixin, TemplateView):
 
     def render_to_response(self, context, **response_kwargs):
         if self.request.headers.get('HX-Request'):
+            context['update_links'] = True
             return render(self.request, 'reports/partials/trust_results.html', context)
         return super().render_to_response(context, **response_kwargs)
 
@@ -469,8 +472,6 @@ def _truthy(value) -> bool:
 
 
 def _trial_balance_query(as_of, search, include_zero, only_negative) -> str:
-    from urllib.parse import urlencode
-
     params = {'as_of': as_of.isoformat()}
     if search:
         params['q'] = search
@@ -549,6 +550,8 @@ class TrustTrialBalanceView(AdminRequiredMixin, TemplateView):
         export_format = _report_export_format(request)
         if export_format:
             context = _trial_balance_context(request)
+            if context['date_error']:
+                return HttpResponse(context['date_error'], content_type='text/plain', status=400)
             headers, rows = _trial_balance_export_rows(context)
             filename = f"trust-trial-balance-{context['as_of'].isoformat()}.{export_format}"
             if export_format == 'xlsx':
@@ -568,6 +571,7 @@ class TrustTrialBalanceView(AdminRequiredMixin, TemplateView):
 
     def render_to_response(self, context, **response_kwargs):
         if self.request.headers.get('HX-Request'):
+            context['update_links'] = True
             return render(
                 self.request,
                 'reports/partials/trial_balance_results.html',

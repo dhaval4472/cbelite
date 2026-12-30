@@ -1,0 +1,9 @@
+{% if agent_payment_update %}
+  <section class="notice {% if agent_payment_update.stage == 'received' or agent_payment_update.stage == 'paid' %}notice-success{% else %}notice-info{% endif %} mb-4" role="status" data-agent-payment-update="{{ agent_payment_update.stage }}">
+    <span class="material-symbols-outlined text-[18px] mt-0.5">{% if agent_payment_update.stage == 'received' or agent_payment_update.stage == 'paid' %}check_circle{% else %}schedule{% endif %}</span>
+    <div>
+      <p class="font-semibold">{{ agent_payment_update.headline }}</p>
+      <p class="text-xs mt-1">{{ agent_payment_update.detail }}</p>
+    </div>
+  </section>
+{% endif %}

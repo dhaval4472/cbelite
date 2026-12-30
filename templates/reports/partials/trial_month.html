@@ -1,0 +1,9 @@
+{% if previous %}
+  <a id="previous-month" href="?{{ prev_query }}" class="btn btn-secondary btn-sm" aria-label="Previous month" title="Previous month"{% if update_links %} hx-swap-oob="true"{% endif %}>
+    <span class="material-symbols-outlined text-[18px]">chevron_left</span>
+  </a>
+{% else %}
+  <a id="next-month" href="?{{ next_query }}" class="btn btn-secondary btn-sm" aria-label="Next month" title="Next month"{% if update_links %} hx-swap-oob="true"{% endif %}>
+    <span class="material-symbols-outlined text-[18px]">chevron_right</span>
+  </a>
+{% endif %}

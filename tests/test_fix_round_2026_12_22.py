@@ -57,8 +57,10 @@ class CreationRequirementTests(TestCase):
 
     def test_switching_sides_before_submit_keeps_one_file(self):
         """A seller POST after a buyer attempt must create exactly one file."""
-        first = self._post('606 Switch Road', 'buyer', sale_price='')
+        # A blank sale price is allowed. Use an invalid price to exercise retry.
+        first = self._post('606 Switch Road', 'buyer', sale_price='-1')
         self.assertEqual(first.status_code, 200)
+        self.assertIn('sale_price', first.context['form'].errors)
         second = self._post('606 Switch Road', 'seller')
         self.assertEqual(second.status_code, 302, self._errors(second))
         self.assertEqual(TransactionFile.objects.filter(address='606 Switch Road').count(), 1)
@@ -70,7 +72,7 @@ class CreationRequirementTests(TestCase):
             'agent': self.agent.pk, 'type': 'residential', 'mls_no': '',
             'address': '607 Agent Draft Road', 'city': 'Winnipeg', 'postal_code': '',
             'representation': 'seller', 'multiple_offers': '', 'offer_date': '',
-            'possession_date': '', 'list_date': '', 'sale_price': '',
+            'possession_date': '', 'list_date': self.today, 'list_price': '385000', 'sale_price': '',
             'deal_type': 'resale', 'primary_crm_contact': '', 'primary_crm_contact_role': '',
         })
         self.assertEqual(response.status_code, 302)
@@ -389,7 +391,7 @@ class CreationConditionGuardTests(FixtureBase):
         self.assertEqual(file.conditions.count(), 1)
         self.assertEqual(file.pending_date, self.today)
 
-    def test_edit_to_no_conditions_rejects_remaining_rows(self):
+    def test_saved_condition_rows_override_an_old_no_conditions_flag_on_edit(self):
         file = create_file(
             self.agent, '812 Edit Condition Road', representation='buyer',
             status='pending', review_status='approved',
@@ -405,11 +407,14 @@ class CreationConditionGuardTests(FixtureBase):
             status='pending', conditions_status='no',
         )
         payload.update(self._condition_post([self._row()]))
+        payload['conditions-INITIAL_FORMS'] = '1'
+        payload['conditions-0-id'] = str(file.conditions.get().pk)
         response = self.client.post(f'/files/{file.pk}/edit/', payload)
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 302)
         file.refresh_from_db()
         self.assertEqual(file.conditions_status, 'yes')
-        self.assertContains(response, 'Remove the condition rows or choose Yes.')
+        self.assertEqual(file.conditions.get().deadline, self.today + timedelta(days=10))
+        self.assertIsNone(file.conditions.get().actual_removal_date)
 
 
 class ReviewFinalizeFieldTests(FixtureBase):

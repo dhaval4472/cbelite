@@ -48,7 +48,7 @@
         <thead><tr><th>File</th><th>Property Address</th><th>Created By</th><th>Transaction Status</th><th>Review</th><th>Submitted</th><th class="text-right">Action</th></tr></thead>
         <tbody>
           {% for file in files %}
-            <tr data-row-href="{% url 'file_detail' pk=file.pk %}" tabindex="0" role="link" aria-label="Open {{ file.file_number|default:'—' }}, {{ file.address }}" class="cursor-pointer">
+            <tr data-queue-key="{{ file.office_notice_key }}" data-row-href="{% url 'file_detail' pk=file.pk %}" tabindex="0" role="link" aria-label="Open {{ file.file_number|default:'—' }}, {{ file.address }}" class="cursor-pointer">
               <td class="num font-semibold text-accent whitespace-nowrap">{{ file.file_number|default:'—' }}</td>
               <td><span class="font-semibold">{{ file.address }}</span>{% include "transactions/partials/file_indicators.html" %}<span class="block text-xs text-ink-3">{{ file.city }} {{ file.postal_code }}</span></td>
               <td>{{ file.created_by.get_full_name|default:file.created_by.email }}</td>
@@ -63,7 +63,7 @@
     </div>
     <div class="divide-y divide-line md:hidden">
       {% for file in files %}
-        <article class="p-4">
+        <article class="p-4" data-queue-key="{{ file.office_notice_key }}">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0"><p class="font-semibold">{{ file.address }}</p>{% include "transactions/partials/file_indicators.html" %}<p class="num text-[11px] text-ink-3">{{ file.file_number|default:'—' }} · {{ file.created_by.get_full_name|default:file.created_by.email }}</p></div>
             {% include 'components/review_status_badge.html' with review_status=file.review_status %}

@@ -99,10 +99,10 @@ from transactions.services import (
     NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
     allocate_file_number, agent_payout_progress_summary, apply_task_template,
     buyer_commission_collection_summary, commission_payout_summary,
-    duplicate_address_matches, file_calendar_date_events, files_for_user,
+    current_lawyer_receipts, duplicate_address_matches, file_calendar_date_events, files_for_user,
     notify_file_message, unread_file_messages,
-    pending_agent_review_queryset, price_comparison, validate_file_number,
-    listing_brokerage_transfer_applies, record_trust_payout,
+    file_notices, pending_agent_review_queryset, price_comparison, validate_file_number,
+    latest_agent_payment, listing_brokerage_transfer_applies, record_trust_payout,
     recalculate_commission_payout, record_workspace_event, side_agent_lists,
     pending_payout_issue, resale_settlement, start_commission_payout, sync_opening_trust_deposit,
     RECEIVING_BROKERAGE_NAME, transaction_workflow, trust_debit_balance_error,
@@ -359,7 +359,7 @@ class AgentCreatedFileListView(AdminRequiredMixin, ListView):
         self.show_voided = self.request.GET.get('show_voided') == '1'
         qs = TransactionFile.objects.select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
-            'created_by', 'reviewed_by',
+            'created_by', 'reviewed_by', 'trust_profile',
         ).prefetch_related('agent_assignments__agent__user').filter(created_by__role='agent')
         qs = qs.annotate(has_pending_cheque=Exists(TrustPayout.pending_cheques().filter(file_id=OuterRef('pk'))))
         if self.show_voided:
@@ -559,22 +559,12 @@ def _posted_unresolved_condition_count(condition_formset, file):
     for form in condition_formset.forms:
         if getattr(form, 'cleaned_data', {}).get('DELETE'):
             existing.pop(form.instance.pk, None)
-    overrides = {}
-    new_unresolved = 0
-    for form, data in _condition_formset_rows(condition_formset):
-        pk = form.instance.pk
-        if not pk:
-            if not data.get('actual_removal_date'):
-                new_unresolved += 1
-            continue
-        overrides[pk] = data.get('actual_removal_date')
-    for pk, condition in existing.items():
-        if pk in overrides:
-            if overrides[pk] is None:
-                new_unresolved += 1
-        elif condition.actual_removal_date is None:
-            new_unresolved += 1
-    return new_unresolved
+    submitted = []
+    for form, _ in _condition_formset_rows(condition_formset):
+        existing.pop(form.instance.pk, None)
+        submitted.append(form.instance)
+    return sum(1 for condition in [*existing.values(), *submitted]
+               if not condition.actual_removal_date or condition.removed_late)
 
 
 def file_create(request):
@@ -591,12 +581,12 @@ def file_create(request):
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         condition_rows = _condition_formset_rows(condition_formset) if has_conditions_data else []
         if form.cleaned_data.get('status') in {'active', 'sold'} and any(
-            not data.get('actual_removal_date') for _, data in condition_rows
+            not row.instance.actual_removal_date or row.instance.removed_late for row, _ in condition_rows
         ):
             form.add_error(
                 'status',
                 'Record the actual removal date for every condition before creating this file '
-                'as Finalized or Sold. A scheduled deadline alone is not actual removal.',
+                'as Finalized or Sold. Extend any deadline that was missed.',
             )
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         if matches and not confirmed:
@@ -692,11 +682,14 @@ def file_edit(request, pk):
     conditions_valid = condition_formset.is_valid() if has_conditions_data else True
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         if form.cleaned_data.get('status') in {'active', 'sold'} and form.cleaned_data.get('status') != previous_status:
+            if previous_offer_unsettled(file):
+                form.add_error('status', 'Finish the previous offer refund and bank clearance before finalizing.')
             prospective_unresolved = _posted_unresolved_condition_count(condition_formset, file)
             if prospective_unresolved:
                 form.add_error(
                     'status',
-                    'Record the actual removal date for every condition before marking this file Finalized or Sold.',
+                    'Record the actual removal date for every condition before marking this file Finalized or Sold. '
+                    'Extend any deadline that was missed.',
                 )
     if request.method == 'POST' and form.is_valid() and conditions_valid:
         with transaction.atomic():
@@ -1771,6 +1764,79 @@ def _review_history(request, file):
     })
 
 
+def _agent_payment_update(user, file):
+    """Share the agent-safe banner between the initial view and live updates."""
+    if file.status not in {'active', 'sold'}:
+        return None
+    agent = user.agent_profile
+    paid = latest_agent_payment(file, agent)
+    if paid:
+        progress = agent_payout_progress_summary(file, agent=agent)
+        if progress['posted_cents'] > 0:
+            return {
+                'stage': 'paid' if progress['fully_paid'] else 'partial',
+                'headline': ('Congratulations! Payout recorded · Paid' if progress['fully_paid']
+                             else 'Payout recorded · Partial payment'),
+                'detail': (f"{format_cad_cents(progress['posted_cents'])} · "
+                           f"{paid.get_payment_method_display()} · {_format_filter_date(paid.payout_date)}"),
+            }
+    workflow_kind = transaction_workflow(file)
+    if resale_settlement(file) or workflow_kind in {WORKFLOW_BUYER_RESALE, WORKFLOW_BUYER_NEW_HOME}:
+        from transactions.services import commission_received_status
+        receipt_status = commission_received_status(file)
+        commission_received = bool(receipt_status['received'])
+        commission_partial = bool(receipt_status['partial'])
+    else:
+        commission_received = any(
+            payout.date_paid and (payout.amount_cents or 0) != 0
+            and not payout.has_reversal
+            for payout in file.trust_payouts.filter(
+                payment_type='brokerage_account',
+            )
+        )
+        commission_partial = False
+    if resale_settlement(file) and receipt_status.get('issue'):
+        return {
+            'stage': 'awaiting', 'headline': 'Payout pending — check Docket',
+            'detail': receipt_status['issue'].body,
+        }
+    if commission_received:
+        expected_detail = 'Expected to be paid soon.'
+        if resale_settlement(file):
+            expected_detail = f"Expected payout by {receipt_status['due_date']:%b %d, %Y}."
+        ready_preview = payout_push_preview(file)
+        if (ready_preview['can_push'] and not ready_preview['existing_payouts']
+                and payout_approval_state(file, preview=ready_preview)['approved']):
+            expected_detail = 'Ready to pay. Awaiting payment confirmation.'
+        if file.payout_date:
+            expected_detail += f" Expected payout date: {_format_filter_date(file.payout_date)}."
+        return {
+            'stage': 'received',
+            'headline': 'Brokerage has received your commission',
+            'detail': expected_detail,
+        }
+    if file.is_completed:
+        return None
+    if resale_settlement(file) and current_lawyer_receipts().filter(file=file).exists():
+        return {
+            'stage': 'awaiting', 'headline': 'Money received from the lawyer',
+            'detail': ('Waiting for the other brokerage to clear its payment.'
+                       if file.representation == 'seller' and receipt_status['waiting_outside']
+                       else 'Waiting for clearance.'),
+        }
+    if commission_partial:
+        return {
+            'stage': 'awaiting',
+            'headline': 'Part of your commission has been received',
+            'detail': 'The remaining commission has not been received yet. Your payout follows once it is fully received.',
+        }
+    return {
+        'stage': 'awaiting',
+        'headline': 'Commission not yet received by the brokerage',
+        'detail': 'The office will update this status when the commission is actually received.',
+    }
+
+
 @never_cache
 @require_GET
 def file_message_updates(request):
@@ -1784,6 +1850,10 @@ def file_message_updates(request):
         if not (pk.isascii() and pk.isdecimal() and len(pk) <= 18):
             raise Http404
         file = _conversation_file(user, pk)
+        if user.role == 'agent' and 'payment' in request.GET:
+            data['payment'] = render_to_string('transactions/partials/agent_payment_update.html', {
+                'agent_payment_update': _agent_payment_update(user, file),
+            })
         if 'messages' in request.GET:
             counts = file.review_comments.aggregate(
                 total=Count('pk'), last=Max('pk'), addressed=Count('pk', filter=Q(is_resolved=True)),
@@ -1806,14 +1876,18 @@ def file_message_updates(request):
     data['alerts'] = render_to_string('transactions/partials/message_alerts.html', {
         'unread_file_messages': alerts, 'is_agent_user': user.role == 'agent',
     })
+    data['notices'] = render_to_string('transactions/partials/file_notices.html', {
+        'items': file_notices(user),
+    })
     return JsonResponse(data)
 
 
 @require_POST
 def file_notice_read(request):
     from transactions.models import FileNoticeRead
-    from transactions.services import file_notices
     if not request.user.is_authenticated:
+        raise PermissionDenied
+    if request.POST.get('viewer', str(request.user.pk)) != str(request.user.pk):
         raise PermissionDenied
     key = request.POST.get('notice')
     if not any(row['notice'] == key for row in file_notices(request.user)):
@@ -1826,6 +1900,8 @@ def file_notice_read(request):
 def file_messages_read(request, pk):
     """Acknowledge only this recipient's messages through the last one displayed."""
     file = _conversation_file(request.user, pk)
+    if request.POST.get('viewer', str(request.user.pk)) != str(request.user.pk):
+        raise PermissionDenied
     through = request.POST.get('through', '')
     if not (through.isascii() and through.isdecimal() and len(through) <= 18):
         return JsonResponse({'error': 'Choose a message on this file.'}, status=400)
@@ -5601,10 +5677,6 @@ def _detail_context(request, file, read_only):
     ]
 
     payout_summary = commission_payout_summary(file)
-    waiting_outside = bool(
-        payout_summary.get('outside_remaining_cents')
-        or (payout_summary.get('waiting_cheque') and payout_summary['waiting_cheque'].payment_type == 'outside_brokerage')
-    )
     billing_is_draft = billing_is_draft_state(
         file, payout_summary=payout_summary, buyer_summary=buyer_summary,
     )
@@ -5957,6 +6029,7 @@ def _detail_context(request, file, read_only):
                     receipt_form.fields[field].widget.attrs['list'] = 'saved-trust-payers'
     renewal_event = _renewal_event(file, request.user)
     listing_editable = may_manage_listing(file, request.user)
+    refund_priority = not read_only and previous_offer_unsettled(file)
     listing_dialog = request.GET.get('listing') if listing_editable else None
     listing_form = offer_form = offer_conditions = None
     if listing_dialog == 'listing':
@@ -6009,90 +6082,7 @@ def _detail_context(request, file, read_only):
             'has_posted_payout': False, 'fully_paid': False,
             'partially_paid': False, 'status': 'unpaid',
         }
-    agent_payment_update = None
-    if read_only:
-        viewer_agent = getattr(request.user, 'agent_profile', None)
-        # Only this agent's own payout rows count; reversals/adjustments net out.
-        my_payout_cents = (
-            sum(
-                row.net_payout_cents or 0
-                for row in file.agent_payouts.filter(agent=viewer_agent)
-            ) if viewer_agent is not None else 0
-        )
-        payout_recorded = my_payout_cents > 0
-        workflow_kind = transaction_workflow(file)
-        if resale_settlement(file) or workflow_kind in {WORKFLOW_BUYER_RESALE, WORKFLOW_BUYER_NEW_HOME}:
-            from transactions.services import commission_received_status
-            receipt_status = commission_received_status(file)
-            commission_received = bool(receipt_status['received'])
-            commission_partial = bool(receipt_status['partial'])
-        else:
-            commission_received = any(
-                payout.date_paid and (payout.amount_cents or 0) != 0
-                and not payout.has_reversal
-                for payout in file.trust_payouts.filter(
-                    payment_type='brokerage_account',
-                )
-            )
-            commission_partial = False
-        lawyer_receipt = None
-        if resale_settlement(file) and not payout_recorded and not commission_received:
-            lawyer_receipt = file.trust_balance_payments.filter(
-                source_type='lawyer', amount_cents__gt=0, date_deposited__isnull=False,
-                is_void=False, reversal_payout__isnull=True, reverses_payout__isnull=True,
-                offer_number=file.offer_number,
-            ).order_by('-date_deposited').first()
-        if payout_recorded:
-            personal_progress = agent_payout_progress_summary(file, agent=viewer_agent)
-            paid = file.agent_payouts.filter(agent=viewer_agent, kind='payout').order_by('-payout_date').first()
-            paid_detail = 'The office has recorded your payout for this file.'
-            if paid:
-                paid_detail = f'{format_cad_cents(my_payout_cents)} · {paid.get_payment_method_display()} · {_format_filter_date(paid.payout_date)}'
-            agent_payment_update = {
-                'stage': 'paid',
-                'headline': ('Congratulations! Payout recorded · Paid' if personal_progress['fully_paid']
-                             else 'Payout recorded · Partial payment'),
-                'detail': paid_detail,
-            }
-        elif resale_settlement(file) and receipt_status.get('issue'):
-            agent_payment_update = {
-                'stage': 'awaiting', 'headline': 'Payout pending — check Docket',
-                'detail': receipt_status['issue'].body,
-            }
-        elif commission_received:
-            expected_detail = 'Expected to be paid soon.'
-            if resale_settlement(file):
-                expected_detail = f"Expected payout by {receipt_status['due_date']:%b %d, %Y}."
-            ready_preview = payout_push_preview(file)
-            if (ready_preview['can_push'] and not ready_preview['existing_payouts']
-                    and payout_approval_state(file, preview=ready_preview)['approved']):
-                expected_detail = 'Ready to pay. Awaiting payment confirmation.'
-            if file.payout_date:
-                expected_detail += f" Expected payout date: {_format_filter_date(file.payout_date)}."
-            agent_payment_update = {
-                'stage': 'received',
-                'headline': 'Brokerage has received your commission',
-                'detail': expected_detail,
-            }
-        elif lawyer_receipt and file.status in {'active', 'sold'} and not file.is_completed:
-            agent_payment_update = {
-                'stage': 'awaiting', 'headline': 'Money received from the lawyer',
-                'detail': ('Waiting for the other brokerage to clear its payment.'
-                           if file.representation == 'seller' and waiting_outside
-                           else 'Waiting for clearance.'),
-            }
-        elif commission_partial and file.status in {'active', 'sold'} and not file.is_completed:
-            agent_payment_update = {
-                'stage': 'awaiting',
-                'headline': 'Part of your commission has been received',
-                'detail': 'The remaining commission has not been received yet. Your payout follows once it is fully received.',
-            }
-        elif file.status in {'active', 'sold'} and not file.is_completed:
-            agent_payment_update = {
-                'stage': 'awaiting',
-                'headline': 'Commission not yet received by the brokerage',
-                'detail': 'The office will update this status when the commission is actually received.',
-            }
+    agent_payment_update = _agent_payment_update(request.user, file) if read_only else None
     history_filter = (request.GET.get('history') or 'all').strip().lower()
     if history_filter not in {'all', 'active', 'reversed', 'nsf', 'voided'}:
         history_filter = 'all'
@@ -6345,7 +6335,7 @@ def _detail_context(request, file, read_only):
         'uncleared_payments': uncleared_payments,
         'payer_names': payer_names,
         'pending_cheques': TrustPayout.pending_cheques().filter(file=file) if not read_only else [],
-        'refund_priority': not read_only and previous_offer_unsettled(file),
+        'refund_priority': refund_priority,
         'listing_editable': listing_editable,
         'listing_dialog': listing_dialog,
         'listing_form': listing_form,
@@ -6416,7 +6406,7 @@ def _detail_context(request, file, read_only):
         'header_parties': header_parties,
         'can_finalize_now': bool(
             not read_only and file.review_status == 'approved'
-            and file.status == 'pending' and not file.is_completed
+            and file.status == 'pending' and not file.is_completed and not refund_priority
             and not unresolved_file_conditions(file).exists()
         ),
         'ready_to_close': bool(

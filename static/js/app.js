@@ -2617,6 +2617,11 @@
       const bell = document.querySelector('.notification-fab');
       const dot = bell.querySelector('.notification-fab-dot');
       const empty = document.querySelector('[data-notifications-empty]');
+      const notices = document.querySelector('[data-file-notices]');
+      const queueBadges = document.querySelectorAll('[data-queue-badge]');
+      const reviewBadge = document.querySelector('[data-unread-reviews]');
+      const homeChat = document.querySelector('[data-home-chat]');
+      const payment = document.querySelector('[data-payment-file]');
       const chat = document.querySelector('[data-review-history]');
       const notes = document.querySelector('[data-internal-comment-list]');
       const composer = document.getElementById('review-composer');
@@ -2626,36 +2631,83 @@
       let sending = false;
       let stopped = false;
       let previousAlerts;
+      let previousNotices;
+      let readVersion = 0;
 
       function updateBell() {
-        const count = Number(alerts.dataset.otherCount) + alerts.querySelectorAll('[data-message-id]:not([data-seen])').length;
+        const messages = alerts.querySelectorAll('[data-message-id]:not([data-seen])');
+        const count = Number(alerts.dataset.otherCount) + messages.length + notices.querySelectorAll('[data-notice]').length;
         alerts.hidden = !alerts.childElementCount;
-        if (empty) empty.hidden = count > 0;
+        notices.hidden = !notices.childElementCount;
+        if (empty) empty.hidden = !alerts.hidden || !notices.hidden;
+        if (queueBadges.length) {
+          const unread = notices.querySelectorAll('[data-queue-notice][data-notice]').length;
+          queueBadges.forEach(function (badge) {
+            badge.hidden = !unread;
+            badge.textContent = String(unread);
+            badge.setAttribute('aria-label', unread + ' unread file updates');
+          });
+        }
+        if (reviewBadge) {
+          const reviews = notices.querySelectorAll('[data-queue-notice="review"]');
+          const unread = Array.from(reviews).filter(item => item.dataset.notice).length;
+          const card = document.getElementById('pending-summary');
+          card.classList.toggle('dashboard-status-card-alert', !!unread);
+          card.querySelector('.dashboard-status-value').textContent = String(reviews.length);
+          reviewBadge.hidden = !unread;
+          reviewBadge.textContent = String(unread);
+          reviewBadge.setAttribute('aria-label', unread + ' unread submissions');
+        }
         dot.hidden = !count;
         dot.textContent = count > 9 ? '9+' : String(count);
         bell.setAttribute('aria-label', count ? 'Notifications (' + count + ')' : 'Notifications');
       }
+      function updateHomeChat() {
+        if (!homeChat) return;
+        const list = homeChat.querySelector('ul');
+        list.replaceChildren();
+        alerts.querySelectorAll('[data-summary]').forEach(function (item) {
+          const link = document.createElement('a');
+          link.href = item.querySelector('a').href;
+          link.dataset.homeMessage = item.dataset.messageId;
+          link.className = 'block rounded-xl bg-accent-soft p-2 text-sm text-accent';
+          link.textContent = item.dataset.summary;
+          list.appendChild(document.createElement('li')).appendChild(link);
+        });
+        homeChat.hidden = !list.childElementCount;
+      }
       async function acknowledge(event) {
-        const item = event.target.closest('[data-read-url][data-notice], [data-read-url][data-message-id]');
+        const row = event.target.closest('[data-queue-key], [data-home-message]');
+        let item = event.target.closest('[data-read-url][data-notice], [data-read-url][data-message-id]');
+        if (row?.dataset.queueKey) {
+          // A row from before resubmission must never clear a newer alert.
+          item = notices.querySelector('[data-notice="' + CSS.escape(row.dataset.queueKey) + '"]');
+        } else if (row?.dataset.homeMessage) {
+          item = alerts.querySelector('[data-read-url][data-message-id="' + row.dataset.homeMessage + '"]');
+        }
         if (!item || item.dataset.reading || stopped) return;
         item.dataset.reading = '1';
         const body = new FormData();
         body.set('csrfmiddlewaretoken', document.querySelector('[name="csrfmiddlewaretoken"]').value);
+        body.set('viewer', alerts.dataset.viewer);
         if (item.dataset.notice) body.set('notice', item.dataset.notice);
         else {
           body.set('through', item.dataset.messageId);
           body.set('single', '1');
         }
         try {
-          const response = await fetch(item.dataset.readUrl, {method: 'POST', headers, body});
+          const response = await fetch(item.dataset.readUrl, {method: 'POST', headers, body, keepalive: true});
           if (!response.ok || response.redirected) return;
+          readVersion++;
           item.classList.remove('bg-accent-soft');
+          row?.classList.remove('bg-accent-soft');
           if (item.dataset.notice) {
-            alerts.dataset.otherCount = String(Math.max(0, Number(alerts.dataset.otherCount) - 1));
             delete item.dataset.notice;
+            previousNotices = undefined;
           } else {
             item.dataset.seen = '1';
             delete item.dataset.readUrl;
+            homeChat?.querySelector('[data-home-message="' + item.dataset.messageId + '"]')?.classList.remove('bg-accent-soft');
             previousAlerts = undefined;
           }
           updateBell();
@@ -2663,9 +2715,8 @@
           // Keep the notification unread until the next successful request.
         } finally { delete item.dataset.reading; }
       }
-      const drawer = document.getElementById('notifications-panel');
-      drawer.addEventListener('pointerover', acknowledge);
-      drawer.addEventListener('focusin', acknowledge);
+      document.addEventListener('pointerover', acknowledge);
+      document.addEventListener('focusin', acknowledge);
       function atBottom(list) {
         return list.scrollHeight - list.scrollTop - list.clientHeight < 12;
       }
@@ -2696,6 +2747,7 @@
           const response = await fetch(chat.dataset.readUrl, {method: 'POST', headers, body});
           if (!response.ok || response.redirected) return;
           const data = await response.json();
+          readVersion++;
           data.read.forEach(id => alerts.querySelector('[data-message-id="' + id + '"]')?.remove());
           previousAlerts = undefined;
           updateBell();
@@ -2725,9 +2777,14 @@
       async function refreshMessages(force = false) {
         if (document.hidden || polling || stopped || reading || sending) return;
         polling = true;
+        const version = readVersion;
         const url = new URL(alerts.dataset.updatesUrl, location.origin);
         url.searchParams.set('viewer', alerts.dataset.viewer);
         if (chat || notes) url.searchParams.set('file', (chat || notes).dataset.file);
+        if (payment) {
+          url.searchParams.set('file', payment.dataset.paymentFile);
+          url.searchParams.set('payment', '1');
+        }
         if (chat) {
           const messages = chat.querySelectorAll('[data-review-comment]');
           url.searchParams.set('messages', messages.length);
@@ -2744,6 +2801,9 @@
           if (response.redirected || response.status === 403 || response.status === 404) {
             stopped = true;
             alerts.replaceChildren();
+            notices.replaceChildren();
+            payment?.replaceChildren();
+            updateHomeChat();
             updateBell();
             if (chat) chat.replaceChildren();
             if (notes) notes.replaceChildren();
@@ -2752,11 +2812,22 @@
           }
           if (!response.ok) return;
           const data = await response.json();
-          if (data.alerts !== previousAlerts && !reading
-              && !alerts.querySelector('[data-seen]:hover, [data-seen]:focus-within')) {
+          if (version === readVersion && data.notices !== previousNotices
+              && !notices.querySelector('[data-reading], :focus-within')) {
+            previousNotices = data.notices;
+            notices.innerHTML = data.notices;
+            updateBell();
+          }
+          if (version === readVersion && data.alerts !== previousAlerts && !reading
+              && !alerts.querySelector('[data-reading], [data-seen]:hover, [data-seen]:focus-within')
+              && !homeChat?.matches(':focus-within')) {
             previousAlerts = data.alerts;
             alerts.innerHTML = data.alerts;
+            updateHomeChat();
             updateBell();
+          }
+          if (payment && typeof data.payment === 'string' && payment.innerHTML !== data.payment) {
+            payment.innerHTML = data.payment;
           }
           if (data.messages && !sending && chat.querySelectorAll('[data-review-comment]').length
               === Number(url.searchParams.get('messages'))) updateHistory(chat, data.messages);
@@ -2825,7 +2896,7 @@
       bell.addEventListener('click', refreshMessages);
       document.addEventListener('visibilitychange', refreshMessages);
       window.addEventListener('focus', refreshMessages);
-      window.setInterval(refreshMessages, chat || notes ? 8000 : 20000);
+      window.setInterval(refreshMessages, chat || notes || queueBadges.length ? 8000 : 20000);
     }
 
     // Internal office conversation: post independently without saving the transaction form.

@@ -1,0 +1,7 @@
+<div id="trust-exports" class="flex flex-wrap gap-2"{% if update_links %} hx-swap-oob="true"{% endif %}>
+  {% if not date_error %}
+    <a href="?{{ query }}&amp;export=csv" class="btn btn-secondary btn-sm">CSV</a>
+    <a href="?{{ query }}&amp;export=xlsx" class="btn btn-secondary btn-sm">Excel</a>
+    <a href="?{{ query }}&amp;export=pdf" class="btn btn-secondary btn-sm">PDF</a>
+  {% endif %}
+</div>

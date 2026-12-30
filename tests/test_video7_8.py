@@ -165,6 +165,10 @@ class VideoSevenEightTests(Video2Base):
         self.assertNotIn(file, self.client.get('/overview/').context['upcoming_payouts'])
         self.assertEqual(trust_current_balance_cents(file), 0)
         self.assertContains(self.member.get(agent_view), 'Payout recorded')
+        status = self.member.get(reverse('file_message_updates'), {'file': file.pk, 'payment': 1}).json()['payment']
+        self.assertIn('Congratulations! Payout recorded · Paid', status)
+        self.assertIn('Payload', status)
+        self.assertIn(f'{self.today:%b} {self.today.day}, {self.today.year}', status)
         self.client.post(reverse('file_complete', args=[file.pk]))
         file.refresh_from_db()
         self.assertTrue(file.is_completed)

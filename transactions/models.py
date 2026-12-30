@@ -278,6 +278,22 @@ class TransactionFile(models.Model):
         return 'Active'
 
     @property
+    def is_new_listing(self):
+        return self.review_status == 'draft' and not self.offer_date and self.listing_status == 'Active'
+
+    @property
+    def office_notice_key(self):
+        """Match a visible queue row to this particular submission or offer."""
+        if self.review_status == 'under_review':
+            return f'review-{self.pk}-{self.submitted_at}'
+        if self.review_status == 'draft' and self.status == 'pending':
+            if self.listing_status == 'Offer accepted':
+                return f'offer-{self.pk}-{self.offer_number}'
+            if self.offer_number == 1:
+                return f'draft-{self.pk}'
+        return ''
+
+    @property
     def possession_complete(self):
         return bool(self.is_finalized and self.possession_date and self.possession_date <= timezone.localdate())
 

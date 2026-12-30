@@ -175,3 +175,9 @@
     {% endif %}
   {% endif %}
 </div>
+
+{% if update_links %}
+  {% include 'reports/partials/trust_exports.html' with query=current_query %}
+  {% include 'reports/partials/trial_month.html' with previous=True %}
+  {% include 'reports/partials/trial_month.html' with previous=False %}
+{% endif %}

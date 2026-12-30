@@ -10,6 +10,9 @@ Handover date: 2026-12-23. Repository HEAD at handover: `4e420f2cade25a6a4679afa
 - A failed or cancelled offer keeps the listing, contacts and earlier trust records. The office handles outstanding refunds before the next offer. Trade ledger sections separate attempts. The official file number stays unchanged.
 - Issued, dated trust cheques reserve funds immediately. The bank ledger and disbursements journal use the clearance date. Legacy undated and migrated payments keep their paid-date behaviour. A pending outside brokerage cheque blocks the office transfer. Agents see payment milestones without office trust details.
 - Review defaults to a percentage estimate. The office can save outside brokerage contacts while editing Billing. Draft and chat notices are tracked per user, separately from approval.
+- New Listing marks an active Seller or Dual draft before an offer. The office bell updates on open pages. Hovering over or focusing a file row acknowledges that specific update for the signed-in person. The Pending total still counts every submission awaiting review.
+- Accepted offers link the office to Trust before submission. The agent sees a lawyer receipt notice and an updated payment banner on the open file. The office can see the payer and bank references.
+- The trade ledger labels cancelled offers separately. Both trust reports keep the selected dates and search filters in downloads. Confirm the reporting basis with the brokerage accountant before using the draft reports for statutory records.
 - Cheque printing remains sample-only. The final Open House artwork and verified postal codes for unmatched addresses are still pending.
 
 ## Verified at handover

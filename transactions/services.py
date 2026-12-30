@@ -4,7 +4,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, Q, Sum
 from django.urls import reverse
 from django.utils import timezone
 
@@ -16,8 +16,7 @@ def pending_agent_review_queryset():
     """Single source of truth for agent submissions awaiting office review.
 
     Drafts and already-reviewed/corrections files are excluded, as are Void
-    records. The admin dashboard list, sidebar badge and notification panel all
-    use this queryset so their counts can never disagree.
+    records. Reading an alert does not remove the submission from this queue.
     """
     from transactions.models import TransactionFile
 
@@ -28,6 +27,16 @@ def pending_agent_review_queryset():
     )
 
 
+def current_lawyer_receipts():
+    from transactions.models import TrustBalancePayment
+
+    return TrustBalancePayment.objects.filter(
+        source_type='lawyer', amount_cents__gt=0, date_deposited__isnull=False,
+        is_void=False, reversal_payout__isnull=True, reverses_payout__isnull=True,
+        offer_number=F('file__offer_number'),
+    )
+
+
 def file_notices(user):
     from transactions.models import FileNoticeRead, TransactionFile
     today = timezone.localdate()
@@ -35,7 +44,7 @@ def file_notices(user):
     if user.role == 'admin':
         for file in pending_agent_review_queryset().select_related('agent').order_by('-submitted_at'):
             rows.append({
-                'notice': f'review-{file.pk}-{file.submitted_at}',
+                'notice': file.office_notice_key, 'queue': 'review',
                 'kind_label': 'Review queue', 'title': file.agent.full_name,
                 'detail': '1 agent-created file needs review.',
                 'url': reverse('file_detail', args=[file.pk]),
@@ -43,12 +52,20 @@ def file_notices(user):
         drafts = TransactionFile.objects.filter(
             created_by__role='agent', review_status='draft', status='pending',
             agent_actions__action='created',
-        ).select_related('agent').distinct().order_by('-created_at')
+        ).select_related('agent', 'trust_profile').distinct().order_by('-created_at')
         for file in drafts:
+            notice = file.office_notice_key
+            if not notice:
+                continue
+            accepted = file.listing_status == 'Offer accepted'
+            label = 'New listing' if file.is_new_listing else 'New draft'
             rows.append({
-                'notice': f'draft-{file.pk}', 'kind_label': 'New listing' if file.representation != 'buyer' else 'New draft',
-                'title': file.agent.full_name, 'detail': f'Agent draft created · {file.created_at:%b %d}.',
-                'url': reverse('file_detail', args=[file.pk]),
+                'notice': notice, 'queue': 'draft',
+                'kind_label': 'Offer accepted' if accepted else label,
+                'title': f'{file.address} · {file.agent.full_name}' if file.representation != 'buyer' else file.agent.full_name,
+                'detail': ('Open Trust to review the deposit.' if accepted
+                           else f'File created · {timezone.localtime(file.created_at):%b %d}.'),
+                'url': reverse('file_detail', args=[file.pk]) + ('?tab=trust' if accepted else ''),
             })
         for file in TransactionFile.objects.filter(status='pending', offer_number__gt=1, offer_date=None):
             if previous_offer_unsettled(file):
@@ -58,6 +75,19 @@ def file_notices(user):
                     'url': reverse('file_detail', args=[file.pk]) + '?tab=trust', 'overdue': True,
                 })
     elif user.role == 'agent':
+        # The normal commission/payout alert takes over when money reaches chequing.
+        waiting = files_for_user(user).filter(
+            pk__in=current_lawyer_receipts().values('file_id'), status__in=['active', 'sold'],
+            review_status='approved', completed_at__isnull=True,
+        ).exclude(commission_notifications__agent=user.agent_profile)
+        for file in waiting:
+            if resale_settlement(file):
+                rows.append({
+                    'notice': f'lawyer-{file.pk}-{file.offer_number}', 'title': file.address,
+                    'kind_label': 'Money received from the lawyer',
+                    'detail': 'Open the file for the latest payment status.',
+                    'url': reverse('agent_file_detail', args=[file.pk]),
+                })
         for event in expired_listing_actions().filter(
             file__created_by=user, file__in=files_for_agent(user.agent_profile),
         ).select_related('file'):
@@ -81,7 +111,9 @@ def file_notices(user):
             })
     if not rows:
         return []
-    seen = set(FileNoticeRead.objects.filter(user=user).values_list('notice', flat=True))
+    seen = set(FileNoticeRead.objects.filter(
+        user=user, notice__in=[row['notice'] for row in rows],
+    ).values_list('notice', flat=True))
     for row in rows:
         row['unread'] = row['notice'] not in seen
     return rows
@@ -232,6 +264,10 @@ def commission_received_status(transaction_file) -> dict:
         return {
             'received': received, 'partial': transferred > 0 and not received,
             'amount_cents': transferred,
+            'waiting_outside': bool(
+                summary['outside_remaining_cents']
+                or (summary['waiting_cheque'] and summary['waiting_cheque'].payment_type == 'outside_brokerage')
+            ),
             'issue': pending_payout_issue(transaction_file),
             'due_date': transaction_file.payout_date or (
                 max(row.date_paid for row in _active_posted_payouts(transaction_file)
@@ -326,7 +362,7 @@ def file_status_change_blocker(transaction_file, actor):
 
 
 def unresolved_file_conditions(transaction_file):
-    """Active condition rows whose actual removal has not been recorded."""
+    """Conditions without removal or with removal after the effective deadline."""
     return transaction_file.conditions.filter(
         Q(actual_removal_date__isnull=True)
         | Q(extended_to__isnull=True, actual_removal_date__gt=F('deadline'))
@@ -343,6 +379,8 @@ def file_finalization_blockers(transaction_file):
         blockers.append('Only Pending files can be finalized for billing.')
     if transaction_file.completed_at is not None:
         blockers.append('Completed / 100% files are locked against status changes until reopened.')
+    if previous_offer_unsettled(transaction_file):
+        blockers.append('Finish the previous offer refund and bank clearance before finalizing.')
     unresolved = unresolved_file_conditions(transaction_file)
     if unresolved.exists():
         names = ', '.join(item.display_name for item in unresolved[:4])
@@ -369,6 +407,8 @@ def change_file_status(transaction_file, new_status, *, actor):
     allowed = dict(editable_file_status_choices())
     if new_status not in allowed:
         raise ValueError('Select an authorized status: Finalized, Pending or Sold.')
+    if new_status in {'active', 'sold'} and previous_offer_unsettled(transaction_file):
+        raise ValueError('Finish the previous offer refund and bank clearance before finalizing.')
     if new_status in {'active', 'sold'} and unresolved_file_conditions(transaction_file).exists():
         raise ValueError(
             'Record the actual removal date for every condition before marking this file '
@@ -1328,6 +1368,13 @@ def _posted_payout_cents_since(transaction_file, since) -> int:
             continue
         total += payout.amount_cents or 0
     return total
+
+
+def latest_agent_payment(file, agent):
+    """A fully reversed payment cannot supply the displayed payment date or method."""
+    return file.agent_payouts.filter(agent=agent, kind='payout').annotate(
+        net_paid=F('net_payout_cents') + Sum('adjustments__net_payout_cents', default=0),
+    ).filter(net_paid__gt=0).order_by('-payout_date', '-pk').first()
 
 
 def agent_payout_progress_summary(transaction_file, *, sides=None, preview=None, agent=None) -> dict:
@@ -2547,6 +2594,7 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
                 groups.append({
                     'file': transaction_file,
                     'trade_number': label,
+                    'cancelled_offer': number < transaction_file.offer_number,
                     'address': transaction_file.address,
                     'city': transaction_file.city,
                     'postal_code': transaction_file.postal_code,

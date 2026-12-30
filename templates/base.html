@@ -9,9 +9,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="preload" href="{% static 'fonts/material-symbols-outlined.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
-  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=addresses2">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=review9">
   <script src="{% static 'js/vendor/htmx-2.0.4.min.js' %}" defer></script>
-  <script src="{% static 'js/app.js' %}?v=addresses2" defer></script>
+  <script src="{% static 'js/app.js' %}?v=review9" defer></script>
 </head>
 <body class="bg-canvas font-sans text-ink antialiased">
 <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-navy-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white">Skip to content</a>
@@ -39,7 +39,7 @@
       </a>
       <a href="{% url 'agent_created_files' %}" class="side-rail-link {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}side-rail-link-active{% endif %}" aria-label="Agent-Created Files{% if pending_agent_review_count %} ({{ pending_agent_review_count }} pending review){% endif %}" title="Agent-Created Files" {% if request.resolver_match.url_name in 'agent_created_files,file_approve' %}aria-current="page"{% endif %}>
         <span class="material-symbols-outlined text-[21px]" aria-hidden="true">pending_actions</span>
-        {% if pending_agent_review_count %}<span class="side-nav-badge" data-review-badge aria-label="{{ pending_agent_review_count }} pending review">{{ pending_agent_review_count }}</span>{% endif %}
+        <span class="side-nav-badge" data-queue-badge{% if pending_agent_review_count %} data-review-badge{% endif %} aria-label="{{ unread_queue_count }} unread file updates"{% if not unread_queue_count %} hidden{% endif %}>{{ unread_queue_count }}</span>
         <span class="side-rail-label" role="tooltip">Agent-Created Files{% if pending_agent_review_count %} ({{ pending_agent_review_count }}){% endif %}</span>
       </a>
       <a href="{% url 'reports_home' %}" class="side-rail-link {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}side-rail-link-active{% endif %}" aria-label="Reports" title="Reports" {% if request.resolver_match.url_name in 'reports_home,trust_account_report,trust_trial_balance,trust_trial_balance_print' %}aria-current="page"{% endif %}>
@@ -192,9 +192,10 @@
     <ul class="space-y-2.5 mb-2.5" data-message-alerts data-updates-url="{% url 'file_message_updates' %}"
         data-viewer="{{ request.user.pk }}" data-other-count="{{ other_notification_count }}"
         aria-label="Unread file messages"{% if not unread_file_messages %} hidden{% endif %}>{% include 'transactions/partials/message_alerts.html' %}</ul>
-    {% if sidebar_notifications %}
+    <ul class="space-y-2.5 mb-2.5" data-file-notices aria-label="File notifications"{% if not file_notices %} hidden{% endif %}>{% include 'transactions/partials/file_notices.html' with items=file_notices %}</ul>
+    {% if other_notifications %}
       <ul class="space-y-2.5">
-        {% for item in sidebar_notifications %}
+        {% for item in other_notifications %}
           {% if item.is_payment_notification %}
             <li class="rounded-xl border border-line bg-white p-4 {% if item.unread %}border-accent/40{% endif %}">
               <div class="flex items-start justify-between gap-2">
@@ -217,22 +218,12 @@
               </div>
             </li>
           {% else %}
-            <li {% if item.notice and item.unread %}class="rounded-xl bg-accent-soft" data-notice="{{ item.notice }}" data-read-url="{% url 'file_notice_read' %}"{% endif %}>
-              <a href="{{ item.url }}" class="block rounded-xl border border-line p-4 transition-colors hover:border-accent/40 hover:bg-accent-soft/40">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="badge {% if item.overdue %}badge-pending{% else %}badge-neutral{% endif %}">{{ item.kind_label }}</span>
-                  {% if item.overdue %}<span class="text-[11px] font-semibold text-rose-700">Overdue</span>{% endif %}
-                  {% if item.due_date %}<span class="num text-[11px] text-ink-3">{{ item.due_date|date:'M j, Y' }}</span>{% endif %}
-                </div>
-                <p class="mt-2 text-sm font-semibold text-ink">{{ item.title }}</p>
-                {% if item.detail %}<p class="mt-1 text-xs leading-5 text-ink-2">{{ item.detail }}</p>{% endif %}
-              </a>
-            </li>
+            {% include 'transactions/partials/file_notice.html' %}
           {% endif %}
         {% endfor %}
       </ul>
     {% else %}
-      <div class="empty-state !border-0 !bg-inset !py-10" data-notifications-empty{% if unread_file_messages %} hidden{% endif %}>
+      <div class="empty-state !border-0 !bg-inset !py-10" data-notifications-empty{% if unread_file_messages or file_notices %} hidden{% endif %}>
         <span class="material-symbols-outlined text-[30px] text-accent" aria-hidden="true">notifications_none</span>
         <h3 class="mt-2 text-sm font-semibold text-ink">{% if is_agent_user %}You're all caught up{% else %}No items need attention{% endif %}</h3>
         <p class="mx-auto mt-1.5 max-w-xs text-xs leading-5 text-ink-2">{% if is_agent_user %}No follow-ups or reminders are due right now. New items will appear here and on your home page.{% else %}Nothing in the review queue needs attention right now.{% endif %}</p>

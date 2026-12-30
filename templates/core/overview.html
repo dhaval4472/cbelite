@@ -11,14 +11,12 @@
     <a href="{% url 'file_add' %}" class="btn btn-primary"><span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add File</a>
   </div>
 </header>
-{% if unread_file_messages %}
-  <section class="card p-4 mb-4" aria-label="Agent chat">
-    <h2 class="section-title">Agent chat</h2>
-    <ul class="mt-2 max-h-60 overflow-auto space-y-2">
-      {% for message in unread_file_messages %}<li><a class="text-sm text-accent" href="{% url 'file_detail' message.file_id %}?tab=details#review-conversation">{{ message.file.address }} · {{ message.reviewer_name }}</a></li>{% endfor %}
-    </ul>
-  </section>
-{% endif %}
+<section class="card p-4 mb-4" aria-label="Agent chat" data-home-chat{% if not unread_file_messages %} hidden{% endif %}>
+  <h2 class="section-title">Agent chat</h2>
+  <ul class="mt-2 max-h-60 overflow-auto space-y-2">
+    {% for message in unread_file_messages %}<li><a class="block rounded-xl bg-accent-soft p-2 text-sm text-accent" data-home-message="{{ message.pk }}" href="{% url 'file_detail' message.file_id %}?tab=details#review-conversation">{{ message.file.address }} · {{ message.reviewer_name }}</a></li>{% endfor %}
+  </ul>
+</section>
 {% if outstanding_cheques %}
   <section class="card p-4 mb-4" aria-label="Pending cheques">
     <h2 class="section-title">Pending cheques · {{ outstanding_cheques|length }}</h2>
@@ -36,9 +34,9 @@
 <div class="dashboard-overview-grid mb-6">
   <div class="dashboard-overview-main">
     <section class="dashboard-summary-row grid grid-cols-2 gap-4" id="dashboard-summary-grid" aria-label="File summary">
-      <a href="{% url 'agent_created_files' %}?review=under_review" id="pending-summary" data-status-summary="pending" class="card dashboard-status-card{% if pending_agent_count %} dashboard-status-card-alert{% endif %}">
+      <a href="{% url 'agent_created_files' %}?review=under_review" id="pending-summary" data-status-summary="pending" class="card dashboard-status-card{% if unread_review_count %} dashboard-status-card-alert{% endif %}">
         <div class="flex items-center justify-between gap-2">
-          <span class="dashboard-status-label">Pending{% if pending_agent_count %}<span class="dashboard-status-badge" data-pending-badge aria-label="{{ pending_agent_count }} new submission{{ pending_agent_count|pluralize }}">{{ pending_agent_count }}</span>{% endif %}</span>
+          <span class="dashboard-status-label">Pending<span class="dashboard-status-badge" data-unread-reviews{% if unread_review_count %} data-pending-badge{% else %} hidden{% endif %} aria-label="{{ unread_review_count }} new submission{{ unread_review_count|pluralize }}">{{ unread_review_count }}</span></span>
           <span class="grid h-8 w-8 place-items-center rounded-full bg-inset text-ink-3" aria-hidden="true"><span class="material-symbols-outlined text-[17px]">pending_actions</span></span>
         </div>
         <p class="num dashboard-status-value">{{ pending_agent_count }}</p>
@@ -119,7 +117,7 @@
       {% if pending_agent_submissions %}
         <div data-for-you-slides aria-live="polite">
           {% for file in pending_agent_submissions %}
-            <article class="rounded-2xl bg-navy-900 p-5 text-white" data-for-you-slide{% if not forloop.first %} hidden{% endif %}>
+            <article class="rounded-2xl bg-navy-900 p-5 text-white" data-queue-key="{{ file.office_notice_key }}" data-for-you-slide{% if not forloop.first %} hidden{% endif %}>
               <div class="flex items-center justify-between gap-3">
                 <p class="text-xs font-bold uppercase tracking-[0.08em] text-[#b6d1ff]">New submission</p>
                 {% if pending_agent_submissions|length > 1 %}<span class="num text-xs font-semibold text-white/80" data-for-you-position>{{ forloop.counter }} / {{ pending_agent_submissions|length }}</span>{% endif %}

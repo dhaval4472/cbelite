@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import Client, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from billing.models import BillingSide
@@ -595,6 +596,16 @@ class BuyerNewHomeWorkflowFixTests(SixFixesTestBase):
         self.assertEqual(response.status_code, 302)
         summary = commission_payout_summary(file)
         self.assertEqual(summary['status'], 'matched')
+        # The lawyer's cheque reserves the excess. Clearance must precede payout.
+        self.assertFalse(summary['can_start'])
+        cheque = file.trust_payouts.get()
+        self.assertEqual(summary['waiting_cheque'], cheque)
+        cleared = self.client.post(
+            reverse('trust_payout_clear', args=[file.pk, cheque.pk]),
+            {'cleared_date': self.base + timedelta(days=1)},
+        )
+        self.assertEqual(cleared.status_code, 302)
+        summary = commission_payout_summary(file)
         self.assertTrue(summary['can_start'])
         start = self.client.post(f'/files/{file.pk}/trust/commission-payout/start/')
         self.assertEqual(start.status_code, 302)
