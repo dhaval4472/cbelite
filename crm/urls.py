@@ -7,6 +7,7 @@ urlpatterns = [
     path('', views.crm_home, name='crm_home'),
     path('contacts/', views.contact_list, name='crm_contact_list'),
     path('contacts/add/', views.contact_create, name='crm_contact_add'),
+    path('contacts/from-draft/', views.contact_from_draft, name='crm_contact_from_draft'),
     path('contacts/<int:pk>/', views.contact_detail, name='crm_contact_detail'),
     path('contacts/<int:pk>/notes/<int:note_pk>/delete/', views.contact_note_delete, name='crm_contact_note_delete'),
     path('contacts/<int:pk>/notes/', views.contact_note_add, name='crm_contact_note_add'),

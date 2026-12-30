@@ -1,15 +1,18 @@
-<details data-extra-contacts="{% if sellers %}seller{% else %}primary{% endif %}" {% if not form.primary_crm_contact.value or field.value or field.errors or added.value or added.errors %}open{% endif %}>
-  <summary class="text-sm cursor-pointer font-semibold text-accent">Add <span data-role-label>{% if sellers %}Sellers{% else %}contacts{% endif %}</span></summary>
-  <input class="w-full h-10 px-3 rounded-md border border-line-strong bg-white text-sm text-ink mt-2" type="search" autocomplete="off" aria-label="Find additional contacts" placeholder="Enter a new name or search contacts" maxlength="150">
-  <p class="text-xs text-rose-700 mt-1" data-no-contact hidden>No contact found. This name will be added to the file.</p>
-  {{ added }}
-  <button type="button" class="btn btn-secondary btn-sm mt-2" data-add-person hidden></button>
-  <div data-new-people class="flex flex-wrap gap-2 mt-1"></div>
-  {% for error in added.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
-  <div class="max-h-44 overflow-auto">
-    {% for item in field %}
-      <label class="block py-1.5 text-sm">{{ item.tag }} {{ item.choice_label }}</label>
-    {% empty %}<p class="field-hint">No active CRM contacts.</p>{% endfor %}
+<div class="min-w-0" data-party="{{ role }}" {% if form.representation.value != 'dual' and form.representation.value != role %}hidden{% endif %}>
+  <label for="{{ role }}-search" class="block text-sm font-semibold text-ink mb-1.5">{{ role|capfirst }}s</label>
+  <div class="flex flex-wrap items-center gap-2">
+    {% for contact in manual %}
+      {% if contact.role == role %}<span class="agent-tag max-w-full {% if role == 'seller' %}agent-tag-2{% else %}agent-tag-1{% endif %}"><span class="truncate">{{ contact.snapshot_display_name }}</span></span>{% endif %}
+    {% endfor %}
+    <button type="button" class="btn btn-secondary btn-sm" data-add-another hidden>
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>Add another {{ role }}
+    </button>
   </div>
-  {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
-</details>
+  <div class="relative" data-party-search>
+    <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px] pointer-events-none" aria-hidden="true">search</span>
+    <input id="{{ role }}-search" type="search" placeholder="Search CRM or enter a new name" maxlength="150" autocomplete="off"
+           aria-label="Search your CRM contacts for a {{ role }}" aria-describedby="{{ role }}-message" class="w-full h-10 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm">
+    <div class="typeahead-menu" hidden></div>
+  </div>
+  <p id="{{ role }}-message" class="field-error" role="alert" hidden></p>
+</div>

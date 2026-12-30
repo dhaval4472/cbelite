@@ -472,7 +472,7 @@ class VoidedContactFileSelectorTests(TestCase):
         self.assertIsNotNone(self.active.voided_at)
         page = self.client.get(f'/my-files/{draft.pk}/edit/')
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, 'Void Contact (existing link only)')
+        self.assertContains(page, f'data-inactive="{self.active.pk}"')
         self.assertContains(page, 'This draft is linked to a voided Contact')
         response = self.client.post(f'/my-files/{draft.pk}/edit/', self._payload(
             primary_crm_contact=self.active.pk,

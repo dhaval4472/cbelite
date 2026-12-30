@@ -37,7 +37,7 @@ Agents create an unnumbered **Draft** assigned to themselves and can save incomp
 
 - is not in the main admin Files list or overview;
 - can be edited and deleted by its creator before submission;
-- can optionally link one of the creator's private CRM contacts as `primary_crm_contact` with Buyer/Seller role; server rejects another agent's CRM contact;
+- can link multiple buyers and sellers from the creator's private CRM. The first selection is primary. An unmatched name is saved to the CRM on leaving the search field. The server rejects another agent's contacts.
 - can save conditions and add contacts within the assigned-file rules;
 - when submitted, becomes **Need Review** (`under_review`), read-only, and cannot be deleted by the agent. The admin **Agent-Created Files** queue receives it. Approval changes only `review_status` and may assign an official file number.
 

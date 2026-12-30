@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import IntegrityError, models, transaction
 from django.db.models.functions import ExtractMonth
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -810,6 +810,34 @@ def contact_create(request):
     return render(request, 'crm/contact_form.html', {
         'form': form, 'title': 'Add CRM Contact', 'agent': agent,
     })
+
+
+@require_POST
+@transaction.atomic
+def contact_from_draft(request):
+    """Save a new name immediately. File links still go through the draft form."""
+    agent = _agent_profile(request)
+    if not agent:
+        return JsonResponse({'error': 'Sign in as an agent to add a contact.'}, status=403)
+    name = ' '.join(request.POST.get('name', '').split())
+    if (len(name) > 150 or not any(c.isalpha() for c in name)
+            or any(c.isdigit() or c in '@<>/\\' or not c.isprintable() for c in name)):
+        return JsonResponse({'error': 'Enter a name, up to 150 characters.'}, status=400)
+
+    # A retry or another tab can beat the browser's local search. Check within
+    # the same write transaction, including Unicode names on SQLite.
+    active = CrmContact.objects.filter(agent=agent, archived_at=None, voided_at=None)
+    matches = [pk for pk, existing in active.values_list('pk', 'name')
+               if ' '.join(existing.split()).casefold() == name.casefold()]
+    if matches:
+        return JsonResponse({'contacts': list(active.filter(pk__in=matches).values(
+            'id', 'name', 'email', 'phone',
+        ))})
+    person = CrmContact.objects.create(agent=agent, name=name, classification='customer')
+    AuditLog.record(request.user, 'CRM contact created', 'CrmContact', person.pk,
+                    'Added from an agent draft.')
+    return JsonResponse({'contacts': [{'id': person.pk, 'name': name, 'email': '', 'phone': ''}]},
+                        status=201)
 
 
 def _contact_authorized_files(user, contact, limit=None):

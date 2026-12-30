@@ -1830,8 +1830,6 @@
         if (firstInvalid && firstInvalid.focus) firstInvalid.focus();
         return false;
       }
-      hasUnsavedChanges = false;
-      allowUnload = true;
       if (form.hasAttribute('data-next-redirect')) {
         var nextInput = form.querySelector('input[name="next"]');
         if (nextInput) {
@@ -1844,9 +1842,17 @@
           } catch (error) { /* keep original */ }
           nextInput.value = nextValue;
         }
+        if (form.querySelector('[data-draft-contacts]')) {
+          form.requestSubmit();
+          return true;
+        }
+        allowUnload = true;
+        hasUnsavedChanges = false;
         form.submit();
         return true;
       }
+      hasUnsavedChanges = false;
+      allowUnload = true;
       var method = (form.getAttribute('method') || 'GET').toUpperCase();
       if (method !== 'POST') { window.location.href = targetUrl; return true; }
       var action = form.getAttribute('action') || window.location.href;
@@ -2012,56 +2018,6 @@
         var errorBox = previewError();
         if (errorBox) errorBox.hidden = false;
       });
-    });
-
-    // Filter a native contact <select> by its visible option text (accessible
-    // keyboard/mobile select remains the control that submits the chosen id).
-    document.querySelectorAll('[data-contact-filter-input]').forEach(function (input) {
-      var targetId = input.getAttribute('data-contact-filter-input');
-      var select = document.getElementById(targetId);
-      if (!select) return;
-      var picker = input.closest('[data-primary-contact-picker]') || input.closest('form');
-      var count = picker ? picker.querySelector('[data-contact-filter-count]') : null;
-      var originalOptions = Array.prototype.slice.call(select.options).map(function (opt) {
-        return opt.cloneNode(true);
-      });
-      function applyFilter() {
-        var term = (input.value || '').trim().toLowerCase();
-        var selectedValue = select.value;
-        while (select.options.length) select.remove(0);
-        var visible = 0;
-        originalOptions.forEach(function (opt) {
-          var matches = !term || (opt.textContent || '').toLowerCase().indexOf(term) !== -1;
-          if (matches || opt.value === selectedValue) {
-            select.add(opt.cloneNode(true));
-            if (opt.value && matches) visible += 1;
-          }
-        });
-        select.value = selectedValue;
-        select.size = term && visible ? Math.min(6, Math.max(2, select.options.length)) : 1;
-        select.style.height = select.size > 1 ? 'auto' : '';
-        if (count) {
-          input.dataset.missingContact = term && !visible ? '1' : '';
-          count.classList.toggle('text-rose-700', !!term && !visible);
-          count.textContent = term && !visible ? 'No match. This new name will be added to the file.' : visible + ' contact option' + (visible === 1 ? '' : 's') + ' shown' + (term ? ' for “' + input.value + '”' : '');
-        }
-      }
-      var clear = picker ? picker.querySelector('[data-contact-filter-clear]') : null;
-      if (clear) {
-        clear.addEventListener('click', function () {
-          input.value = '';
-          select.value = '';
-          select.dispatchEvent(new Event('change', { bubbles: true }));
-          applyFilter();
-          select.focus();
-        });
-      }
-      input.addEventListener('input', applyFilter);
-      select.addEventListener('change', function () {
-        input.value = '';
-        applyFilter();
-      });
-      applyFilter();
     });
 
     var reminders = document.getElementById('contact-reminders');
@@ -2451,164 +2407,261 @@
       updateFile();
     });
 
-    document.querySelectorAll('[data-dual-contact-role]').forEach(function (role) {
-      var draft = role.closest('form');
-      var side = draft.elements.representation;
-      var groups = document.querySelectorAll('[data-extra-contacts]');
-      var primary = draft.elements.primary_crm_contact;
-      var previousSide = side.value;
-      function pendingPeople(group) {
-        return group.querySelector('input[type="hidden"]').value.split('\n').filter(Boolean);
-      }
-      function updatePending(group, names) {
-        group.querySelector('input[type="hidden"]').value = names.join('\n');
-        var list = group.querySelector('[data-new-people]');
-        list.replaceChildren();
-        names.forEach(function (name, index) {
-          var remove = document.createElement('button');
-          remove.type = 'button';
-          remove.className = 'btn btn-secondary btn-sm';
-          remove.textContent = name + ' ×';
-          remove.setAttribute('aria-label', 'Remove ' + name);
-          remove.addEventListener('click', function () {
-            updatePending(group, names.filter(function (_, i) { return i !== index; }));
-            syncPeople();
-          });
-          list.appendChild(remove);
-        });
-      }
-      function syncPeople() {
-        draft.querySelector('[data-save-new-people]').hidden = !Array.from(groups).some(group =>
-          !group.hidden && (pendingPeople(group).length || group.querySelector('[type="search"]').value.trim()));
-        var chosen = new Set([primary.value]);
-        groups.forEach(function (group) {
-          group.querySelectorAll('input:checked').forEach(function (box) {
-            if (chosen.has(box.value)) box.checked = false;
-            else chosen.add(box.value);
-          });
-        });
-        groups.forEach(function (group) {
-          var name = group.querySelector('[type="search"]').value.trim().replace(/\s+/g, ' ');
-          var term = name.toLowerCase();
-          var add = group.querySelector('[data-add-person]');
-          add.hidden = !term || (draft.elements.save_to_crm.checked && Array.from(primary.options).some(function (option) {
-            var label = option.textContent.trim().toLowerCase();
-            return label === term || label.startsWith(term + ' —');
-          })) || Array.from(groups).some(function (g) {
-            return pendingPeople(g).some(function (item) { return item.toLowerCase() === term; });
-          });
-          add.textContent = 'Add contact “' + name + '”';
-          const noMatch = term && !Array.from(primary.options).some(option =>
-            option.value && option.textContent.toLowerCase().includes(term));
-          group.querySelector('[data-no-contact]').hidden = !noMatch || add.hidden;
-          group.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
-            var label = box.closest('label');
-            box.disabled = group.hidden || (!box.checked && chosen.has(box.value));
-            label.hidden = box.disabled || (!box.checked && (!term || !label.textContent.toLowerCase().includes(term)));
-          });
-        });
-      }
-      function syncRoles() {
-        // Move selected people with their side when switching to or from Dual.
-        if (side.value !== previousSide) {
-          var from = previousSide === 'dual' ? 'additional_sellers'
-            : previousSide === 'seller' && side.value === 'dual' ? 'additional_contacts' : '';
-          if (from) {
-            var to = from === 'additional_sellers' ? 'additional_contacts' : 'additional_sellers';
-            var source = draft.elements['new_' + from].closest('details');
-            var target = draft.elements['new_' + to].closest('details');
-            if (pendingPeople(source).length) {
-              updatePending(target, pendingPeople(target).concat(pendingPeople(source)));
-              updatePending(source, []);
-              target.open = true;
-            }
-            draft.querySelectorAll('input[name="' + from + '"]:checked').forEach(function (box) {
-              var destination = draft.querySelector('input[name="' + to + '"][value="' + box.value + '"]');
-              if (destination) {
-                destination.checked = true;
-                destination.closest('details').open = true;
-                box.checked = false;
-              }
-            });
-          }
-          if (side.value === 'dual' && draft.elements.primary_crm_contact.value) {
-            role.querySelector('select').value = previousSide;
-          }
-          previousSide = side.value;
-        }
-        role.hidden = side.value !== 'dual';
-        role.querySelector('select').disabled = role.hidden;
-        groups.forEach(function (group) {
-          var sellers = group.dataset.extraContacts === 'seller';
-          group.hidden = sellers && role.hidden;
-          group.querySelector('[data-role-label]').textContent =
-            sellers || side.value === 'seller' ? 'Sellers' : 'Buyers';
-          group.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
-            box.disabled = group.hidden;
-          });
-        });
-      }
-      const lookup = draft.querySelector('[data-contact-filter-input]');
-      lookup.addEventListener('focusout', function (event) {
-        if (!lookup.dataset.missingContact || event.relatedTarget?.matches('[data-contact-filter-clear]')) return;
-        const name = lookup.value.trim().replace(/\s+/g, ' ');
-        if (!name || /[@0-9]/.test(name)) return;
-        const seller = side.value === 'dual' && role.querySelector('select').value === 'seller';
-        const group = groups[seller ? 1 : 0];
-        if (!Array.from(groups).some(g => pendingPeople(g).some(n => n.toLowerCase() === name.toLowerCase()))) {
-          updatePending(group, pendingPeople(group).concat(name));
-          group.open = true;
-        }
-        lookup.value = '';
-        lookup.dispatchEvent(new Event('input', {bubbles: true}));
-        syncPeople();
-      });
-      groups.forEach(function (group) {
-        updatePending(group, pendingPeople(group));
-        var search = group.querySelector('[type="search"]');
-        var add = group.querySelector('[data-add-person]');
-        add.addEventListener('click', function () {
-          if (add.hidden) return;
-          updatePending(group, pendingPeople(group).concat(search.value.trim().replace(/\s+/g, ' ')));
-          search.value = '';
-          syncPeople();
-          search.focus();
-        });
-        search.addEventListener('focusout', function () {
-          if (add.hidden || group.querySelector('[data-no-contact]').hidden) return;
-          updatePending(group, pendingPeople(group).concat(search.value.trim().replace(/\s+/g, ' ')));
-          search.value = '';
-          syncPeople();
-        });
-        search.addEventListener('keydown', function (e) {
-          if (e.key === 'Enter') { e.preventDefault(); if (!add.hidden) add.click(); }
-        });
-        group.addEventListener('input', function (event) {
-          if (event.target.type === 'checkbox' && event.target.checked) search.value = '';
-          syncPeople();
+    // One search per represented side. The first selection remains the primary
+    // contact, and all IDs go through the existing agent-scoped draft fields.
+    document.querySelectorAll('[data-draft-contacts]').forEach(function (root) {
+      const draft = root.closest('form');
+      const side = draft.elements.representation;
+      const primary = draft.elements.primary_crm_contact;
+      const role = draft.elements.primary_crm_contact_role;
+      const extra = root.querySelector('[data-extra-ids]');
+      const contacts = new Map(JSON.parse(root.querySelector('script').textContent).map(c => [String(c.id), c]));
+      const selected = new Map();
+      const pending = new Set();
+      const groups = Array.from(root.querySelectorAll('[data-party]'));
+      root.querySelectorAll('[data-remove-names]').forEach(button => {
+        button.addEventListener('click', function () {
+          button.closest('[data-pending-names]').remove();
+          primary.dispatchEvent(new Event('change', {bubbles: true}));
         });
       });
-      draft.addEventListener('submit', function (event) {
-        groups.forEach(function (group) {
-          var search = group.querySelector('[type="search"]');
-          var add = group.querySelector('[data-add-person]');
-          if (group.hidden || add.hidden || !search.value.trim()) return;
-          if (window.confirm(add.textContent + '?')) {
-            add.click();
+
+      function fileRole(personRole) {
+        return side.value === 'dual' ? personRole : side.value;
+      }
+      if (contacts.has(primary.value)) selected.set(primary.value, fileRole(role.value || 'buyer'));
+      extra.querySelectorAll('input').forEach(function (field) {
+        if (contacts.has(field.value)) selected.set(field.value,
+          fileRole(field.name === 'additional_sellers' ? 'seller' : 'buyer'));
+      });
+
+      function syncContacts() {
+        extra.replaceChildren();
+        primary.value = '';
+        role.value = '';
+        selected.forEach(function (personRole, id) {
+          if (!primary.value) {
+            primary.value = id;
+            role.value = personRole;
           } else {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            group.open = true;
-            search.focus();
+            const field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = side.value === 'dual' && personRole === 'seller' ? 'additional_sellers' : 'additional_contacts';
+            field.value = id;
+            extra.appendChild(field);
           }
         });
+        primary.dispatchEvent(new Event('change', {bubbles: true}));
+        renderContacts();
+      }
+      function renderContacts() {
+        groups.forEach(function (group) {
+          const party = group.dataset.party;
+          group.hidden = side.value !== 'dual' && side.value !== party;
+          const add = group.querySelector('[data-add-another]');
+          const search = group.querySelector('[data-party-search]');
+          group.querySelectorAll('[data-picked]').forEach(tag => tag.remove());
+          selected.forEach(function (personRole, id) {
+            if (personRole !== party) return;
+            const person = contacts.get(id);
+            const tag = document.createElement('span');
+            tag.dataset.picked = id;
+            tag.className = 'agent-tag max-w-full ' + (party === 'seller' ? 'agent-tag-2' : 'agent-tag-1');
+            tag.title = [person.name, person.email, person.phone].filter(Boolean).join(' · ');
+            const label = document.createElement('span');
+            label.className = 'truncate';
+            label.textContent = person.name;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'agent-tag-remove shrink-0';
+            remove.setAttribute('aria-label', 'Remove ' + person.name + ' from this file');
+            remove.textContent = '×';
+            remove.addEventListener('click', function () {
+              selected.delete(id);
+              syncContacts();
+              (add.hidden ? search.querySelector('input') : add).focus();
+            });
+            tag.append(label, remove);
+            add.before(tag);
+          });
+          const hasPeople = !!add.previousElementSibling;
+          search.hidden = hasPeople && !group.hasAttribute('data-searching');
+          search.classList.toggle('mt-2', hasPeople);
+          add.hidden = !search.hidden;
+        });
+        const warning = root.querySelector('[data-voided-primary-contact]');
+        if (warning) warning.hidden = !selected.has(root.dataset.inactive);
+      }
+      function clean(value) { return value.trim().replace(/\s+/g, ' '); }
+      function matches(name) {
+        const term = name.toLowerCase();
+        const digits = /^[\d(). +\-]+$/.test(term) && term.replace(/\D/g, '');
+        return Array.from(contacts.values()).filter(c => String(c.id) !== root.dataset.inactive &&
+          (clean(c.name).toLowerCase().includes(term) || c.email.toLowerCase().includes(term) ||
+           (digits && c.phone.replace(/\D/g, '').includes(digits))));
+      }
+      function isName(name) {
+        return /\p{L}/u.test(name) && !/[\p{N}@<>/\\]/u.test(name);
+      }
+      groups.forEach(function (group) {
+        const input = group.querySelector('input');
+        const menu = group.querySelector('.typeahead-menu');
+        const message = group.querySelector('[role="alert"]');
+        const add = group.querySelector('[data-add-another]');
+        let index = -1;
+        prepareTypeahead(input, menu);
+        function close() {
+          index = -1;
+          menu.hidden = true;
+          menu.replaceChildren();
+          clearActiveOption(input);
+          setTypeaheadOpen(input, menu, false);
+        }
+        function error(text) {
+          message.textContent = text;
+          message.hidden = !text;
+          input.setAttribute('aria-invalid', text ? 'true' : 'false');
+        }
+        function choose(person) {
+          const id = String(person.id);
+          if (!selected.has(id)) selected.set(id, fileRole(group.dataset.party));
+          input.value = '';
+          group.removeAttribute('data-searching');
+          close();
+          error('');
+          syncContacts();
+        }
+        async function createPerson(name) {
+          input.readOnly = true;
+          input.setAttribute('aria-busy', 'true');
+          try {
+            const response = await fetch(root.dataset.draftContacts, {
+              method: 'POST', credentials: 'same-origin',
+              body: new URLSearchParams({name, csrfmiddlewaretoken: draft.elements.csrfmiddlewaretoken.value}),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error();
+            data.contacts.forEach(person => contacts.set(String(person.id), person));
+            if (data.contacts.length === 1) choose(data.contacts[0]);
+            else error('Several contacts have this name. Select one from the list.');
+          } catch {
+            error('Could not save this contact. Press Enter to retry or clear the name.');
+          } finally {
+            input.readOnly = false;
+            input.removeAttribute('aria-busy');
+          }
+        }
+        function finish() {
+          close();
+          const name = clean(input.value);
+          if (input.readOnly || !name) return;
+          const found = matches(name);
+          const exact = found.filter(c => clean(c.name).toLowerCase() === name.toLowerCase());
+          if (exact.length === 1) return choose(exact[0]);
+          if (found.length || !isName(name)) return;
+          error('');
+          const saving = createPerson(name);
+          pending.add(saving);
+          saving.finally(() => pending.delete(saving));
+        }
+        function suggest() {
+          close();
+          const name = clean(input.value);
+          if (!name || input.readOnly) return;
+          const found = matches(name);
+          const options = found.filter(c => !selected.has(String(c.id))).slice(0, 10);
+          if (!found.length && isName(name)) options.push(null);
+          if (!options.length) {
+            const empty = document.createElement('div');
+            empty.className = 'typeahead-empty';
+            empty.textContent = found.length ? 'Already added to this file.' : 'No match. Enter a name to add a contact.';
+            menu.appendChild(empty);
+          }
+          options.forEach(function (person, i) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.tabIndex = -1;
+            button.id = menu.id + '-' + i;
+            button.className = 'typeahead-item break-words';
+            button.setAttribute('role', 'option');
+            button.textContent = person ? person.name : 'Add “' + name + '” to your CRM';
+            if (person && (person.email || person.phone)) {
+              const detail = document.createElement('span');
+              detail.className = 'block text-xs text-ink-3';
+              detail.textContent = [person.email, person.phone].filter(Boolean).join(' · ');
+              button.appendChild(detail);
+            }
+            button.addEventListener('mousedown', event => event.preventDefault());
+            button.addEventListener('click', () => person ? choose(person) : finish());
+            menu.appendChild(button);
+          });
+          menu.hidden = false;
+          setTypeaheadOpen(input, menu, true);
+        }
+        add.addEventListener('click', function () {
+          group.setAttribute('data-searching', '');
+          renderContacts();
+          input.focus();
+        });
+        input.addEventListener('input', function () { error(''); suggest(); });
+        input.addEventListener('focus', suggest);
+        input.addEventListener('blur', finish);
+        input.addEventListener('keydown', function (event) {
+          if (event.isComposing) return;
+          const items = menu.querySelectorAll('[role="option"]');
+          if (event.key === 'Escape' && !input.readOnly) {
+            event.preventDefault();
+            input.value = '';
+            close();
+            error('');
+            group.removeAttribute('data-searching');
+            renderContacts();
+          } else if (event.key === 'Enter') {
+            event.preventDefault();
+            if (items.length) items[Math.max(0, index)].click();
+            else finish();
+          } else if (items.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            index = event.key === 'ArrowDown' ? Math.min(index + 1, items.length - 1) : Math.max(index - 1, 0);
+            setActiveOption(input, menu, items, index);
+            items.forEach((item, i) => item.classList.toggle('bg-accent-soft', i === index));
+            items[index].scrollIntoView({block: 'nearest'});
+          }
+        });
+      });
+      side.addEventListener('change', function () {
+        selected.forEach((personRole, id) => selected.set(id, fileRole(personRole)));
+        syncContacts();
+      });
+      // Clicking Save often blurs the search and submits in the same tick.
+      let waiting = false;
+      draft.addEventListener('submit', function (event) {
+        if (root.contains(document.activeElement) && document.activeElement.type === 'search') {
+          document.activeElement.blur();
+        }
+        const unresolved = groups.find(g => !g.hidden && clean(g.querySelector('input').value));
+        if (!pending.size && !unresolved && !waiting) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (waiting) return;
+        if (pending.size) {
+          waiting = true;
+          Promise.all(pending).then(function () {
+            waiting = false;
+            draft.requestSubmit(event.submitter || undefined);
+          });
+        } else {
+          const message = unresolved.querySelector('[role="alert"]');
+          if (message.hidden) {
+            message.textContent = 'Choose a contact or clear the search.';
+            message.hidden = false;
+          }
+          const input = unresolved.querySelector('input');
+          input.setAttribute('aria-invalid', 'true');
+          input.focus();
+        }
       }, true);
-      draft.elements.save_to_crm.addEventListener('change', syncPeople);
-      primary.addEventListener('change', syncPeople);
-      side.addEventListener('change', syncRoles);
-      side.addEventListener('change', syncPeople);
-      syncRoles();
-      syncPeople();
+      renderContacts();
     });
 
     // Update the existing bell and open histories without replacing either composer.

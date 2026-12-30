@@ -726,29 +726,8 @@ class AgentDraftFileForm(TransactionFileForm):
         self._allowed_deal_types = allowed_deal_types
         from crm.models import CrmContact
 
-        self.fields['primary_crm_contact'].label = 'Primary CRM contact'
-        self.fields['primary_crm_contact'].help_text = (
-            'Search your own active CRM contacts by name, email or phone. '
-            'Voided and deleted contacts are not available for new files.'
-        )
-
-        def contact_label(contact):
-            base = ' — '.join(filter(None, (contact.name, contact.email, contact.phone)))
-            if contact.archived_at is not None:
-                return f'{base} — Deleted Contact (history only)'
-            if contact.voided_at is not None:
-                return f'{base} — Void Contact (existing link only)'
-            return (
-                f'{base} — CRM Status: {contact.get_classification_display()}'
-                + (f' — Label {contact.database_level}' if contact.database_level else '')
-            )
-
-        self.fields['primary_crm_contact'].label_from_instance = contact_label
-        # Set the widget before assigning the queryset: ModelChoiceField's
-        # queryset setter refreshes widget.choices on the current widget.
-        self.fields['primary_crm_contact'].widget = forms.Select(
-            attrs={'class': SELECT, 'data-primary-contact-select': 'true'},
-        )
+        self.fields['primary_crm_contact'].widget = forms.HiddenInput()
+        self.fields['primary_crm_contact_role'].widget = forms.HiddenInput()
         active_contacts = Q(archived_at__isnull=True, voided_at__isnull=True)
         contact_qs = CrmContact.objects.filter(agent=agent)
         existing_contact_id = (
@@ -768,9 +747,8 @@ class AgentDraftFileForm(TransactionFileForm):
         for name, side in [('additional_contacts', 'buyer'), ('additional_sellers', 'seller')]:
             field = forms.ModelMultipleChoiceField(
                 queryset=contact_qs.filter(active_contacts).order_by('name', 'pk'),
-                required=False, widget=forms.CheckboxSelectMultiple(),
+                required=False, widget=forms.MultipleHiddenInput(),
             )
-            field.label_from_instance = contact_label
             self.fields[name] = field
             # Explicitly added names are posted separately from selected CRM IDs.
             self.fields['new_' + name] = forms.CharField(required=False, widget=forms.HiddenInput)
@@ -784,10 +762,6 @@ class AgentDraftFileForm(TransactionFileForm):
         self.fields['save_to_crm'] = forms.BooleanField(
             required=False, label='Also save new buyers and sellers to my CRM',
         )
-        self.fields['primary_crm_contact_role'].label = 'Primary contact is the'
-        # Keep the existing Select widget so its Buyer/Seller choices remain
-        # attached; only add styling classes here.
-        self.fields['primary_crm_contact_role'].widget.attrs.update({'class': SELECT})
         self.fields['deal_type'].label = 'Deal Type'
         self.fields['other_condition_text'].label = 'Other condition name'
         for name in (
@@ -797,6 +771,15 @@ class AgentDraftFileForm(TransactionFileForm):
             'comments', 'commission_note',
         ):
             self.fields.pop(name, None)
+
+    def draft_contact_options(self):
+        # Share one scoped search list between both roles. Never include private notes.
+        return list(self.fields['primary_crm_contact'].queryset.values('id', 'name', 'email', 'phone'))
+
+    def manual_parties(self):
+        if not self.instance.pk:
+            return []
+        return self.instance.file_contacts.filter(role__in=('buyer', 'seller')).exclude(source='draft_crm')
 
     def clean(self):
         cleaned = super().clean()

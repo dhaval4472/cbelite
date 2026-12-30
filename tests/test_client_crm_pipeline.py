@@ -440,7 +440,7 @@ class CreateFileFromCrmContactTests(TestCase):
         self.assertEqual(edit_page.status_code, 200)
         self.assertEqual(edit_page.context['form'].instance.primary_crm_contact, self.contact)
 
-    def test_new_draft_role_dropdown_has_buyer_seller_and_saves_selected_role(self):
+    def test_new_draft_uses_search_for_each_side_and_saves_the_selected_role(self):
         self.client.force_login(self.agent.user)
         page = self.client.get(f'/my-files/add/?crm_contact={self.contact.pk}')
         self.assertEqual(page.status_code, 200)
@@ -449,14 +449,16 @@ class CreateFileFromCrmContactTests(TestCase):
             list(role_field.choices),
             [('', '---------'), ('buyer', 'Buyer'), ('seller', 'Seller')],
         )
-        self.assertContains(page, 'id="id_primary_crm_contact_role"')
-        content = page.content.decode()
-        select_start = content.index('id="id_primary_crm_contact_role"')
-        role_html = content[select_start:content.index('</select>', select_start)]
-        self.assertIn('value="buyer"', role_html)
-        self.assertIn('>Buyer</option>', role_html)
-        self.assertIn('value="seller"', role_html)
-        self.assertIn('>Seller</option>', role_html)
+        self.assertContains(page, 'type="hidden" name="primary_crm_contact_role" value="buyer"')
+        self.assertContains(page, f'type="hidden" name="primary_crm_contact" value="{self.contact.pk}"')
+        for side in ('buyer', 'seller'):
+            self.assertContains(page, f'id="{side}-search"')
+            self.assertContains(page, f'Add another {side}')
+        self.assertNotContains(page, 'Clear contact')
+        self.assertNotContains(page, 'Primary CRM contact (optional)')
+        self.assertNotContains(page, 'Also save new buyers')
+        self.assertNotContains(page, 'select name="primary_crm_contact')
+        self.assertContains(page, 'customer@example.ca', count=1)
 
         response = self.client.post('/my-files/add/', self._payload(
             address='74 Seller Role Road', representation='seller', list_price='460000', list_date='2026-10-01', primary_crm_contact_role='seller',
@@ -470,6 +472,57 @@ class CreateFileFromCrmContactTests(TestCase):
         self.assertEqual(draft.review_status, 'draft')
         listing = self.client.get('/my-files/')
         self.assertContains(listing, '74 Seller Role Road')
+
+    def test_new_name_saves_immediately_and_can_be_linked_without_duplicates(self):
+        from transactions.models import TransactionFile
+
+        self.client.force_login(self.agent.user)
+        url = '/crm/contacts/from-draft/'
+        result = self.client.post(url, {'name': '  Zoë   O’Neill  ', 'agent': self.other.pk})
+        self.assertEqual(result.status_code, 201)
+        person = CrmContact.objects.get(pk=result.json()['contacts'][0]['id'], agent=self.agent)
+        self.assertEqual(person.name, 'Zoë O’Neill')
+        self.assertEqual(person.classification, 'customer')
+        retry = self.client.post(url, {'name': 'ZOË O’NEILL'})
+        self.assertEqual(retry.json(), result.json())
+        self.assertEqual(CrmContact.objects.filter(agent=self.agent).count(), 2)
+        self.assertFalse(AuditLog.objects.filter(summary__contains='O’Neill').exists())
+        self.assertFalse(TransactionFile.objects.exists())
+        payload = self._payload(additional_contacts=[person.pk], edit_contacts='1', sale_price='-1')
+        invalid = self.client.post('/my-files/add/', payload)
+        self.assertContains(invalid, f'name="additional_contacts" value="{person.pk}"')
+        payload['sale_price'] = '410000'
+        self.assertEqual(self.client.post('/my-files/add/', payload).status_code, 302)
+        draft = TransactionFile.objects.get()
+        self.assertEqual(draft.crm_links.get().contact, person)
+        self.assertEqual(draft.file_contacts.filter(role='buyer').count(), 2)
+        edit = f'/my-files/{draft.pk}/edit/'
+        self.assertContains(self.client.get(edit), f'name="additional_contacts" value="{person.pk}"')
+        payload.pop('additional_contacts')
+        self.assertEqual(self.client.post(edit, payload).status_code, 302)
+        self.assertEqual(draft.file_contacts.filter(role='buyer').count(), 1)
+        self.assertTrue(CrmContact.objects.filter(agent=self.agent, pk=person.pk).exists())
+
+    def test_draft_names_are_private_and_only_accept_names_on_protected_posts(self):
+        url = '/crm/contacts/from-draft/'
+        self.assertIn(self.client.post(url, {'name': 'New Person'}).status_code, (302, 403))
+        self.assertEqual(self.admin_client.post(url, {'name': 'New Person'}).status_code, 403)
+        self.client.force_login(self.agent.user)
+        self.assertEqual(self.client.get(url).status_code, 405)
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.agent.user)
+        self.assertEqual(csrf.post(url, {'name': 'New Person'}).status_code, 403)
+        for name in ('  ', '204-555-0101', 'person@example.ca', '!!!', 'A' * 151, '<script>'):
+            self.assertEqual(self.client.post(url, {'name': name}).status_code, 400)
+        self.assertEqual(CrmContact.objects.count(), 2)
+        result = self.client.post(url, {'name': self.other_contact.name})
+        self.assertEqual(result.status_code, 201)
+        self.assertNotEqual(result.json()['contacts'][0]['id'], self.other_contact.pk)
+        self.assertNotContains(result, self.other_contact.email, status_code=201)
+        duplicate = CrmContact.objects.create(agent=self.agent, name=self.contact.name)
+        result = self.client.post(url, {'name': self.contact.name})
+        self.assertCountEqual([row['id'] for row in result.json()['contacts']], [self.contact.pk, duplicate.pk])
+        self.assertNotContains(result, self.contact.notes)
 
     def test_create_file_shortcut_available_from_all_active_profiles(self):
         lead_contact = CrmContact.objects.create(

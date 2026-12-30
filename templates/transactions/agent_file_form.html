@@ -108,44 +108,41 @@
         {% include 'transactions/partials/condition_editor.html' %}
       </div>
 
-      <details class="mt-3 border-t border-line pt-2" data-extra-details {% if form.errors or form.primary_crm_contact.value or form.additional_contacts.value or form.additional_sellers.value or form.new_additional_contacts.value or form.new_additional_sellers.value %}open{% endif %}>
-        <summary class="inline-flex cursor-pointer items-center gap-1 text-[15px] font-semibold text-ink-2 hover:text-accent">Additional details · Buyers and sellers (optional) <span class="material-symbols-outlined text-[18px]" data-details-chevron aria-hidden="true">expand_more</span></summary>
-        <div class="mt-3 space-y-3">
-          <div data-primary-contact-picker>
-            <label for="primary-contact-search" class="field-label">Search your CRM contacts</label>
-            <div class="flex flex-wrap items-center gap-2">
-              <div class="relative flex-1 min-w-[200px]">
-                <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px]" aria-hidden="true">search</span>
-                <input type="search" id="primary-contact-search" data-contact-filter-input="id_primary_crm_contact" placeholder="Search by name, email, phone, CRM Status or label" autocomplete="off" class="w-full h-9 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm">
-              </div>
-              <button type="button" class="btn btn-secondary btn-sm" data-contact-filter-clear="id_primary_crm_contact">Clear contact</button>
-            </div>
-            <p class="field-hint mt-1" data-contact-filter-count aria-live="polite"></p>
-          <div class="grid md:grid-cols-2 gap-x-6 gap-y-3">
-            <div>{% include 'components/compact_field.html' with field=form.primary_crm_contact label='Primary CRM contact (optional)' %}</div>
-            <div data-dual-contact-role>{% include 'components/compact_field.html' with field=form.primary_crm_contact_role label='Primary contact is the' %}</div>
-          </div>
-            <p class="field-hint mt-2">You can enter a new name below without selecting a CRM contact.</p>
-          </div>
-          {% if form.instance.pk %}{% for contact in form.instance.file_contacts.all %}
-            {% if contact.source != 'draft_crm' and contact.role == 'seller' or contact.source != 'draft_crm' and contact.role == 'buyer' %}
-              <p class="text-sm">{{ contact.get_role_display }} · {{ contact.snapshot_display_name }}</p>
+      <div class="mt-4 border-t border-line pt-3" data-draft-contacts="{% url 'crm_contact_from_draft' %}"
+           {% if form.instance.primary_crm_contact.voided_at or form.instance.primary_crm_contact.archived_at %}data-inactive="{{ form.instance.primary_crm_contact_id }}"{% endif %}>
+        {{ form.draft_contact_options|json_script:"draft-contacts" }}
+        <input type="hidden" name="edit_contacts" value="1">
+        {{ form.primary_crm_contact }}{{ form.primary_crm_contact_role }}
+        <div data-extra-ids hidden>{{ form.additional_contacts }}{{ form.additional_sellers }}</div>
+        {% if form.new_additional_contacts.value or form.new_additional_sellers.value %}
+          {# Retain names when resubmitting a form opened before the new picker. #}
+          {{ form.save_to_crm.as_hidden }}
+          {% for field in form %}
+            {% if field.name == 'new_additional_contacts' or field.name == 'new_additional_sellers' %}
+              {% if field.value %}
+                <div class="mb-2" data-pending-names>
+                  {{ field }}<span class="text-sm">{{ field.value|linebreaksbr }}</span>
+                  <button type="button" class="btn btn-secondary btn-sm" data-remove-names>Remove</button>
+                  {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+                </div>
+              {% endif %}
             {% endif %}
-          {% endfor %}{% endif %}
-          <input type="hidden" name="edit_contacts" value="1">
-          {% include 'transactions/partials/additional_contacts.html' with field=form.additional_contacts added=form.new_additional_contacts %}
-          {% include 'transactions/partials/additional_contacts.html' with field=form.additional_sellers added=form.new_additional_sellers sellers=True %}
-          <label class="flex items-center gap-2 text-sm" data-save-new-people>
-            {{ form.save_to_crm }} {{ form.save_to_crm.label }}
-          </label>
-          {% if form.instance.primary_crm_contact.voided_at or form.instance.primary_crm_contact.archived_at %}
-            <div class="notice notice-warn" role="status" data-voided-primary-contact>
-              <span class="material-symbols-outlined text-[18px] mt-0.5">warning</span>
-              <span>This draft is linked to a {% if form.instance.primary_crm_contact.voided_at %}voided{% else %}deleted{% endif %} Contact. The existing historical link can be kept; choose an active Contact to change it.</span>
-            </div>
-          {% endif %}
-        </div>
-      </details>
+          {% endfor %}
+        {% endif %}
+        {% with manual=form.manual_parties %}
+          <div class="grid gap-3 md:grid-cols-2">
+            {% include 'transactions/partials/additional_contacts.html' with role="buyer" %}
+            {% include 'transactions/partials/additional_contacts.html' with role="seller" %}
+          </div>
+        {% endwith %}
+        {% for error in form.primary_crm_contact.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% for error in form.primary_crm_contact_role.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% for error in form.additional_contacts.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% for error in form.additional_sellers.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% if form.instance.primary_crm_contact.voided_at or form.instance.primary_crm_contact.archived_at %}
+          <p class="field-hint" data-voided-primary-contact>This draft is linked to a {% if form.instance.primary_crm_contact.voided_at %}voided Contact{% else %}deleted Contact{% endif %}. You can keep the existing link or choose an active contact.</p>
+        {% endif %}
+      </div>
     </div>
   </section>
 
