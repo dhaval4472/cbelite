@@ -821,7 +821,7 @@ def contact_from_draft(request):
         return JsonResponse({'error': 'Sign in as an agent to add a contact.'}, status=403)
     name = ' '.join(request.POST.get('name', '').split())
     if (len(name) > 150 or not any(c.isalpha() for c in name)
-            or any(c.isdigit() or c in '@<>/\\' or not c.isprintable() for c in name)):
+            or any(c in '@<>/\\' or not c.isprintable() for c in name)):
         return JsonResponse({'error': 'Enter a name, up to 150 characters.'}, status=400)
 
     # A retry or another tab can beat the browser's local search. Check within

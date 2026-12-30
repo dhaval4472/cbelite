@@ -2493,21 +2493,25 @@
         if (warning) warning.hidden = !selected.has(root.dataset.inactive);
       }
       function clean(value) { return value.trim().replace(/\s+/g, ' '); }
+      function phoneDigits(value) {
+        return /^[\d(). +\-]+$/.test(value) ? value.replace(/\D/g, '') : '';
+      }
       function matches(name) {
         const term = name.toLowerCase();
-        const digits = /^[\d(). +\-]+$/.test(term) && term.replace(/\D/g, '');
+        const digits = phoneDigits(term);
         return Array.from(contacts.values()).filter(c => String(c.id) !== root.dataset.inactive &&
           (clean(c.name).toLowerCase().includes(term) || c.email.toLowerCase().includes(term) ||
            (digits && c.phone.replace(/\D/g, '').includes(digits))));
       }
       function isName(name) {
-        return /\p{L}/u.test(name) && !/[\p{N}@<>/\\]/u.test(name);
+        return /\p{L}/u.test(name) && !/[@<>/\\]/u.test(name);
       }
       groups.forEach(function (group) {
         const input = group.querySelector('input');
         const menu = group.querySelector('.typeahead-menu');
         const message = group.querySelector('[role="alert"]');
         const add = group.querySelector('[data-add-another]');
+        const addPerson = group.querySelector('[data-add-party]');
         let index = -1;
         prepareTypeahead(input, menu);
         function close() {
@@ -2526,6 +2530,7 @@
           const id = String(person.id);
           if (!selected.has(id)) selected.set(id, fileRole(group.dataset.party));
           input.value = '';
+          addPerson.hidden = true;
           group.removeAttribute('data-searching');
           close();
           error('');
@@ -2533,6 +2538,7 @@
         }
         async function createPerson(name) {
           input.readOnly = true;
+          addPerson.disabled = true;
           input.setAttribute('aria-busy', 'true');
           try {
             const response = await fetch(root.dataset.draftContacts, {
@@ -2545,20 +2551,33 @@
             if (data.contacts.length === 1) choose(data.contacts[0]);
             else error('Several contacts have this name. Select one from the list.');
           } catch {
-            error('Could not save this contact. Press Enter to retry or clear the name.');
+            error('Could not save this contact. Click Add to retry or clear the name.');
           } finally {
             input.readOnly = false;
+            addPerson.disabled = false;
             input.removeAttribute('aria-busy');
           }
         }
-        function finish() {
+        function finish(explicit = false) {
           close();
           const name = clean(input.value);
           if (input.readOnly || !name) return;
           const found = matches(name);
-          const exact = found.filter(c => clean(c.name).toLowerCase() === name.toLowerCase());
+          const term = name.toLowerCase();
+          const digits = phoneDigits(term);
+          const exact = found.filter(c => clean(c.name).toLowerCase() === term ||
+            (explicit && (c.email.toLowerCase() === term || (digits && c.phone.replace(/\D/g, '') === digits))));
           if (exact.length === 1) return choose(exact[0]);
-          if (found.length || !isName(name)) return;
+          // Only an explicit Add can create a name that overlaps another result.
+          if (!explicit && (found.length || /\p{N}/u.test(name))) return;
+          if (exact.length > 1 || !isName(name)) {
+            if (explicit) {
+              error(exact.length > 1 ? 'Choose the right contact below.' : 'Enter a name or select a matching contact.');
+              input.focus();
+              suggest();
+            }
+            return;
+          }
           error('');
           const saving = createPerson(name);
           pending.add(saving);
@@ -2567,14 +2586,19 @@
         function suggest() {
           close();
           const name = clean(input.value);
+          // Leave room for the new button above the floating notification bell.
+          if (name && addPerson.hidden && input.getBoundingClientRect().bottom > window.innerHeight - 96) {
+            input.scrollIntoView({block: 'center', behavior: 'instant'});
+          }
+          addPerson.hidden = !name;
           if (!name || input.readOnly) return;
           const found = matches(name);
+          if (!found.length) return;
           const options = found.filter(c => !selected.has(String(c.id))).slice(0, 10);
-          if (!found.length && isName(name)) options.push(null);
           if (!options.length) {
             const empty = document.createElement('div');
             empty.className = 'typeahead-empty';
-            empty.textContent = found.length ? 'Already added to this file.' : 'No match. Enter a name to add a contact.';
+            empty.textContent = 'Already added to this file.';
             menu.appendChild(empty);
           }
           options.forEach(function (person, i) {
@@ -2584,15 +2608,15 @@
             button.id = menu.id + '-' + i;
             button.className = 'typeahead-item break-words';
             button.setAttribute('role', 'option');
-            button.textContent = person ? person.name : 'Add “' + name + '” to your CRM';
-            if (person && (person.email || person.phone)) {
+            button.textContent = person.name;
+            if (person.email || person.phone) {
               const detail = document.createElement('span');
               detail.className = 'block text-xs text-ink-3';
               detail.textContent = [person.email, person.phone].filter(Boolean).join(' · ');
               button.appendChild(detail);
             }
             button.addEventListener('mousedown', event => event.preventDefault());
-            button.addEventListener('click', () => person ? choose(person) : finish());
+            button.addEventListener('click', () => choose(person));
             menu.appendChild(button);
           });
           menu.hidden = false;
@@ -2605,13 +2629,16 @@
         });
         input.addEventListener('input', function () { error(''); suggest(); });
         input.addEventListener('focus', suggest);
-        input.addEventListener('blur', finish);
+        addPerson.addEventListener('mousedown', event => event.preventDefault());
+        addPerson.addEventListener('click', () => finish(true));
+        input.addEventListener('blur', () => finish());
         input.addEventListener('keydown', function (event) {
           if (event.isComposing) return;
           const items = menu.querySelectorAll('[role="option"]');
           if (event.key === 'Escape' && !input.readOnly) {
             event.preventDefault();
             input.value = '';
+            addPerson.hidden = true;
             close();
             error('');
             group.removeAttribute('data-searching');
@@ -2619,7 +2646,7 @@
           } else if (event.key === 'Enter') {
             event.preventDefault();
             if (items.length) items[Math.max(0, index)].click();
-            else finish();
+            else finish(true);
           } else if (items.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
             event.preventDefault();
             index = event.key === 'ArrowDown' ? Math.min(index + 1, items.length - 1) : Math.max(index - 1, 0);
@@ -2653,7 +2680,7 @@
         } else {
           const message = unresolved.querySelector('[role="alert"]');
           if (message.hidden) {
-            message.textContent = 'Choose a contact or clear the search.';
+            message.textContent = 'Select a contact, click Add or clear the search.';
             message.hidden = false;
           }
           const input = unresolved.querySelector('input');

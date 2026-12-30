@@ -8,10 +8,11 @@
       <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>Add another {{ role }}
     </button>
   </div>
-  <div class="relative" data-party-search>
+  <div class="relative flex items-center gap-2" data-party-search>
     <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 text-[18px] pointer-events-none" aria-hidden="true">search</span>
     <input id="{{ role }}-search" type="search" placeholder="Search CRM or enter a new name" maxlength="150" autocomplete="off"
-           aria-label="Search your CRM contacts for a {{ role }}" aria-describedby="{{ role }}-message" class="w-full h-10 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm">
+           aria-label="Search your CRM contacts for a {{ role }}" aria-describedby="{{ role }}-message" class="min-w-0 flex-1 h-10 pl-10 pr-3 rounded-md border border-line-strong bg-white text-sm">
+    <button type="button" class="btn btn-primary shrink-0" data-add-party="{{ role }}" hidden>Add</button>
     <div class="typeahead-menu" hidden></div>
   </div>
   <p id="{{ role }}-message" class="field-error" role="alert" hidden></p>

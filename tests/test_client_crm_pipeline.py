@@ -453,6 +453,7 @@ class CreateFileFromCrmContactTests(TestCase):
         self.assertContains(page, f'type="hidden" name="primary_crm_contact" value="{self.contact.pk}"')
         for side in ('buyer', 'seller'):
             self.assertContains(page, f'id="{side}-search"')
+            self.assertContains(page, f'data-add-party="{side}" hidden>Add</button>')
             self.assertContains(page, f'Add another {side}')
         self.assertNotContains(page, 'Clear contact')
         self.assertNotContains(page, 'Primary CRM contact (optional)')
@@ -502,6 +503,28 @@ class CreateFileFromCrmContactTests(TestCase):
         self.assertEqual(self.client.post(edit, payload).status_code, 302)
         self.assertEqual(draft.file_contacts.filter(role='buyer').count(), 1)
         self.assertTrue(CrmContact.objects.filter(agent=self.agent, pk=person.pk).exists())
+
+    def test_add_typed_name_with_similar_matches_attaches_the_right_contact(self):
+        from transactions.models import TransactionFile
+
+        self.client.force_login(self.agent.user)
+        url = '/crm/contacts/from-draft/'
+        result = self.client.post(url, {'name': 'Customer'})
+        self.assertEqual(result.status_code, 201)
+        pk = result.json()['contacts'][0]['id']
+        self.assertNotEqual(pk, self.contact.pk)
+        self.assertEqual(self.client.post(url, {'name': ' CUSTOMER '}).json(), result.json())
+        second = self.client.post(url, {'name': 'Company 123 Ltd'})
+        self.assertEqual(second.status_code, 201)
+        payload = self._payload(primary_crm_contact=pk, edit_contacts='1',
+                                additional_contacts=[second.json()['contacts'][0]['id']])
+        self.assertEqual(self.client.post('/my-files/add/', payload).status_code, 302)
+        draft = TransactionFile.objects.get()
+        self.assertEqual(draft.primary_crm_contact_id, pk)
+        self.assertCountEqual(
+            [p.snapshot_display_name for p in draft.file_contacts.filter(role='buyer')],
+            ['Customer', 'Company 123 Ltd'],
+        )
 
     def test_draft_names_are_private_and_only_accept_names_on_protected_posts(self):
         url = '/crm/contacts/from-draft/'
