@@ -199,6 +199,15 @@
       <p class="font-semibold">This file is Void and retained for history.</p>
       {% if file.status_reason %}<p class="mt-1"><span class="font-semibold">Reason:</span> {{ file.status_reason }}</p>{% endif %}
       {% if file.status_changed_at %}<p class="mt-1 text-[11px]">Voided {{ file.status_changed_at|date:'M j, Y g:i a' }}{% if file.status_changed_by %} by {{ file.status_changed_by.get_full_name|default:file.status_changed_by.email }}{% endif %}</p>{% endif %}
+      {% if renewal_form %}
+        <form method="post" action="{% url 'listing_update' file.pk %}" class="mt-3 flex flex-wrap items-end gap-3 text-ink">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="renew">
+          <input type="hidden" name="expiry_event" value="{{ renewal_event }}">
+          {% include 'components/form_field.html' with field=renewal_form.listing_expiry %}
+          <button type="submit" class="btn btn-primary btn-sm">Extend and reopen</button>
+        </form>
+      {% endif %}
       {% if agent_owned_voided_file %}<p class="mt-1 text-xs"><a href="{% url 'agent_voided_files' %}" class="font-semibold text-accent hover:underline">View Voided Files</a></p>{% endif %}
     </div>
   </div>

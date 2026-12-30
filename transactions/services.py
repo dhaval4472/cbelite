@@ -58,11 +58,21 @@ def file_notices(user):
                     'url': reverse('file_detail', args=[file.pk]) + '?tab=trust', 'overdue': True,
                 })
     elif user.role == 'agent':
+        for event in expired_listing_actions().filter(
+            file__created_by=user, file__in=files_for_agent(user.agent_profile),
+        ).select_related('file'):
+            rows.append({
+                'notice': f'listing-void-{event.pk}', 'title': event.file.address,
+                'kind_label': 'Listing expired',
+                'detail': 'Automatically voided on expiry. Open the file to extend the listing.',
+                'due_date': event.file.listing_expiry, 'overdue': True,
+                'url': reverse('agent_file_detail', args=[event.file_id]),
+            })
         for file in files_for_user(user).filter(
                 created_by=user, review_status__in=['draft', 'corrections_requested'], status='pending',
                 representation__in=['seller', 'dual'], offer_date=None, listing_withdrawn=False,
                 listing_expiry__lte=today + timedelta(days=7)):
-            expired = file.listing_expiry < today
+            expired = file.listing_expiry <= today
             rows.append({
                 'notice': f'expiry-{file.pk}-{file.listing_expiry}-{expired}', 'title': file.address,
                 'kind_label': 'Listing expired' if expired else 'Listing expires soon',
@@ -1046,6 +1056,53 @@ def _posted_commission_or_cap(transaction_file):
         or CapPayoutReceipt.objects.filter(file=transaction_file).exists()
         or transaction_file.cap_posting_done
     )
+
+
+def expired_listing_actions():
+    """Only the current automatic void can be reopened by the listing agent."""
+    from transactions.models import AgentFileAction
+    return AgentFileAction.objects.filter(
+        action='expired', actor__isnull=True, file__status='void',
+        file__status_changed_by__isnull=True, created_at__gte=F('file__status_changed_at'),
+        file__review_status='draft', file__completed_at__isnull=True,
+        file__representation__in=('seller', 'dual'), file__offer_date__isnull=True,
+    )
+
+
+def due_listings():
+    from transactions.models import TransactionFile
+    return TransactionFile.objects.filter(
+        status='pending', review_status='draft', completed_at__isnull=True, submitted_at__isnull=True,
+        created_by__role='agent', representation__in=('seller', 'dual'),
+        listing_withdrawn=False, listing_expiry__lte=timezone.localdate(),
+        offer_date__isnull=True, trust_profile__acceptance_date__isnull=True,
+        billing_pushed_on__isnull=True,
+    ).exclude(trust_profile__status='on_hold')
+
+
+@transaction.atomic
+def expire_listing(pk):
+    """Recheck eligibility inside the write transaction, including on retries."""
+    from transactions.models import AgentFileAction, TransactionFile
+    file = due_listings().select_for_update().select_related('agent').filter(pk=pk).first()
+    if (not file or void_file_blocker(file) or hasattr(file, 'payout_state')
+            or file.agent_payouts.exists() or file.non_trust_receipts.exists()
+            or file.trust_deposits.filter(is_void=False).exists()
+            or file.trust_balance_payments.filter(is_void=False).exists()
+            or file.trust_payouts.filter(is_void=False).exists()):
+        return False
+    reason = f'Listing expired on {file.listing_expiry:%b %d, %Y}. Automatically voided.'
+    now = timezone.now()
+    changed = TransactionFile.objects.filter(
+        pk=file.pk, status='pending', review_status='draft', listing_expiry=file.listing_expiry,
+        offer_date__isnull=True, listing_withdrawn=False,
+    ).update(status='void', status_reason=reason, status_changed_at=now,
+             status_changed_by=None, updated_at=now)
+    if not changed:
+        return False
+    AgentFileAction.record(file, 'expired', detail=reason)
+    AuditLog.record(None, 'Listing automatically voided', 'TransactionFile', file.pk, reason)
+    return True
 
 
 def may_manage_listing(file, user):

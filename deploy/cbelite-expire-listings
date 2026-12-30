@@ -1,0 +1,2 @@
+# Django checks the Winnipeg date. Retry after downtime without repeating voids.
+*/15 * * * * cbelite cd /srv/cbelite && .venv/bin/python manage.py expire_listings > /dev/null

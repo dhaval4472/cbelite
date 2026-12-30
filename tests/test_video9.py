@@ -1,19 +1,24 @@
 """Regression checks for the listing, open house and bank-date workflows."""
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from io import StringIO
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.core import mail
+from django.core.management import call_command
 from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from contacts.models import FileContact
-from crm.models import OpenHouseEvent
+from core.models import AuditLog
+from crm.models import CrmContact, OpenHouseEvent
 from tests.helpers import create_admin, create_agent, create_file, file_form_payload, make_policies
 from transactions.forms import TrustPayoutForm
 from transactions.models import DealType, FileCondition, TransactionFile, TrustBalancePayment, TrustDeposit, TrustPayout
 from transactions.trust_workflow import receipts_journal
 from transactions.services import (
-    previous_offer_unsettled, trust_account_report, trust_current_balance_cents,
+    expire_listing, file_notices, previous_offer_unsettled, trust_account_report, trust_current_balance_cents,
     trust_history_rows, trust_ledger_trial_balance, trust_transactions,
 )
 
@@ -80,21 +85,123 @@ class VideoNineTests(TestCase):
         self.assertEqual(file.file_contacts.filter(role='seller').count(), 2)
         self.assertContains(self.client.get('/my-files/'), 'Listing expires soon')
         self.assertContains(self.office.get('/overview/'), 'New listing')
-        file.listing_expiry = self.written
+        warning = next(row for row in file_notices(self.agent.user) if row['kind_label'] == 'Listing expires soon')
+        self.client.post(reverse('file_notice_read'), {'notice': warning['notice']})
+        file.listing_expiry = self.today
         file.save()
+        for _ in range(2):
+            call_command('expire_listings', stdout=StringIO())
+        file.refresh_from_db()
+        self.assertEqual(file.status, 'void')
+        self.assertIsNone(file.status_changed_by)
+        self.assertEqual(AuditLog.objects.filter(action='Listing automatically voided').count(), 1)
+        event = file.agent_actions.get(action='expired')
+        self.assertContains(self.office.get(reverse('agent_created_files')), 'By System')
+        notice, = file_notices(self.agent.user)
+        self.assertTrue(notice['unread'])
+        self.assertEqual(notice['kind_label'], 'Listing expired')
+        self.assertEqual(self.client.post(reverse('file_notice_read'), {'notice': notice['notice']}).status_code, 200)
+        self.assertFalse(file_notices(self.agent.user)[0]['unread'])
         self.assertNotContains(self.client.get('/my-files/'), 'data-file-id="%s"' % file.pk)
-        self.assertContains(self.client.get('/my-files/?expired=1'), 'Listing · Expired')
-        self.assertEqual(self.offer(file).status_code, 200)
-        self.client.post(reverse('listing_update', args=[file.pk]), {
-            'action': 'listing', 'number': '1', 'list_price': '470000',
-            'list_date': self.listed, 'listing_expiry': self.today + timedelta(days=15),
-        })
+        self.assertContains(self.client.get('/my-files/voided/'), 'Automatically voided')
+        self.assertContains(self.client.get(notice['url']), 'Extend and reopen')
+        self.assertEqual(self.offer(file).status_code, 302)
+        url = reverse('listing_update', args=[file.pk])
+        data = {'action': 'renew', 'expiry_event': event.pk, 'listing_expiry': self.today}
+        self.assertContains(self.client.post(url, data), 'Choose an expiry date after today.')
+        self.office.post(reverse('file_reactivate', args=[file.pk]))
+        file.refresh_from_db()
+        self.assertEqual(file.status, 'void')
+        other = create_agent('other-expiry@example.test')
+        stranger = Client()
+        stranger.force_login(other.user)
+        self.assertFalse(file_notices(other.user))
+        data['listing_expiry'] = self.today + timedelta(days=15)
+        self.assertEqual(stranger.post(url, data).status_code, 403)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
         file.refresh_from_db()
         self.assertEqual(file.listing_status, 'Active')
+        self.assertEqual(file.file_contacts.filter(role='seller').count(), 2)
+        self.assertFalse(file_notices(self.agent.user))
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.assertEqual(file.agent_actions.filter(action='renewed').count(), 1)
+        self.client.post(url, {'action': 'listing', 'number': 1, 'list_price': '470000',
+                               'list_date': self.listed, 'listing_expiry': data['listing_expiry']})
+        file.refresh_from_db()
         self.assertEqual(file.list_price_cents, 47000000)
         self.assertEqual(self.offer(file).status_code, 302)
         file.refresh_from_db()
         self.assertEqual(file.trust_profile.acceptance_date, self.written)
+
+    def test_saving_due_listing_voids_it_immediately_but_blank_expiry_is_optional(self):
+        self.data.update(listing_expiry=self.today, representation='dual')
+        due = self.draft()
+        self.assertEqual(due.status, 'void')
+        self.assertContains(self.client.get('/my-files/'), 'Automatically voided on expiry')
+        self.data.update(listing_expiry='', address='10 Open Listing')
+        active = self.draft()
+        self.assertEqual(active.status, 'pending')
+        self.assertFalse(expire_listing(active.pk))
+        self.client.post(reverse('listing_update', args=[active.pk]), {
+            'action': 'listing', 'number': 1, 'list_price': '460000',
+            'list_date': self.listed, 'listing_expiry': self.written,
+        })
+        active.refresh_from_db()
+        self.assertEqual(active.status, 'void')
+
+    def test_expiry_catch_up_preserves_crm_and_follows_the_latest_date(self):
+        person = CrmContact.objects.create(agent=self.agent, name='Test seller', classification='customer')
+        listing = create_file(self.agent, created_by=self.agent.user, status='pending', review_status='draft',
+                              representation='seller', primary_crm_contact=person, listing_expiry=self.written)
+        with patch.object(AuditLog, 'record', side_effect=RuntimeError('Audit write failed')):
+            with self.assertRaises(RuntimeError):
+                expire_listing(listing.pk)
+        listing.refresh_from_db()
+        self.assertEqual(listing.status, 'pending')
+        self.assertFalse(listing.agent_actions.filter(action='expired').exists())
+        call_command('expire_listings', stdout=StringIO())
+        listing.refresh_from_db()
+        person.refresh_from_db()
+        self.assertEqual(listing.status, 'void')
+        self.assertEqual(person.classification, 'customer')
+        self.assertEqual(listing.primary_crm_contact, person)
+        url = reverse('listing_update', args=[listing.pk])
+        renewal = {'action': 'renew', 'expiry_event': listing.agent_actions.get(action='expired').pk,
+                   'listing_expiry': self.today + timedelta(days=10)}
+        self.assertEqual(self.office.post(url, renewal).status_code, 302)
+        self.assertFalse(expire_listing(listing.pk))
+        listing.refresh_from_db()
+        self.assertEqual(listing.listing_expiry, renewal['listing_expiry'])
+        self.assertEqual(listing.status, 'pending')
+
+    def test_automatic_void_uses_winnipeg_midnight_and_skips_protected_files(self):
+        midnight = datetime(2027, 1, 6, tzinfo=ZoneInfo('America/Winnipeg'))
+        defaults = dict(created_by=self.agent.user, status='pending', review_status='draft',
+                        representation='seller', listing_expiry=midnight.date())
+        due = create_file(self.agent, **defaults)
+        protected = [create_file(self.agent, **{**defaults, **changes}) for changes in (
+            {'representation': 'buyer'}, {'offer_date': self.written}, {'review_status': 'approved'},
+            {'review_status': 'under_review'}, {'listing_withdrawn': True}, {'completed_at': timezone.now()},
+            {'billing_pushed_on': self.today}, {'listing_expiry': None}, {'status': 'cancelled'},
+            {'status': 'void', 'status_changed_by': self.agent.user}, {}, {},
+        )]
+        TrustDeposit.objects.create(file=protected[-1], amount_cents=10000, date_deposited=self.today)
+        TrustDeposit.objects.create(file=protected[-2], amount_cents=5000, date_received=self.today)
+        with patch('django.utils.timezone.now', return_value=midnight.astimezone(UTC) - timedelta(seconds=1)):
+            self.assertFalse(expire_listing(due.pk))
+        with patch('django.utils.timezone.now', return_value=midnight.astimezone(UTC)):
+            call_command('expire_listings', stdout=StringIO())
+        due.refresh_from_db()
+        self.assertEqual(due.status, 'void')
+        for old in protected:
+            self.assertEqual(TransactionFile.objects.get(pk=old.pk).status, old.status)
+            self.assertFalse(old.agent_actions.filter(action='expired').exists())
+        manual = protected[-3]
+        self.assertNotContains(self.client.get(reverse('agent_file_detail', args=[manual.pk])), 'Extend and reopen')
+        self.assertEqual(self.client.post(reverse('listing_update', args=[manual.pk]), {
+            'action': 'renew', 'expiry_event': due.agent_actions.get(action='expired').pk,
+            'listing_expiry': self.today + timedelta(days=30),
+        }).status_code, 403)
 
     def test_late_condition_cannot_submit_until_extended(self):
         file = self.draft()

@@ -138,6 +138,7 @@ Never force push. Never reset/flush production data casually. Code rollback must
 
 ## Scheduled jobs and operations
 
+- On the first release with automatic listing expiry, after migrations and a successful health check, install the schedule with `sudo install -o root -g root -m 0644 /srv/cbelite/deploy/cbelite-expire-listings /etc/cron.d/cbelite-expire-listings`. Verify `systemctl is-active cron`. It runs at midnight and every 15 minutes for catch-up. Django uses the Winnipeg date. The command `manage.py expire_listings` changes eligible drafts and records an audit event once per expiry. Remove this schedule if rolling back to a version without that command.
 - Daily reminders: schedule `.venv/bin/python manage.py send_daily_reminders` (example cron `10 7 * * * cd /srv/cbelite && .venv/bin/python manage.py send_daily_reminders`). Requires configured SMTP and verified agent emails; `ReminderDispatch` prevents duplicate sends per address/date. Portal reminders work without Google/SMTP.
 - Link expiry: schedule `.venv/bin/python manage.py expire_account_links`.
 - Commission cap readiness/activation/due-list commands are documented in `COMMISSION_CAP_IMPLEMENTATION.md`. Live cap mode is not activated by migrations; current live value was observed as `unconfirmed`.

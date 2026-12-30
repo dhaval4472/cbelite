@@ -5,7 +5,8 @@ Handover date: 2026-12-23. Repository HEAD at handover: `4e420f2cade25a6a4679afa
 ## Video 9 update
 
 - My CRM charts closed deals by month. Open House goes straight to visitor sign-in and supports date filtering. The thank-you uses the agent's editable profile signature and requires a visitor without a Realtor, an email address and consent.
-- Agent Seller and Dual listings require list price and list date. Expiry leaves history available for extension. An accepted offer can be saved while conditions are pending. Late removals need an extension covering the removal date.
+- Agent Seller and Dual listings require list price and list date. Listing expiry is optional. Eligible drafts without an offer move to Voided Files on the Winnipeg expiry date. A separate in-app alert follows the seven-day reminder. The owner can extend and reopen the same listing. A scheduled job is required for unattended expiry (see [deployment](DEPLOYMENT.md)). Listings with protected financial activity remain available for office review.
+- An accepted offer can be saved while conditions are pending. Late removals need an extension covering the removal date.
 - A failed or cancelled offer keeps the listing, contacts and earlier trust records. The office handles outstanding refunds before the next offer. Trade ledger sections separate attempts. The official file number stays unchanged.
 - Issued, dated trust cheques reserve funds immediately. The bank ledger and disbursements journal use the clearance date. Legacy undated and migrated payments keep their paid-date behaviour. A pending outside brokerage cheque blocks the office transfer. Agents see payment milestones without office trust details.
 - Review defaults to a percentage estimate. The office can save outside brokerage contacts while editing Billing. Draft and chat notices are tracked per user, separately from approval.

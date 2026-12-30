@@ -2093,6 +2093,18 @@ class FileConditionForm(forms.ModelForm):
         return cleaned
 
 
+class ListingRenewalForm(forms.Form):
+    listing_expiry = forms.DateField(
+        label='New listing expiry', widget=forms.DateInput(attrs={'class': DATE, 'type': 'date'}),
+    )
+
+    def clean_listing_expiry(self):
+        expiry = self.cleaned_data['listing_expiry']
+        if expiry <= timezone.localdate():
+            raise ValidationError('Choose an expiry date after today.')
+        return expiry
+
+
 class ListingForm(forms.Form):
     list_price = forms.DecimalField(label='List price', min_value=Decimal('0.01'), max_digits=14,
                                     decimal_places=2, widget=forms.NumberInput(attrs={'class': INPUT}))

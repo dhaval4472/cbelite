@@ -273,7 +273,7 @@ class TransactionFile(models.Model):
             return 'Withdrawn'
         if self.offer_date:
             return 'Offer accepted' if getattr(getattr(self, 'trust_profile', None), 'acceptance_date', None) else 'Offer written'
-        if self.listing_expiry and self.listing_expiry < timezone.localdate():
+        if self.listing_expiry and self.listing_expiry <= timezone.localdate():
             return 'Expired'
         return 'Active'
 
@@ -553,6 +553,8 @@ class AgentFileAction(models.Model):
         ('comment_added', 'Office comment added'),
         ('approved', 'Approved by admin'),
         ('voided', 'Draft voided by agent'),
+        ('expired', 'Listing automatically voided on expiry'),
+        ('renewed', 'Expired listing reopened'),
         ('void_blocked', 'Void blocked'),
     ]
 

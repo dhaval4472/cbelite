@@ -43,7 +43,7 @@ from transactions.deal_sheet import (
 from transactions.models import DealType
 from transactions.forms import (
     AgentDraftFileForm, AgentFileVoidForm, ApplyTemplateForm, CommissionPayoutPaymentForm,
-    FileConditionFormSet, ListingForm, ListingOfferForm,
+    FileConditionFormSet, ListingForm, ListingOfferForm, ListingRenewalForm,
     FileConditionForm, FileDetailsForm, FileStatusReasonForm,
     NonTrustReceiptForm, OutsideBrokerageAgreementForm, OutsideBrokerageForm,
     QuickStatusForm,
@@ -110,7 +110,7 @@ from transactions.services import (
     trust_opening_breakdown, trust_payment_balance_error, trust_transactions,
     change_file_status, editable_file_status_choices, file_finalization_blockers,
     file_status_change_summary, unresolved_file_conditions, previous_offer_unsettled,
-    may_manage_listing, archive_listing_offer,
+    may_manage_listing, archive_listing_offer, expire_listing, expired_listing_actions, file_accessible_by,
     void_file_blocker, workspace_participants, workspace_task_progress,
 )
 
@@ -270,7 +270,7 @@ class FileListView(AdminRequiredMixin, ListView):
 
 def _inactive_listings():
     return Q(status='pending', review_status='draft', representation__in=['seller', 'dual'],
-             offer_date__isnull=True) & (Q(listing_expiry__lt=timezone.localdate()) | Q(listing_withdrawn=True))
+             offer_date__isnull=True) & (Q(listing_expiry__lte=timezone.localdate()) | Q(listing_withdrawn=True))
 
 
 class AgentFileListView(AgentRequiredMixin, ListView):
@@ -941,6 +941,11 @@ def _sync_agent_draft_assignments(transaction_file, agent, actor):
     )
 
 
+def _expire_saved_listing(file):
+    # A date entered today or backdated must not wait for the next scheduled run.
+    return file.listing_status == 'Expired' and expire_listing(file.pk)
+
+
 def agent_file_create(request):
     """Agent-only creation of an unapproved draft assigned to themselves."""
     if not request.user.is_authenticated or request.user.role != 'agent':
@@ -1013,6 +1018,8 @@ def agent_file_create(request):
                     request.user, 'Agent draft created', 'TransactionFile', file.pk,
                     f'Unnumbered draft — {file.address}',
                 )
+                if _expire_saved_listing(file):
+                    return redirect('agent_file_detail', pk=file.pk)
             messages.success(request, 'Draft saved. You can edit it until you submit it for office review.')
             return redirect('agent_file_detail', pk=file.pk)
     if request.method != 'GET' and not has_conditions_data:
@@ -1079,6 +1086,8 @@ def agent_file_edit(request, pk):
                 request.user, 'Agent draft edited', 'TransactionFile', file.pk,
                 f'{file.file_label} — {file.address}',
             )
+            if _expire_saved_listing(file):
+                return redirect('agent_file_detail', pk=file.pk)
         if submit_for_review:
             if _missing_review_dates(file):
                 return _review_dates_redirect(file)
@@ -1510,6 +1519,9 @@ def file_reactivate(request, pk):
         )
         return redirect(detail_url)
     previous_status = file.status
+    if previous_status == 'void' and expired_listing_actions().filter(file=file).exists():
+        messages.error(request, 'Choose a new listing expiry date to reopen this file.')
+        return redirect(detail_url)
     previous_label = file.get_status_display()
     previous_kind = 'void' if previous_status == 'void' else 'cancellation'
     previous_reason = file.status_reason
@@ -2136,9 +2148,47 @@ def _condition_redirect(request, file):
     return redirect(f'{file.get_absolute_url()}?tab=details')
 
 
+def _renewal_event(file, user):
+    if file.status != 'void' or not user.is_authenticated:
+        return None
+    if not user_can_reactivate_file(user) and not (
+        user.role == 'agent' and file.created_by_id == user.pk and file_accessible_by(file, user)
+    ):
+        return None
+    return expired_listing_actions().filter(file=file).values_list('pk', flat=True).first()
+
+
+def _renew_expired_listing(request, pk):
+    file = get_object_or_404(TransactionFile.objects.select_for_update(), pk=pk)
+    event = _renewal_event(file, request.user)
+    if not event or request.POST.get('expiry_event') != str(event):
+        raise PermissionDenied
+    form = ListingRenewalForm(request.POST)
+    if not form.is_valid():
+        context = _detail_context(request, file, request.user.role == 'agent')
+        context['renewal_form'] = form
+        return render(request, 'transactions/file_detail.html', context)
+    new_expiry = form.cleaned_data['listing_expiry']
+    now = timezone.now()
+    changed = TransactionFile.objects.filter(
+        pk=file.pk, status='void', status_changed_at=file.status_changed_at,
+    ).update(
+        status='pending', listing_expiry=new_expiry, status_reason='',
+        status_changed_at=now, status_changed_by=request.user, updated_at=now,
+    )
+    if changed:
+        detail = f'Listing reopened. Expiry changed from {file.listing_expiry} to {new_expiry}.'
+        AgentFileAction.record(file, 'renewed', actor=request.user, detail=detail)
+        AuditLog.record(request.user, 'Expired listing reopened', 'TransactionFile', pk, detail)
+        messages.success(request, 'Listing extended and reopened.')
+    return _condition_redirect(request, file)
+
+
 @require_POST
 @transaction.atomic
 def listing_update(request, pk):
+    if request.POST.get('action') == 'renew':
+        return _renew_expired_listing(request, pk)
     file, denied = _condition_file_access(request, pk)
     if denied:
         return denied
@@ -2227,6 +2277,8 @@ def listing_update(request, pk):
         context.update(invalid, listing_dialog=action)
         return render(request, 'transactions/file_detail.html', context)
     AuditLog.record(request.user, result, 'TransactionFile', file.pk, file.file_label)
+    if _expire_saved_listing(file):
+        return _condition_redirect(request, file)
     messages.success(request, result)
     if request.user.role == 'admin' and request.POST.get('from') == 'trust':
         return redirect(f'{file.get_absolute_url()}?tab=trust')
@@ -5903,6 +5955,7 @@ def _detail_context(request, file, read_only):
             for receipt_form, field in ((deposit_form, 'payer'), (balance_form, 'received_from')):
                 if receipt_form and field in receipt_form.fields:
                     receipt_form.fields[field].widget.attrs['list'] = 'saved-trust-payers'
+    renewal_event = _renewal_event(file, request.user)
     listing_editable = may_manage_listing(file, request.user)
     listing_dialog = request.GET.get('listing') if listing_editable else None
     listing_form = offer_form = offer_conditions = None
@@ -6271,8 +6324,10 @@ def _detail_context(request, file, read_only):
         'can_assign_file_number': (
             not read_only and not file.file_number and not is_void
         ),
+        'renewal_event': renewal_event,
+        'renewal_form': ListingRenewalForm() if renewal_event else None,
         'can_reactivate_file': (
-            not read_only and file.status in {'void', 'cancelled'}
+            not read_only and not renewal_event and file.status in {'void', 'cancelled'}
             and user_can_reactivate_file(request.user)
         ),
         'can_view_file_history': not read_only,

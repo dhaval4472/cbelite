@@ -1201,7 +1201,7 @@
           close();
           timer = setTimeout(fetchSuggestions, 110);
         });
-        input.addEventListener('blur', close);
+        input.addEventListener('focusout', close);
       }
       input.addEventListener('keydown', function (event) {
         if (event.isComposing) return;
@@ -1409,7 +1409,7 @@
         appliedCode = postal ? postal.value : '';
         checkExactAddress();
       });
-      input.addEventListener('blur', function () {
+      input.addEventListener('focusout', function () {
         if (typed) checkExactAddress();
       });
       if (input.value) checkExactAddress();

@@ -113,7 +113,7 @@
             <span class="text-[11px] text-ink-3">{{ action.created_at|date:'M j, Y' }}</span>
           </div>
           {% if action.detail %}<p class="mt-2 text-xs text-ink-2">{{ action.detail }}</p>{% endif %}
-          <p class="mt-1 text-[11px] text-ink-3">By {{ action.actor.get_full_name|default:action.actor.email|default:'System' }}</p>
+          <p class="mt-1 text-[11px] text-ink-3">By {% if action.actor %}{{ action.actor.get_full_name|default:action.actor.email }}{% else %}System{% endif %}</p>
         </article>
       {% endfor %}
     </div>
