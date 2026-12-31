@@ -115,6 +115,55 @@ class CommissionPayoutTests(TestCase):
         self._deposit('5000', '2026-05-20')
         self._balance('10000', '2026-05-25')
 
+    def test_dated_cheques_follow_the_bank_date_through_agent_collection(self):
+        from agents.reconciliation import commission_reconciliation
+        from transactions.operations import payout_collection_prerequisites
+        from transactions.services import commission_received_status, trust_account_report
+        from transactions.trust_workflow import reverse_payout
+
+        self._matched_entries()
+        self._start()
+        issue = date(2026, 6, 5)
+        clear = issue + timedelta(days=3)
+        response = self._payment('outside_brokerage', '4500', 'Outside Realty',
+                                 bank_dates='1', cheque_date=issue, paid='')
+        self.assertEqual(response.status_code, 302)
+        page = self._tab()
+        self.assertContains(page, 'Funds reserved until bank clearance.')
+        self.assertContains(page, 'aria-label="Actions for Deposit"')
+        self.assertContains(page, 'View receipt')
+        self.assertContains(page, 'Confirm clearance')
+        self.assertEqual(trust_account_report()['closing_total_cents'], to_cents('15000'))
+        self.assertFalse(self._summary()['can_transfer'])
+        self.assertNotContains(page, 'Ready to transfer to chequing')
+        self._payment('brokerage_account', '10500', 'CB Elite', bank_dates='1',
+                      method='direct_transfer', paid='', date_cleared=clear)
+        self.assertEqual(self.file.trust_payouts.count(), 1)
+        outside = self.file.trust_payouts.get()
+        self.client.post(reverse('trust_payout_clear', args=[self.file.pk, outside.pk]), {'cleared_date': clear})
+        self.assertTrue(self._summary()['can_transfer'])
+        self.assertEqual(trust_account_report(date_to=issue)['closing_total_cents'], to_cents('15000'))
+        self.assertEqual(trust_account_report(date_to=clear)['closing_total_cents'], to_cents('10500'))
+
+        self._payment('brokerage_account', '10500', 'CB Elite', bank_dates='1', cheque_date=clear, paid='')
+        transfer = self.file.trust_payouts.get(payment_type='brokerage_account')
+        self.assertTrue(payout_collection_prerequisites(self.file)['blockers'])
+        self.assertEqual(commission_reconciliation(self.file)['confirmed_collection_cents'], 0)
+        self.assertFalse(commission_received_status(self.file)['partial'])
+        self.assertFalse(self.file.commission_notifications.exists())
+        collected = clear + timedelta(days=2)
+        for _ in range(2):
+            self.client.post(reverse('trust_payout_clear', args=[self.file.pk, transfer.pk]),
+                             {'cleared_date': collected})
+        self.assertEqual(self.file.commission_notifications.get().agent, self.agent)
+        self.assertEqual(commission_received_status(self.file)['due_date'], collected + timedelta(days=5))
+        self.assertEqual(payout_collection_prerequisites(self.file)['required_collection_date'], collected)
+        reconciliation = commission_reconciliation(self.file)
+        self.assertEqual(reconciliation['confirmed_collection_cents'], to_cents('10500'))
+        self.assertEqual(reconciliation['required_collection_date'], collected)
+        with self.assertRaisesMessage(ValueError, 'original cheque clearance'):
+            reverse_payout(transfer, reversal_date=clear, actor=self.admin, reason='Backdated')
+
     def test_broker_trust_cheque_samples_follow_payment_steps_without_posting(self):
         self._deposit('16000')
         url = reverse('trust_cheque_preview', args=[self.file.pk])

@@ -1377,8 +1377,13 @@
       </div>
       {% else %}
       <div class="hidden overflow-x-auto md:block">
-        <table class="data-table min-w-[980px]">
-          <thead><tr><th>Type</th><th>Received</th><th>Deposited / paid</th><th>Description</th><th class="cell-amount">Amount</th><th>Status</th><th class="cell-amount">Trust Balance</th><th class="text-right">Action</th></tr></thead>
+        <table class="data-table buyer-trust-history-table min-w-[760px]">
+          <colgroup>
+            <col style="width: 11%"><col style="width: 11%"><col style="width: 11%">
+            <col style="width: 18%"><col style="width: 14%"><col style="width: 12%">
+            <col style="width: 15%"><col style="width: 8%">
+          </colgroup>
+          <thead><tr><th>Type</th><th>Received</th><th>Bank date</th><th>Description</th><th class="cell-amount">Amount</th><th>Status</th><th class="cell-amount">Trust Balance</th><th class="text-right">Action</th></tr></thead>
           <tbody>
             {% for row in trust_history_rows %}
               <tr id="trust-row-{{ row.kind }}-{{ row.entry.pk }}" tabindex="-1">
@@ -1428,41 +1433,8 @@
                 <td class="cell-amount num font-semibold {% if row.balance_cents < 0 %}text-rose-700{% endif %}">
                   {% if row.balance_cents is not None %}{{ row.balance_cents|money_signed }}{% else %}—{% endif %}
                 </td>
-                <td class="text-right whitespace-nowrap">
-                  {% if not read_only %}
-                    {% if row.posted %}
-                      <span class="text-[11px] text-ink-3">Posted history</span>
-                      {% if row.entry.can_correct_deposit and not file.is_completed %}<a href="?tab=trust&amp;correct_deposit={{ row.entry.pk }}" data-modal-link class="btn btn-ghost btn-sm">Edit deposit</a>{% endif %}
-                      {% if row.kind == 'deposit' or row.kind == 'balance' %}
-                        <a href="{% url 'trust_receipt' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="btn btn-ghost btn-sm">View Receipt</a>
-                        <a href="{% url 'trust_receipt_pdf' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="btn btn-ghost btn-sm">Download PDF</a>
-                      {% endif %}
-                      {% if not row.entry.scan %}{% include 'transactions/partials/cheque_copy.html' %}{% endif %}
-                      {% if row.entry.scan %}
-                        <a href="{% url 'trust_attachment_download' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">View proof</a>
-                      {% endif %}
-                      {% if row.entry.late_proof %}
-                        {% if row.kind == 'deposit' %}
-                          <a href="{% url 'trust_attachment_download' pk=file.pk kind='deposit_late_proof' entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">View late payment proof</a>
-                        {% elif row.kind == 'balance' %}
-                          <a href="{% url 'trust_attachment_download' pk=file.pk kind='balance_late_proof' entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">View late payment proof</a>
-                        {% endif %}
-                      {% endif %}
-                      {% if row.kind == 'payout' and not row.entry.is_cleared and not row.entry.has_reversal %}
-                        <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}" class="inline">
-                          {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared">
-                          <button type="submit" class="btn btn-ghost btn-sm">{% if commission_payout.resale and row.entry.method == 'cheque' %}Confirm recipient deposit{% else %}Mark bank cleared{% endif %}</button>
-                        </form>
-                      {% endif %}
-                    {% elif not row.is_void %}
-                      <a href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% elif row.kind == 'balance' %}balance{% else %}payout{% endif %}={{ row.entry.pk }}" data-modal-link class="btn btn-ghost btn-sm">Edit</a>
-                      <form method="post" action="{% url 'trust_entry_void' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="inline-flex items-center gap-1">
-                        {% csrf_token %}
-                        <input type="text" name="reason" placeholder="Void reason (required)" required class="h-8 px-2 rounded border border-line-strong text-xs w-36" aria-label="Void reason">
-                        <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Void this pending financial entry? The original record will be preserved.">Void Entry</button>
-                      </form>
-                    {% endif %}
-                  {% endif %}
+                <td class="text-right">
+                  {% include 'transactions/partials/trust_history_actions.html' %}
                 </td>
               </tr>
             {% endfor %}
@@ -1519,34 +1491,8 @@
               {% else %}
                 <span class="badge badge-neutral">Not counted yet</span>
               {% endif %}
+              {% include 'transactions/partials/trust_history_actions.html' %}
             </div>
-            {% if not read_only and row.entry.can_correct_deposit and not file.is_completed %}
-              <a href="?tab=trust&amp;correct_deposit={{ row.entry.pk }}" data-modal-link class="btn btn-ghost btn-sm">Edit deposit</a>
-            {% endif %}
-            {% if not read_only and row.posted and not row.is_void %}
-              {% if row.entry.scan %}
-                <a href="{% url 'trust_attachment_download' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">View proof</a>
-              {% else %}{% include 'transactions/partials/cheque_copy.html' %}{% endif %}
-            {% endif %}
-            {% if not read_only and row.posted and not row.is_void and not row.entry.is_cleared and not row.entry.has_reversal %}
-              <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
-                {% if row.kind == 'payout' %}
-                  <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}" class="flex items-center gap-1">
-                    {% csrf_token %}<input type="date" name="cleared_date" value="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared"><button type="submit" class="btn btn-secondary btn-sm">{% if commission_payout.resale and row.entry.method == 'cheque' %}Confirm recipient deposit{% else %}Mark bank cleared{% endif %}</button>
-                  </form>
-                {% endif %}
-              </div>
-            {% endif %}
-            {% if not read_only and not row.posted and not row.is_void %}
-              <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
-                <a href="?tab=trust&amp;{% if row.kind == 'deposit' %}deposit{% elif row.kind == 'balance' %}balance{% else %}payout{% endif %}={{ row.entry.pk }}" data-modal-link class="btn btn-secondary btn-sm">Edit</a>
-                <form method="post" action="{% url 'trust_entry_void' pk=file.pk kind=row.kind entry_pk=row.entry.pk %}" class="flex items-center gap-1">
-                  {% csrf_token %}
-                  <input type="text" name="reason" placeholder="Void reason" required class="h-8 px-2 rounded border border-line-strong text-xs w-32">
-                  <button type="submit" class="btn btn-ghost btn-sm text-rose-700" data-confirm="Void this pending financial entry? The original record will be preserved.">Void</button>
-                </form>
-              </div>
-            {% endif %}
           </article>
         {% endfor %}
         <div class="flex items-center justify-between gap-3 bg-inset px-4 py-3">

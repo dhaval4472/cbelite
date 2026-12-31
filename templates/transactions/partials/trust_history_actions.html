@@ -1,0 +1,17 @@
+{% if not read_only %}
+  <details class="row-actions relative" data-close-on-outside data-row-actions data-no-row-link>
+    <summary class="row-actions-trigger" aria-label="Actions for {{ row.type_label }}" title="Actions" aria-haspopup="menu">
+      <span class="material-symbols-outlined text-[20px] leading-none" aria-hidden="true">more_horiz</span>
+    </summary>
+    <div class="row-actions-menu text-left" role="menu" style="width: min(18rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); overflow-y: auto;">
+      {% include 'transactions/partials/trust_buyer_entry_menu.html' %}
+      {% if row.posted and not row.is_void and not row.entry.scan %}{% include 'transactions/partials/cheque_copy.html' %}{% endif %}
+      {% if row.posted and not row.is_void and row.kind == 'payout' and not row.entry.is_cleared and not row.entry.has_reversal and not file.is_completed %}
+        <form method="post" action="{% url 'trust_payout_clear' pk=file.pk payout_pk=row.entry.pk %}">
+          {% csrf_token %}<input type="date" name="cleared_date" required min="{{ row.date_paid|date:'Y-m-d' }}" max="{% now 'Y-m-d' %}" class="h-8 px-2 rounded border border-line-strong text-xs" aria-label="Date cleared">
+          <button type="submit" class="btn btn-secondary btn-sm">Mark bank cleared</button>
+        </form>
+      {% endif %}
+    </div>
+  </details>
+{% endif %}

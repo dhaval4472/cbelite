@@ -210,6 +210,32 @@ def sync_draft_contacts(file, actor):
         link.delete()
 
 
+def can_add_file_contacts(user, file):
+    """The caller must first restrict the file to the signed-in user's scope."""
+    return file.status != 'void' and (
+        user.role == 'admin' or (user.role == 'agent' and file.status != 'cancelled' and not file.is_completed)
+    )
+
+
+def office_payer_names(user, query=''):
+    """Reuse the recorded name, never the transaction details or an assumed role."""
+    from company.permissions import is_office_user
+    from transactions.models import TrustBalancePayment, TrustDeposit
+
+    if not is_office_user(user):
+        return []
+    names = set()
+    for model, field in ((TrustDeposit, 'payer'), (TrustBalancePayment, 'received_from')):
+        records = model.objects.filter(
+            is_void=False, reversal_payout=None, reverses_payout=None, amount_cents__gt=0,
+        ).exclude(file__status='void').exclude(**{field: ''})
+        if query:
+            records = records.filter(**{field + '__icontains': query})
+        values = records.order_by(field).values_list(field, flat=True).distinct()
+        names.update(' '.join(name.split()) for name in (values[:20] if query else values))
+    return sorted(names - {'', 'Client / Depositor'}, key=str.casefold)
+
+
 def attach_billing_contact(file, side, company, name, actor):
     """Link the chosen professional without overwriting any saved contact."""
     from contacts.models import Contact, FileContact

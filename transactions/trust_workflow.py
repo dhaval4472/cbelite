@@ -2683,8 +2683,14 @@ def mark_payout_cleared(payout, cleared_date, actor=None):
             raise ValueError('Date cleared must be on or after the payment issue date.')
         _check_not_future(cleared_date, 'Date cleared')
         _check_clearance_period(cleared_date)
+        newly_collected = payout.payment_type == 'brokerage_account' and not payout.ledger_date
         payout.date_cleared = cleared_date
         payout.save(update_fields=['date_cleared', 'updated_at'])
+        if newly_collected:
+            from transactions.services import notify_brokerage_commission_received
+            notify_brokerage_commission_received(
+                payout.file, event_reference=f'commission-received:trust-payout:{payout.pk}',
+            )
         AuditLog.record(
             actor, 'Trust payout cleared', 'TrustPayout', payout.pk,
             f'Payment cleared {cleared_date}. Original amount and issue date retained.',
@@ -3194,6 +3200,9 @@ def reverse_payout(payout, reversal_date=None, actor=None, reason=''):
                 'Reversal date cannot be earlier than the original payout issue '
                 f'date of {payout.date_paid:%B} {payout.date_paid.day}, {payout.date_paid.year}.'
             )
+        ledger_date = payout.ledger_date
+        if ledger_date and reversal_date < ledger_date:
+            raise ValueError('Reversal date cannot be earlier than the original cheque clearance.')
         _check_posting_period(reversal_date)
         reason = (reason or '').strip()
         if not reason:

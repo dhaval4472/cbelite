@@ -1,5 +1,8 @@
 {% if file.is_completed and domain != 'agent' and status != 'void' and status != 'cancelled' %}<span class="badge badge-active">Closed</span>
+{% elif agent_payment_update.stage == 'paid' or file.agent_payment_stage == 'paid' %}<span class="badge badge-active">Paid</span>
+{% elif agent_payment_update.stage == 'partial' or file.agent_payment_stage == 'partial' %}<span class="badge badge-pending">Partially paid</span>
 {% elif status == 'active' and domain == 'agent' %}<span class="badge badge-active">Active</span>
+{% elif status == 'active' and file.possession_complete %}<span class="badge badge-active" title="Possession date {{ file.possession_date|date:'M j, Y' }}">Possession complete</span>
 {% elif status == 'active' %}<span class="badge badge-active">Finalized</span>
 {% elif status == 'pending' %}<span class="badge badge-pending">Pending</span>
 {% elif status == 'sold' %}<span class="badge badge-sold">Sold</span>

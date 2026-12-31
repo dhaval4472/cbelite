@@ -243,6 +243,95 @@ class VideoNineTests(TestCase):
         file.refresh_from_db()
         self.assertEqual(file.review_status, 'draft')
 
+    def test_full_edits_preserve_accepted_offer_and_enforce_the_popup_dates(self):
+        file = self.draft()
+        self.assertEqual(self.offer(file).status_code, 302)
+        for client, name in ((self.office, 'file_edit'), (self.client, 'agent_file_edit')):
+            url = reverse(name, args=[file.pk])
+            data = dict(self.data, status='pending', offer_date=self.written,
+                        acceptance_date=self.accepted, possession_date=self.today, sale_price='482000')
+            for field, value in (('offer_date', ''), ('acceptance_date', ''),
+                                 ('acceptance_date', self.listed), ('possession_date', self.written)):
+                page = client.post(url, {**data, field: value})
+                self.assertIn(field, page.context['form'].errors)
+        file.refresh_from_db()
+        self.assertEqual(file.offer_date, self.written)
+        self.assertEqual(file.trust_profile.acceptance_date, self.written)
+        self.assertFalse(file.cancelled_offers.exists())
+        page = self.client.post(reverse('listing_update', args=[file.pk]), {
+            'action': 'listing', 'number': 1, 'list_date': self.listed, 'list_price': '478000',
+            'listing_expiry': self.written - timedelta(days=1),
+        })
+        self.assertContains(page, 'Expiry cannot be before the current offer date.')
+        file.refresh_from_db()
+        self.assertEqual(file.listing_expiry, self.data['listing_expiry'])
+
+    def test_agent_can_correct_offer_with_office_opening_deposit_without_changing_it(self):
+        file = self.draft()
+        self.offer(file)
+        file.refresh_from_db()
+        file.trust_balance_cents = 250000
+        file.date_cheque_received = file.date_cheque_deposited = self.today
+        file.save()
+        TrustDeposit.objects.create(file=file, is_opening=True, amount_cents=250000,
+                                    date_received=self.today, date_deposited=self.today)
+        data = dict(self.data, sale_price='490000', offer_date=self.written, acceptance_date=self.accepted,
+                    possession_date=self.today, new_additional_contacts='', cheque_amount='1')
+        self.assertEqual(self.client.post(reverse('agent_file_edit', args=[file.pk]), data).status_code, 302)
+        file.refresh_from_db()
+        self.assertEqual(file.sale_price_cents, 49000000)
+        self.assertEqual(file.trust_balance_cents, 250000)
+        self.assertEqual(file.trust_deposits.get().amount_cents, 250000)
+        self.assertEqual(file.date_cheque_deposited, self.today)
+
+    def test_new_offer_keeps_sellers_and_number_and_cannot_use_stale_review(self):
+        first, second = [CrmContact.objects.create(agent=self.agent, name=name)
+                         for name in ('Seller One', 'Seller Two')]
+        self.data.update(primary_crm_contact=first.pk, additional_contacts=[second.pk],
+                         new_additional_contacts='', edit_contacts=1)
+        file = self.draft()
+        self.office.post(reverse('file_assign_number', args=[file.pk]), {'file_number': '013'})
+        self.offer(file)
+        submit = reverse('agent_file_submit', args=[file.pk])
+        self.client.post(submit)
+        file.refresh_from_db()
+        review = reverse('file_review_finalize', args=[file.pk])
+        old = file.office_notice_key
+        self.assertContains(self.office.get(review), f'name="review_key" value="{old}"')
+        self.office.post(reverse('listing_update', args=[file.pk]), {'number': 1, 'action': 'cancel'})
+        file.refresh_from_db()
+        self.assertEqual((file.listing_status, file.review_status), ('Active', 'draft'))
+        self.assertEqual(file.cancelled_offers.get().label, '013A')
+        self.assertEqual(file.trade_label(file.offer_number), '013B')
+        self.assertEqual(self.offer(file).status_code, 302)
+        self.client.post(submit)
+        self.office.post(review, {'review_key': old, 'sale_price': '100000'})
+        file.refresh_from_db()
+        self.assertEqual((file.review_status, file.sale_price_cents), ('under_review', 48200000))
+        data = {'review_key': file.office_notice_key, 'sale_price': '482000', 'file_number': '999'}
+        self.assertRedirects(self.office.post(review, data), file.get_absolute_url() + '?tab=billing',
+                             fetch_redirect_response=False)
+        file.refresh_from_db()
+        self.assertEqual((file.file_number, file.review_status), ('013', 'approved'))
+        self.assertCountEqual(file.file_contacts.filter(role='seller').values_list('snapshot_last_name', flat=True),
+                              ['One', 'Two'])
+
+    def test_protected_expiries_and_office_void_are_not_agent_voided_drafts(self):
+        file = self.draft()
+        file.listing_expiry = self.today
+        file.cheque_amount_cents = 100
+        file.save()
+        self.assertFalse(expire_listing(file.pk))
+        file.cheque_amount_cents = None
+        file.save()
+        file.billing_sides.filter(side='seller').update(entered_value='2')
+        self.assertFalse(expire_listing(file.pk))
+        office_void = create_file(self.agent, status='void', review_status='approved',
+                                  created_by=self.agent.user, status_changed_by=self.admin)
+        self.assertEqual(self.client.get('/my-files/').context['voided_file_count'], 0)
+        self.assertNotContains(self.client.get('/my-files/voided/'), office_void.address)
+        self.assertEqual(self.client.get(reverse('agent_file_detail', args=[office_void.pk])).status_code, 404)
+
     def test_office_form_also_requires_an_extension_for_late_removal(self):
         payload = file_form_payload(self.agent, representation='seller', address='Late Listed Road',
                                     status='active', list_date=self.listed, offer_date=self.written,

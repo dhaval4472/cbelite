@@ -215,13 +215,14 @@ def commission_reconciliation(transaction_file, *, sides=None):
     for payout in TrustPayout.objects.filter(
         file=transaction_file, payment_type='brokerage_account',
     ).order_by('date_paid', 'pk'):
-        posted = bool(payout.date_paid and payout.amount_cents)
+        collected_on = payout.ledger_date
         reversed_ = bool(payout.has_reversal)
-        eligible = posted and not payout.is_void and not reversed_ and (payout.amount_cents or 0) > 0
+        eligible = bool(payout.is_posted and collected_on and not payout.is_void
+                        and not reversed_ and payout.amount_cents > 0)
         row = {
             'id': payout.pk,
             'kind': 'trust_transfer',
-            'date': payout.date_paid,
+            'date': collected_on,
             'amount_cents': abs(int(payout.amount_cents or 0)),
             'reference': payout.reference or '',
             'paid_to': payout.paid_to or '',

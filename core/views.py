@@ -361,6 +361,11 @@ def _account_ledger_export_rows(context):
     ]
     rows = []
     for group in context.get('groups', []):
+        if group['opening_cents']:
+            rows.append([
+                '', group['trade_number'], group['address'], '', '', 'Opening balance',
+                '', '', _money_export(group['opening_cents']),
+            ])
         for entry in group.get('rows', []):
             source = entry.get('entry')
             reference = getattr(source, 'reference', '') if source is not None else ''

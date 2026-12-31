@@ -132,6 +132,14 @@ class AgentChoiceField(forms.ModelChoiceField):
         return obj.display_label  # "Full Name — Email"
 
 
+def _validate_offer_dates(form, values):
+    accepted = values.get('acceptance_date')
+    if accepted and values.get('offer_date') and accepted < values['offer_date']:
+        form.add_error('acceptance_date', 'Acceptance cannot be before the written offer.')
+    if accepted and values.get('possession_date') and accepted > values['possession_date']:
+        form.add_error('possession_date', 'Possession cannot be before acceptance.')
+
+
 class TransactionFileForm(forms.ModelForm):
     enforce_creation_requirements = True
 
@@ -416,7 +424,7 @@ class TransactionFileForm(forms.ModelForm):
         # while still allowing an explicit posted blank value to clear a field.
         if self.instance.pk:
             for field_name in (
-                'list_date', 'offer_date', 'condition_removal_date',
+                'list_date', 'listing_expiry', 'offer_date', 'condition_removal_date',
                 'mortgage_condition_date', 'inspection_condition_date',
                 'lawyer_condition_date', 'other_condition_date',
                 'other_condition_text', 'possession_date',
@@ -431,6 +439,23 @@ class TransactionFileForm(forms.ModelForm):
                 from transactions.services import previous_offer_unsettled
                 if previous_offer_unsettled(self.instance):
                     self.add_error('offer_date', 'The office must finish the previous offer before you can add another.')
+            if self.instance.representation in ('seller', 'dual') and self.instance.status == 'pending':
+                # Clearing a live offer in the full editor must not bypass the
+                # cancellation snapshot or reuse the same trade for a new offer.
+                accepted = getattr(getattr(self.instance, 'trust_profile', None), 'acceptance_date', None)
+                if 'acceptance_date' not in self.data:
+                    cleaned['acceptance_date'] = accepted
+                if self.instance.offer_date and not cleaned.get('offer_date') and (
+                        accepted or self.instance.trust_deposits.filter(is_void=False).exists()):
+                    self.add_error('offer_date', 'Use Cancel current offer on the listing to preserve the original offer.')
+                elif self.instance.offer_date and accepted and not cleaned.get('acceptance_date'):
+                    self.add_error('acceptance_date', 'Use Cancel current offer on the listing to preserve the original offer.')
+        if representation in ('seller', 'dual') and (not self.instance.pk or self.instance.status == 'pending'):
+            _validate_offer_dates(self, cleaned)
+            expiry = cleaned.get('listing_expiry', self.instance.listing_expiry)
+            if cleaned.get('offer_date') and (self.instance.listing_withdrawn or (
+                    expiry and expiry < cleaned['offer_date'])):
+                self.add_error('offer_date', 'Extend or reactivate the listing before adding an offer.')
         if cleaned.get('deal_type') == 'shay_homes' and representation == 'buyer':
             self.add_error(
                 'deal_type',
@@ -476,7 +501,7 @@ class TransactionFileForm(forms.ModelForm):
             posted_opening = self.instance.trust_deposits.filter(
                 is_opening=True, date_deposited__isnull=False,
             ).exclude(amount_cents__isnull=True).exclude(amount_cents=0).exists()
-            if posted_opening:
+            if posted_opening and 'cheque_amount' in self.fields:
                 new_amount = (
                     to_cents(cleaned['cheque_amount'])
                     if cleaned.get('cheque_amount') is not None else None
@@ -806,10 +831,6 @@ class AgentDraftFileForm(TransactionFileForm):
                     self.add_error('deal_type', 'Select a deal type.')
         contact = cleaned.get('primary_crm_contact')
         side = cleaned.get('representation')
-        if (self.instance.pk and self.instance.offer_date and not cleaned.get('offer_date')
-                and self.instance.representation in ('seller', 'dual')
-                and self.instance.trust_deposits.filter(is_void=False).exists()):
-            self.add_error('offer_date', 'Use Cancel current offer on the listing to preserve the original offer.')
         if side in ('seller', 'dual'):
             if not cleaned.get('list_date'):
                 self.add_error('list_date', 'Enter the listing date.')
@@ -818,9 +839,6 @@ class AgentDraftFileForm(TransactionFileForm):
             expiry = cleaned.get('listing_expiry')
             if expiry and cleaned.get('list_date') and expiry < cleaned['list_date']:
                 self.add_error('listing_expiry', 'Expiry cannot be before the listing date.')
-            if cleaned.get('offer_date') and (self.instance.listing_withdrawn or (
-                    expiry and expiry < cleaned['offer_date'])):
-                self.add_error('offer_date', 'Extend or reactivate the listing before adding an offer.')
             if cleaned.get('acceptance_date') and not cleaned.get('sale_price'):
                 self.add_error('sale_price', 'Enter the sale price for an accepted offer.')
         if side in {'buyer', 'seller'}:
@@ -2117,13 +2135,9 @@ class ListingOfferForm(forms.Form):
         values = super().clean()
         if values.get('same_date'):
             values['acceptance_date'] = values.get('offer_date')
-        accepted = values.get('acceptance_date')
-        if not accepted:
+        if not values.get('acceptance_date'):
             self.add_error('acceptance_date', 'Enter the acceptance date.')
-        elif values.get('offer_date') and accepted < values['offer_date']:
-            self.add_error('acceptance_date', 'Acceptance cannot be before the written offer.')
-        elif values.get('possession_date') and accepted > values['possession_date']:
-            self.add_error('possession_date', 'Possession cannot be before acceptance.')
+        _validate_offer_dates(self, values)
         return values
 
 

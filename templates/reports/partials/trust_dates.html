@@ -1,4 +1,8 @@
 {% if row.entry.date_received %}<span class="block text-ink-3">Received {{ row.entry.date_received|date:'M j, Y' }}</span>{% endif %}
 {% if row.entry.date_deposited %}<span class="block text-ink-3">Deposited {{ row.entry.date_deposited|date:'M j, Y' }}</span>{% endif %}
 {% if row.entry.date_paid %}<span class="block text-ink-3">{% if row.entry.method == 'cheque' and row.entry.cheque_date %}Cheque issued {{ row.entry.cheque_date|date:'M j, Y' }}{% else %}Paid {{ row.entry.date_paid|date:'M j, Y' }}{% endif %}</span>{% endif %}
-{% if row.entry.date_cleared %}<span class="block">Cleared {{ row.entry.date_cleared|date:'M j, Y' }}</span>{% else %}<span class="block text-amber-800">Not cleared</span>{% endif %}
+{% if not row.entry.date_cleared or date_to and row.entry.date_cleared > date_to %}
+  <span class="block text-amber-800">Not cleared</span>
+{% else %}
+  <span class="block">Cleared {{ row.entry.date_cleared|date:'M j, Y' }}</span>
+{% endif %}

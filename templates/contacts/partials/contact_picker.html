@@ -19,7 +19,14 @@
         </span>
       </button>
     {% endfor %}
-  {% elif not crm_matches %}
+  {% elif not crm_matches and not payer_matches %}
     <p class="px-3 py-4 text-xs text-ink-3 text-center">{% if q %}No saved contacts match “{{ q }}”{% if role %} for this role{% endif %}. Enter the details below or try another role.{% else %}No saved contacts yet. Enter the details below to create one.{% endif %}</p>
   {% endif %}
+  {% for person in payer_matches %}
+    <button type="button" class="w-full text-left px-3 py-2.5 hover:bg-accent-soft" data-use-payer
+            data-first-name="{{ person.first }}" data-last-name="{{ person.last }}">
+      <span class="block text-sm font-semibold">{{ person.name }}</span>
+      <span class="block text-xs text-ink-2">Saved payer · Use name</span>
+    </button>
+  {% endfor %}
 </div>

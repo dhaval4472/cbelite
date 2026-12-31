@@ -78,8 +78,17 @@
       group.addEventListener('focusout', function (event) {
         if (!group.contains(event.relatedTarget)) saveContact();
       });
-      company.addEventListener('input', () => fill(company, agent, 'agent'));
-      agent.addEventListener('input', () => fill(agent, company, 'company'));
+      let suggestedAgent = '';
+      company.addEventListener('input', function () {
+        // The office may be correcting a selected agent's brokerage.
+        if (agent.value && agent.value !== suggestedAgent) return;
+        fill(company, agent, 'agent');
+        suggestedAgent = agent.value;
+      });
+      agent.addEventListener('input', function () {
+        suggestedAgent = '';
+        fill(agent, company, 'company');
+      });
     });
     document.querySelectorAll('[data-issue-date]').forEach(function (wrap) {
       const fields = wrap.closest('form').elements;
@@ -1647,6 +1656,18 @@
         if (!results.innerHTML) fetchResults();
       });
       results.addEventListener('click', function (event) {
+        var payer = event.target.closest('[data-use-payer]');
+        if (payer) {
+          var fields = source.form.elements;
+          source.value = '';
+          fields.link_mode.value = 'new';
+          fields.first_name.value = payer.dataset.firstName;
+          fields.last_name.value = payer.dataset.lastName;
+          input.value = [fields.first_name.value, fields.last_name.value].join(' ').trim();
+          closeResults();
+          fields.first_name.dispatchEvent(new Event('input', {bubbles: true}));
+          return;
+        }
         var button = event.target.closest('[data-select-contact]');
         if (!button || !source) return;
         var target = button.hasAttribute('data-crm-match') ? source.form.elements.crm_source_contact : source;
@@ -2510,12 +2531,14 @@
         const input = group.querySelector('input');
         const menu = group.querySelector('.typeahead-menu');
         const message = group.querySelector('[role="alert"]');
+        const newParty = group.querySelector('[data-new-party]');
         const add = group.querySelector('[data-add-another]');
         const addPerson = group.querySelector('[data-add-party]');
         let index = -1;
         prepareTypeahead(input, menu);
-        function close() {
+        function close(keepHint = false) {
           index = -1;
+          if (!keepHint) newParty.hidden = true;
           menu.hidden = true;
           menu.replaceChildren();
           clearActiveOption(input);
@@ -2555,11 +2578,13 @@
           } finally {
             input.readOnly = false;
             addPerson.disabled = false;
+            newParty.hidden = true;
             input.removeAttribute('aria-busy');
           }
         }
         function finish(explicit = false) {
-          close();
+          // Don't shift the Save button between pointer down and click.
+          close(true);
           const name = clean(input.value);
           if (input.readOnly || !name) return;
           const found = matches(name);
@@ -2569,7 +2594,7 @@
             (explicit && (c.email.toLowerCase() === term || (digits && c.phone.replace(/\D/g, '') === digits))));
           if (exact.length === 1) return choose(exact[0]);
           // Only an explicit Add can create a name that overlaps another result.
-          if (!explicit && (found.length || /\p{N}/u.test(name))) return;
+          if (!explicit && found.length) return;
           if (exact.length > 1 || !isName(name)) {
             if (explicit) {
               error(exact.length > 1 ? 'Choose the right contact below.' : 'Enter a name or select a matching contact.');
@@ -2593,7 +2618,10 @@
           addPerson.hidden = !name;
           if (!name || input.readOnly) return;
           const found = matches(name);
-          if (!found.length) return;
+          if (!found.length) {
+            newParty.hidden = !isName(name);
+            return;
+          }
           const options = found.filter(c => !selected.has(String(c.id))).slice(0, 10);
           if (!options.length) {
             const empty = document.createElement('div');
@@ -2631,7 +2659,9 @@
         input.addEventListener('focus', suggest);
         addPerson.addEventListener('mousedown', event => event.preventDefault());
         addPerson.addEventListener('click', () => finish(true));
-        input.addEventListener('blur', () => finish());
+        group.addEventListener('focusout', function (event) {
+          if (event.target === input) finish();
+        });
         input.addEventListener('keydown', function (event) {
           if (event.isComposing) return;
           const items = menu.querySelectorAll('[role="option"]');
@@ -2645,7 +2675,10 @@
             renderContacts();
           } else if (event.key === 'Enter') {
             event.preventDefault();
-            if (items.length) items[Math.max(0, index)].click();
+            // A partial name is not a selection. Enter follows Add unless the
+            // agent highlighted a result or found one phone/email match.
+            if (index >= 0) items[index].click();
+            else if (items.length === 1 && !isName(clean(input.value))) items[0].click();
             else finish(true);
           } else if (items.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
             event.preventDefault();
@@ -2702,6 +2735,7 @@
       const reviewBadge = document.querySelector('[data-unread-reviews]');
       const homeChat = document.querySelector('[data-home-chat]');
       const payment = document.querySelector('[data-payment-file]');
+      const agentStatus = document.querySelector('[data-agent-status]');
       const chat = document.querySelector('[data-review-history]');
       const notes = document.querySelector('[data-internal-comment-list]');
       const composer = document.getElementById('review-composer');
@@ -2908,6 +2942,9 @@
           }
           if (payment && typeof data.payment === 'string' && payment.innerHTML !== data.payment) {
             payment.innerHTML = data.payment;
+          }
+          if (agentStatus && typeof data.payment_badge === 'string' && agentStatus.innerHTML !== data.payment_badge) {
+            agentStatus.innerHTML = data.payment_badge;
           }
           if (data.messages && !sending && chat.querySelectorAll('[data-review-comment]').length
               === Number(url.searchParams.get('messages'))) updateHistory(chat, data.messages);

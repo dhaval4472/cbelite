@@ -80,7 +80,7 @@
         </div>
       </details>
     {% else %}
-      {% include 'components/status_badge.html' with status=file.status %}
+      <span{% if read_only %} data-agent-status{% endif %}>{% include 'components/status_badge.html' with status=file.status %}</span>
     {% endif %}
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 lg:justify-center text-xs text-ink-2">
       <span><span class="font-semibold">Agent:</span> <span class="font-medium text-ink">{{ file.assigned_agents_label }}</span></span>
@@ -138,7 +138,7 @@
         <a href="?tab=details&amp;file_edit=1" data-modal-link class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit File</a>
       {% endif %}
     </div>
-  {% elif file.created_by_id == request.user.id and file.review_status == 'draft' and not is_void %}
+  {% elif can_edit_conditions and file.review_status == 'draft' %}
     <div class="flex flex-wrap items-center gap-2 lg:col-span-2">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit Draft</a>
       {% if missing_review_dates %}
@@ -155,7 +155,7 @@
         <button type="submit" class="btn btn-danger" data-confirm="Delete this draft? The file will be removed, but its action history will be kept. To retain the file as Void, use Void File instead." data-confirm-label="Delete draft"><span class="material-symbols-outlined text-[18px]">delete</span>Delete Draft</button>
       </form>{% endif %}
     </div>
-  {% elif file.created_by_id == request.user.id and file.review_status == 'corrections_requested' and not is_void %}
+  {% elif can_edit_conditions and file.review_status == 'corrections_requested' %}
     <div class="flex flex-wrap items-center gap-2 lg:col-span-2">
       <a href="{% url 'agent_file_edit' pk=file.pk %}" class="btn btn-secondary"><span class="material-symbols-outlined text-[18px]">edit</span>Edit after corrections</a>
       {% if missing_review_dates %}
@@ -340,7 +340,6 @@
     {% endif %}
   {% endif %}
 </nav>
-{% if file.possession_complete %}<p class="badge badge-active">Possession complete · {{ file.possession_date|date:'M j, Y' }}</p>{% endif %}
 {% if tab == 'details' and file.listing_status %}{% include 'transactions/partials/listing.html' %}{% endif %}
 
 
@@ -454,6 +453,7 @@
         {% include 'components/error_summary.html' with form=review_finalize_form %}
         <form method="post" data-office-review action="{% url 'file_review_finalize' pk=file.pk %}#office-review" class="grid md:grid-cols-2 gap-x-5 gap-y-4">
           {% csrf_token %}
+          <input type="hidden" name="review_key" value="{{ file.office_notice_key }}">
           {% for field in review_finalize_form %}
             <div class="{% if field.name == 'comments' or field.name == 'commission_note' %}md:col-span-2{% endif %}">{% include 'components/form_field.html' with field=field %}</div>
           {% endfor %}

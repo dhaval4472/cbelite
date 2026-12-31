@@ -60,6 +60,7 @@
 </section>
 
 <form method="post" data-dirty-form class="space-y-5"
+      {% if billing_popup %}action="{% url 'billing_edit' pk=file.pk %}?tab=billing&amp;dialog=1"{% endif %}
       hx-post="{% url 'billing_preview' pk=file.pk %}"
       hx-trigger="input changed delay:350ms, change changed delay:350ms"
       hx-target="#billing-preview" hx-swap="innerHTML"
@@ -92,6 +93,7 @@
                 {% for error in side_form.brokerage_contact.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
                 {% include 'components/form_field.html' with field=side_form.outside_company %}
                 {% include 'components/form_field.html' with field=side_form.outside_agent %}
+                {% if side_form.outside_company.field.disabled %}<p class="field-hint">The brokerage is locked because payout has started.</p>{% endif %}
                 <p class="field-hint" role="status" data-contact-state></p>
                 <datalist id="brokerage-names">
                   {% for person in professionals %}<option value="{{ person.company }}" data-agent="{{ person.first_name }} {{ person.last_name }}">{{ person.first_name }} {{ person.last_name }}</option>{% endfor %}

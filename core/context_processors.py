@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
@@ -52,8 +53,11 @@ def portal(request):
         from transactions.models import AgentPayoutNotification, FileReviewComment
         from transactions.services import commission_received_status, files_for_user, resale_settlement
 
+        assigned = files_for_user(user).filter(review_status='approved', status__in=['active', 'sold'])
         records = list(
             AgentPayoutNotification.objects.filter(
+                # Older payment alerts link to the file through the payout only.
+                Q(file__in=assigned) | Q(file__isnull=True, payout__file__in=assigned),
                 agent=profile,
                 dismissed_at__isnull=True,
                 notification_type__in=['payout_recorded', 'commission_received'],
@@ -64,7 +68,6 @@ def portal(request):
         notification_rows = []
         commission_status_cache = {}
         today = timezone.localdate()
-        assigned = files_for_user(user).filter(review_status='approved', status__in=['active', 'sold'])
         issues = FileReviewComment.objects.filter(
             file__in=assigned, is_correction_request=True, is_resolved=False,
         ).select_related('file')
@@ -82,11 +85,10 @@ def portal(request):
         for notification in records:
             if notification.notification_type == 'payout_recorded':
                 payout = notification.payout
-                if payout is None or payout.kind != 'payout':
+                if (payout is None or payout.kind != 'payout' or payout.agent_id != profile.pk
+                        or payout.file_id != notification.file_id_for_link):
                     continue
                 file = payout.file
-                if file.status not in {'active', 'sold'}:
-                    continue
                 net_paid = (payout.net_payout_cents or 0) + sum(
                     adjustment.net_payout_cents or 0
                     for adjustment in payout.adjustments.all()
@@ -128,8 +130,7 @@ def portal(request):
             if not status['received'] or status.get('issue'):
                 continue
             due = status.get('due_date')
-            if due and (not assigned.filter(pk=file.pk).exists()
-                        or file.agent_payouts.filter(agent=profile, kind='payout').exists()):
+            if due and file.agent_payouts.filter(agent=profile, kind='payout').exists():
                 continue
             address = notification.address or file.address
             notification_rows.append({

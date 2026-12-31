@@ -241,12 +241,8 @@ def commission_received_status(transaction_file) -> dict:
         totals = billing_totals_summary(transaction_file, sides)
         expected_cents = totals.get('total_cents') or 0
         outside_required_cents = outside_brokerage_required_cents(transaction_file)
-        figures = buyer_new_home_commission_figures(
-            transaction_file, expected_cents=expected_cents,
-            outside_required_cents=outside_required_cents,
-        )
         required_transfer = max(0, expected_cents - outside_required_cents)
-        transferred = figures.get('transferred_to_chequing_cents') or 0
+        transferred = sum(row.amount_cents for row in collected_brokerage_transfers(transaction_file))
         received = bool(required_transfer > 0 and transferred >= required_transfer)
         return {
             'received': received,
@@ -255,7 +251,8 @@ def commission_received_status(transaction_file) -> dict:
         }
     if resale_settlement(transaction_file):
         summary = commission_payout_summary(transaction_file)
-        transferred = summary['transfer_paid_cents']
+        transfers = collected_brokerage_transfers(transaction_file)
+        transferred = sum(row.amount_cents for row in transfers)
         received = bool(
             summary['workflow'] == 'completed' and not summary['current_cents']
             and transferred > 0 and not summary['waiting_cheque']
@@ -270,8 +267,7 @@ def commission_received_status(transaction_file) -> dict:
             ),
             'issue': pending_payout_issue(transaction_file),
             'due_date': transaction_file.payout_date or (
-                max(row.date_paid for row in _active_posted_payouts(transaction_file)
-                    if row.payment_type == 'brokerage_account') + timedelta(days=5)
+                max(row.ledger_date for row in transfers) + timedelta(days=5)
                 if received else None
             ),
         }
@@ -1104,7 +1100,7 @@ def expired_listing_actions():
     return AgentFileAction.objects.filter(
         action='expired', actor__isnull=True, file__status='void',
         file__status_changed_by__isnull=True, created_at__gte=F('file__status_changed_at'),
-        file__review_status='draft', file__completed_at__isnull=True,
+        file__review_status='draft', file__submitted_at__isnull=True, file__completed_at__isnull=True,
         file__representation__in=('seller', 'dual'), file__offer_date__isnull=True,
     )
 
@@ -1127,6 +1123,8 @@ def expire_listing(pk):
     file = due_listings().select_for_update().select_related('agent').filter(pk=pk).first()
     if (not file or void_file_blocker(file) or hasattr(file, 'payout_state')
             or file.agent_payouts.exists() or file.non_trust_receipts.exists()
+            or file.billing_sides.filter(entered_value__isnull=False).exists()
+            or file.cheque_amount_cents not in (None, 0)
             or file.trust_deposits.filter(is_void=False).exists()
             or file.trust_balance_payments.filter(is_void=False).exists()
             or file.trust_payouts.filter(is_void=False).exists()):
@@ -1183,6 +1181,7 @@ def archive_listing_offer(file, user, reason):
     if file.is_agent_created:
         file.review_status = 'draft'
         file.submitted_at = file.reviewed_at = file.reviewed_by = None
+        file.corrections_requested_at = None
     file.save()
 
 
@@ -1343,6 +1342,14 @@ def _active_posted_payouts(transaction_file):
         if payout_reversed_as_of(payout):
             continue
         yield payout
+
+
+def collected_brokerage_transfers(transaction_file):
+    """Issued cheques reserve trust immediately but reach chequing only on clearance."""
+    return [
+        row for row in _active_posted_payouts(transaction_file)
+        if row.payment_type == 'brokerage_account' and row.amount_cents > 0 and row.ledger_date
+    ]
 
 
 def _posted_payout_cents(transaction_file, payment_type=None) -> int:
@@ -1872,6 +1879,8 @@ def commission_payout_summary(transaction_file) -> dict:
     }.get(agent_payout_progress['status'], 'Pending / not recorded')
     if not applies:
         brokerage_transfer_status = 'Not applicable'
+    elif waiting_cheque:
+        brokerage_transfer_status = 'Waiting for cheque clearance'
     elif not started:
         brokerage_transfer_status = 'Awaiting settlement start'
     elif outside_remaining > 0:
@@ -2548,6 +2557,7 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
     ).distinct().order_by('file_number')
 
     date_filtered = bool(date_from or date_to)
+    needle = (search or '').casefold()
     groups = []
     pending_files = []
     for transaction_file in files:
@@ -2558,10 +2568,11 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
         references = {transaction_file.offer_number: transaction_file.trade_reference}
         if transaction_file.offer_number > 1:
             references.update(transaction_file.cancelled_offers.values_list('number', 'trade_reference'))
+        file_matches = (not needle or needle in transaction_file.address.casefold()
+                        or needle in (transaction_file.file_number or '').casefold())
         for number, all_rows in attempts.items():
             label = references.get(number) or transaction_file.trade_label(number)
-            if search and not any(search.casefold() in value.casefold() for value in
-                                  (label, transaction_file.address, transaction_file.file_number or '')):
+            if not file_matches and needle not in label.casefold():
                 continue
             opening_cents = 0
             if date_filtered or transaction_file.offer_number > 1:
@@ -2606,7 +2617,10 @@ def trust_account_report(search='', date_from=None, date_to=None) -> dict:
                     'last_date': rows[-1]['date'] if rows else date.min,
                 })
         pending_cents = pending_trust_amount_cents(transaction_file)
-        if pending_cents > 0:
+        if pending_cents > 0 and (file_matches or any(
+            needle in (reference or transaction_file.trade_label(number)).casefold()
+            for number, reference in references.items()
+        )):
             pending_files.append({
                 'file': transaction_file,
                 'trade_number': transaction_file.file_number,
@@ -2692,6 +2706,10 @@ def trust_ledger_trial_balance(as_of=None, search='', include_zero=False,
     needle = (search or '').strip().casefold()
     visible_rows = all_rows
     if needle:
+        pending_files = [
+            row for row in pending_files
+            if needle in row['trade_number'].casefold() or needle in row['address'].casefold()
+        ]
         visible_rows = [
             row for row in visible_rows
             if needle in row['trade_number'].casefold()

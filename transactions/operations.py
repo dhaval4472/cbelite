@@ -380,11 +380,10 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
     agent payout may be recorded.
     """
     from billing.services import billing_sides_summary, billing_totals_summary
-    from transactions.models import TrustPayout
     from transactions.services import (
         WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
         WORKFLOW_BUYER_SHAY_RESTRICTED, WORKFLOW_PAYOUT_APPLIES,
-        buyer_commission_collection_summary, commission_payout_summary,
+        buyer_commission_collection_summary, collected_brokerage_transfers, commission_payout_summary,
         transaction_workflow,
     )
 
@@ -431,17 +430,9 @@ def payout_collection_prerequisites(transaction_file, expected_cents=None):
 
     elif workflow in WORKFLOW_PAYOUT_APPLIES:
         summary = commission_payout_summary(transaction_file)
-        transfers = [
-            payout for payout in TrustPayout.objects.filter(
-                file=transaction_file,
-                payment_type='brokerage_account',
-                date_paid__isnull=False,
-                amount_cents__isnull=False,
-            ).exclude(amount_cents=0).order_by('date_paid', 'pk')
-            if not payout.has_reversal
-        ]
+        transfers = collected_brokerage_transfers(transaction_file)
         if transfers:
-            required_date = max(payout.date_paid for payout in transfers)
+            required_date = max(payout.ledger_date for payout in transfers)
         if not summary['complete']:
             prerequisite_status = 'Billing calculation incomplete'
         elif not summary['started']:

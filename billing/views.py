@@ -104,8 +104,7 @@ def billing_edit(request, pk):
     if 'contact_side' in request.POST:
         side_name = request.POST['contact_side']
         form = forms.get(side_name)
-        if (not form or 'outside_company' not in form.fields or file.is_payout_locked
-                or hasattr(file, 'payout_state')):
+        if not form or 'outside_company' not in form.fields or form.fields['outside_company'].disabled:
             return JsonResponse({'error': 'This brokerage cannot be changed here.'}, status=403)
         try:
             values = {key: form.fields[key].clean(request.POST.get(form.add_prefix(key)))
@@ -133,7 +132,8 @@ def billing_edit(request, pk):
             for side_name, form in forms.items():
                 old_rate = form.instance.office_split_rate
                 instance = form.save(commit=False)
-                if 'outside_company' in form.fields and form.add_prefix('outside_company') in request.POST:
+                if ('outside_company' in form.fields and not form.fields['outside_company'].disabled
+                        and form.add_prefix('outside_company') in request.POST):
                     from contacts.services import attach_billing_contact
                     attach_billing_contact(file, instance, form.cleaned_data['outside_company'],
                                            form.cleaned_data['outside_agent'], request.user)

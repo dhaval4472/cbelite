@@ -218,6 +218,10 @@ class BillingSideForm(forms.ModelForm):
                 initial=f'{current.first_name} {current.last_name}'.strip() if current else '',
                 widget=forms.TextInput(attrs={'class': INPUT, 'autocomplete': 'off', 'list': 'brokerage-agents'}),
             )
+            # A normal Billing save must respect the same payee lock as autosave.
+            if file.is_payout_locked or hasattr(file, 'payout_state'):
+                for key in ('brokerage_contact', 'outside_company', 'outside_agent'):
+                    self.fields[key].disabled = True
         config = BusinessConfig.get_singleton()
         if config.percentage_base_mode == 'sale_price':
             self.fields.pop('percentage_base', None)

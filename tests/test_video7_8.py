@@ -13,7 +13,7 @@ from core.models import AuditLog
 from crm.models import CrmContact
 from tests.helpers import create_agent, create_file, ensure_broker_payout_approval, file_form_payload
 from tests.test_video2_buyer_workflow import Video2Base
-from transactions.models import DealType, TransactionFile, TrustPayout
+from transactions.models import AgentPayout, DealType, TransactionFile, TrustPayout
 from transactions.operations import file_completion_blockers
 from transactions.services import buyer_commission_collection_summary, trust_current_balance_cents
 from transactions.trust_workflow import record_non_trust_receipt
@@ -165,7 +165,11 @@ class VideoSevenEightTests(Video2Base):
         self.assertNotIn(file, self.client.get('/overview/').context['upcoming_payouts'])
         self.assertEqual(trust_current_balance_cents(file), 0)
         self.assertContains(self.member.get(agent_view), 'Payout recorded')
-        status = self.member.get(reverse('file_message_updates'), {'file': file.pk, 'payment': 1}).json()['payment']
+        update = self.member.get(reverse('file_message_updates'), {'file': file.pk, 'payment': 1}).json()
+        status = update['payment']
+        self.assertIn('>Paid</span>', update['payment_badge'])
+        self.assertContains(self.member.get(agent_view), '>Paid</span>')
+        self.assertContains(self.member.get('/my-files/'), '>Paid</span>')
         self.assertIn('Congratulations! Payout recorded · Paid', status)
         self.assertIn('Payload', status)
         self.assertIn(f'{self.today:%b} {self.today.day}, {self.today.year}', status)
@@ -174,6 +178,25 @@ class VideoSevenEightTests(Video2Base):
         self.assertTrue(file.is_completed)
         self.assertContains(self.member.get('/my-files/?status=closed'), 'Closed</span>')
         self.assertNotIn(file, self.member.get('/my-files/?status=active').context['files'])
+
+    def test_agent_badge_tracks_partial_payment_and_adjustment(self):
+        file = self.ready_file()
+        payout = AgentPayout.objects.create(
+            file=file, agent=self.agent, kind='payout', net_payout_cents=50000,
+            payout_date=self.today, payment_method='e_transfer', idempotency_key='badge-amount',
+            created_by=self.admin,
+        )
+        poll = reverse('file_message_updates')
+        query = {'file': file.pk, 'payment': 1}
+        self.assertContains(self.member.get('/my-files/'), '>Partially paid</span>')
+        self.assertIn('>Partially paid</span>', self.member.get(poll, query).json()['payment_badge'])
+        AgentPayout.objects.create(
+            file=file, agent=self.agent, kind='adjustment', adjusts=payout, net_payout_cents=-50000,
+            payout_date=self.today, payment_method='e_transfer', idempotency_key='badge-adjustment',
+            created_by=self.admin,
+        )
+        self.assertIn('>Finalized</span>', self.member.get(poll, query).json()['payment_badge'])
+        self.assertNotContains(self.member.get('/my-files/'), 'paid</span>')
 
     def test_planning_checks_approval_and_signed_preview(self):
         file = self.ready_file()

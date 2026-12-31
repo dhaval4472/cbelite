@@ -275,7 +275,7 @@ def address_options(query, saved, *, find_saved=None, public=None):
 
     # A substring search for "11 Nut" can also find "111 Nutley" in a file.
     # Keep the typed civic number and unit across both sources.
-    unit, number, _ = _address_key(query)
+    unit, number, street = _address_key(query)
 
     def relevant(row):
         saved_unit, saved_number, _ = _address_key(row['address'])
@@ -283,6 +283,18 @@ def address_options(query, saved, *, find_saved=None, public=None):
 
     saved = [row for row in saved if relevant(row) and not review_only(row)]
     if not public:
+        # The register may omit a suite. Reuse an exact, visible saved unit
+        # across punctuation and abbreviation differences, never its neighbour.
+        if find_saved and unit and number and len(street) >= 3:
+            key = (unit, number, street)
+            exact = [row for row in find_saved({key})
+                     if _address_key(row['address']) == key and not review_only(row)]
+            codes = {_key(row['postal_code']).upper() for row in exact}
+            if len(codes) > 1:
+                return {'results': []}
+            if codes and POSTAL_CODE.fullmatch(code := codes.pop()):
+                return {'results': [dict(exact[0], province='MB', country='Canada',
+                                         postal_code=f'{code[:3]} {code[3:]}')]}
         return {'results': saved}
 
     missing = [row for row in public if not row['postal_code']]

@@ -1,8 +1,10 @@
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Value
+from django.db.models.functions import Concat
 from django.http import Http404
-from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
 from django.shortcuts import get_object_or_404, redirect, render
 
 from contacts.forms import (
@@ -10,7 +12,7 @@ from contacts.forms import (
 )
 from billing.services import ensure_billing_sides
 from contacts.models import Contact, FileContact
-from contacts.services import crm_file_fields, shared_crm_contact
+from contacts.services import can_add_file_contacts, crm_file_fields, office_payer_names, shared_crm_contact
 from crm.models import CrmContact
 from crm.services import find_crm_duplicates
 from core.mixins import AdminRequiredMixin
@@ -36,6 +38,8 @@ def _file_for_contact_management(request, pk):
         return file, None
     if role == 'agent':
         file = get_object_or_404(files_for_user(request.user), pk=pk)
+        if not can_add_file_contacts(request.user, file):
+            raise Http404
         return file, None
     return None, redirect('admin_login')
 
@@ -212,12 +216,14 @@ def build_contact_edit_modal_context(request, pk, fc_pk):
     }
 
 
+@never_cache
+@require_GET
 def contact_picker(request, pk):
     """HTMX / JSON-fragment picker: search contacts this user may match."""
     file, denied = _file_for_contact_management(request, pk)
     if denied:
         return denied
-    q = request.GET.get('q', '').strip()
+    q = ' '.join(request.GET.get('q', '').split())[:200]
     role = (request.GET.get('role') or '').strip()
     contacts = _contacts_for_role(_contacts_visible_to(request, file), role)
     people = []
@@ -232,18 +238,31 @@ def contact_picker(request, pk):
             contacts = contacts.none()
         people = list(owned.order_by('name', 'pk')[:20])
     if q:
-        contacts = contacts.filter(
-            Q(first_name__icontains=q) | Q(last_name__icontains=q)
+        contacts = contacts.annotate(full_name=Concat('first_name', Value(' '), 'last_name')).filter(
+            Q(full_name__icontains=q)
             | Q(company__icontains=q) | Q(email__icontains=q)
             | Q(phone__icontains=q) | Q(mobile__icontains=q)
         )
+    contacts = list(contacts.order_by('company', 'last_name', 'first_name', 'pk')[:20])
+    payers = []
+    if _require_admin(request) and q and role in {'buyer', 'seller'}:
+        # An office user can choose a recorded name and fill in the details.
+        # A cheque alone never makes a person a buyer or a seller.
+        seen = {f'{c.first_name} {c.last_name}'.strip().casefold() for c in contacts}
+        seen.update(c.company.casefold() for c in contacts)
+        for name in office_payer_names(request.user, q):
+            if name.casefold() in seen:
+                continue
+            first, *last = name.rsplit(None, 1)
+            if len(first) <= 100 and (not last or len(last[0]) <= 100):
+                payers.append({'name': name, 'first': first, 'last': last[0] if last else ''})
+                seen.add(name.casefold())
     return render(request, 'contacts/partials/contact_picker.html', {
-        'file': file, 'crm_matches': people, 'contacts': contacts.order_by(
-            'company', 'last_name', 'first_name', 'pk',
-        )[:20], 'q': q,
+        'file': file, 'crm_matches': people, 'contacts': contacts, 'payer_matches': payers[:10], 'q': q,
     })
 
 
+@transaction.atomic
 def file_contact_add(request, pk):
     """Add a contact to an assigned file.
 

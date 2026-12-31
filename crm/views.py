@@ -1321,10 +1321,11 @@ def visitor_sign_in(request, pk):
         with transaction.atomic():
             contact = None
             if wants:
-                # Reuse a unique exact match without overwriting a private profile.
-                matches = list(active_contacts(agent).filter(
-                    email__iexact=data['email'], phone=data['phone'], name__iexact=data['name'],
-                )[:2])
+                # SQLite's case-insensitive lookup misses accented names. Compare
+                # the full name as on a draft, only within this host's exact matches.
+                candidates = active_contacts(agent).filter(email__iexact=data['email'], phone=data['phone'])
+                matches = [person for person in candidates
+                           if ' '.join(person.name.split()).casefold() == data['name'].casefold()]
                 if len(matches) == 1:
                     contact = matches[0]
                 else:

@@ -30,7 +30,7 @@ from company.permissions import (
     has_permission, is_broker, is_office_user,
 )
 from contacts.models import OFFICE_ROLE_CODES
-from contacts.services import sync_agent_contacts, sync_draft_contacts
+from contacts.services import can_add_file_contacts, office_payer_names, sync_agent_contacts, sync_draft_contacts
 from crm.models import CrmContact
 from core.middleware import HIDDEN_WORKSPACE_TABS
 from core.mixins import AdminRequiredMixin, AgentRequiredMixin
@@ -99,7 +99,7 @@ from transactions.services import (
     NEW_HOME_WORKFLOWS, WORKFLOW_BUYER_NEW_HOME, WORKFLOW_BUYER_RESALE,
     allocate_file_number, agent_payout_progress_summary, apply_task_template,
     buyer_commission_collection_summary, commission_payout_summary,
-    current_lawyer_receipts, duplicate_address_matches, file_calendar_date_events, files_for_user,
+    current_lawyer_receipts, duplicate_address_matches, file_calendar_date_events, files_for_agent, files_for_user,
     notify_file_message, unread_file_messages,
     file_notices, pending_agent_review_queryset, price_comparison, validate_file_number,
     latest_agent_payment, listing_brokerage_transfer_applies, record_trust_payout,
@@ -273,6 +273,12 @@ def _inactive_listings():
              offer_date__isnull=True) & (Q(listing_expiry__lte=timezone.localdate()) | Q(listing_withdrawn=True))
 
 
+def _agent_voided_drafts(user):
+    return files_for_agent(user.agent_profile).filter(
+        created_by=user, status='void', review_status='draft', submitted_at__isnull=True,
+    )
+
+
 class AgentFileListView(AgentRequiredMixin, ListView):
     model = TransactionFile
     template_name = 'transactions/agent_list.html'
@@ -305,12 +311,21 @@ class AgentFileListView(AgentRequiredMixin, ListView):
         context['status_choices'].append(('closed', 'Closed'))
         context['deal_type_choices'] = deal_type_filter_choices(agent_mode=True)
         context['show_review_status'] = True
+        # The same file can be fully paid for one agent and still owe another.
+        # Check only files on this page with a payment for this viewer.
+        open_files = [file for file in context['files'] if file.is_finalized and not file.is_completed]
+        paying = set(AgentPayout.objects.filter(
+            file__in=open_files, agent__user=self.request.user, kind='payout',
+        ).values_list('file_id', flat=True))
+        for file in open_files:
+            if file.pk in paying:
+                progress = agent_payout_progress_summary(file, agent=self.request.user.agent_profile)
+                if progress['posted_cents'] > 0:
+                    file.agent_payment_stage = 'paid' if progress['fully_paid'] else 'partial'
         context['inactive_count'] = files_for_user(self.request.user).filter(_inactive_listings()).count()
         context['add_url'] = reverse('agent_file_create')
         context['add_label'] = 'New File'
-        context['voided_file_count'] = TransactionFile.objects.filter(
-            created_by=self.request.user, status='void',
-        ).count()
+        context['voided_file_count'] = _agent_voided_drafts(self.request.user).count()
         return context
 
     def render_to_response(self, context, **response_kwargs):
@@ -328,9 +343,7 @@ class AgentVoidedFileListView(AgentRequiredMixin, ListView):
     paginate_by = 12
 
     def get_queryset(self):
-        return TransactionFile.objects.filter(
-            created_by=self.request.user, status='void',
-        ).select_related(
+        return _agent_voided_drafts(self.request.user).select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by', 'primary_crm_contact',
         ).order_by('-status_changed_at', '-pk')
@@ -526,8 +539,13 @@ def _missing_review_dates(file):
         missing.append('Possession date')
     if file.listing_status in ('Expired', 'Withdrawn'):
         missing.append('Reactivate the listing')
-    if file.representation in ('seller', 'dual') and not file.sale_price_cents:
-        missing.append('Sale price')
+    if file.representation in ('seller', 'dual'):
+        if not file.list_date:
+            missing.append('List date')
+        if not file.list_price_cents:
+            missing.append('List price')
+        if not file.sale_price_cents:
+            missing.append('Sale price')
     for condition in unresolved_file_conditions(file):
         if condition.removed_late:
             missing.append(f'{condition.display_name} — extend the deadline through the actual removal date')
@@ -1034,8 +1052,8 @@ def agent_file_edit(request, pk):
     transaction_file, denied = _agent_draft_file(request, pk)
     if denied:
         return denied
-    if transaction_file.review_status not in {'draft', 'corrections_requested'} or \
-            transaction_file.is_completed:
+    if (transaction_file.review_status not in {'draft', 'corrections_requested'}
+            or transaction_file.status != 'pending' or transaction_file.is_completed):
         messages.error(
             request,
             'This file has been submitted/finalized for review and can no longer be edited by an agent.',
@@ -1164,7 +1182,8 @@ def agent_file_submit(request, pk):
     transaction_file, denied = _agent_draft_file(request, pk)
     if denied:
         return denied
-    if transaction_file.review_status not in {'draft', 'corrections_requested'}:
+    if (transaction_file.review_status not in {'draft', 'corrections_requested'}
+            or transaction_file.status != 'pending' or transaction_file.is_completed):
         messages.error(request, 'This file has already been submitted for review.')
         return redirect('agent_file_detail', pk=transaction_file.pk)
     if _missing_review_dates(transaction_file):
@@ -1190,7 +1209,9 @@ def agent_file_delete(request, pk):
         return denied
     agent = getattr(request.user, 'agent_profile', None)
     if (transaction_file.review_status != 'draft' or transaction_file.is_completed
+            or transaction_file.status != 'pending' or transaction_file.submitted_at
             or transaction_file.cancelled_offers.exists() or void_file_blocker(transaction_file)
+            or transaction_file.agent_payouts.exists() or transaction_file.non_trust_receipts.exists()
             or transaction_file.trust_deposits.exists() or transaction_file.trust_balance_payments.exists()
             or transaction_file.trust_payouts.exists()):
         AgentFileAction.record(
@@ -1238,9 +1259,8 @@ def _agent_owned_created_file(request, pk):
     )
     if transaction_file.created_by_id != request.user.id:
         raise Http404
-    if transaction_file.status != 'void' and not files_for_user(
-        request.user,
-    ).filter(pk=pk).exists():
+    eligible = _agent_voided_drafts(request.user) if transaction_file.status == 'void' else files_for_user(request.user)
+    if not eligible.filter(pk=pk).exists():
         raise Http404
     return transaction_file, None
 
@@ -1392,6 +1412,7 @@ def file_finalize(request, pk):
 
 
 @require_POST
+@transaction.atomic
 def file_approve(request, pk):
     """Administrator approval of an agent-submitted file.
 
@@ -1453,6 +1474,7 @@ def file_approve(request, pk):
 
 
 @require_POST
+@transaction.atomic
 def file_assign_number(request, pk):
     """Admin-only assignment of an official file number to an unnumbered file."""
     if not request.user.is_authenticated or request.user.role != 'admin':
@@ -1606,7 +1628,7 @@ def file_status_change(request, pk):
     )
     if wants_json:
         badge_html = render_to_string(
-            'components/status_badge.html', {'status': file.status}, request=request,
+            'components/status_badge.html', {'file': file, 'status': file.status}, request=request,
         )
         return JsonResponse({
             'ok': True,
@@ -1851,8 +1873,12 @@ def file_message_updates(request):
             raise Http404
         file = _conversation_file(user, pk)
         if user.role == 'agent' and 'payment' in request.GET:
-            data['payment'] = render_to_string('transactions/partials/agent_payment_update.html', {
-                'agent_payment_update': _agent_payment_update(user, file),
+            update = _agent_payment_update(user, file)
+            data['payment'] = render_to_string(
+                'transactions/partials/agent_payment_update.html', {'agent_payment_update': update},
+            )
+            data['payment_badge'] = render_to_string('components/status_badge.html', {
+                'file': file, 'status': file.status, 'agent_payment_update': update,
             })
         if 'messages' in request.GET:
             counts = file.review_comments.aggregate(
@@ -2102,6 +2128,7 @@ def file_review_reply(request, pk):
     return redirect('agent_file_detail', pk=file.pk)
 
 
+@transaction.atomic
 def file_review_finalize(request, pk):
     """One office-controlled atomic review approval + Finalize for Billing."""
     if not request.user.is_authenticated or request.user.role != 'admin':
@@ -2118,8 +2145,11 @@ def file_review_finalize(request, pk):
     if file.review_status == 'approved' and file.status == 'active':
         messages.info(request, 'This file is already approved and finalized for billing.')
         return redirect(f'{file.get_absolute_url()}?tab=details')
-    if file.review_status != 'under_review' or file.status != 'pending':
+    if file.review_status != 'under_review' or file.status != 'pending' or file.is_completed:
         messages.error(request, 'Only a submitted Need Review file in Pending status can be finalized.')
+        return redirect(f'{file.get_absolute_url()}?tab=details')
+    if request.POST.get('review_key', file.office_notice_key) != file.office_notice_key:
+        messages.error(request, 'The agent submitted a new version. Review the latest details before approving.')
         return redirect(f'{file.get_absolute_url()}?tab=details')
     form = ReviewFinalizeForm(request.POST or None, instance=file)
     if request.method == 'POST' and form.is_valid():
@@ -2210,6 +2240,7 @@ def _condition_file_access(request, pk):
         return file, None
     if request.user.role == 'agent' and (
         file.created_by_id == request.user.id
+        and file.status == 'pending'
         and file.review_status in {'draft', 'corrections_requested'}
         and files_for_user(request.user).filter(pk=file.pk).exists()
     ):
@@ -2278,6 +2309,9 @@ def listing_update(request, pk):
     invalid = {}
     if action == 'listing':
         form = ListingForm(request.POST)
+        if form.is_valid() and file.offer_date and form.cleaned_data['listing_expiry'] and (
+                form.cleaned_data['listing_expiry'] < file.offer_date):
+            form.add_error('listing_expiry', 'Expiry cannot be before the current offer date.')
         if form.is_valid():
             file.list_date = form.cleaned_data['list_date']
             file.list_price_cents = to_cents(form.cleaned_data['list_price'])
@@ -2362,6 +2396,7 @@ def listing_update(request, pk):
 
 
 @require_POST
+@transaction.atomic
 def file_condition_add(request, pk):
     file, denied = _condition_file_access(request, pk)
     if denied:
@@ -2371,6 +2406,9 @@ def file_condition_add(request, pk):
         condition = form.save(commit=False)
         condition.file = file
         condition.created_by = request.user
+        if condition.actual_removal_date:
+            condition.actual_removed_by = request.user
+            condition.actual_removed_at = timezone.now()
         condition.save()
         _refresh_condition_status(file)
         AuditLog.record(
@@ -2384,6 +2422,7 @@ def file_condition_add(request, pk):
 
 
 @require_POST
+@transaction.atomic
 def file_condition_delete(request, pk, condition_pk):
     file, denied = _condition_file_access(request, pk)
     if denied:
@@ -2402,6 +2441,7 @@ def file_condition_delete(request, pk, condition_pk):
 
 
 @require_POST
+@transaction.atomic
 def file_condition_update(request, pk, condition_pk):
     """Update a saved condition (including deadline) without duplicating it."""
     file, denied = _condition_file_access(request, pk)
@@ -3613,7 +3653,9 @@ def trust_payout_save(request, pk):
             form.add_error(None, str(exc))
         else:
             if record.is_posted:
-                if record.payment_type == 'trust_return':
+                if not record.ledger_date:
+                    success_message = 'Cheque recorded. Funds reserved until bank clearance.'
+                elif record.payment_type == 'trust_return':
                     success_message = (
                         'Trust return confirmed and recorded as a trust debit.'
                     )
@@ -3832,7 +3874,8 @@ def commission_payout_payment_save(request, pk):
             )
             messages.success(
                 request,
-                'Payment recorded and posted as a trust debit.',
+                'Payment recorded and posted as a trust debit.' if record.ledger_date
+                else 'Cheque recorded. Funds reserved until bank clearance.',
             )
             return redirect(f"{file.get_absolute_url()}?tab=trust")
     messages.error(request, 'Please correct the payout payment errors below.')
@@ -5762,6 +5805,7 @@ def _detail_context(request, file, read_only):
         elif (
             request.user.role == 'agent'
             and file.created_by_id == request.user.id
+            and file.status == 'pending'
             and file.review_status in {'draft', 'corrections_requested'}
             and files_for_user(request.user).filter(pk=file.pk).exists()
         ):
@@ -6018,11 +6062,7 @@ def _detail_context(request, file, read_only):
         payment_form = PayoutPushForm(initial={'payout_date': file.payout_date or timezone.localdate()})
     payer_names = []
     if not read_only and (deposit_form or balance_form):
-        names = set(TrustDeposit.objects.filter(is_void=False).exclude(
-            payer='').values_list('payer', flat=True))
-        names.update(TrustBalancePayment.objects.filter(is_void=False).exclude(
-            received_from='').values_list('received_from', flat=True))
-        payer_names = sorted(names, key=str.casefold)
+        payer_names = office_payer_names(request.user)
         if payer_names:
             for receipt_form, field in ((deposit_form, 'payer'), (balance_form, 'received_from')):
                 if receipt_form and field in receipt_form.fields:
@@ -6141,7 +6181,7 @@ def _detail_context(request, file, read_only):
         'trust_receiving_brokerage_name': RECEIVING_BROKERAGE_NAME,
         'trust_visible': trust_visible,
         'billing_visible': billing_visible,
-        'can_add_contacts': True,
+        'can_add_contacts': can_add_file_contacts(request.user, file),
         'deduction_form': deduction_form,
         'deduction_editing_agent_id': deduction_editing_agent_id,
         'is_admin_view': not read_only,
@@ -6419,7 +6459,7 @@ def _detail_context(request, file, read_only):
         from contacts.views import (
             build_contact_add_modal_context, build_contact_edit_modal_context,
         )
-        if request.GET.get('contact_add') == '1':
+        if context['can_add_contacts'] and request.GET.get('contact_add') == '1':
             modal = build_contact_add_modal_context(
                 request, file.pk, role_value=request.GET.get('role', ''),
             )
@@ -6453,14 +6493,14 @@ def file_detail(request, pk):
 
 def agent_file_detail(request, pk):
     """Object-level permission: any file where this agent represents a side,
-    plus Void files the agent created themselves for history viewing."""
+    plus their own assigned, unsubmitted voided drafts."""
     if not request.user.is_authenticated or request.user.role != 'agent':
         return redirect('agent_login')
     visible_ids = files_for_user(request.user).values_list('pk', flat=True)
     file = get_object_or_404(
         TransactionFile.objects.filter(
             Q(pk__in=visible_ids)
-            | Q(created_by=request.user, status='void')
+            | Q(pk__in=_agent_voided_drafts(request.user))
         ).select_related(
             'agent__user', 'buyer_agent__user', 'seller_agent__user',
             'created_by', 'reviewed_by',

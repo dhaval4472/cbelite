@@ -88,6 +88,29 @@ class TrustAccountReportTests(TestCase):
         self.assertContains(page, '$10,000.00')
         self.assertContains(page, 'Trust cheque deposited')
 
+    def test_bank_cutoff_hides_later_clearance_and_exports_a_dormant_trade(self):
+        self.file.trust_deposits.create(
+            date_deposited=date(2026, 12, 3), amount_cents=1000000,
+            payer='Sample Buyer', date_cleared=date(2026, 12, 9),
+        )
+        url = '/reports/trust-account/'
+        page = self.client.get(url, {'date_to': '2026-12-05'})
+        self.assertContains(page, 'Not cleared')
+        self.assertNotContains(page, 'Cleared Dec 9, 2026')
+        export = self.client.get(url, {'date_from': '2026-12-04', 'date_to': '2026-12-05', 'export': 'csv'})
+        self.assertContains(export, 'Opening balance')
+        self.assertContains(export, '10000.00')
+        self.assertNotContains(export, 'Sample Buyer')
+
+    def test_unrelated_pending_receipts_stay_out_of_filtered_reports(self):
+        other = create_file(self.agent, '12 Unrelated Road', representation='seller', offer_number=2)
+        other.trust_deposits.create(amount_cents=10000, date_received=date(2026, 12, 4))
+        for url in ('/reports/trust-account/', '/reports/trial-balance/'):
+            with self.subTest(url=url):
+                page = self.client.get(url, {'q': self.file.file_number, 'as_of': '2026-12-31'})
+                self.assertEqual(page.context['pending_count'], 0)
+                self.assertNotContains(page, other.address)
+
     def test_deposit_date_is_used_not_the_received_date(self):
         page = self.client.get('/reports/trust-account/')
         row = page.context['groups'][0]['rows'][0]

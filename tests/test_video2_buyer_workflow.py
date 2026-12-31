@@ -5,6 +5,7 @@ from pathlib import Path
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from agents.models import AgentCommissionRecord
@@ -18,7 +19,7 @@ from tests.helpers import (
     push_file_payout_with_preview,
 )
 from transactions.models import (
-    AgentPayout, FileCondition, NonTrustReceipt, TransactionFile,
+    AgentPayout, AgentPayoutNotification, FileCondition, NonTrustReceipt, TransactionFile,
     TrustDeposit, TrustFileProfile, TrustPayout,
 )
 from transactions.operations import (
@@ -1077,6 +1078,50 @@ class BrokerApprovalPayoutChequeTests(Video2Base):
 
 
 class AgentViewAndDashboardVideo2Tests(Video2Base):
+    def test_buyer_commission_alert_stops_showing_after_reassignment(self):
+        file = self._buyer_resale('12 Former Assignment Road')
+        record_non_trust_receipt(
+            file, amount_cents=to_cents('10500'), received_on=self.today,
+            method='e_transfer', actor=self.admin,
+        )
+        notice = file.commission_notifications.get(agent=self.agent)
+        url = reverse('agent_payout_notification_open', args=[notice.pk])
+        self.client.force_login(self.agent.user)
+        self.assertContains(self.client.get('/my-files/'), url)
+        file.agent = create_agent('new-assignee@example.test')
+        file.save()
+        page = self.client.get('/my-files/')
+        self.assertNotContains(page, file.address)
+        self.assertNotContains(page, url)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        notice.refresh_from_db()
+        self.assertIsNone(notice.read_at)
+        self.assertIsNone(notice.dismissed_at)
+
+    def test_legacy_payment_alert_uses_the_assignment_on_its_closed_file(self):
+        other = create_agent('other-assignee@example.test')
+        self.client.force_login(self.agent.user)
+        for agent in (self.agent, other):
+            file = create_file(agent, status='sold', completed_at=timezone.now())
+            payout = AgentPayout.objects.create(
+                file=file, agent=self.agent, payout_date=self.today,
+                net_payout_cents=50000, idempotency_key=f'legacy-{file.pk}',
+            )
+            # Legacy notices predate the direct file link.
+            notice = AgentPayoutNotification.objects.create(
+                agent=self.agent, payout=payout, amount_cents=payout.net_payout_cents,
+                payout_reference=f'legacy-{file.pk}',
+            )
+            url = reverse('agent_payout_notification_open', args=[notice.pk])
+            page = self.client.get('/my-files/')
+            if agent == self.agent:
+                self.assertContains(page, url)
+                self.assertRedirects(self.client.get(url), f'/my-files/{file.pk}/')
+            else:
+                self.assertNotContains(page, url)
+                self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.agent.payout_notifications.count(), 2)
+
     def test_agent_payment_progress_update_and_no_secret_leak(self):
         file = self._buyer_resale('570 Agent Update Road')
         file.comments = 'SECRET OFFICE NOTE'
